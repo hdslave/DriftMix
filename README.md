@@ -32,6 +32,10 @@ Choose **4 WAVES** or **2 WAVES** on DECKS. Each row scrolls under the same cent
 
 Tap a deck name to select its knobs or tap its waveform to open the full player. In **2 WAVES**, **PAIR** cycles through all six pairs, starting with 1+2. Hold **SHIFT** to go backwards. Try 1+3 for opposite sides of the default crossfader. The lower strip shows the whole song. **LOOP 4** starts a four-beat loop and **EXIT** releases it. Switching views or pairs leaves audio, headphone cues and crossfader assignments alone. Check all four play lights above the waves before bringing up the master.
 
+## Touch controls for STOCK effects
+
+In DEVICE CHAIN, choose an effect under **STOCK**. Tap a pair below the graph, then drag across it for the first parameter and up or down for the second. Swipe vertically on a name to change it alone. Drag the pads on LO-FI and DISTORTION, or move the points on MULTI MODE FILTER and 2 BAND EQ. The six hardware encoders still work.
+
 ## Correcting beat one
 
 Tap **SET 1** above the four beat lights on the large player as you hear the first beat of a bar. It marks the closest detected beat. You can also pause and position the playhead before tapping. Hold **SHIFT** and tap **RESET 1** to restore the automatic count. The bar lines, player lights and sync use the same correction. It follows that song on reload and on other decks playing the same file. The tempo, cue points and sound file stay unchanged. Check the count in headphones before engaging sync. DriftMix refreshes older grids in the background the next time you load each song and keeps your saved cues.

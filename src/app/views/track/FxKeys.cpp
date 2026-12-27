@@ -287,7 +287,14 @@ void FxKeys::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, st
         knobEdits[i] = {e->def->k, target};
     }
     if (gesture != 0)
-        firstLabel = matched[0]->effect == "trancegate" ? "TRANCE GATE" : "EQ";
+    {
+        // Both axes of a stroke share one undo label, regardless of which axis moved first.
+        const auto id = matched[0]->effect;
+        firstLabel = id == "trancegate" ? "TRANCE GATE" : "EQ";
+        if (fx::isStockStyle(id))
+            if (const auto* effect = fx::EffectRegistry::builtin().find(id))
+                firstLabel = effect->name;
+    }
     domain::setFxKnobs(shared_.bus(), slot, scene, track, {knobEdits.data(), edits.size()}, gesture,
                        firstLabel.empty() ? std::string_view("FX") : firstLabel);
 }

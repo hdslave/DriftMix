@@ -7,15 +7,15 @@
 //
 // EffectPanel (components/visuals.md "EffectPanel"; UID-825…842): the one panel every effect in every slot is edited
 // on, generated from what the "fx.slots" view says of the slot's effect — no effect has a bespoke screen (UID-217).
-// Geometry: panel 16,152,1248×456; header (40 lpx icon, slot caption, name, MIX hint, BYPASS, SELECT FX); option cells x = 24 + 208·(n−1), y 240, 192 × 80; visual zone 32,336,1216×152; six knob glyphs
-// at (92 + 219·(n−1), 548), Ø 72. Nothing re-flows between effects (UID-003). The rack (track.rack) uses the
+// Geometry: panel 16,152,1248×456; header (40 lpx icon, slot caption, name, MIX hint, BYPASS, SELECT FX); option cells x = 24 + 208·(n−1), y 240, 192 × 80; visual zone 32,336,1216×152.
+// STOCK turns the plot into a touch surface with axis selectors or faders below it. The rack (track.rack) uses the
 // full body height for two 35-pixel touch rows above the effect controls or the embedded plug-in editor.
-// The rack groups the available options beside the effect name. Effects without a graph use the space for dials.
+// The rack groups the available options beside the effect name. LO-FI and DISTORTION have three pads.
 // Its device row speaks TRACK MENU's card language: each device shows its place, icon, name and an on / bypassed dot
 // (a tap on its right 44 lpx toggles BYPASS), a › after each device shows the signal's way, and empty places are
 // outlines with nothing filled ("+ ADD" ends the track chain; Send and Master's fixed places read "+"). A device moves
 // along its chain with the MOVE keys, a drag along the row or SHIFT + a turn of the selector. An empty device's body
-// offers ADD EFFECT and, where the track can take one, ADD PLUG-IN. The knob glyphs sit over the strip's readouts
+// offers ADD EFFECT and, where the track can take one, ADD PLUG-IN. The NEW group’s knob glyphs sit over the strip's readouts
 // (ParamColumn::readoutCentre), so each knob is above the encoder that turns it.
 //   - knob n = the view's columns[n−1]; "" = empty column and glyph; the strip is rebound to them (tab FX1 / FX2 /
 //     SEND FX / MASTER FX);
@@ -41,6 +41,7 @@
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/effects/PluginXy.h"
+#include "gui/screens/effects/StockTouch.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
 #include "gui/screens/effects/visuals/FilterTouch.h"
 #include "gui/screens/effects/visuals/GateGrid.h"
@@ -310,8 +311,12 @@ public:
             return;
         }
         paintOptions(dl, ctx);
+        if (stock_.active() && ! stock_.current(*host_))
+            stock_.end();
         paintVisual(dl, ctx);
-        if (key_.effect != "dynamiceq")
+        if (slot().stock)
+            paintStock(dl, ctx);
+        else if (key_.effect != "dynamiceq")
             paintKnobs(dl, ctx);
         if (liveShown_)
             paintedLive_ = liveSerialShown();
@@ -401,7 +406,7 @@ public:
         if (touch::isTouch(e) && e.value == touch::kDown)
         {
             gateDrag_ = {};
-            if (qDrag_.gesture)
+            if (qDrag_.gesture || stock_.active())
                 endTouchDrag();
         }
         if (rack_ && touch::isTouch(e) && (sendFaderTouch(e) || deviceDragTouch(e)))
@@ -482,10 +487,12 @@ public:
                 endHold(e.timeNs);
                 return true;
             }
-            const bool handled = eqDrag_.active() || filterDrag_.active() || qDrag_.gesture != 0;
+            const bool handled = stock_.active() || eqDrag_.active() || filterDrag_.active() || qDrag_.gesture != 0;
             endTouchDrag();
             return handled;
         }
+        if (e.value == touch::kDrag && stock_.active())
+            return stock_.move(*host_, x, y);
         if (e.value == touch::kDrag)
             return heldOption_ >= 0 ||
                    (qDrag_.gesture ? moveQ(x)
@@ -579,6 +586,12 @@ public:
             }
             ++index;
         }
+        if (slot().stock)
+        {
+            if (stock_.down(*host_, slot(), shiftPage(), x, y))
+                return true;
+            return eqGrab(x, y, ctx) || filterGrab(x, y, ctx);
+        }
         // A drag on a knob glyph turns its strip column (UID-163, effects.md "Interactions"): the shell turns it.
         for (int n = 0; n < kKnobs; ++n)
             if ((shiftPage() ? shiftColumns_ : columns_)[static_cast<std::size_t>(n)] != nullptr &&
@@ -667,12 +680,14 @@ public:
             gateDrag_ = {};
         if (qDrag_.gesture && column0 == (shiftPage() ? 3 : 2))
             endTouchDrag();
-        if (! eqDrag_.active() && ! filterDrag_.active())
+        if (! stock_.active() && ! eqDrag_.active() && ! filterDrag_.active())
             return false;
         refresh();
         const auto& sv = slot();
         const auto& st = host_->state();
         const auto& keys = shiftPage() ? sv.shiftColumns : sv.columns;
+        if (stock_.owns(keys[static_cast<std::size_t>(column0)]))
+            stock_.end();
         if (eqDrag_.active())
         {
             if (! eqDrag_.matches(slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
@@ -940,6 +955,8 @@ private:
         if (! visual_ || visual_->kind() != kind || visual_->bounds().h != area.h)
             visual_ = fxvis::makeFxVisual(kind, area);
         adapter_ = fxvis::visualAdapter(kind, s.effect);
+        if (s.stock)
+            stock_.bind(s, area);
         if (visual_) // the engine meters this slot for the live parts (one slot at a time)
             host_->command({"fx.meter", static_cast<int>(slot_), k.scene - 1, k.track - 1});
         // Header texts.
@@ -1415,6 +1432,8 @@ private:
             glyph::draw(dl, glyph::Kind::Info, 408, 180, 16, p.text2);
             dl.text(440, 189, Align::Left, TextStyleId::Body, p.text2, mixText_.view());
         }
+        if (s.stock)
+            stock_.hint(dl, ctx, kBypass.x - 32, 188, ink(p));
         ToggleModel bypass;
         bypass.label = "BYPASS";
         bypass.on = s.bypass;
@@ -1635,10 +1654,13 @@ private:
                          sv.bypass ? p.text3 : ink(p));
         dl.text(r.x + 80, r.y + 23, Align::Left, TextStyleId::Caption, p.text2, caption.view());
         const auto name = sv.name.empty() ? sv.effect : sv.name;
-        const float w = r.w - 96;
+        const bool hint = sv.stock && r.w >= 492;
+        const float w = r.w - 96 - (hint ? 176 : 0);
         const auto style = fitStyle(ctx.measure, {TextStyleId::Title, TextStyleId::Body, TextStyleId::Label}, name, w);
         dl.text(r.x + 80, r.y + 54, Align::Left, style, p.text1,
                 TrackTile::middleTruncate(name, w, style, ctx.measure, titleText_.data(), titleText_.size()));
+        if (hint)
+            stock_.hint(dl, ctx, r.right() - 16, r.y + 50, ink(p));
         const std::string_view note = sv.bypass ? "BYPASSED" : sv.mixHint ? mixText_.view() : std::string_view{};
         if (! note.empty())
             dl.text(r.right() - 16, r.y + 23, Align::Right, TextStyleId::Caption, sv.bypass ? p.warn : p.text2, note);
@@ -1709,7 +1731,7 @@ private:
             }
         }
         // UID-828: a bracket from the bound option's bottom centre to the knobs it governs (LO-FI PRE | POST → 4–5).
-        if (sv.bracketOption >= 0 && sv.bracketKnobs != 0 && sv.bracketOption < kKnobs &&
+        if (! sv.stock && sv.bracketOption >= 0 && sv.bracketKnobs != 0 && sv.bracketOption < kKnobs &&
             optionSpecs_[static_cast<std::size_t>(sv.bracketOption)] != nullptr)
         {
             const auto& option = optionRects_[static_cast<std::size_t>(sv.bracketOption)];
@@ -1874,7 +1896,7 @@ private:
             eqPollMs_ = ctx.nowMs;
             eqMetered_ = live && live->valid;
         }
-        const bool dragging = eqDrag_.active() || filterDrag_.active();
+        const bool dragging = eqDrag_.active() || filterDrag_.active() || stock_.active();
         fxvis::VisualModel m = buildVisualModel(ctx.nowMs, ctx.palette, dragging, live);
         if (dragging)
             fillDragReadout(m);
@@ -1979,6 +2001,33 @@ private:
             paintExpandKey(dl, ctx, cornerExpandKey(frame));
     }
 
+    void paintStock(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& sv = slot();
+        StockTouch::Axes axes{};
+        const bool shifted = shiftPage();
+        const auto& keys = shifted ? sv.shiftColumns : sv.columns;
+        const auto& specs = shifted ? shiftColumns_ : columns_;
+        for (std::size_t i = 0; i < specs.size(); ++i)
+        {
+            const auto key = keys[i];
+            auto& a = axes[i];
+            a.spec = specs[i];
+            if (! a.spec)
+                continue;
+            a.label = a.spec->label;
+            if (sv.effect == "ducker" && (i == 1 || i == 3))
+                a.label = i == 1 ? "ATK CURVE" : "REL CURVE";
+            a.value = value(key);
+            a.locked = lockedValue(*a.spec, key, a.value);
+            float live = 0;
+            const bool heard = ! a.locked && ! draggingParam(key) && liveValue(key, live);
+            a.heard = a.spec->normalised(heard ? live : a.value);
+        }
+        const bool dim = sv.bypass || ! fxActive(slot_, mode());
+        stock_.draw(dl, ctx, axes, theme::withOpacity(ink(ctx.palette), dim ? 0.4f : 1.0f));
+    }
+
     Dial dialAt(int n, const tk::Palette& p) const noexcept
     {
         const bool large = rack_ && ! visual_;
@@ -2029,6 +2078,7 @@ private:
     // --- input ---
     void endTouchDrag() const noexcept
     {
+        stock_.end();
         eqDrag_.end();
         filterDrag_.end();
         qDrag_ = {};
@@ -2038,6 +2088,8 @@ private:
     {
         if (key.empty())
             return false;
+        if (stock_.owns(key))
+            return true;
         if (eqDrag_.active() &&
             (key == eqDrag_.freqKey.view() || (eqDrag_.hasGain && key == eqDrag_.gainKey.view())))
             return true;
@@ -2631,6 +2683,7 @@ private:
     mutable bool eqMetered_ = false;
     mutable std::uint32_t paintedLive_ = 0; // the live serial the knobs were painted at
     mutable bool editorTouch_ = false;
+    mutable StockTouch stock_{};
     mutable fxvis::EqDrag eqDrag_{};
     mutable fxvis::FilterDrag filterDrag_{};
     struct QDrag
