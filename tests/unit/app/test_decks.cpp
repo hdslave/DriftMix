@@ -1386,6 +1386,9 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(drew("+4 BEATS"));
     CHECK(drew("LOOP IN"));
     CHECK(drew("LOOP OUT"));
+    CHECK(drew("1 BEAT"));
+    CHECK(drew("32 BEATS"));
+    CHECK_FALSE(drew("1/2 BEAT"));
     CHECK(drew("HALVE"));
     CHECK(drew("DOUBLE"));
     tap(840, 552);
@@ -1592,7 +1595,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     auto store = rig.decks->songs();
     // Cached test peaks with accents at four distinct recorded tempos. No timing dependency on analysis.
     constexpr int periods[] = {22050, 21000, 19600, 24000};
-    constexpr int frames = 44100 * 12;
+    constexpr int frames = 44100 * 20;
     for (int i = 0; i < base::kDecks; ++i)
     {
         const std::string name = std::array {"Atlas", "Cascade", "Northern Lights", "Circuit"}[static_cast<std::size_t>(i)];
@@ -1699,6 +1702,13 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     tap(530, 400);
     REQUIRE(shell.current().id == gui::screens::kDeckScreen);
     CHECK(shell.state().selectedTrack == 3);
+    for (int i = 0; i < 6; ++i)
+    {
+        tap(92 + 159.0f * static_cast<float>(i), 606);
+        const auto loop = rig.status(2).loop;
+        REQUIRE(loop.active);
+        CHECK(loop.out - loop.in == (periods[2] << i));
+    }
     shell.back();
     draw();
     REQUIRE(shell.current().id == "waves.two");

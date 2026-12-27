@@ -229,6 +229,7 @@ private:
     void returnFrom(Slip) noexcept;
     void relocate(Fixed) noexcept;
     void loopCommand(base::LoopAction, int eighths) noexcept;
+    bool validLoop(Fixed first, Fixed length) noexcept;
     void followLoop() noexcept;
     void smoothJoin(float* l, float* r, int n) noexcept;
     // SYNC
@@ -239,6 +240,8 @@ private:
         double off = 0;   // beats the song is ahead of DriftOS's (and of where a nudge left it)
         double unit = 1;  // … within half of so many
     };
+    bool beatLoop() const noexcept { return loop_.active && loopBeats_ > 0; }
+    void alignLoop(const Lock&) noexcept;
     Lock lockAt(const BlockContext&, int at) const noexcept;
     void pickOctave(double bpm, bool afresh) noexcept;
     void steer(const BlockContext&) noexcept;
@@ -317,6 +320,7 @@ private:
     Fixed run_;            // … with the nudge's and the pull to the beat
     // Loop and slip are transports on the same file. The inaudible playhead needs no samples.
     base::DeckLoop<Fixed> loop_;
+    double loopBeats_ = 0; // zero for manual marks, otherwise the requested duration even after grid refinement
     Slip diversion_ = Slip::Off;
     int errorFrames_ = 0;
     static constexpr int kJoin = 32;

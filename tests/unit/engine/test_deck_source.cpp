@@ -2019,3 +2019,241 @@ TEST_CASE("deck: slip at file end stops on exit, a loop can finish on the last s
     player.run(10);
     CHECK(d.state().position == 10 * kBlockFrames);
 }
+
+TEST_CASE("deck: auto loops and straight playback recover a shared beat after long play", "[engine][deck][driftmix][sync]")
+{
+    using Action = base::LoopAction;
+    const dsp::BeatGrid a {22050.25, 1200}, b {20700.40, 3200};
+    Song looped(9000000, 44100, tone(300), 19), straight(9000000, 44100, tone(175), 18);
+    Player loop(looped), song(straight);
+    looped.grid->publish(a);
+    straight.grid->publish(b);
+    auto& d = *looped.deck;
+    auto& other = *straight.deck;
+    loop.ctx.bpm = song.ctx.bpm = 124;
+    loop.ctx.playing = song.ctx.playing = true;
+    loop.ctx.ppqStart = song.ctx.ppqStart = 1867.3;
+    const auto run = [&](int blocks) {
+        loop.run(blocks);
+        song.run(blocks);
+    };
+    d.setPlaying(true);
+    other.setPlaying(true);
+    d.setSync(true);
+    other.setSync(true);
+    run(650);
+    d.loop(Action::Auto, 32);
+    run(30);
+    REQUIRE(d.state().loop.active);
+    const auto start = d.state().loop.in;
+    const auto together = [&](const dsp::BeatGrid& grid, double unit) {
+        const auto t = loop.ctx.playing ? loop.ctx.ppqStart : loop.ctx.beats;
+        const auto x = off(loop, grid, t), y = off(song, b, t);
+        CAPTURE(x, y, t, unit);
+        CHECK(std::abs(y) < 0.004);
+        CHECK(std::abs(std::remainder(x - y, unit)) < 0.005);
+        const auto s = d.state();
+        CHECK(s.loop.active);
+        CHECK(s.loop.in == start);
+        CHECK(s.position >= s.loop.in);
+        CHECK(s.position <= s.loop.out);
+        CHECK_FALSE(s.waiting);
+    };
+    together(a, 1);
+    // A clock relocation while one player keeps repeating. Both must follow the same phase.
+    loop.ctx.ppqStart += 0.34;
+    song.ctx.ppqStart += 0.34;
+    run(70);
+    together(a, 1);
+    d.setSync(false);
+    d.setTempo(-5);
+    run(810);
+    d.setSync(true);
+    run(100);
+    together(a, 1);
+    // A song started later and a loop that is re-entered off the beat.
+    other.setPlaying(false);
+    d.loop(Action::Reloop);
+    run(130);
+    d.loop(Action::Reloop);
+    run(75);
+    other.setPlaying(true);
+    run(100);
+    together(a, 1);
+    // The decoder may refine the grid while the loop is active.
+    const dsp::BeatGrid refined {21950.7, 3800};
+    looped.grid->publish(refined);
+    run(2400);
+    together(refined, 1);
+    CHECK(std::abs(static_cast<double>(d.state().loop.out - start) - refined.beat * 4) < 1.0);
+    d.loop(Action::Slip);
+    d.loop(Action::Auto, 4);
+    loop.ctx.playing = song.ctx.playing = false;
+    run(120);
+    together(refined, 0.5);
+    d.loop(Action::Half);
+    loop.ctx.beats += 0.118;
+    song.ctx.beats += 0.118;
+    run(4500);
+    together(refined, 0.25);
+    d.loop(Action::Double);
+    run(2500);
+    together(refined, 0.5);
+    d.loop(Action::Reloop);
+    run(2000);
+    CHECK_FALSE(d.state().loop.active);
+    CHECK(std::abs(off(loop, refined, loop.ctx.beats)) < 0.005);
+}
+
+TEST_CASE("deck: auto loops and straight playback hold 16 beats for five minutes on the internal clock",
+          "[engine][deck][driftmix][sync]")
+{
+    using Action = base::LoopAction;
+    const auto signal = [](std::int64_t) { return 0.125; };
+    Song looped(18000000, 44100, signal, dsp::SongWindow::kDefaultBits), straight(18000000, 44100, signal, 18);
+    Player loop(looped), song(straight);
+    const dsp::BeatGrid initial {22050.25, 1200}, refined {22042.3, 1220}, b {20700.40, 3200};
+    looped.grid->publish(initial);
+    straight.grid->publish(b);
+    auto& d = *looped.deck;
+    auto& other = *straight.deck;
+    loop.ctx.playing = song.ctx.playing = false; // internal beats continue when the MIDI sequencer is stopped
+    loop.ctx.bpm = song.ctx.bpm = 124;
+    loop.ctx.beats = song.ctx.beats = 1867.3;
+    const auto run = [&](int blocks) {
+        loop.run(blocks);
+        song.run(blocks);
+    };
+    d.setSync(true);
+    other.setSync(true);
+    d.setPlaying(true);
+    other.setPlaying(true);
+    run(650);
+    d.loop(Action::Auto, 128);
+    run(30);
+    REQUIRE(d.state().loop.active);
+    const auto start = d.state().loop.in;
+    const int seeks = looped.restarts;
+    const int tenSeconds = 10 * base::kEngineRate / kBlockFrames;
+    for (int i = 0; i < 30; ++i)
+    {
+        if (i == 4)
+            looped.grid->publish(refined);
+        if (i == 12)
+        {
+            d.setSync(false);
+            d.setTempo(-5);
+            run(810);
+            d.setSync(true);
+        }
+        if (i == 17)
+        {
+            other.setPlaying(false);
+            run(941);
+            other.setPlaying(true);
+        }
+        if (i == 21)
+        {
+            other.setSync(false);
+            other.setTempo(3);
+            run(1110);
+            other.setSync(true);
+        }
+        run(tenSeconds);
+        const auto& grid = i < 4 ? initial : refined;
+        const auto x = off(loop, grid, loop.ctx.beats), y = off(song, b, song.ctx.beats);
+        CAPTURE(i, x, y);
+        const auto s = d.state();
+        REQUIRE(s.loop.active);
+        CHECK(s.loop.in == start);
+        CHECK(std::abs(static_cast<double>(s.loop.out - start) - grid.beat * 16) < 1.0);
+        CHECK(std::abs(x) < 0.004);
+        CHECK(std::abs(y) < 0.004);
+        CHECK(std::abs(x - y) < 0.005);
+        CHECK_FALSE(s.waiting);
+    }
+    CHECK(looped.restarts == seeks);
+}
+
+TEST_CASE("deck: four 32-beat loops wrap in the normal song windows at 44.1 and 48 kHz", "[engine][deck][driftmix][sync]")
+{
+    using A = base::LoopAction;
+    std::array<std::unique_ptr<Song>, base::kDecks> songs;
+    Rig rig;
+    for (std::size_t i = 0; i < songs.size(); ++i)
+    {
+        const int rate = i % 2 == 0 ? 44100 : 48000;
+        auto& s = songs[i];
+        s = std::make_unique<Song>(rate * 60, rate, [](std::int64_t) { return 0.125; }, dsp::SongWindow::kDefaultBits);
+        rig.songs.push_back(s.get());
+        rig.type(0, static_cast<int>(i), model::TrackType::Deck);
+        REQUIRE(s->deck->installInto(*rig.bridge, 0, static_cast<int>(i)));
+        s->grid->publish({rate * 0.5, 0});
+        s->deck->setSync(true);
+        s->deck->setPlaying(true);
+        s->deck->loop(A::Auto, 256);
+    }
+    const auto audio = rig.run(13000);
+    CHECK(peak(audio) > 0.05f);
+    double phase = 0;
+    for (const auto& s : songs)
+    {
+        const auto status = s->deck->state();
+        REQUIRE(status.loop.active);
+        CHECK(status.loop.in == 0);
+        CHECK(status.loop.out == static_cast<std::int64_t>(s->rate * 16));
+        CHECK_FALSE(status.waiting);
+        CHECK(s->restarts == 1);
+        const double seconds = static_cast<double>(status.position) / s->rate;
+        if (s == songs.front())
+            phase = seconds;
+        CHECK(seconds > 0);
+        CHECK(seconds < 8);
+        CHECK(std::abs(seconds - phase) < 0.001);
+        s->deck->loop(A::Double);
+    }
+    rig.run(1);
+    for (const auto& s : songs)
+    {
+        const auto status = s->deck->state();
+        CHECK(status.loop.error == base::LoopError::Long);
+        CHECK(status.loop.active);
+        CHECK(status.loop.out == static_cast<std::int64_t>(s->rate * 16));
+    }
+}
+
+TEST_CASE("deck: grid changes respect the window limit and free loop marks", "[engine][deck][driftmix]")
+{
+    using A = base::LoopAction;
+    Song song(500000, 44100, tone(210), 17);
+    Player player(song);
+    auto& d = *song.deck;
+    song.grid->publish({16000, 0});
+    d.loop(A::Auto, 32);
+    d.setPlaying(true);
+    player.run(100);
+    REQUIRE(d.state().loop.out == 64000);
+    song.grid->publish({16700, 0}); // four beats would exceed the 65536-frame limit
+    player.run(1);
+    CHECK(d.state().loop.error == base::LoopError::Long);
+    CHECK(d.state().loop.active);
+    CHECK(d.state().loop.out == 64000);
+    d.loop(A::Auto, 16);
+    player.run(1);
+    REQUIRE(d.state().loop.out == 33400);
+    d.setQuantize(false);
+    d.loop(A::In);
+    player.run(101);
+    d.loop(A::Out);
+    player.run(1);
+    const auto manual = d.state().loop;
+    REQUIRE(manual.active);
+    REQUIRE(manual.out - manual.in == 101 * kBlockFrames);
+    d.setSync(true);
+    song.grid->publish({17100.25, 520});
+    player.run(850);
+    CHECK(d.state().loop.in == manual.in);
+    CHECK(d.state().loop.out == manual.out);
+    CHECK(d.state().loop.active);
+    CHECK_FALSE(d.state().waiting);
+}
