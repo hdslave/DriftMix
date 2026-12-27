@@ -661,7 +661,14 @@ double DeckSource::bend(double own) noexcept
 void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 {
     if (shared_ != nullptr)
-        shared_->read(grid_, gridSeen_);
+    {
+        const auto mark = beatOne_.load(std::memory_order_relaxed);
+        if (shared_->read(analysis_, gridSeen_) || mark != beatOneSeen_)
+        {
+            grid_ = analysis_.anchored(mark);
+            beatOneSeen_ = mark;
+        }
+    }
     if (const auto serial = seekSerial_.load(std::memory_order_acquire); serial != seekSeen_)
     {
         seekSeen_ = serial;

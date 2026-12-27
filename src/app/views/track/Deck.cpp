@@ -66,6 +66,7 @@ struct DeckPart
         out.bend = s.bend;
         out.beat = s.sampleRate > 0 ? s.grid.beat / s.sampleRate : 0.0;
         out.downbeat = s.sampleRate > 0 ? s.grid.downbeat / s.sampleRate : 0.0;
+        out.markedBar = s.markedBar;
         out.searching = ! s.grid.known() && ! s.analysed;
         out.hotCues.fill(gui::screens::DeckView::kNoCue);
         const auto& scene = sh.ctx.bus->project().scenes[static_cast<std::size_t>(sh.scene())];
@@ -215,6 +216,10 @@ void registerDeck(UiRouter& r, Shared& sh)
                  part->with([](DeckHost& d, int scene, int track, const Command&) { d.seek(scene, track, 0); }));
     r.addCommand(screens::kDeckCue,
                  part->held([](DeckHost& d, int scene, int track, bool down) { d.cue(scene, track, down); }));
+    r.addCommand(screens::kDeckBeatOne, [part](const Command& c) {
+        auto& s = part->sh;
+        return s.ctx.decks != nullptr && s.ctx.decks->markBeatOne(s.scene(), s.track(), c.a != 0);
+    });
     r.addCommand(screens::kDeckLoop, part->with([](DeckHost& d, int scene, int track, const Command& c) {
         if (c.a >= 0 && c.a <= static_cast<int>(base::LoopAction::Auto))
             d.loop(scene, track, static_cast<base::LoopAction>(c.a), c.b);

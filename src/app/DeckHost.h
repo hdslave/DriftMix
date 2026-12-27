@@ -83,6 +83,7 @@ struct DeckStatus
     double bend = 0;  // … and what a nudge adds to it
     int key = 0;      // semitones
     dsp::BeatGrid grid {}; // its beats, if they are known
+    bool markedBar = false;
     bool analysed = false; // the whole song has been looked at
     const dsp::SongPeaks* peaks = nullptr; // the song's picture; until the next follow()
     double seconds(std::int64_t frame) const noexcept
@@ -129,6 +130,7 @@ public:
     void seek(int scene, int track, std::int64_t frame);
     void cue(int scene, int track, bool down);
     void hotCue(int scene, int track, int i); // plays from it, or sets it here
+    bool markBeatOne(int scene, int track, bool reset);
     void loop(int scene, int track, base::LoopAction action, int eighths);
     void holdHotCue(int scene, int track, int i, bool down);
     void clearHotCue(int scene, int track, int i);

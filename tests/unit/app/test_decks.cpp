@@ -185,6 +185,64 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("app: correct a bar starting on beat three without moving any song", "[app][deck][driftmix]")
+{
+    const dsp::BeatGrid detected {22050, 45200}; // 120 BPM, automatic downbeat is two beats late
+    const auto marked = detected.anchored(1100 + 4 * 22050 + 950);
+    CHECK(marked.beat == detected.beat);
+    CHECK(marked.downbeat == 1100);
+    CHECK(detected.anchored(-1) == detected);
+    CHECK_FALSE(dsp::BeatGrid {}.anchored(1100).known());
+    gui::screens::DeckView panel;
+    panel.state = gui::screens::DeckView::State::Ready;
+    CHECK(panel.beatOfBar(0) == -1);
+    panel.beat = marked.beat / 44100;
+    panel.downbeat = detected.downbeat / 44100;
+    CHECK(panel.beatOfBar(1100.0 / 44100) == 2);
+    panel.downbeat = marked.downbeat / 44100;
+    CHECK(panel.beatOfBar(0) == 3);
+    for (int n = 0; n < 20; ++n)
+        CHECK(panel.beatOfBar((1100.0 + 22050 * n) / 44100) == n % 4);
+
+    Rig rig("decks-bar");
+    REQUIRE_FALSE(rig.decks->markBeatOne(0, 0, false));
+    rig.decks->load(0, 0, rig.lib / "Samples" / "two.wav", {});
+    REQUIRE(rig.ready(0));
+    REQUIRE(rig.wait([&] { return rig.status(0).analysed; }));
+    rig.run(70);
+    rig.samples.workers().drain();
+    const auto id = rig.track(0, 0).deck.song;
+    auto store = rig.decks->songs();
+    auto data = store->read(id);
+    REQUIRE(data);
+    REQUIRE(data->analysed);
+    rig.project({});
+    rig.run(10);
+    data->grid = detected;
+    REQUIRE(store->write(id, *data, nullptr, store->turn()));
+    auto load = [&](int i) {
+        rig.decks->load(0, i, rig.lib / "Samples" / "two.wav", {});
+        REQUIRE(rig.ready(i));
+    };
+    load(0);
+    load(1);
+    REQUIRE(rig.status(0).grid == detected);
+    rig.decks->seek(0, 0, 89300);
+    REQUIRE(rig.wait([&] { return rig.status(0).position == 89300; }));
+    REQUIRE(rig.decks->markBeatOne(0, 0, false));
+    CHECK(rig.status(0).position == 89300);
+    CHECK(rig.status(0).grid == marked);
+    CHECK(rig.status(1).grid == marked);
+    rig.run(70);
+    rig.samples.workers().drain();
+    rig.project({});
+    rig.run(10);
+    load(2);
+    CHECK(rig.status(2).grid == marked);
+    REQUIRE(rig.decks->markBeatOne(0, 2, true));
+    CHECK(rig.status(2).grid == detected);
+}
+
 TEST_CASE("app: a song is loaded onto a DECK track in one undo step, and plays", "[app][deck]")
 {
     Rig rig("decks-load");

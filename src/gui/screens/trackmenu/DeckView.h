@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <string_view>
 
@@ -15,6 +16,7 @@ inline constexpr std::string_view kDeckView = "deck.view";
 inline constexpr std::string_view kDeckPlay = "deck.play";       // PLAY / PAUSE
 inline constexpr std::string_view kDeckRestart = "deck.restart"; // to the start, playing on or paused as it is
 inline constexpr std::string_view kDeckCue = "deck.cue";         // a = 1 CUE pressed, 0 let go
+inline constexpr std::string_view kDeckBeatOne = "deck.beatOne"; // a = 1 to restore the analysed bar
 inline constexpr std::string_view kDeckLoop = "deck.loop"; // base::LoopAction, eighths of a beat
 inline constexpr std::string_view kDeckHotHold = "deck.hotHold"; // down, pad
 inline constexpr std::string_view kDeckHotCue = "deck.hotCue";   // a = 0 … 15; b = 1: takes it off
@@ -61,7 +63,7 @@ struct DeckView
     // Its beats, in seconds of the song: how far apart and where a bar's first one is; beat 0 = not known, `searching`:
     // not yet.
     double beat = 0, downbeat = 0;
-    bool searching = false;
+    bool searching = false, markedBar = false;
     static constexpr double kNoCue = -1;
     double cue = 0;
     std::array<double, base::kPads> hotCues = noCues(); // kNoCue: none
@@ -86,6 +88,13 @@ struct DeckView
     }
     static int colourOf(int hotCue) noexcept { return hotCue + 1; } // the pad colour it has in SLICE, 1 … 16
     bool ready() const noexcept { return state == State::Ready; }
+    int beatOfBar(double at) const noexcept
+    {
+        if (! ready() || beat <= 0)
+            return -1;
+        const auto n = static_cast<std::int64_t>(std::floor((at - downbeat) / beat + 1e-6));
+        return static_cast<int>((n % 4 + 4) % 4);
+    }
     double bpm() const noexcept { return beat > 0 ? 60.0 / beat * speed : 0.0; } // as it plays
     // −1 a nudge holds it back, 1 it pushes, 0 none that is worth telling.
     int nudging() const noexcept { return bend > 0.002 ? 1 : bend < -0.002 ? -1 : 0; }

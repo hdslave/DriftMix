@@ -335,6 +335,15 @@ TEST_CASE("snapshot.deck: the keys of the header and of DECK", "[snapshot][deck]
     CHECK(fx.values.get(kDeckStripKey, scope) == 1.0f);
     CHECK(fx.values.own.find(kDeckStripKey)->second.scope == scope);
 
+    fx.tap(450, 432); // mark the nearest pulse as beat one
+    fx.shell->state().shift = true;
+    fx.view.markedBar = true;
+    fx.tap(450, 432);
+    fx.shell->state().shift = false;
+    const auto bars = fx.sentOf(kDeckBeatOne);
+    REQUIRE(bars.size() == 2);
+    CHECK(bars.front().a == 0);
+    CHECK(bars.back().a == 1);
     fx.tap(88, 553);
     fx.view.loop.in = 1;
     fx.tap(242, 553);

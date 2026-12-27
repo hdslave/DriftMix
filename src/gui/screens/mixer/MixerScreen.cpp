@@ -99,10 +99,10 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
     }
     dl.fill({head - 3, 256, 7, 75}, p.bg);
     dl.fill({head - 1, 256, 3, 75}, p.text1);
-    const auto beat = song.beat > 0 ? static_cast<int>(std::floor((song.seconds - song.downbeat) / song.beat)) : 0;
+    const int beat = song.beatOfBar(song.seconds);
     for (int i = 0; i < 4; ++i)
     {
-        const bool active = song.beat > 0 && (beat % 4 + 4) % 4 == i;
+        const bool active = beat == i;
         dl.fill({x + 18 + 69 * static_cast<float>(i), 338, 63, 10}, active ? ink : p.surface3, 2);
     }
     const int left = static_cast<int>(std::ceil(std::max(0.0, song.length - song.seconds)));

@@ -108,6 +108,7 @@ public:
     void seek(std::int64_t frame) noexcept;
     void setTempo(double percent) noexcept; // −kMaxTempo … kMaxTempo, 0 = as recorded; not heard while SYNC leads
     void setSync(bool on) noexcept { sync_.store(on, std::memory_order_relaxed); }
+    void setBeatOne(std::int64_t frame) noexcept { beatOne_.store(frame, std::memory_order_relaxed); }
     void setQuantize(bool on) noexcept { quantize_.store(on, std::memory_order_relaxed); } // cues land on beats
     void setKey(int semitones) noexcept;
     // CUE's and the hot cues' places as the project has them; the player sets its own at once and tells (nextMark).
@@ -270,7 +271,7 @@ private:
 
     // message thread → audio thread, the last one counts
     std::atomic<std::uint32_t> play_ {0}; // a serial number << 1 | on
-    std::atomic<std::int64_t> seekFrame_ {0};
+    std::atomic<std::int64_t> seekFrame_ {0}, beatOne_ {-1};
     std::atomic<std::uint32_t> seekSerial_ {0};
     std::atomic<float> tempo_ {0.0f};
     std::atomic<bool> sync_ {false}, quantize_ {true}, nudge_ {false};
@@ -299,7 +300,8 @@ private:
 
     // audio thread
     std::uint32_t playSeen_ = 0, seekSeen_ = 0, grabSeen_ = 0, gridSeen_ = 0;
-    dsp::BeatGrid grid_;
+    dsp::BeatGrid grid_, analysis_;
+    std::int64_t beatOneSeen_ = -1;
     bool playing_ = false;
     bool cueing_ = false; // CUE is held
     bool waiting_ = true; // for startFrames_ decoded frames

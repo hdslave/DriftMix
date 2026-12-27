@@ -50,6 +50,7 @@ constexpr RectF kPad {924, 412, 340, 220};
 constexpr float kLeft = 16, kRight = 908; // of what is beside the pad
 
 constexpr RectF kInfo {kLeft, 412, kRight - kLeft, 48};
+constexpr RectF kBeatOne {kInfo.x + 364, kInfo.y, 146, kInfo.h};
 constexpr float kKeysY = 466, kKeysH = 58, kKeyGap = 8;
 constexpr float kCuesY = 530, kCueH = 47, kCueGap = 8;
 constexpr int kCuesAcross = base::kPads / 2;
@@ -237,7 +238,7 @@ private:
         std::int64_t tenths = 0, length = 0, bpm = 0, speed = 0;
         std::array<double, base::kPads> hotCues {};
         base::DeckLoop<double> loop;
-        bool cues = false;
+        bool cues = false, markedBar = false, shift = false;
         friend bool operator== (const Shown&, const Shown&) = default;
     };
 
@@ -249,10 +250,7 @@ private:
     // 0 … 3, the beat of the bar the song is in; below 0 not known.
     int beatOfBar(const DeckView& v) const noexcept
     {
-        if (! v.ready() || v.beat <= 0)
-            return -1;
-        const auto n = static_cast<std::int64_t>(std::floor((wave_.seconds(v) - v.downbeat) / v.beat + 1e-6));
-        return static_cast<int>((n % 4 + 4) % 4);
+        return v.beatOfBar(wave_.seconds(v));
     }
     Shown shownOf(const DeckView* v) const noexcept
     {
@@ -273,6 +271,8 @@ private:
         s.hotCues = v->hotCues;
         s.loop = v->loop;
         s.cues = cues_;
+        s.markedBar = v->markedBar;
+        s.shift = host_->state().shift;
         return s;
     }
 
@@ -357,6 +357,12 @@ private:
         }
         if (v == nullptr)
             return false;
+        if (v->ready() && contains(kBeatOne, x, y))
+        {
+            if (host_->state().shift ? v->markedBar : (v->beat > 0 && ! v->waiting))
+                host_->command({kDeckBeatOne, host_->state().shift ? 1 : 0});
+            return true;
+        }
         if (v->ready() && contains(wave_.wholeHit(), x, y))
             wave_.press(*v, x, DeckWave::Grip::Aim);
         else if (v->ready() && contains(wave_.nearArea(), x, y))
@@ -474,9 +480,14 @@ private:
 
         // The beat of the bar, one lamp each.
         const int beat = beatOfBar(*v);
+        const bool reset = host_->state().shift;
+        const bool enabled = reset ? v->markedBar : (beat >= 0 && ! v->waiting);
+        dl.fill(kBeatOne, p.surface3, tk::radiusXs);
+        dl.text(kBeatOne.x + kBeatOne.w / 2, CapMid {mid - 9}, Align::Centre, TextStyleId::Caption,
+                ! enabled ? p.text3 : v->markedBar ? p.accent : p.text1, reset ? "RESET 1" : "SET 1");
         for (int i = 0; i < 4; ++i)
         {
-            const RectF lamp {kInfo.x + 372 + 34.0f * static_cast<float>(i), mid - 10, 28, 20};
+            const RectF lamp {kInfo.x + 372 + 34.0f * static_cast<float>(i), mid + 5, 28, 12};
             if (i == beat)
                 dl.fill(lamp, i == 0 ? p.accent : p.text1, tk::radiusXs);
             else

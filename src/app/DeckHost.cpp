@@ -228,6 +228,7 @@ void DeckHost::opened(Deck& deck, Opened result)
             break;
         }
     latestCues(deck.kept, deck.data);
+    deck.player->setBeatOne(deck.data.beatOne);
     deck.feed->setCues(deck.data.cue, deck.data.hotCues);
     deck.pad = makePad(deck);
     deck.load = DeckStatus::Load::Ready;
@@ -240,6 +241,7 @@ void DeckHost::latestCues(std::string_view song, decks::SongData& data) const
     for (const auto& d : decks_)
         if (d->kept == song && d->player != nullptr && &d->data != &data)
         {
+            data.beatOne = d->data.beatOne;
             data.cue = d->data.cue;
             data.hotCues = d->data.hotCues;
         }
@@ -735,6 +737,8 @@ DeckStatus DeckHost::status(int scene, int track) const
         out.analysed = deck->feed->analysed() || deck->feed->cutOff();
         std::uint32_t seen = 0;
         (void) deck->feed->grid()->read(out.grid, seen);
+        out.markedBar = deck->data.beatOne >= 0;
+        out.grid = out.grid.anchored(deck->data.beatOne);
         if (deck->feed->failed())
             out.error = "The song's file cannot be read any more";
     }
@@ -770,6 +774,28 @@ void DeckHost::hotCue(int scene, int track, int i)
 {
     if (auto* player = playerAt(scene, track); player != nullptr && i >= 0 && i < base::kPads)
         player->hotCue(i);
+}
+
+bool DeckHost::markBeatOne(int scene, int track, bool reset)
+{
+    if (playerAt(scene, track) == nullptr)
+        return false;
+    const auto s = status(scene, track);
+    if (! reset && (! s.grid.known() || s.waiting || s.position < 0 || s.position >= s.frames))
+        return false;
+    auto* deck = find(track, trackAt(bus_.project(), scene, track).deck.song);
+    if (deck == nullptr)
+        return false;
+    const auto frame = reset ? -1 : s.position;
+    // Cues and the downbeat belong to the file, including another open copy of that file.
+    for (auto& d : decks_)
+        if (d->kept == deck->kept && d->player != nullptr)
+        {
+            d->data.beatOne = frame;
+            d->player->setBeatOne(frame);
+        }
+    deck->unsaved = kKeepAfter;
+    return true;
 }
 
 void DeckHost::loop(int scene, int track, base::LoopAction action, int eighths)
