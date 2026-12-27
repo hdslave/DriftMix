@@ -1239,8 +1239,8 @@ TEST_CASE("fx plugin panel: FX MENU REMOVE keeps the track it was opened on",
     const auto openedScope = p.shell->state().trackScope();
     p.tap(60, gui::layout::stripY + gui::layout::tabH / 2); // FX MENU
     REQUIRE(p.drew("REMOVE PLUGIN"));
-    p.send({Kind::Press, hal::pad(7), 127});
-    REQUIRE(p.shell->state().selectedTrack == 7);
+    p.send({Kind::Press, hal::pad(3), 127});
+    REQUIRE(p.shell->state().selectedTrack == 3);
     REQUIRE(p.drew("REMOVE PLUGIN")); // the same menu is still open
     p.send({Kind::Turn, Control::Selector, 20});
     p.send({Kind::Press, Control::SelectorPush, 1});

@@ -9,12 +9,13 @@
 #include "base/DynamicEq.h"
 #include "base/rt/RealtimeContract.h"
 #include "domain/FxEdits.h"
-#include "dsp/SampleBuffer.h"
+#include "dsp/SongWindow.h"
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/fx/FxSlotBank.h"
 #include "engine/fx/FxSlotState.h"
+#include "engine/sources/DeckSource.h"
 #include "fx/EffectRegistryOrder.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxView.h"
@@ -26,8 +27,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
+#include <cstdint>
 #include <memory>
+#include <numbers>
 #include <vector>
 
 namespace
@@ -127,9 +129,10 @@ TEST_CASE("Ducker: DEPTH edits only gain and the source outline follows stopped 
     Rig r;
     app::GuiHost gui {r.bus, &r.host, ""};
     auto& shell = gui.shell();
-    shell.selectTrack(5);
-    REQUIRE(domain::selectFxType(r.bus, 0, 0, 4, model::EffectType::Ducker));
-    REQUIRE(domain::setFxOption(r.bus, 0, 0, 4, "type1", 0));
+    shell.selectTrack(4);
+    REQUIRE(shell.state().selectedTrack == 4);
+    REQUIRE(domain::selectFxType(r.bus, 0, 0, 3, model::EffectType::Ducker));
+    REQUIRE(domain::setFxOption(r.bus, 0, 0, 3, "type1", 0));
     REQUIRE(shell.open("track.rack"));
     gui::DrawList dl;
     double now = 1000;
@@ -159,8 +162,8 @@ TEST_CASE("Ducker: DEPTH edits only gain and the source outline follows stopped 
     CHECK(shell.dirty(now));
     CHECK(outline() == unlit);
 
-    const auto& effect = domain::fxSlotOf(r.bus.project(), 0, 0, 4);
-    const auto& playback = r.bus.project().scenes[0].tracks[4].playback;
+    const auto& effect = domain::fxSlotOf(r.bus.project(), 0, 0, 3);
+    const auto& playback = r.bus.project().scenes[0].tracks[3].playback;
     const auto pitch = playback.pitchCents;
     const auto depth = effect.params[5];
     gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob6, -4}, ++now);
@@ -171,24 +174,34 @@ TEST_CASE("Ducker: DEPTH edits only gain and the source outline follows stopped 
 
 TEST_CASE("fx live: the bars show every peak since the frame before, and nothing of a muted track", "[app][fx]")
 {
-    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> buf(
-        dsp::allocateSampleBuffer(44100, 2, 44100.0));
+    // The four players read a song window. Supply a stereo click every 2000 frames for the entire run.
+    constexpr int frames = 441000;
+    auto window = std::make_shared<dsp::SongWindow>(19);
+    using Deck = engine::sources::DeckSource;
+    const auto release = [](Deck* player) { player->release(); };
+    const std::unique_ptr<Deck, decltype(release)> deck(new Deck(window, frames, 44100.0), release);
+    // Answer the player's initial request, as the song streamer does.
+    std::int64_t first = 0;
+    std::uint32_t serial = 0;
+    REQUIRE(window->asked(first, serial));
+    REQUIRE(first == 0);
+    window->restart(first, serial);
+    std::vector<std::int16_t> pcm(2 * frames);
+    for (int i = 900; i < frames; i += 2000)
+        pcm[2 * i] = pcm[2 * i + 1] = 16384;
+    REQUIRE(window->append(pcm.data(), frames));
+    window->finish();
     Rig r;
     const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
     REQUIRE(r.cmd("fx.select", 0, 0, choiceOf(*sel, "compressor"))); // FX1 of track 1
     REQUIRE(r.cmd("fx.meter", 0, 0, 0));
-    for (int c = 0; c < 2; ++c) // a click every 2000 frames, silence between them
-        for (int i = 0; i < 44100; ++i)
-            dsp::writableChannel(buf.get(), c)[i] = i % 2000 == 900 ? 0.5f : 0.0f;
     const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
-    REQUIRE(r.host.bridge().installSample(0, 0, buf.get()));
-    r.host.bridge().setParam(params::ParamId::PlaybackLoop, scope, 1.0f);
+    REQUIRE(deck->installInto(r.host.bridge(), 0, 0));
     r.run(16);
-    engine::notes::NoteEvent n;
-    n.track = 0;
-    n.velocity = 127;
-    REQUIRE(r.host.engine().router().push(n));
+    deck->setPlaying(true);
     r.run(16);
+    REQUIRE(deck->state().playing);
+    REQUIRE_FALSE(deck->state().waiting);
     // A frame takes its snapshot and reads the live view later, with the audio going on in between.
     float heard = 0.0f;
     const auto periods = [&](int count)
@@ -235,7 +248,7 @@ TEST_CASE("fx live: the bars show every peak since the frame before, and nothing
     CHECK(r.live()->in[0] == 0.0f);
     CHECK(r.live()->out[0] == 0.0f);
     CHECK(r.live()->telemetry[0] == 0.0f);
-    r.host.bridge().installSample(0, 0, nullptr);
+    REQUIRE(r.host.bridge().installRaw(engine::bridge::InstallKind::Instrument, 0, 0, nullptr, nullptr));
     r.run(4);
 }
 

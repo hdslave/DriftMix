@@ -266,7 +266,7 @@ TEST_CASE("STOCK synced delay follows the division grid and isolates the other a
     REQUIRE(spec);
     const auto start = r.model().params;
     r.drag(480, 460, start[0] < 0.5 ? 204 : -204, 3);
-    const auto grid = r.column(0) / spec->fineStep;
+    const auto grid = r.column(0) / static_cast<double>(spec->fineStep);
     CHECK(grid == Catch::Approx(std::round(grid)).margin(0.0001));
     CHECK(r.column(0) != Catch::Approx(start[0]));
     CHECK(r.model().params[1] == start[1]);
