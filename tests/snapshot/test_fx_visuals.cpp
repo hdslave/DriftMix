@@ -130,11 +130,12 @@ TEST_CASE("fx visuals: EQ handles show per-effect tags across CHANNEL EQ, PARAME
     CHECK_FALSE(hasText(dq, "3"));
 }
 
-TEST_CASE("fx visuals: LFO-modulated EQ handle grabs at its live position with zero jump and hides live dot",
+TEST_CASE("fx visuals: LFO-modulated STOCK EQ handle grabs at its live position with zero jump",
           "[snapshot][fx][fx-live]")
 {
     Panel p("eq2", "eqCurve");
     auto& s = p.slots.slots[0];
+    s.stock = true;
     s.columns = {"fx1.p1", "fx1.p2", "fx1.p3", "fx1.p4", "fx1.p5", "fx1.p6"};
     p.slots.changes = 2;
     const auto scope = p.fx.shell->state().trackScope();
@@ -156,7 +157,7 @@ TEST_CASE("fx visuals: LFO-modulated EQ handle grabs at its live position with z
                 ++n;
         return n;
     };
-    CHECK(countLiveDots(before) == 2); // B1 freq and B1 gain live dots visible at rest
+    CHECK(countLiveDots(before) == 0); // no legacy dial markers on the Q faders
 
     // Locate the drawn "1" handle text (which sits at the live modulated position, not base 0.30).
     float lx = 0, ly = 0;
@@ -187,7 +188,7 @@ TEST_CASE("fx visuals: LFO-modulated EQ handle grabs at its live position with z
     CHECK(p.fx.values.get("fx1.p2", scope) == Catch::Approx(0.30f).margin(0.002f));
     CHECK(p.fx.values.get("fx1.p3", scope) == Catch::Approx(2.0f / 3.0f).margin(0.02f));
 
-    // While dragging B1, its two knob live dots are suppressed so the knob arc matches the grabbed base value.
+    // The Q faders stay clear of live dots during and after the drag.
     const auto& during = p.fx.settle();
     CHECK(countLiveDots(during) == 0);
 
@@ -199,12 +200,12 @@ TEST_CASE("fx visuals: LFO-modulated EQ handle grabs at its live position with z
 
     sendTouch(gui::touch::kUp, lx + 100.0f, ly);
     const auto& after = p.fx.settle();
-    CHECK(countLiveDots(after) == 2);
+    CHECK(countLiveDots(after) == 0);
 }
 
-TEST_CASE("fx visuals: an effect without a visual leaves the zone empty", "[snapshot][fx]")
+TEST_CASE("fx visuals: a NEW effect without a visual leaves the zone empty", "[snapshot][fx]")
 {
-    Panel p("distortion", "none");
+    Panel p("freqshift", "none");
     CHECK(zoneCommands(p.open()) == 0);
 }
 
