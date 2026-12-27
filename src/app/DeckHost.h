@@ -69,6 +69,7 @@ struct DeckStatus
         Failed // error says why
     };
     Load load = Load::Empty;
+    const std::filesystem::path* file = nullptr; // borrowed on the UI thread, like name
     std::string_view name {};  // the song's, from the project
     std::string_view error {}; // also of a Ready song whose file cannot be read on
     bool playing = false, waiting = false;

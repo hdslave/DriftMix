@@ -1,4 +1,5 @@
 #include "app/SampleHost.h"
+#include "base/os/Time.h"
 #include "sync/TouchPlayer.h"
 
 #include "app/EngineHost.h"
@@ -404,6 +405,7 @@ bool SampleHost::setVolumes(std::vector<lib::Location> volumes, const model::Pro
 {
     if (! browser_->setRemovable(std::move(volumes)))
         return false;
+    songCards_.clear();
     if (place_->startedInside()) // another stick can name its folders in other letters
         addOwnLocations();
     auto roots = browser_->roots();
@@ -433,6 +435,7 @@ void SampleHost::frame()
         edits_->pump();
     workers_->pump();
     preview_->tick();
+    songCards_.frame(*workers_, static_cast<double>(base::os::monotonicNs()) / 1.0e6);
     pool_->collect();
 }
 } // namespace app

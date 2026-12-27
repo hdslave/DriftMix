@@ -160,6 +160,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 {
     explicit BrowsePart(Shared& s) : sh(s)
     {
+        view.song = [this](int i, bool focused) -> gui::SongCardPtr {
+            if (! host() || picking || ! validRow(i))
+                return {};
+            return host()->songCards().find(nodes[static_cast<std::size_t>(i)].file, focused, [weak = weak_from_this()] {
+                if (auto part = weak.lock(); part && part->sh.ctx.host)
+                    part->sh.ctx.host->requestRedraw();
+            });
+        };
         view.folderCount = [this](int i) -> std::string_view {
             if (! validRow(i) || host() == nullptr)
                 return {};
@@ -1039,6 +1047,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                      : n.folder ? (n.open ? Row::Kind::OpenFolder : Row::Kind::ClosedFolder)
                                 : Row::Kind::File;
             r.name = n.name;
+            r.seconds = n.seconds;
             if (! query.empty() && ! n.message)
                 r.value = std::string_view(n.alias).substr(0, n.alias.rfind('/'));
             const bool internal = n.alias.starts_with(kInternalAlias); // the unit's disk: not a USB volume
@@ -1077,6 +1086,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.canRename = static_cast<bool>(sh.ctx.nameSample) && pendingLoads == 0;
         view.canTrash = static_cast<bool>(sh.ctx.trashSample) && pendingLoads == 0;
         const auto& pv = host()->preview();
+        view.headphones = values[kPreviewMonitor] != 0;
         view.linkSend = linkSend();
         view.linkState = view.linkSend ? sh.ctx.midi->proDjLink().linkState() : base::LinkState::Off;
         view.previewing = pv.enabled() && validRow(focus) && ! pv.playing().empty() &&

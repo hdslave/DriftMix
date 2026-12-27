@@ -245,9 +245,14 @@ private:
         dl.fill({26, y + 9, 36, 32}, ink, 4);
         dl.text(44, CapMid {y + 25}, Align::Centre, TextStyleId::ValueS, theme::trackLabelInk(p), label.view());
         char buf[128];
-        const auto name = TrackTile::middleTruncate(d.name.empty() ? "No song" : d.name, 195,
-                                                    TextStyleId::Label, ctx.measure, buf, sizeof buf);
-        dl.text(70, CapMid {y + 25}, Align::Left, TextStyleId::Label, p.text1, name);
+        const bool cover = d.song && d.song->cover.pixels;
+        const auto title = d.song && ! d.song->info.title.empty() ? std::string_view(d.song->info.title)
+                                                                  : d.name.empty() ? "No song" : d.name;
+        const float x = cover ? 116 : 70;
+        if (cover)
+            dl.image({68, y + 5, 40, 40}, d.song->cover);
+        const auto name = TrackTile::middleTruncate(title, 265 - x, TextStyleId::Label, ctx.measure, buf, sizeof buf);
+        dl.text(x, CapMid {y + 25}, Align::Left, TextStyleId::Label, p.text1, name);
         if (two_)
         {
             if (trackFlag(*host_, "routing.assign", 1))

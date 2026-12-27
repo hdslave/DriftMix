@@ -1,12 +1,8 @@
-// ListTable (07-ui-design/screens/browse.md "List panel", "Rows"; UI-310…315, UID-675…686): the BROWSE list panel
-// 224, 152, 1040 × 456 — a title band (title, free space, sort glyph), 6 visible 65 lpx TreeRows from y 216 (zebra,
-// indentation 24 per level from x 248, 1 lpx connector lines, ▸ / ▾ disclosure, folder / file icon, name; root badge;
-// USB mark; ✓ + accent on the assigned file; `▶ PREVIEW` on the focused file while it plays; an inline 4 lpx accent
-// progress bar under a loading row) and a scrollbar when rows overflow. Virtualised: only the visible rows are built,
-// whatever the list length.
+// BROWSE draws six touch rows down to the knob captions. Only visible rows request artwork.
 #pragma once
 
 #include "gui/core/Widget.h"
+#include "gui/widgets/SongCard.h"
 
 #include <cstdint>
 #include <functional>
@@ -28,6 +24,7 @@ struct TreeRowModel
     Kind kind = Kind::File;
     std::string_view name{}, badge{}, value{}; // value: TEXT results' folder path (x 744)
     bool usb = false, assigned = false, disabled = false;
+    float seconds = 0;
 };
 
 struct ListTableModel
@@ -39,19 +36,21 @@ struct ListTableModel
     float loading = -1;          // progress 0–1 of the focused row's load, < 0 none
     int loadingRow = -1;
     bool sortable = false;
+    SongRow song {};
+    std::string_view monitor {};
     std::function<std::string_view(int)> folderCount {}; // visible folder rows only
 };
 
 class ListTable
 {
 public:
-    static constexpr RectF kPanel{224, 152, 1040, 456};
+    static constexpr RectF kPanel{224, 152, 1040, 520};
     static constexpr RectF kSort{1032, 152, 232, 64};
-    static constexpr float kRowY0 = kSort.y + kSort.h, kRowH = 65;
+    static constexpr float kRowY0 = kSort.y + kSort.h, kRowH = 76;
     static constexpr int kVisible = 6;
     static void draw(DrawList&, const UiContext&, const ListTableModel&);
     static void drawRow(DrawList&, const UiContext&, float y, int zebra, const TreeRowModel&, bool focused,
-                        bool previewing);
+                        bool previewing, const SongCard* song = nullptr);
     // The first visible row that keeps one row of context around `focused` (UID-170).
     static int scrollFor(int focused, int first, int count) noexcept;
 };

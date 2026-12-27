@@ -1,6 +1,8 @@
 // DECK tracks for the screens: the selected track's song (gui/screens/trackmenu/DeckView.h) over the deck host, its
 // buttons as commands on it, and its XY pad.
 #include "app/DeckHost.h"
+#include "app/SampleHost.h"
+#include "gui/core/ScreenHost.h"
 #include "app/EngineHost.h"
 #include "app/XyPad.h"
 #include "app/views/track/TrackShared.h"
@@ -28,7 +30,7 @@ static_assert(gui::screens::DeckView::Wave::kWhole == dsp::SongPeaks::kOverview)
 static_assert(gui::screens::kDeckDevices == model::DeckTrack::kMaxDevices);
 constexpr double kSeekCoarse = 1.0, kSeekFine = 0.05; // seconds a detent
 
-struct DeckPart
+struct DeckPart : std::enable_shared_from_this<DeckPart>
 {
     explicit DeckPart(Shared& s) : sh(s) {}
     Shared& sh;
@@ -69,6 +71,11 @@ struct DeckPart
                      : s.load == DeckStatus::Load::Ready   ? State::Ready
                                                            : State::Failed;
         out.name = s.name;
+        if (s.file && sh.ctx.samples)
+            out.song = sh.ctx.samples->songCards().find(*s.file, true, [weak = weak_from_this()] {
+                if (auto part = weak.lock(); part && part->sh.ctx.host)
+                    part->sh.ctx.host->requestRedraw();
+            });
         out.error = s.error;
         out.playing = s.playing;
         out.waiting = s.waiting;

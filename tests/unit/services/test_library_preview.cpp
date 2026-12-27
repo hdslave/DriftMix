@@ -2,6 +2,8 @@
 // before a decode starts, a new focus cancels the old one, PREVIEW off is silent and switching it on plays the focused
 // file once, preview buffers are freed once the engine lets go, a resident file previews from the pool.
 #include "LibraryTestAudio.h"
+#include "CompressedFixtures.h"
+#include "services/library/AudioFile.h"
 
 #include "services/library/PreviewService.h"
 
@@ -107,6 +109,7 @@ TEST_CASE("lib.preview: debounced focus, cancel on refocus, stop", "[library][pr
     CHECK(f.preview.playing() == b);
 
     f.preview.focus(a);
+    CHECK(f.engine.installed == nullptr);
     f.now = 500;
     f.preview.tick();
     f.workers.drain();
@@ -178,4 +181,28 @@ TEST_CASE("lib.preview: PREVIEW off is silent, switching it on plays at once; po
     CHECK(f.preview.playing().empty());
     f.preview.tick();
     CHECK(f.preview.ownedBuffers() == 0);
+}
+
+TEST_CASE("DriftMix previews MP3 without needing a frame-count tag", "[preview][driftmix]")
+{
+    Fixture f;
+    const auto song = f.tmp / "song.MP3";
+    std::vector<unsigned char> bytes(std::begin(compressed_test::mp3), std::end(compressed_test::mp3));
+    for (const std::string_view magic : {"Xing", "Info"})
+    {
+        const auto it = std::search(bytes.begin(), bytes.end(), magic.begin(), magic.end());
+        if (it != bytes.end())
+            *it = 0;
+    }
+    REQUIRE(libtest::writeFile(song, bytes));
+    const auto info = probeAudioFile(song);
+    REQUIRE(info);
+    f.preview.focus(song);
+    f.now = 200;
+    f.preview.tick();
+    f.workers.drain();
+    REQUIRE(f.engine.installed);
+    CHECK(f.engine.installed->format == dsp::SampleFormat::Int16);
+    CHECK(f.engine.installed->frames == info.value().frames);
+    CHECK(f.engine.installed->sampleRate == info.value().sampleRate);
 }

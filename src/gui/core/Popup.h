@@ -11,6 +11,7 @@
 #include "gui/core/Widget.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/SongCard.h"
 
 #include <functional>
 #include <memory>
@@ -111,6 +112,7 @@ struct ListRequest
     std::function<void()> onCancel;
     std::vector<ListChip> chips; // per item (index-aligned with items; shorter = no chip on the rest)
     std::function<void(const ListItem&)> onFocus; // called when the focused row changes
+    SongRow song {};
     std::function<std::string_view(int)> rowDetail {}; // queried for visible rows only
     std::function<void()> onBack {}; // open the parent after BACK; HOME and outside dismissal only cancel
     // Optional live search. The provider returns indices into items in display order.

@@ -14,6 +14,7 @@
 #pragma once
 
 #include "app/SaveFolder.h"
+#include "app/SongCards.h"
 #include "app/SavePlace.h"
 #include "model/SliceTable.h"
 #include "model/Track.h"
@@ -105,6 +106,7 @@ public:
     void setLinkAudition(std::weak_ptr<pdjl::LinkAudition> target) noexcept { linkAudition_ = target; }
     bool hasLinkAudition() const noexcept { return ! linkAudition_.expired(); }
     services::library::PreviewService& preview() noexcept { return *preview_; }
+    SongCards& songCards() noexcept { return songCards_; }
     void keepLiveVoiceFor(int scene, int track, std::string path)
     {
         liveScene_ = scene;
@@ -141,6 +143,7 @@ private:
     std::unique_ptr<services::library::SampleLibrary> browser_;
     std::weak_ptr<pdjl::LinkAudition> linkAudition_; // owned by the MIDI host
     std::unique_ptr<services::library::PreviewService> preview_;
+    SongCards songCards_;
     EngineHost* engine_ = nullptr;
     int exchangeHook_ = 0;
     int liveScene_ = -1, liveTrack_ = -1;

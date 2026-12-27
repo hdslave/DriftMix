@@ -717,6 +717,8 @@ DeckStatus DeckHost::status(int scene, int track) const
     }
     out.load = deck->load;
     out.error = deck->error;
+    if (deck->load == DeckStatus::Load::Ready)
+        out.file = &deck->file;
     if (deck->player != nullptr)
     {
         const auto state = deck->player->state();

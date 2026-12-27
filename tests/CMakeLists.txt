@@ -152,12 +152,13 @@ target_compile_definitions(tests_snapshot PRIVATE APP_SOURCE_DIR="${PROJECT_SOUR
 app_target_defaults(tests_snapshot)
 catch_discover_tests(tests_snapshot TEST_PREFIX "snapshot: " DISCOVERY_MODE ${APP_DISCOVERY_MODE}
                      PROPERTIES LABELS "snapshot")
-app_unit_tests(app DEPS app::app)
+app_unit_tests(app DEPS app::app app::zlib)
 # Small cross-module target for the DJ workflow. Run with the filter [driftmix],pdjl*.
-app_unit_tests(driftmix DEPS app::app app::engine app::surface app::sync app::midi app::platform_shared)
+app_unit_tests(driftmix DEPS app::app app::zlib app::engine app::surface app::sync app::midi app::platform_shared)
 target_sources(tests_driftmix PRIVATE unit/app/test_decks.cpp unit/engine/test_driftmix.cpp unit/engine/test_deck_source.cpp
     unit/surface/test_input_router.cpp unit/sync/test_pdjl.cpp unit/app/test_driftnet.cpp
     unit/services/test_decks.cpp unit/services/test_song_beats.cpp unit/services/test_stream_scheduler.cpp
+    unit/engine/test_preview_path.cpp unit/services/test_library_preview.cpp
     unit/app/test_xfader_views.cpp unit/gui/test_deck_picture.cpp unit/engine/test_analog_filter.cpp)
 if(TARGET tests_app AND TARGET clap_probe_tool)
     app_use_lv2_fixture(tests_app)

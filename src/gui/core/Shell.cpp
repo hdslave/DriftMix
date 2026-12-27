@@ -692,6 +692,7 @@ void Shell::updateStripModel(double nowMs)
     const auto scope = state_.trackScope();
     const bool compact = state_.skin == theme::Skin::Classic; // one readout style on every SP-16 CLASSIC strip
     m.borderBelowTab = compact;
+    m.browse = ! popupStrip_ && (current().id == "track.browse" || current().id == "plugin.browse");
     const bool mode2000 = values_ != nullptr && screens::amp2000::on(*this, state_.selectedTrack);
     bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
@@ -1725,13 +1726,14 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         return;
     }
     // SP-16 CLASSIC lifts the tab above the strip: its top edge answers a tap too.
-    if (y < L::stripY && y >= strip_.bounds().y && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&
+    const bool songRow = strip_.model().browse && x >= L::tabTopW && y < L::columnTop;
+    if (! songRow && y < L::stripY && y >= strip_.bounds().y && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&
         stripOwner_->activateStripTab())
     {
         touchOwner_ = TouchOwner::Strip;
         return;
     }
-    if (y >= L::stripY)
+    if (! songRow && y >= L::stripY)
     {
         touchOwner_ = TouchOwner::Strip;
         if (y < L::stripY + L::tabH && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&

@@ -429,7 +429,7 @@ int bytesPerSample(PcmEncoding e) noexcept
     return 0;
 }
 
-base::Result<AudioFileInfo> probeAudio(ByteSource& s)
+base::Result<AudioFileInfo> probeAudio(ByteSource& s, std::unique_ptr<CompressedAudio>* previewMp3)
 {
     const std::int64_t fileSize = s.size();
     unsigned char h[12];
@@ -457,12 +457,15 @@ base::Result<AudioFileInfo> probeAudio(ByteSource& s)
         (h[0] == 0xff && (h[1] & 0xe6) == 0xe2)) // MPEG sync, Layer III
     {
         const auto type = tagIs(h, "fLaC") ? AudioContainer::Flac : AudioContainer::Mp3;
-        auto reader = CompressedAudio::open(s, type, true, start);
+        const bool sequential = previewMp3 && type == AudioContainer::Mp3;
+        auto reader = CompressedAudio::open(s, type, ! sequential, start);
         if (! reader)
             return reader.error();
         auto info = reader.value()->info();
         info.dataOffset = start;
         info.dataBytes = fileSize - start;
+        if (sequential)
+            *previewMp3 = std::move(reader.value());
         return info;
     }
     if (tagIs(h, "RIFX") || tagIs(h, "RF64"))

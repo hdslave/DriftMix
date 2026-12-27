@@ -1,6 +1,8 @@
 // The selected DECK track's song (view "deck.view", commands "deck.*"), provided by the app over its deck host.
 #pragma once
 
+#include "gui/widgets/SongCard.h"
+
 #include "base/DeckLoop.h"
 #include "base/Limits.h"
 
@@ -47,6 +49,7 @@ struct DeckView
         Failed // error says why
     };
     State state = State::Empty;
+    SongCardPtr song {};
     std::string_view name {}, error {}; // `error` also on a Ready song whose file cannot be read on
     bool line = false; // the song stays loaded but stereo IN 1–2 occupies this strip
     bool playing = false, waiting = false; // waiting: PLAY is on, the song is not decoded there yet

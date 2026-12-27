@@ -3,13 +3,14 @@
 
 #include "base/os/Time.h"
 #include "services/decks/SongReader.h"
+#include "services/library/CompressedAudio.h"
 #include "services/library/Decoder.h"
 #include "services/library/Locations.h"
 
 #include <algorithm>
 #include <array>
 #include <optional>
-#include <system_error>
+#include <cctype>
 
 namespace services::library
 {
@@ -80,10 +81,65 @@ base::Result<DecodedAudio> readSection(const fs::path& path, int position, const
     return result;
 }
 
-bool isFile(const fs::path& p)
+// A CBR song without a duration tag would normally need a whole-song scan before the first sample.
+// Read its opening just once, at native rate. The cue voice already resamples on the mixer clock.
+base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const std::atomic<bool>& cancel)
 {
-    std::error_code ec;
-    return ! p.empty() && fs::is_regular_file(p, ec);
+    using Result = base::Result<DecodedAudio>;
+    auto file = FileSource::open(path);
+    if (! file)
+        return file.error();
+    SectionSource source(std::move(file.value()), cancel);
+    auto ext = path.extension().string();
+    for (auto& c : ext)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".mp3")
+    {
+        std::unique_ptr<CompressedAudio> reader;
+        auto probed = probeAudio(source, &reader);
+        if (! probed)
+            return probed.error();
+        if (reader)
+        {
+            const auto& info = reader->info();
+            const auto capacity = static_cast<std::int64_t>(info.sampleRate * PreviewService::kMaxSeconds);
+            if (capacity <= 0 || capacity > 1440000)
+                return Result::failure("Unsupported MP3 sample rate");
+            DecodedAudio clip;
+            clip.buffer.reset(dsp::allocateSampleBuffer(capacity, info.channels, info.sampleRate, dsp::SampleFormat::Int16));
+            if (! clip.buffer)
+                return Result::failure("Cannot allocate MP3 preview");
+            constexpr std::int64_t chunk = 1024;
+            std::array<float, chunk * 2> samples {};
+            std::int64_t written = 0;
+            while (written < capacity && ! cancel.load(std::memory_order_relaxed))
+            {
+                const auto n = reader->read(std::min(chunk, capacity - written), samples.data());
+                if (n <= 0)
+                    break;
+                for (int c = 0; c < info.channels; ++c)
+                {
+                    auto* out = dsp::writableInt16(clip.buffer.get(), c) + written;
+                    for (std::int64_t i = 0; i < n; ++i)
+                    {
+                        const auto value = samples[static_cast<std::size_t>(i * info.channels + c)] * 32768.0f;
+                        out[i] = static_cast<std::int16_t>(std::clamp(value, -32768.0f, 32767.0f));
+                    }
+                }
+                written += n;
+            }
+            if (! written || cancel.load())
+                return Result::failure("Cannot read MP3 preview");
+            clip.buffer->frames = written;
+            return clip;
+        }
+    }
+    DecodeReport report;
+    DecodeOptions options;
+    options.maxSeconds = PreviewService::kMaxSeconds;
+    options.cancel = &cancel;
+    options.limitBytes = PreviewService::kLimitBytes;
+    return Decoder::decode(source, rate, report, options);
 }
 } // namespace
 
@@ -133,9 +189,11 @@ void PreviewService::focus(const fs::path& file, bool memoryOnly)
     memoryOnly_ = memoryOnly;
     if (file == focused_ && pending_)
         return;
+    if (file != focused_ && ! playing_.empty())
+        stop(); // fade out the previous song immediately, even during fast scrolling
     focused_ = file;
     supersede();
-    pending_ = enabled_ && isFile(file);
+    pending_ = enabled_ && ! file.empty();
     focusAt_ = now();
     if (! pending_ && ! playing_.empty())
         stop(); // focus on a folder or a missing file: moving away stops the old preview
@@ -151,7 +209,7 @@ void PreviewService::setEnabled(bool on)
         stop();
         return;
     }
-    if (isFile(focused_))
+    if (! focused_.empty())
     {
         pending_ = false;
         start(focused_); // LIB-011: switching on plays the focused file once, at once
@@ -219,7 +277,7 @@ bool PreviewService::audition(const fs::path& file, const dsp::SampleBuffer* buf
 
 bool PreviewService::section(int position)
 {
-    if (! enabled_ || ! isFile(focused_) || position < 0 || position >= 1000)
+    if (! enabled_ || focused_.empty() || position < 0 || position >= 1000)
         return false;
     stop();
     start(focused_, position);
@@ -249,12 +307,7 @@ void PreviewService::start(const fs::path& file, int position)
                 read->decoded.emplace(readSection(file, position, read->cancel));
                 return;
             }
-            DecodeReport report;
-            DecodeOptions options;
-            options.maxSeconds = kMaxSeconds;
-            options.cancel = &read->cancel;
-            options.limitBytes = kLimitBytes;
-            read->decoded.emplace(Decoder::decode(file, rate, report, options));
+            read->decoded.emplace(readStart(file, rate, read->cancel));
         },
         [this, alive, file, read]
         {
