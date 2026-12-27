@@ -98,6 +98,8 @@ struct UiState
     };
 
     int selectedTrack = 1; // 1–16, persists across screens (UID-502)
+    int wavePair = 0; // index into the six two-deck display pairs, independent of mixer routing
+    int waveBeats = 8; // common width of the running waveforms
     base::FxSlot rackSlot = base::FxSlot::Fx1; // stable address of the device open in the chain editor
     std::array<SlicePlace, base::kTracks> slicePlaces {};
     int scene = 1, pattern = 1;

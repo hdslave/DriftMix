@@ -28,6 +28,7 @@
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/utility/SongDataView.h"
 #include "model/Project.h"
+#include "services/decks/SongScan.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -1578,4 +1579,133 @@ TEST_CASE("DriftMix Link Send auditions a browser section without loading or lea
     CHECK_FALSE(midi.wanted().linkSend);
     CHECK_FALSE(source.generation());
     CHECK_FALSE(rig.engine.engine().preview().active());
+}
+
+TEST_CASE("DriftMix waves switch layouts and pairs without moving the other players", "[driftmix]")
+{
+    Rig rig("driftmix-waves");
+    auto store = rig.decks->songs();
+    // Cached test peaks with accents at four distinct recorded tempos. No timing dependency on analysis.
+    constexpr int periods[] = {22050, 21000, 19600, 24000};
+    constexpr int frames = 44100 * 12;
+    for (int i = 0; i < base::kDecks; ++i)
+    {
+        const std::string name = std::array {"Atlas", "Cascade", "Northern Lights", "Circuit"}[static_cast<std::size_t>(i)];
+        const auto path = rig.lib / "Samples" / (name + ".wav");
+        writeTone(path, frames, 110 + i * 90);
+        auto file = services::library::FileSource::open(path);
+        REQUIRE(file);
+        auto id = services::decks::songIdOf(*file.value());
+        REQUIRE(id);
+        services::decks::SongData data;
+        data.name = name;
+        data.frames = frames;
+        data.sampleRate = 44100;
+        data.framesPerColumn = services::decks::SongScan::framesPerColumn(frames, 44100);
+        data.analysed = true;
+        data.grid = {static_cast<double>(periods[i]), 0};
+        dsp::SongPeaks peaks(frames, data.framesPerColumn);
+        for (std::int64_t c = 0; c < peaks.count(); ++c)
+        {
+            const double beats = static_cast<double>(c * data.framesPerColumn) / data.grid.beat;
+            const double phase = beats - std::floor(beats);
+            const auto a = static_cast<std::uint8_t>(30 + 145 * std::exp(-7 * phase) + (c * 13 + i) % 23);
+            const auto b = static_cast<std::uint8_t>(40 + 120 * std::exp(-12 * std::abs(phase - 0.5)) + c % 19);
+            peaks.set(c, {a, b, static_cast<std::uint8_t>(20 + (c * 7) % 33)});
+        }
+        REQUIRE(store->write(id.value(), data, &peaks, store->turn()));
+        rig.decks->load(0, i, path, {});
+        REQUIRE(rig.ready(i));
+        REQUIRE(rig.status(i).grid == data.grid);
+    }
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    app::AppContext context;
+    context.settings = &settings;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                               fs::path {}, context);
+    auto& shell = host->shell();
+    platform::shared::MemorySurface screen({800, 480});
+    double now = 1000;
+    const auto draw = [&] {
+        rig.run(8);
+        host->frame(screen, now += 46);
+    };
+    const auto tap = [&](float x, float y) {
+        for (auto kind : {hal::TouchEvent::Kind::Down, hal::TouchEvent::Kind::Up})
+            host->touch({kind, static_cast<int>(std::lround(x / gui::touch::kToCanvas)),
+                         static_cast<int>(std::lround(y / gui::touch::kToCanvas))}, ++now);
+        draw();
+    };
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(770, 600);
+    REQUIRE(shell.current().id == "waves.four");
+    for (int i = 0; i < 4; ++i)
+        tap(1090, 195 + 102.0f * static_cast<float>(i)); // SYNC
+    for (int i = 0; i < 4; ++i)
+        rig.decks->setPlaying(0, i, true);
+    rig.run(432);
+    for (int i = 0; i < 6; ++i)
+        draw();
+    for (int i = 0; i < 4; ++i)
+    {
+        CHECK(rig.status(i).playing);
+        CHECK(rig.track(0, i).deck.sync);
+    }
+    tap(1200, 303);
+    CHECK(rig.engine.engine().cueSelection().pads == 2);
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-wave4.ppm"));
+    tap(990, 505);
+    CHECK_FALSE(rig.status(3).playing);
+    const auto held = rig.status(3).position;
+    tap(820, 600);
+    CHECK(shell.state().waveBeats == 4);
+    tap(1190, 600);
+    CHECK(shell.state().waveBeats == 16);
+    tap(995, 600);
+    CHECK(shell.state().waveBeats == 8);
+    const auto before = rig.status(2).position;
+    tap(460, 600);
+    REQUIRE(shell.current().id == "waves.two");
+    CHECK(shell.state().wavePair == 0);
+    CHECK(shell.state().selectedTrack == 1);
+    for (int i = 0; i < 6; ++i)
+        draw();
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-wave2.ppm"));
+    CHECK(rig.status(2).position > before);
+    CHECK(rig.status(3).position == held);
+    CHECK(rig.engine.engine().cueSelection().pads == 2);
+    tap(630, 600); // 1 + 3
+    CHECK(shell.state().wavePair == 1);
+    tap(990, 408);
+    CHECK(shell.state().selectedTrack == 3);
+    CHECK_FALSE(rig.status(2).playing);
+    CHECK(rig.status(1).playing);
+    tap(1090, 500);
+    CHECK(shell.values().get("track.mute", shell.state().trackScope(3)) == 1);
+    CHECK(shell.values().get("track.mute", shell.state().trackScope(1)) == 0);
+    tap(1200, 300);
+    CHECK(rig.status(0).loop.active);
+    tap(1200, 300);
+    CHECK_FALSE(rig.status(0).loop.active);
+    tap(530, 400);
+    REQUIRE(shell.current().id == gui::screens::kDeckScreen);
+    CHECK(shell.state().selectedTrack == 3);
+    shell.back();
+    draw();
+    REQUIRE(shell.current().id == "waves.two");
+    CHECK(shell.state().wavePair == 1);
+    tap(440, 600);
+    REQUIRE(shell.current().id == "waves.four");
+    shell.back();
+    draw();
+    REQUIRE(shell.current().id == "home");
+    tap(930, 600);
+    REQUIRE(shell.current().id == "waves.two");
+    tap(980, 295);
+    CHECK(shell.current().id == "track.browse");
+    CHECK(shell.state().selectedTrack == 1);
 }

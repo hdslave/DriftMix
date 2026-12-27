@@ -318,7 +318,7 @@ TEST_CASE("deck picture: under a hand it is where the hand is, also while the so
         CHECK((at_ == 5.0 || picture.dirty(song.view, f.ctx.nowMs)));
         f.ctx.nowMs += 16;
         picture.update(song.view, f.ctx, kInks);
-        const auto x = picture.pixelOf(song.view, 5.0 + 1e-6);
+        const auto x = picture.pixelOf(5.0 + 1e-6);
         CHECK(x == kPlayhead + 600 - static_cast<int>(std::floor(at_ * 120.0)));
         CHECK(at(picture, static_cast<int>(x), 0) == kInks.low);
         CHECK_FALSE(picture.dirty(song.view, f.ctx.nowMs)); // a hand that rests
@@ -342,4 +342,36 @@ TEST_CASE("deck picture: a narrower one shows the whole song too", "[gui][deck]"
     CHECK(tall >= 1);
     CHECK(tall <= 2);
     CHECK(std::abs(where - 700 * 536 / 756) <= 1);
+}
+
+TEST_CASE("DriftMix wave grid preserves transients and phase across tempos, jumps and zoom", "[driftmix]")
+{
+    Frame f;
+    Song slow(1800), fast(1800);
+    DeckPicture a(400, 50, false), b(400, 50, false);
+    slow.view.beat = 0.625;
+    fast.view.beat = 0.4;
+    for (const int span : {4, 8, 16})
+    {
+        for (const double phase : {5.25, 6.5, 12.75, 0.0})
+        {
+            slow.view.seconds = phase * slow.view.beat;
+            fast.view.seconds = phase * fast.view.beat;
+            a.update(slow.view, f.ctx, kInks, span);
+            b.update(fast.view, f.ctx, kInks, span);
+            const auto next = std::ceil(phase);
+            const auto x = a.pixelOf(next * slow.view.beat);
+            CHECK(std::abs(x - b.pixelOf(next * fast.view.beat)) <= 1);
+            CHECK(std::abs(x - 200 - (next - phase) * 400 / span) <= 1);
+            CHECK(a.pixelOf((next + 1) * slow.view.beat) == x + 400 / span);
+        }
+    }
+    slow.words[2] = 0x010000FFu;
+    a.update(slow.view, f.ctx, kInks, 16);
+    CHECK(at(a, 200, 0) == kInks.low); // the third column in the pixel, first two still unknown
+    CHECK(at(a, 199, 25) == kInks.ground);
+    slow.view.beat = 0;
+    a.update(slow.view, f.ctx, kInks, 8);
+    CHECK(a.pixelsPerSecond() == slow.view.wave.perSecond);
+    CHECK(at(a, 202, 0) == kInks.low);
 }

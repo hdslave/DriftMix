@@ -158,7 +158,7 @@ app_unit_tests(driftmix DEPS app::app app::engine app::surface app::sync app::mi
 target_sources(tests_driftmix PRIVATE unit/app/test_decks.cpp unit/engine/test_driftmix.cpp unit/engine/test_deck_source.cpp
     unit/surface/test_input_router.cpp unit/sync/test_pdjl.cpp unit/app/test_driftnet.cpp
     unit/services/test_decks.cpp unit/services/test_song_beats.cpp unit/services/test_stream_scheduler.cpp
-    unit/app/test_xfader_views.cpp)
+    unit/app/test_xfader_views.cpp unit/gui/test_deck_picture.cpp)
 if(TARGET tests_app AND TARGET clap_probe_tool)
     app_use_lv2_fixture(tests_app)
     add_dependencies(tests_app lv2_fixture_reindexed)

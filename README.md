@@ -24,6 +24,12 @@ This 0.1.0 development build needs a physical SP-16 check before live use.
 
 Pitch changes leave playback tempo alone. Choose another player with the numbered keys in the header. The touchscreen gives access to all sixteen hot cue slots. Pads 5–16 stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
 
+### Stacked waves
+
+Choose **4 WAVES** or **2 WAVES** on DECKS. Each row scrolls under the same centre line. The long ticks mark beat one. Choose **4**, **8** or **16 BEATS** to change how much you see across every row. The spacing follows each song’s grid, so a player that drifts goes visibly out of step. Songs without a grid scroll at their native scale.
+
+Tap a deck name to select its knobs or tap its waveform to open the full player. In **2 WAVES**, **PAIR** cycles through all six pairs, starting with 1+2. Hold **SHIFT** to go backwards. Try 1+3 for opposite sides of the default crossfader. The lower strip shows the whole song. **LOOP 4** starts a four-beat loop and **EXIT** releases it. Switching views or pairs leaves audio, headphone cues and crossfader assignments alone. Check all four play lights above the waves before bringing up the master.
+
 ## Correcting beat one
 
 Tap **SET 1** above the four beat lights on the large player as you hear the first beat of a bar. It marks the closest detected beat. You can also pause and position the playhead before tapping. Hold **SHIFT** and tap **RESET 1** to restore the automatic count. The bar lines, player lights and sync use the same correction. It follows that song on reload and on other decks playing the same file. The tempo, cue points and sound file stay unchanged. Check the count in headphones before engaging sync. DriftMix refreshes older grids in the background the next time you load each song and keeps your saved cues.
