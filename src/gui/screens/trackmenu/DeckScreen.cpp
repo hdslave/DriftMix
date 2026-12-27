@@ -74,7 +74,7 @@ constexpr int kHotCue0 = kKeys, kPadItem = kHotCue0 + base::kPads, kBack = kPadI
 
 using Loop = base::LoopAction;
 constexpr std::array kActions {Loop::In, Loop::Out, Loop::Half, Loop::Double, Loop::Reloop, Loop::Slip};
-constexpr std::array kEighths {4, 8, 16, 32, 64, 128};
+constexpr std::array kEighths {8, 16, 32, 64, 128, 256};
 constexpr int kAcross = static_cast<int>(kActions.size());
 constexpr RectF loopRect(int i) noexcept
 {
@@ -545,7 +545,7 @@ private:
     void loops(DrawList& dl, const UiContext& ctx, const DeckView* v) const
     {
         constexpr std::string_view labels[] = {"LOOP IN", "LOOP OUT", "HALVE", "DOUBLE", "RELOOP", "SLIP",
-                                               "1/2 BEAT", "1 BEAT", "2 BEATS", "4 BEATS", "8 BEATS", "16 BEATS"};
+                                               "1 BEAT", "2 BEATS", "4 BEATS", "8 BEATS", "16 BEATS", "32 BEATS"};
         const auto m = v != nullptr ? v->loop : base::DeckLoop<double> {};
         for (int i = 0; i < 2 * kAcross; ++i)
         {
