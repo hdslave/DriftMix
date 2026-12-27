@@ -109,26 +109,34 @@ TEST_CASE("xfader: untouched until engaged", "[xfader]")
 {
     Rig r;
     const float full = r.peak();
-    r.e->xfader().setGroups(0, 0, 0x0001); // track 1 in B, the fader at A …
+    r.e->xfader().setGroups(0, 0, 0x0001); // track 1 in B, with its high-pass set …
     r.set(XfField::HpB, 100.0f);
     CHECK(r.peak() == Catch::Approx(full).epsilon(0.02)); // … but not engaged: as always
     CHECK_FALSE(r.e->uiFeed().xfadeEngaged);
-    CHECK(r.e->uiFeed().xfadeGain[8] == 1.0f);
+    CHECK(r.e->uiFeed().xfadeGain[2] == 1.0f);
     r.set(XfField::Engage, 1);
+    r.set(XfField::Pos, 0.0f);
     CHECK(r.peak() < 1e-4f);
     CHECK(r.e->uiFeed().xfadeEngaged);
 }
 
-TEST_CASE("xfader: starts at A; no dip in the middle; the far side silences the group", "[xfader]")
+TEST_CASE("xfader: starts centered and isolates the adjacent deck pairs at each end", "[xfader]")
 {
     Rig r;
     const float full = r.peak();
     REQUIRE(full > 0.05f);
     r.set(XfField::Engage, 1);
     r.run(256);
-    CHECK(r.e->xfader().position() == 0.0f);
-    CHECK(r.e->uiFeed().xfadeGain[0] == Catch::Approx(1.0f)); // track 1: A
-    CHECK(r.e->uiFeed().xfadeGain[8] == Catch::Approx(0.0f)); // track 9: B
+    CHECK(r.e->xfader().position() == 0.5f);
+    for (int t = 0; t < base::kDecks; ++t)
+        CHECK(r.e->uiFeed().xfadeGain[static_cast<std::size_t>(t)] == 1.0f);
+    for (int side = 0; side < 2; ++side)
+    {
+        r.set(XfField::Pos, static_cast<float>(side));
+        r.run(256);
+        for (int t = 0; t < base::kDecks; ++t)
+            CHECK(r.e->uiFeed().xfadeGain[static_cast<std::size_t>(t)] == (t / 2 == side ? 1.0f : 0.0f));
+    }
     r.set(XfField::Pos, 0.5f);
     CHECK(r.peak() == Catch::Approx(full).epsilon(0.02)); // the middle: both groups at full level
     r.set(XfField::Pos, 0.75f);
@@ -144,6 +152,7 @@ TEST_CASE("xfader: the groups are the playing pattern's", "[xfader]")
     Rig r;
     const float full = r.peak();
     r.set(XfField::Engage, 1);
+    r.set(XfField::Pos, 0.0f);
     r.e->xfader().setGroups(0, 0, 0x0001); // track 1 in B in scene 1 pattern 1 (the one that plays)
     CHECK(r.peak() < 1e-4f);
     r.set(XfField::Pos, 1.0f);
@@ -167,6 +176,7 @@ TEST_CASE("xfader: HP A cuts the low tone of group A only", "[xfader]")
 TEST_CASE("xfader: AUTO goes to the far side over pattern lengths; a fader move stops it", "[xfader]")
 {
     Rig r;
+    r.set(XfField::Pos, 0.0f);
     r.set(XfField::AutoLen, 0); // 1 pattern: 16 steps = 4 quarters = 2 s at 120 BPM (stopped: in time)
     r.set(XfField::Auto, 1);
     r.run(44100); // 1 s
@@ -190,7 +200,7 @@ TEST_CASE("xfader: TOUCH STRIP moves the fader instead of the ribbon", "[xfader]
     Rig r;
     REQUIRE(r.b->control(ControlId::RibbonStrip, 127.0f, true));
     r.run(64);
-    CHECK(r.e->xfader().position() == 0.0f); // off: the strip is the ribbon's
+    CHECK(r.e->xfader().position() == 0.5f); // off: the strip is the ribbon's
     r.set(XfField::Strip, 1);
     REQUIRE(r.b->control(ControlId::RibbonStrip, 127.0f, true));
     r.run(64);
@@ -560,7 +570,7 @@ TEST_CASE("xfader: two tracks taken together get the bits each gets on its own",
 TEST_CASE("xfader: a group's high-pass that comes back on starts from silence, and filters(track) names its tracks",
           "[xfader]")
 {
-    // Two crossfaders at A with HP A on. One has filtered noise, had its high-pass off for a block and on again; the
+    // Two centered crossfaders with HP A on. One has filtered noise, had its high-pass off for a block and on again; the
     // other is fresh. The same block through both gives the same bits: nothing of the old ringing is left.
     engine::mix::Xfader used, fresh;
     std::mt19937 rng(25);

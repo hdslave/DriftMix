@@ -9,6 +9,7 @@
 #include "edit/CommandBus.h"
 #include "gui/screens/xfader/XfaderView.h"
 #include "model/Project.h"
+#include "services/store/ModelCodec.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -92,6 +93,21 @@ TEST_CASE("XFADER views: a tap moves the track to the other group of the pattern
     REQUIRE(r.bus.execute(domain::scenes::resetPattern(r.bus.project(), 0, 0)));
     CHECK_FALSE(patterns[0].xfadeB[1]);
     CHECK(patterns[0].xfadeB[2]);
+}
+
+TEST_CASE("XFADER views: saved patterns retain every combination of the four deck sides")
+{
+    for (unsigned mask = 0; mask <= base::kDeckMask; ++mask)
+    {
+        model::Pattern pattern;
+        for (int t = 0; t < base::kDecks; ++t)
+            pattern.xfadeB[static_cast<std::size_t>(t)] = (mask & (1u << t)) != 0;
+        model::Pattern loaded;
+        services::store::DecodeReport report;
+        services::store::fromCbor(services::store::toCbor(pattern), loaded, report);
+        CHECK(report.warnings.empty());
+        CHECK(loaded.xfadeB == pattern.xfadeB);
+    }
 }
 
 TEST_CASE("performance views: XY FX and XFADER share one touch strip")

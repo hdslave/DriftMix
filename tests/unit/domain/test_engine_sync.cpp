@@ -553,8 +553,8 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     Rig r;
     auto p = model::newProject();
     p->scenes[0].tracks[3].type = model::TrackType::Midi;
-    p->scenes[0].tracks[4].type = model::TrackType::Plugin;
-    p->scenes[0].tracks[4].plugin.id = "test.synth";
+    p->scenes[0].tracks[1].type = model::TrackType::Plugin;
+    p->scenes[0].tracks[1].plugin.id = "test.synth";
     p->scenes[0].afs.emplace();
     r.bus.replaceProject(std::move(p));
     r.settle(16);
@@ -562,9 +562,12 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     const auto before = r.sync.stats();
     r.sampleCalls.clear();
     // A live value belongs to the engine. Any reactivation of this scene would restore the model's level.
-    auto live = r.engine->mixer().strip(0, 12);
+    auto live = r.engine->mixer().strip(0, 0);
     live.volume = 39;
+    r.engine->mixer().setStrip(0, 0, live, 0);
+    const auto inactiveVolume = r.engine->mixer().strip(0, 12).volume;
     r.engine->mixer().setStrip(0, 12, live, 0);
+    CHECK(r.engine->mixer().strip(0, 12).volume == inactiveVolume);
 
     namespace mfx = domain::midifx;
     namespace fxp = params::midifx;
@@ -585,8 +588,8 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     auto order = base::kDefaultInsertOrder;
     std::swap(order[0], order[1]);
     REQUIRE(r.bus.execute(edit::makeSetValue("ORDER", domain::insertOrderValue(0, 3), order)));
-    REQUIRE(domain::plugins::setTrackPlugin(r.bus, 0, 4, "test.second", "Second"));
-    REQUIRE(domain::plugins::recordPluginState(r.bus, 0, 4, "new-state"));
+    REQUIRE(domain::plugins::setTrackPlugin(r.bus, 0, 1, "test.second", "Second"));
+    REQUIRE(domain::plugins::recordPluginState(r.bus, 0, 1, "new-state"));
     auto filter = domain::frame::afsOf(project, 0);
     filter.enabled = ! filter.enabled;
     REQUIRE(r.bus.execute(domain::frame::setAfs(project, 0, filter)));
@@ -604,6 +607,9 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     next.trackMutes[1] = true;
     next.trackSolos[3] = true;
     next.xfadeB.fill(false);
+    next.xfadeB[1] = true;
+    next.midiFxOff[3] = true;
+    // Inactive storage slots must stay out of both engine masks.
     next.xfadeB[5] = true;
     next.midiFxOff[4] = true;
     REQUIRE(r.bus.execute(edit::makeSetValue("PATTERN", domain::patternValue(0, 0), std::move(next))));
@@ -613,15 +619,15 @@ TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips u
     CHECK(r.engine->switcher().patternSolo(0, 0) == 8);
     const auto* data = r.engine->sequencer().installed(0, 0);
     REQUIRE(data);
-    CHECK(data->xfadeB == 32);
-    CHECK(data->midiFxOff == 16);
+    CHECK(data->xfadeB == 0b0010);
+    CHECK(data->midiFxOff == 0b1000);
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(r.engine->switcher().patternLength(0, 0) == length);
     CHECK(r.engine->switcher().patternMute(0, 0) == 0);
     CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
     CHECK(r.engine->sequencer().installed(0, 0)->xfadeB == 0b1100);
-    CHECK(r.engine->mixer().strip(0, 12).volume == 39);
+    CHECK(r.engine->mixer().strip(0, 0).volume == 39);
     CHECK(r.sync.stats().scenes == before.scenes);
     CHECK(r.sync.stats().patterns == before.patterns + 2);
     CHECK(r.sync.stats().failed == 0);
