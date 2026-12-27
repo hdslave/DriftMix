@@ -21,17 +21,17 @@ struct Category
 };
 
 inline constexpr Category kCategories[] = {
-    {"utility.playback", "PLAYBACK", "Quantize, song, metronome", glyph::Kind::Play},
-    {"utility.sync", "SYNC", "Clock source, Pro DJ Link", glyph::Kind::Sync},
-    {"utility.midi", "MIDI", "In, out, ports, controllers", glyph::Kind::Midi},
-    {"utility.pads", "PADS & STRIP", "Velocity, touch strip", glyph::Kind::Pads},
-    {"utility.audio", "AUDIO", "Interface, output channels", glyph::Kind::Speaker},
-    {"utility.display", "DISPLAY", "Brightness, theme, scale", glyph::Kind::Display},
-    {"utility.system", "SYSTEM", "Standby, autosave, library", glyph::Kind::Utility},
-    {"utility.info", "INFORMATION", "Version, disk space", glyph::Kind::Info},
+    {"utility.playback", "DECKS", "Load lock, preview, MIDI seq", glyph::Kind::Play},
+    {"utility.sync", "SYNC", "Clock, Pro DJ Link", glyph::Kind::Sync},
+    {"utility.audio", "AUDIO", "Routing, DriftNet", glyph::Kind::Speaker},
+    {"utility.midi", "MIDI", "Ports, channels, controllers", glyph::Kind::Midi},
+    {"utility.pads", "PADS & STRIP", "Deck pads, touch strip", glyph::Kind::Pads},
+    {"utility.display", "DISPLAY", "Theme, meters, touch", glyph::Kind::Display},
+    {"utility.system", "SYSTEM", "Autosave, library, power", glyph::Kind::Utility},
+    {"utility.info", "INFO", "Version, disk space", glyph::Kind::Info},
 };
 
-inline bool isCategory(std::string_view id) noexcept
+inline constexpr bool isCategory(std::string_view id) noexcept
 {
     for (const auto& c : kCategories)
         if (c.id == id)

@@ -74,6 +74,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
                         bool previewing)
 {
     const auto& p = ctx.palette;
+    const float cy = ry + kRowH / 2;
     dl.fill({kX, ry, kW, kRowH}, zebra % 2 == 0 ? p.surface2 : p.surface1);
     if (focused)
     {
@@ -82,17 +83,16 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     }
     if (r.kind == TreeRowModel::Kind::Message)
     {
-        dl.text(kX + kW / 2, CapMid{ry + 22}, Align::Centre, TextStyleId::Body, r.disabled ? p.text3 : p.text2, r.name);
+        dl.text(kX + kW / 2, CapMid{cy}, Align::Centre, TextStyleId::Body, r.disabled ? p.text3 : p.text2, r.name);
         return;
     }
     const float ix = kX + 24 + 24 * static_cast<float>(r.level);
     if (r.level > 0)
     {
-        draw::vline(dl, ix - 14, ry - (zebra == 0 ? 0 : 8), ry + 22, p.borderStrong);
-        draw::hline(dl, ix - 14, ix - 4, ry + 22, p.borderStrong);
+        draw::vline(dl, ix - 14, ry - (zebra == 0 ? 0 : 8), cy, p.borderStrong);
+        draw::hline(dl, ix - 14, ix - 4, cy, p.borderStrong);
     }
-    const auto style = p.driftos ? (focused ? TextStyleId::Title : TextStyleId::ValueS)
-                                 : (focused ? TextStyleId::BodyStrong : TextStyleId::Body);
+    const auto style = focused ? TextStyleId::Title : TextStyleId::ValueS;
     char fit[512];
     if (r.kind == TreeRowModel::Kind::File)
     {
@@ -102,41 +102,41 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         const float previewWidth = focused && previewing ? textW(ctx, TextStyleId::Caption, previewLabel) + 16 : 0;
         const auto name = TrackTile::middleTruncate(r.name, textRight - (ix + 28) - previewWidth, style,
                                                     ctx.measure, fit, sizeof fit);
-        fileIcon(dl, ix, ry + 12, r.assigned ? p.accent : p.text2);
+        fileIcon(dl, ix, cy - 10, r.assigned ? p.accent : p.text2);
         if (ix + 28 < textRight)
-            dl.text(ix + 28, CapMid{ry + 22}, Align::Left, style,
+            dl.text(ix + 28, CapMid{cy}, Align::Left, style,
                     r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1), name, 0, {ix + 28, textRight});
         if (r.assigned)
-            glyph::draw(dl, glyph::Kind::Check, kX + kW - 80 - 8, ry + 14, tk::sizeIconS, p.accent);
+            glyph::draw(dl, glyph::Kind::Check, kX + kW - 80 - 8, cy - 8, tk::sizeIconS, p.accent);
         if (previewWidth > 0 && ix + 28 + previewWidth <= textRight)
-            dl.text(ix + 28 + textW(ctx, style, name) + 16, CapMid{ry + 22}, Align::Left, TextStyleId::Caption, p.play,
+            dl.text(ix + 28 + textW(ctx, style, name) + 16, CapMid{cy}, Align::Left, TextStyleId::Caption, p.play,
                     previewLabel, 0, {ix + 28, textRight});
         if (! r.value.empty())
         {
             constexpr float kValueX = kX + 520;
             const auto value = TrackTile::middleTruncate(r.value, badgeLeft - kValueX, TextStyleId::Body,
                                                         ctx.measure, fit, sizeof fit);
-            dl.text(kValueX, CapMid{ry + 22}, Align::Left, TextStyleId::Body, p.text2, value);
+            dl.text(kValueX, CapMid{cy}, Align::Left, TextStyleId::Body, p.text2, value);
         }
         if (r.usb)
-            dl.text(kX + kW - 28, CapMid{ry + 22}, Align::Right, TextStyleId::Caption, p.text3, "USB");
+            dl.text(kX + kW - 28, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text3, "USB");
         return;
     }
     const bool open = r.kind == TreeRowModel::Kind::OpenFolder;
-    dl.text(ix - 2, ry + 22, Align::Right, TextStyleId::Body, p.text3, open ? "\xE2\x96\xBE" : "\xE2\x96\xB8");
-    folderIcon(dl, ix + 2, ry + 11, open, p.text2);
+    dl.text(ix - 2, cy, Align::Right, TextStyleId::Body, p.text3, open ? "\xE2\x96\xBE" : "\xE2\x96\xB8");
+    folderIcon(dl, ix + 2, cy - 11, open, p.text2);
     const float badgeWidth = r.badge.empty() ? 0 : textW(ctx, TextStyleId::Caption, r.badge) + 16;
     const float countWidth = r.value.empty() ? 0 : textW(ctx, TextStyleId::Caption, r.value) + 20;
     const float room = kX + kW - 16 - (ix + 32) - (r.badge.empty() ? 0 : badgeWidth + 12) - countWidth;
     const auto name = TrackTile::middleTruncate(r.name, room, style, ctx.measure, fit, sizeof fit);
-    dl.text(ix + 32, CapMid{ry + 22}, Align::Left, style, r.disabled ? p.text3 : p.text1, name);
+    dl.text(ix + 32, CapMid{cy}, Align::Left, style, r.disabled ? p.text3 : p.text1, name);
     if (! r.value.empty())
-        dl.text(kX + kW - 20, CapMid{ry + 22}, Align::Right, TextStyleId::Caption, p.text3, r.value);
+        dl.text(kX + kW - 20, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text3, r.value);
     if (! r.badge.empty())
     {
         const float bx = ix + 32 + textW(ctx, style, name) + 12;
-        dl.fill({bx, ry + 11, badgeWidth, 22}, p.surface3, tk::radiusXs);
-        dl.text(bx + badgeWidth / 2, CapMid{ry + 22}, Align::Centre, TextStyleId::Caption, p.text2, r.badge);
+        dl.fill({bx, cy - 11, badgeWidth, 22}, p.surface3, tk::radiusXs);
+        dl.text(bx + badgeWidth / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, p.text2, r.badge);
     }
 }
 
@@ -144,14 +144,14 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
 {
     const auto& p = ctx.palette;
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
-    dl.fill({kX, 152, kW, 48}, p.surface2, tk::radiusM);
-    dl.fill({kX, 188, kW, 12}, p.surface2);
+    dl.fill({kX, kSort.y, kW, kSort.h}, p.surface2, tk::radiusM);
+    dl.fill({kX, kRowY0 - 12, kW, 12}, p.surface2);
     const auto titleStyle = p.driftos ? TextStyleId::Value : TextStyleId::Title;
     const float freeSpaceRight = m.sortable ? kSort.x - (m.loading >= 0 ? 116 : 20) : kX + kW - 80;
     char fit[512];
     const auto title = TrackTile::middleTruncate(m.title,
-        freeSpaceRight - kX - 48 - textW(ctx, TextStyleId::Caption, m.freeSpace), titleStyle, ctx.measure, fit, sizeof fit);
-    dl.text(kX + 24, CapMid{176}, Align::Left, titleStyle, p.text1, title);
+        freeSpaceRight - kX - 48 - textW(ctx, TextStyleId::Label, m.freeSpace), titleStyle, ctx.measure, fit, sizeof fit);
+    dl.text(kX + 24, CapMid{184}, Align::Left, titleStyle, p.text1, title);
     if (m.sortable)
     {
         FixedText<32> sort;
@@ -159,8 +159,8 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
         Button::draw(dl, ctx, kSort, {.label = sort.view(), .style = ButtonStyle::Primary});
     }
     else
-        dl.text(kX + kW - 24, CapMid{176}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
-    dl.text(freeSpaceRight, CapMid{176}, Align::Right, TextStyleId::Caption, p.text3, m.freeSpace);
+        dl.text(kX + kW - 24, CapMid{184}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
+    dl.text(freeSpaceRight, CapMid{184}, Align::Right, TextStyleId::Label, p.text2, m.freeSpace);
     const int count = static_cast<int>(m.rows.size());
     for (int i = 0; i < kVisible; ++i)
     {
@@ -179,12 +179,12 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
         if (k == m.loadingRow && m.loading >= 0) // inline load progress, never blocking (UID-686)
         {
             const float x0 = kX + 24 + 24 * static_cast<float>(m.rows[static_cast<std::size_t>(k)].level) + 28;
-            dl.fill({x0, ry + 36, 400, 4}, p.surface3, 2);
-            dl.fill({x0, ry + 36, std::max(4.0f, 400 * std::min(1.0f, m.loading)), 4}, p.accent, 2);
+            dl.fill({x0, ry + kRowH - 8, 400, 4}, p.surface3, 2);
+            dl.fill({x0, ry + kRowH - 8, std::max(4.0f, 400 * std::min(1.0f, m.loading)), 4}, p.accent, 2);
         }
     }
     if (count > kVisible)
-        Scrollbar::draw(dl, ctx, {kX + kW - 8, 204, 4, 396},
+        Scrollbar::draw(dl, ctx, {kX + kW - 8, kRowY0 + 4, 4, kRowH * kVisible - 8},
                         {static_cast<float>(count), static_cast<float>(kVisible), static_cast<float>(m.first)});
 }
 } // namespace gui

@@ -957,8 +957,16 @@ int DeckHost::stripPlace() const
                                                      kStripTop));
 }
 
+bool DeckHost::unload(int scene, int track)
+{
+    if (! inRange(scene, track))
+        return false;
+    const auto cancelled = std::erase_if(loads_, [&](const Loading& l) { return l.scene == scene && l.track == track; });
+    return domain::assignSong(bus_, scene, track, {}) || cancelled != 0;
+}
+
 void DeckHost::load(int scene, int track, const std::filesystem::path& file,
-                    std::function<void(const base::Error&)> failed)
+                    std::function<void(const base::Error&)> failed, std::function<bool(int, int)> canReplace)
 {
     if (! inRange(scene, track))
         return;
@@ -970,7 +978,7 @@ void DeckHost::load(int scene, int track, const std::filesystem::path& file,
                          open(file, songs.get(), wake, *result);
                  },
                  [this, alive = std::weak_ptr<int>(alive_), generation = bus_.generation(), file, ticket,
-                  failed = std::move(failed)] {
+                  failed = std::move(failed), canReplace = std::move(canReplace)] {
                      if (alive.expired())
                          return;
                      const auto at = std::ranges::find(loads_, ticket, &Loading::ticket);
@@ -978,7 +986,7 @@ void DeckHost::load(int scene, int track, const std::filesystem::path& file,
                          return;
                      auto [s, t, own, result] = std::move(*at); // the track may have moved since
                      loads_.erase(at);
-                     if (generation != bus_.generation())
+                     if (generation != bus_.generation() || (canReplace && ! canReplace(s, t)))
                          return;
                      if (result->feed == nullptr)
                      {

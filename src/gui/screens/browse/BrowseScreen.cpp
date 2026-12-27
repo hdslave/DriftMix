@@ -1,6 +1,6 @@
 // BROWSE (07-ui-design/screens/browse.md; UI-310…315, UI-346, UID-675…686; v1 ui/screens/browse). Template
 // rail+content with the compact five-item rail, context bar trackContext. ListTable tree of the library's locations
-// (virtualised, 9 rows); push on a folder expands / collapses, push on a file loads it onto the selected track (inline
+// (virtualised, 6 rows); push on a folder expands / collapses, push on a file loads it onto the selected track (inline
 // progress, never blocking, UID-686); SHIFT + turn jumps folder to folder, a screenful of them at a time where they
 // follow each other (LIB-017, gui/core/FastScroll.h); PREVIEW on plays the focused file (UI-313); the assigned file is
 // accent with ✓; USB marks removable files; UNLOAD acts at once with a toast, undoable (UID-683). FILTER TYPE = TEXT
@@ -17,6 +17,7 @@
 // The browse.* preferences (FILTER TYPE, SORT, PREVIEW, PREVIEW VOLUME, LOAD TO; INFO read-only) have no catalogue
 // row: screen-local columns, read through the ParamSource when it knows the key, else kept here with v1's defaults.
 #include "gui/screens/browse/BrowseView.h"
+#include "base/Limits.h"
 
 #include "base/FileOrder.h"
 #include "gui/core/FastScroll.h"
@@ -44,7 +45,7 @@ namespace
 {
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
-constexpr RectF kLinkSeek{438, 152, 366, 48};
+constexpr RectF kLinkSeek{438, 152, 366, ListTable::kSort.h};
 
 std::string_view linkLabel(base::LinkState state)
 {
@@ -142,9 +143,10 @@ const std::array<ColumnSpec, kSettings> kColumns = {{
     column("PREVIEW", ColumnSpec::Kind::Enum, 1, &formatOffOn),
     column("PREVIEW VOLUME", ColumnSpec::Kind::Integer, 127, &formatInteger),
     column("LOAD TO", ColumnSpec::Kind::Enum, 2, &formatLoadTo),
-    column("INFO", ColumnSpec::Kind::Continuous, 86400, &formatLength),
+    column("LENGTH", ColumnSpec::Kind::Continuous, 86400, &formatLength),
 }};
 
+const auto kDeckTarget = column("LOAD DECK", ColumnSpec::Kind::Enum, base::kDecks - 1, &formatInteger);
 constexpr int kRailFilter = 0, kRailPreview = 1, kRailSetting = 2, kRailAssigned = 3, kRailUnload = 4;
 
 constexpr std::string_view kPluginBrowse = "plugin.browse";
@@ -194,6 +196,9 @@ public:
             m.freeSpace = "LOADING";
         drawnLink_ = v ? v->linkState : base::LinkState::Off;
         const bool sending = ! forPlugin_ && v && v->linkSend && m.loading < 0;
+        drawnLocked_ = v && v->locked;
+        if (! sending && drawnLocked_ && m.loading < 0)
+            m.freeSpace = "DECK LOCKED";
         if (sending)
         {
             m.title = "LINK SEND";
@@ -206,20 +211,20 @@ public:
             const bool ready = previewRow_ >= 0;
             dl.fill(kLinkSeek, p.surface1, 5);
             if (ready)
-                dl.fill({kLinkSeek.x + (kLinkSeek.w - 6) * static_cast<float>(seek_) / 1000, 155, 6, 42}, p.accent, 2);
+                dl.fill({kLinkSeek.x + (kLinkSeek.w - 6) * static_cast<float>(seek_) / 1000, 155, 6, kLinkSeek.h - 6}, p.accent, 2);
             FixedText<36> label;
             label.format("TAP TO SEEK   %d%%", seek_ / 10);
-            dl.text(kLinkSeek.x + kLinkSeek.w / 2, CapMid{176}, Align::Centre, TextStyleId::Label,
+            dl.text(kLinkSeek.x + kLinkSeek.w / 2, CapMid{184}, Align::Centre, TextStyleId::Label,
                     ready ? p.text1 : p.text3, ready ? label.view() : "SELECT A TRACK TO PREVIEW");
         }
         if (m.loading >= 0)
-            wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion, {ListTable::kSort.x - 100, 157, 84, 38});
+            wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion, {ListTable::kSort.x - 100, 165, 84, 38});
     }
 
     bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (v->linkState != drawnLink_ || v->focusSerial != focusSerial_ ||
+        return v != nullptr && (v->linkState != drawnLink_ || v->locked != drawnLocked_ || v->focusSerial != focusSerial_ ||
                                 v->loading != drawnProgress_ || (v->loading >= 0 && wave_.dirty(nowMs)));
     }
 
@@ -333,6 +338,18 @@ public:
     {
         if (column0 < 0 || column0 >= kSettings || c.spec != &kColumns[static_cast<std::size_t>(column0)])
             return;
+        if (column0 == kLoadTo && host_)
+            if (const auto* v = view(); v && v->deck)
+            {
+                const int deck = host_->state().selectedTrack;
+                auto& text = columnText_[kLoadTo];
+                std::snprintf(text.data(), text.size(), "%d%s", deck, v->line ? "  IN 1-2" : v->locked ? "  LOCK" : "");
+                c.spec = &kDeckTarget;
+                c.value = static_cast<float>(deck - 1);
+                c.valueText = text.data();
+                return;
+            }
+        c.readOnly = column0 == kInfo;
         c.value = column0 == kInfo ? info() : setting(column0);
         auto& text = columnText_[static_cast<std::size_t>(column0)];
         const int len = c.spec->formatValue(c.value, text.data(), static_cast<int>(text.size()));
@@ -340,6 +357,12 @@ public:
     }
     bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (column0 == kLoadTo && host_)
+            if (const auto* v = view(); v && v->deck)
+            {
+                host_->selectTrack(std::clamp(host_->state().selectedTrack + detents, 1, base::kDecks));
+                return true;
+            }
         if (column0 < 0 || column0 >= kSettings || &spec != &kColumns[static_cast<std::size_t>(column0)])
             return false;
         if (column0 != kInfo) // INFO: the focused file's length, never stored (no detents)
@@ -578,16 +601,18 @@ private:
         {
             ListRequest request;
             request.title = "FILE ACTIONS";
-            request.items = {{"UNLOAD TRACK", {}, {}, 0, v != nullptr && ! v->assignedEmpty},
+            const bool deck = v && v->deck;
+            request.items = {{deck ? "EJECT SONG" : "UNLOAD TRACK", {}, {}, 0,
+                              v && ! v->assignedEmpty && ! v->locked && ! v->line},
                              {"RENAME FILE", {}, {}, 3, canRename(v)},
-                             {"MOVE TO TRASH", {}, {}, 1, canTrash(v)},
-                             {"OPEN IN CHOP", {}, {}, 2, v != nullptr && selectionVisible() &&
-                                  focus_ < static_cast<int>(v->info.size()) && v->info[static_cast<std::size_t>(focus_)].loadable}};
+                             {"MOVE TO TRASH", {}, {}, 1, canTrash(v)}};
+            if (! deck)
+                request.items.push_back({"OPEN IN CHOP", {}, {}, 2, v && selectionVisible() && loadable(focus_)});
             if (forPlugin_)
                 request.items.erase(request.items.begin()); // the track holds no sample to unload
             auto* host = host_;
             const int selected = focus_;
-            request.onChoose = [host, t0, selected](int, const ListItem& item) {
+            request.onChoose = [host, t0, selected, deck](int, const ListItem& item) {
                 if (item.value == 1)
                     host->command({"browse.trash", selected, 0, 0});
                 else if (item.value == 2)
@@ -595,7 +620,7 @@ private:
                 else if (item.value == 3)
                     host->command({"browse.rename", selected, 0, 0});
                 else if (host->command({"browse.unload", t0, 0, 0}))
-                    host->showToast("Unloaded");
+                    host->showToast(deck ? "Song ejected" : "Unloaded");
             };
             host_->showList(std::move(request));
             break;
@@ -609,6 +634,7 @@ private:
     ScreenHost* host_;
     const bool forPlugin_;
     LoadingWave wave_ {52, 24};
+    mutable bool drawnLocked_ = false;
     mutable base::LinkState drawnLink_ = base::LinkState::Off;
     int seek_ = 0;
     mutable float drawnProgress_ = -1;

@@ -31,6 +31,9 @@ struct BrowseView
     bool canTrash = false;
     bool canRename = false;
     bool assignedEmpty = true;              // the selected track has no sample (ASSIGNED SAMPLE, UNLOAD disabled)
+    bool deck = false;
+    bool locked = false;
+    bool line = false;
     bool linkSend = false;
     base::LinkState linkState = base::LinkState::Off;
     bool previewing = false;                // the focused file plays (▶ PREVIEW)

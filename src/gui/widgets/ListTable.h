@@ -1,5 +1,5 @@
 // ListTable (07-ui-design/screens/browse.md "List panel", "Rows"; UI-310…315, UID-675…686): the BROWSE list panel
-// 224, 152, 1040 × 456 — a title band (title, free space, sort glyph), 9 visible 44 lpx TreeRows from y 200 (zebra,
+// 224, 152, 1040 × 456 — a title band (title, free space, sort glyph), 6 visible 65 lpx TreeRows from y 216 (zebra,
 // indentation 24 per level from x 248, 1 lpx connector lines, ▸ / ▾ disclosure, folder / file icon, name; root badge;
 // USB mark; ✓ + accent on the assigned file; `▶ PREVIEW` on the focused file while it plays; an inline 4 lpx accent
 // progress bar under a loading row) and a scrollbar when rows overflow. Virtualised: only the visible rows are built,
@@ -46,9 +46,9 @@ class ListTable
 {
 public:
     static constexpr RectF kPanel{224, 152, 1040, 456};
-    static constexpr RectF kSort{1032, 152, 232, 48};
-    static constexpr float kRowY0 = 200, kRowH = 44;
-    static constexpr int kVisible = 9;
+    static constexpr RectF kSort{1032, 152, 232, 64};
+    static constexpr float kRowY0 = kSort.y + kSort.h, kRowH = 65;
+    static constexpr int kVisible = 6;
     static void draw(DrawList&, const UiContext&, const ListTableModel&);
     static void drawRow(DrawList&, const UiContext&, float y, int zebra, const TreeRowModel&, bool focused,
                         bool previewing);

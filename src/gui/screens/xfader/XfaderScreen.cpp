@@ -239,8 +239,8 @@ private:
         {
             std::string_view caption, key;
             bool b;
-        } boxes[] = {{"HP \xC2\xB7 GROUP A", "xf.hpA", false},
-                     {"HP \xC2\xB7 GROUP B", "xf.hpB", true},
+        } boxes[] = {{"HPF \xC2\xB7 GROUP A", "xf.hpA", false},
+                     {"HPF \xC2\xB7 GROUP B", "xf.hpB", true},
                      {"AUTO LENGTH", "xf.autoLen", false}};
         for (int i = 0; i < 3; ++i)
         {

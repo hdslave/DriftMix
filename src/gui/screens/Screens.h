@@ -9,6 +9,13 @@
 
 namespace gui::screens
 {
+// Keep the mixer knobs in reach while choosing a project or changing DJ settings.
+inline constexpr StripSpec kLiveMixStrip {
+    "DECK {track}", {"track.volume", "track.pan", "send.amount", "track.sendB", "project.headphoneVolume",
+                     "project.masterVolume"}, 1u << 4,
+    {"send.postFader", "project.sendIntoMaster", "project.sendVolume", "project.sendBVolume",
+     "project.headphoneVolume", "project.masterVolume"}, "RETURNS"};
+
 void registerHome(ScreenRegistry&, BodyRegistry&);
 void registerTrackMenu(ScreenRegistry&, BodyRegistry&);
 void registerDeck(ScreenRegistry&, BodyRegistry&); // DECK, a DECK track's full page (trackmenu/DeckScreen.cpp)

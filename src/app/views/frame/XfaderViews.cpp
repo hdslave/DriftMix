@@ -132,8 +132,8 @@ public:
     {
         using K = ColumnSpec::Kind;
         specs_ = {column("XFADE", K::Integer, 0, 100, 1, 1, &formatPos),
-                  column("HP A", K::Integer, 0, 100, 1, 1, &formatHp),
-                  column("HP B", K::Integer, 0, 100, 1, 1, &formatHp),
+                  column("HPF A", K::Integer, 0, 100, 1, 1, &formatHp),
+                  column("HPF B", K::Integer, 0, 100, 1, 1, &formatHp),
                   column("AUTO LENGTH", K::Enum, 0, 3, 1, 1, &formatAutoLen),
                   column("AUTO", K::Bool, 0, 1, 1, 1, &formatAuto),
                   column("TOUCH STRIP", K::Enum, 0, 1, 1, 1, &formatStrip),

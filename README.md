@@ -47,7 +47,19 @@ Each player opens on its loop controls. **LOOPS** brings them back from **HOT CU
 - Enable **SLIP** before a loop. A second marker keeps moving with the music. **EXIT** returns there. Slip also works when resuming a paused song, releasing a scratch or letting go of a held on-screen hot cue. Turn Slip off to keep the current position.
 - A loop must fit in half the decoded window, about 23.8 seconds at 44.1 kHz or 10.9 seconds at 96 kHz, and stay within the song. The shortest length is 1/64 second. Loops hold their start in the existing window. A distant reloop or a slip return beyond the buffered audio can require a disk seek. The hidden playhead stops at the end of the file.
 
+## DJ settings
+
+Tap the gear for **DJ SETTINGS**. The top row opens **HP / LINK CUE**, **CROSSFADER**, **IN 1-2** and **SYNC I/O**. The six mixer knobs stay available on the settings hub, its eight main pages and the Project screen. **BACK** returns to the tile you used.
+
+Tap a value or push the selector to edit it. Use the arrows or turn the selector, then tap the value or push again to save. **BACK** cancels an edit. Use **PREV** and **NEXT** to page through longer lists. Clock source, load lock and preview routing take effect on confirmation. **PADS & STRIP** starts with a guide to the four active pads.
+
+**PROJECT** recalls or saves a set. **SAVE AS PACKAGE** collects its audio. **SONG DATA** manages cached analysis. Scene import, export and copy are under **SCENE TOOLS**. The inherited offline sampler renderer is unavailable for DJ sets.
+
 ## Loading music
+
+Tap **BROWSE** on an empty deck or **LOAD** on any song deck. In the browser, turn knob 5 to choose **LOAD DECK** 1–4. Tap a song to focus it, then tap it again or push the selector to load. **LINK SEND** keeps those actions in preview mode. Hold **SHIFT** when activating the song to load it.
+
+**DJ SETTINGS → DECKS → LOCK PLAYING DECKS** defaults to **ON**. Preview stays available while locked. Pause the destination before replacing or ejecting its song. **FILE ACTIONS → EJECT SONG** clears just that deck and keeps the file. If you turn the lock off, a load can interrupt live playback. **PREVIEW OUTPUT** defaults to headphones. Choosing **MASTER + HEADPHONES** sends local previews to the audience too.
 
 Use local stereo files at 44.1 kHz for the first hardware test. An MP3 may be read through once on a loader to make its seek index. The deck can play while the waveform and beat grid fill in. Let a song finish analysing ahead of a set so its waveform and grid can be recalled. A prepared cue can start from RAM while playback catches up. A long seek to an uncached position may need to buffer. Check it in headphones first.
 

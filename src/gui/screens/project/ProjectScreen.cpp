@@ -1,10 +1,5 @@
-// PROJECT, OPEN PROJECT, DELETE PROJECT, the name dialogs and RENDER AUDIO (07-ui-design/screens/project.md;
-// UI-316…319, UID-850…862). PROJECT is a full-width list under a title band (the open project's name and `· edited`
-// while dirty, UID-862) in the order CREATE NEW, OPEN, SAVE, SAVE AS, DELETE, SAVE AS PACKAGE, RENDER AUDIO, then the
-// scene rows EXPORT SCENE, IMPORT SCENE and COPY CURRENT SCENE TO. Slot A shows BACK under PROJECT (the shell does it
-// for the path through `project`, UID-851).
-//   - Rotary turn moves the focus, push runs the row; a tap focuses and a tap on the focused row runs it (UI-341).
-//     Default focus: the last row used in this session.
+// PROJECT puts the live set actions first. Scene tools share one submenu.
+// The selector moves the focus, a push or a tap opens the selected action.
 //   - Name entry is the shell's Dialog (864 × 320 + SoftwareKeyboard over the strip, UID-854) with a live
 //     validateProjectName (PRJ-004; primary + DONE disabled while invalid, UID-855): SAVE (first save), SAVE AS
 //     (CANCEL · SAVE · SAVE TO USB), CREATE NEW (warns first when dirty, UID-856), SAVE AS PACKAGE, RENAME.
@@ -29,7 +24,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/FileListTouch.h"
-#include "gui/widgets/ListRow.h"
+#include "gui/screens/utility/SongDataView.h"
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/TrackTile.h"
 #include "gui/screens/Screens.h"
@@ -51,10 +46,27 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kTitle{16, 152, 1248, 48};
-constexpr float kActionRowH = 43, kRowH = 44;
-constexpr std::string_view kRows[] = {"CREATE NEW",      "OPEN",         "SAVE",         "SAVE AS",     "DELETE",
-                                      "SAVE AS PACKAGE", "RENDER AUDIO", "EXPORT SCENE", "IMPORT SCENE",
-                                      "COPY CURRENT SCENE TO"};
+constexpr float kRowH = 70;
+enum class Action { New, Open, Save, SaveAs, Delete, Package, SongData, Scenes };
+struct ProjectTile
+{
+    Action action;
+    std::string_view label, hint;
+};
+constexpr ProjectTile kRows[] = {
+    {Action::Open, "OPEN PROJECT", "Recall a saved set"},
+    {Action::New, "NEW PROJECT", "Start with four empty decks"},
+    {Action::Save, "SAVE", "Update the current project"},
+    {Action::SaveAs, "SAVE AS", "Keep a separate version"},
+    {Action::Package, "SAVE AS PACKAGE", "Collect the project and audio"},
+    {Action::SongData, "SONG DATA", "Manage stored song analysis"},
+    {Action::Scenes, "SCENE TOOLS", "Import, export or copy a scene"},
+    {Action::Delete, "DELETE PROJECT", "Choose a saved project to remove"},
+};
+constexpr RectF tile(int i)
+{
+    return {16.0f + 632 * static_cast<float>(i % 2), 208.0f + 102 * static_cast<float>(i / 2), 616, 92};
+}
 constexpr int kRowCount = static_cast<int>(std::size(kRows));
 constexpr std::size_t kMissingShown = 6; // MISSING SAMPLES lists six names, then "and N more" (≤ 6 body lines)
 constexpr const char* kHint = "1\xE2\x80\x93"
@@ -348,11 +360,6 @@ void save(ScreenHost& shell)
             });
 }
 
-void notYet(ScreenHost& shell, std::string_view what)
-{
-    toast(shell, std::string(what) + " is not available yet");
-}
-
 void copyCurrentScene(ScreenHost& shell)
 {
     const int from = std::clamp(shell.state().scene - 1, 0, base::kScenes - 1);
@@ -409,13 +416,16 @@ public:
         panelTitle(dl, ctx, "PROJECT", summary_.view());
         for (int i = 0; i < kRowCount; ++i)
         {
-            ListRowModel m;
-            m.label = kRows[i];
-            m.zebra = i;
-            m.focused = i == memory().lastRow;
-            m.opens = true;
-            m.labelX = 40;
-            ListRow::draw(dl, ctx, {16, 200 + kActionRowH * static_cast<float>(i), 1248, kActionRowH}, m);
+            const auto r = tile(i);
+            const auto& p = ctx.palette;
+            const auto& action = kRows[i];
+            const bool focused = i == memory().lastRow;
+            draw::controlFace(dl, p, r, focused ? p.surface3 : p.surface2, tk::radiusM, focused);
+            if (focused)
+                draw::focusRing(dl, p, r, tk::radiusM);
+            dl.text(r.x + 24, CapMid{r.y + 30}, Align::Left, TextStyleId::BodyStrong,
+                    action.action == Action::Delete ? p.rec : p.text1, action.label);
+            dl.text(r.x + 24, CapMid{r.y + 63}, Align::Left, TextStyleId::Body, p.text2, action.hint);
         }
     }
 
@@ -436,14 +446,15 @@ public:
         }
         if (touch::isTouch(e) && e.value == touch::kDown)
         {
-            const float y = touch::y(e);
-            const int i = static_cast<int>(std::floor((y - 200) / kActionRowH));
-            if (y < 200 || i < 0 || i >= kRowCount)
-                return false;
-            if (i == row)
-                run(i); // a tap on the focused row runs it
-            row = i;
-            return true;
+            for (int i = 0; i < kRowCount; ++i)
+            {
+                const auto r = tile(i);
+                if (touch::x(e) >= r.x && touch::x(e) < r.right() && touch::y(e) >= r.y && touch::y(e) < r.y + r.h)
+                {
+                    run(i);
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -452,18 +463,18 @@ public:
     {
         auto& shell = *shell_;
         memory().lastRow = row;
-        switch (row)
+        switch (kRows[row].action)
         {
-        case 0:
+        case Action::New:
             createNew(shell);
             break;
-        case 1:
+        case Action::Open:
             shell.open("project.open");
             break;
-        case 2:
+        case Action::Save:
             save(shell);
             break;
-        case 3:
+        case Action::SaveAs:
         {
             auto& src = projectSource(shell_);
             auto proposal = nextName(src.currentName());
@@ -472,10 +483,10 @@ public:
             saveAs(shell, std::move(proposal));
             break;
         }
-        case 4:
+        case Action::Delete:
             shell.open("project.delete");
             break;
-        case 5:
+        case Action::Package:
             nameDialog(shell, "SAVE AS PACKAGE", "Save current PROJECT as a package:",
                        projectSource(shell_).currentName(),
                        {{"CANCEL", ButtonStyle::Plain}, {"SAVE PACKAGE", ButtonStyle::Primary},
@@ -487,32 +498,41 @@ public:
                                savePackageChecked(shell, name, false);
                        });
             break;
-        case 6:
-            if (! shell.open("project.renderAudio"))
-                notYet(shell, "RENDER AUDIO");
+        case Action::SongData:
+            shell.open(kSongDataScreen);
             break;
-        case 7:
-            nameDialog(shell, "EXPORT SCENE", "Save current SCENE as:", projectSource(shell_).sceneExportName(),
-                       {{"CANCEL", ButtonStyle::Plain}, {"EXPORT", ButtonStyle::Primary}},
-                       [&shell](int b, std::string name)
-                       {
-                           if (b != 1)
-                               return;
-                           auto& source = projectSource(&shell);
-                           if (auto why = source.validateName(name); ! why.empty())
-                               return toast(shell, why);
-                           exportSceneWithProgress(shell, name);
-                       });
-            break;
-        case 8:
-            shell.open("project.importScene");
-            break;
-        case 9:
-            copyCurrentScene(shell);
-            break;
-        default: // every row has its case above
+        case Action::Scenes:
+        {
+            ListRequest menu;
+            menu.title = "SCENE TOOLS";
+            menu.items = {{"EXPORT SCENE", {}, {}, 0}, {"IMPORT SCENE", {}, {}, 1}, {"COPY CURRENT SCENE", {}, {}, 2}};
+            menu.onChoose = [&shell](int, const ListItem& item) {
+                if (item.value == 1)
+                    shell.open("project.importScene");
+                else if (item.value == 2)
+                    copyCurrentScene(shell);
+                else
+                    exportScene(shell);
+            };
+            shell.showList(std::move(menu));
             break;
         }
+        }
+    }
+
+    static void exportScene(ScreenHost& shell)
+    {
+        nameDialog(shell, "EXPORT SCENE", "Save current SCENE as:", projectSource(&shell).sceneExportName(),
+                   {{"CANCEL", ButtonStyle::Plain}, {"EXPORT", ButtonStyle::Primary}},
+                   [&shell](int b, std::string name)
+                   {
+                       if (b != 1)
+                           return;
+                       auto& source = projectSource(&shell);
+                       if (auto why = source.validateName(name); ! why.empty())
+                           return toast(shell, why);
+                       exportSceneWithProgress(shell, name);
+                   });
     }
 
 private:
@@ -524,7 +544,7 @@ private:
 class ProjectTable final : public Widget
 {
 public:
-    static constexpr int kVisible = 8;
+    static constexpr int kVisible = 5;
     static constexpr RectF kActions {1080, 152, 184, 48};
     static constexpr RectF kCancelScan {528, 482, 224, 64};
     struct Heading
@@ -1077,7 +1097,7 @@ void registerProject(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = {},
                             .bodyComponent = "ProjectList",
-                            .strip = {"PROJECT", {}, 0}});
+                            .strip = kLiveMixStrip});
     screens.add(ScreenSpec {.id = "project.open",
                             .title = "OPEN PROJECT",
                             .parent = "project",
@@ -1085,7 +1105,7 @@ void registerProject(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = {},
                             .bodyComponent = "ProjectTable",
-                            .strip = {"OPEN PROJECT", {}, 0}});
+                            .strip = kLiveMixStrip});
     screens.add(ScreenSpec {.id = "project.delete",
                             .title = "DELETE PROJECT",
                             .parent = "project",
@@ -1093,7 +1113,7 @@ void registerProject(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = {},
                             .bodyComponent = "ProjectTable",
-                            .strip = {"DELETE PROJECT", {}, 0}});
+                            .strip = kLiveMixStrip});
     screens.add(ScreenSpec {.id = "project.importScene",
                             .title = "IMPORT SCENE",
                             .parent = "project",

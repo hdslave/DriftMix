@@ -70,7 +70,7 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
     if (! song.ready())
     {
         const auto text = song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
-                          song.state == DeckView::State::Loading ? "LOADING" : "LOAD SONG";
+                          song.state == DeckView::State::Loading ? "LOADING" : "EMPTY";
         dl.text(x + 199, CapMid {271}, Align::Centre, TextStyleId::Label, p.text2, text);
         return;
     }
@@ -204,6 +204,8 @@ public:
             key(Fx, "FX", false, p.accent);
             if (d.line)
                 Button::draw(dl, ctx, button(x, Play), {"LIVE", ButtonStyle::Primary});
+            else if (d.state == DeckView::State::Empty || d.state == DeckView::State::Failed)
+                Button::draw(dl, ctx, button(x, Play), {"BROWSE", selected ? ButtonStyle::Primary : ButtonStyle::Plain});
             else
                 deckTransport(dl, ctx, button(x, Play), d.ready(), d.playing && ! d.cueing);
             const bool takeTempo = host_->state().shift;
@@ -268,7 +270,11 @@ public:
             {
                 if (line)
                     return host_->open("mixer.line");
-                host_->command({kDeckPlay});
+                const auto* song = host_->viewAs<DeckView>(kDeckView);
+                if (song && (song->state == DeckView::State::Empty || song->state == DeckView::State::Failed))
+                    return host_->open("track.browse");
+                if (song && song->ready())
+                    host_->command({kDeckPlay});
             }
             else if (hit(Mute))
                 toggle("track.mute", t);
@@ -318,7 +324,7 @@ public:
                 if (song && song->ready() && y >= 222)
                     host_->open(kDeckScreen);
                 else
-                    host_->open(song && song->state == DeckView::State::Empty ? "track.browse" : "track.menu");
+                    host_->open(song && ! song->ready() ? "track.browse" : "track.menu");
             }
             return true;
         }
@@ -567,23 +573,33 @@ public:
         const int source = value("midi.syncSource", 4);
         const auto& names = sources_;
         dl.text(24, 180, Align::Left, TextStyleId::BodyStrong, p.text2, "TEMPO SOURCE");
-        dl.text(440, 180, Align::Left, TextStyleId::ValueS, p.text1, state.bpm.view());
-        dl.text(640, 180, Align::Centre, TextStyleId::Label, p.text2, state.position.view());
+        int synced = 0;
+        if (const auto* decks = host_->viewAs<DeckOverview>(kDeckOverview))
+            for (const auto& deck : *decks)
+                if (deck.ready() && deck.sync && ! deck.line)
+                    ++synced;
+        FixedText<40> count;
+        count.format("%d DECK%s WITH SYNC ON", synced, synced == 1 ? "" : "S");
+        dl.text(640, 180, Align::Centre, TextStyleId::BodyStrong, p.text1, count.view());
         dl.text(1250, 180, Align::Right, TextStyleId::Label, state.syncLost ? p.warn : p.accent,
                 state.syncLost ? "CLOCK LOST" : names[source]);
         for (int i = 0; i < 5; ++i)
             drawKey(dl, ctx, i, names[i], source == i);
-        constexpr std::string_view master[] = {"AUTO", "PLAYER 1", "PLAYER 2", "PLAYER 3", "PLAYER 4"};
-        constexpr std::string_view mode[] = {"BPM", "BEAT", "BAR"};
+        constexpr std::string_view master[] = {"LINK AUTO", "LINK PLAYER 1", "LINK PLAYER 2", "LINK PLAYER 3", "LINK PLAYER 4"};
+        constexpr std::string_view mode[] = {"LINK BPM", "LINK BEAT", "LINK BAR"};
         FixedText<32> port;
-        port.format("MIDI PORT %d", std::max(1, value("midi.syncPort", 8)));
+        const int input = std::max(1, value("midi.syncPort", 8));
+        if (input <= 2)
+            port.set(input == 1 ? "MIDI IN / DIN" : "MIDI IN / USB");
+        else
+            port.format("MIDI IN / %d", input);
         drawKey(dl, ctx, 5, port.view(), source == 1);
         drawKey(dl, ctx, kPlayerChoice, master[value("pdjl.master", 4)], source == 2);
         drawKey(dl, ctx, 7, mode[value("pdjl.syncMode", 2)], source == 2);
         drawKey(dl, ctx, 8, value("midi.clockLoss", 1) ? "STOP ON LOSS" : "HOLD BPM", false);
         drawKey(dl, ctx, 9, "SYNC SETUP", false);
         dl.text(24, 413, Align::Left, TextStyleId::BodyStrong, p.text2, "MIDI OUTPUT");
-        dl.text(1250, 413, Align::Right, TextStyleId::Label, p.text2, "ENABLE STEP OUT PER MIDI SEQUENCER");
+        dl.text(1250, 413, Align::Right, TextStyleId::Label, p.text2, "ENABLE STEP OUT IN MIDI SEQ");
         for (int i = 0; i < 5; ++i)
         {
             drawKey(dl, ctx, i + 10, outputNames_[i], value(outputs_[i], 1) == 1);
@@ -623,7 +639,7 @@ private:
     static constexpr std::string_view sources_[] = {"INTERNAL", "MIDI CLOCK", "PRO DJ LINK", "AUDIO IN", "ABLETON LINK"};
     static constexpr std::string_view outputs_[] = {"midi.out.clock", "midi.out.startStop", "midi.out.noteCc",
                                                     "midi.out.songPosition", "midi.clockWhileStopped"};
-    static constexpr std::string_view outputNames_[] = {"CLOCK", "TRANSPORT", "NOTE / CC", "POSITION", "STOPPED CLK"};
+    static constexpr std::string_view outputNames_[] = {"CLOCK", "TRANSPORT", "NOTE / CC", "POSITION", "CLK AT STOP"};
     static constexpr std::string_view links_[] = {"MIDI PORTS", "CHANNELS", "MIDI SETUP", "DRIFTNET", "LINK CUE"};
     static constexpr std::string_view pages_[] = {"utility.midiPorts", "utility.channelMapOut", "utility.midi",
                                                   "utility.networkAudio", "mixer.cue"};
@@ -671,10 +687,6 @@ void registerMixer(ScreenRegistry& screens, BodyRegistry& bodies)
                                                    "project.masterVolume"}}});
     screens.add(ScreenSpec {.id = "mixer", .title = "MIXER", .parent = "home", .body = BodyTemplate::Full,
                             .contextBar = ContextBarKind::Menu, .rail = {}, .bodyComponent = "DeckConsole",
-                            .strip = {"DECK {track}",
-                                {"track.volume", "track.pan", "send.amount", "track.sendB", "project.headphoneVolume",
-                                 "project.masterVolume"}, 1u << 4,
-                                {"send.postFader", "project.sendIntoMaster", "project.sendVolume", "project.sendBVolume",
-                                 "project.headphoneVolume", "project.masterVolume"}, "RETURNS"}});
+                            .strip = kLiveMixStrip});
 }
 } // namespace gui::screens
