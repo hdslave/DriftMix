@@ -228,7 +228,8 @@ TEST_CASE("app: correct a bar starting on beat three without moving any song", "
     load(1);
     REQUIRE(rig.status(0).grid == detected);
     rig.decks->seek(0, 0, 89300);
-    REQUIRE(rig.wait([&] { return rig.status(0).position == 89300; }));
+    // A seek publishes its target before the decoder necessarily has the audio there.
+    REQUIRE(rig.wait([&] { return rig.status(0).position == 89300 && ! rig.status(0).waiting; }));
     REQUIRE(rig.decks->markBeatOne(0, 0, false));
     CHECK(rig.status(0).position == 89300);
     CHECK(rig.status(0).grid == marked);
