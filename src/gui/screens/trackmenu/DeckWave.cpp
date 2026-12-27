@@ -29,8 +29,9 @@ void mark(DrawList& dl, RectF in, int all, int x, int width, std::uint32_t ink, 
 }
 } // namespace
 
-DeckWave::DeckWave(ScreenHost* host, float x, float y, int width, int near) noexcept
-    : host_(host), width_(width), rows_(near), near_ {x, y, static_cast<float>(width) * px, static_cast<float>(near) * px},
+DeckWave::DeckWave(ScreenHost* host, float x, float y, int width, int near, bool overview) noexcept
+    : host_(host), width_(width), rows_(near), overview_(overview),
+      near_ {x, y, static_cast<float>(width) * px, static_cast<float>(near) * px},
       whole_ {x, y + static_cast<float>(near + DeckPicture::kGap) * px, near_.w, DeckPicture::kWhole * px}
 {
 }
@@ -97,15 +98,16 @@ bool DeckWave::dirty(const DeckView& v, double nowMs) const noexcept
     return v.ready() && (picture_ == nullptr || picture_->dirty(v, nowMs) || marksOf(v) != drawn_);
 }
 
-void DeckWave::draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t colour)
+void DeckWave::draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t colour, int beats)
 {
     const auto& p = ctx.palette;
     const auto ground = draw::plotPanelInk(p) | 0xFF000000u, ink = colour | 0xFF000000u;
     if (picture_ == nullptr)
-        picture_ = std::make_unique<DeckPicture>(width_, rows_);
-    picture_->update(v, ctx, {ground, theme::mix(ground, ink, 0.55f), ink, theme::mix(ink, p.text1, 0.75f)});
+        picture_ = std::make_unique<DeckPicture>(width_, rows_, overview_);
+    picture_->update(v, ctx, {ground, theme::mix(ground, ink, 0.55f), ink, theme::mix(ink, p.text1, 0.75f)}, beats);
     dl.image(near_, picture_->near(), opacityOf(p));
-    dl.image(whole_, picture_->whole(), opacityOf(p));
+    if (overview_)
+        dl.image(whole_, picture_->whole(), opacityOf(p));
     drawn_ = marksOf(v);
 
     const auto fade = fadeOf(p);
@@ -114,7 +116,7 @@ void DeckWave::draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::
         return static_cast<int>(std::lround(std::clamp(fraction, 0.0, 1.0) * width_));
     };
     const int at = pixel(static_cast<double>(v.fraction()));
-    if (at > 0)
+    if (overview_ && at > 0)
         dl.fill({whole_.x, whole_.y, static_cast<float>(at) * px, whole_.h}, theme::withOpacity(ground, 0.6f * fade));
     const auto& loop = v.loop;
     if (v.length > 0 && v.wave.perSecond > 0 && (loop.in >= 0 || loop.returning >= 0))
@@ -143,36 +145,44 @@ void DeckWave::draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::
                     mark(dl, r, width_, x, 2, p.accent, ground);
             }
         };
-        range(near_, [&](double t) { return picture_->pixelOf(v, t); });
-        range(whole_, [&](double t) { return pixel(t / v.length); });
+        range(near_, [&](double t) { return picture_->pixelOf(t); });
+        if (overview_)
+            range(whole_, [&](double t) { return pixel(t / v.length); });
     }
-    marks(dl, ctx, v);
+    marks(dl, ctx, v, beats > 0);
     const auto groundInk = theme::withOpacity(ground, fade);
     mark(dl, near_, width_, picture_->playhead(), 2, p.playhead, groundInk);
-    mark(dl, whole_, width_, at, 2, p.playhead, groundInk);
+    if (overview_)
+        mark(dl, whole_, width_, at, 2, p.playhead, groundInk);
     if (aim_ >= 0)
         mark(dl, whole_, width_, pixel(static_cast<double>(aim_)), 2, p.accent, groundInk);
 }
 
 // The beats at the edges of the near part, a bar's first one longer; CUE and the hot cues as lines with their names, and
 // between the two parts at their places in the whole song.
-void DeckWave::marks(DrawList& dl, const UiContext& ctx, const DeckView& v) const
+void DeckWave::marks(DrawList& dl, const UiContext& ctx, const DeckView& v, bool grid) const
 {
     const auto& p = ctx.palette;
     constexpr double kClosest = 6; // pixels between two beats that are still shown
-    const double left = v.seconds - picture_->playhead() / v.wave.perSecond, span = width_ / v.wave.perSecond;
-    if (v.beat > 0 && v.beat * v.wave.perSecond >= kClosest)
+    const auto rate = picture_->pixelsPerSecond();
+    if (rate <= 0)
+        return;
+    const double left = v.seconds - picture_->playhead() / rate, span = width_ / rate;
+    if (v.beat > 0 && v.beat * rate >= kClosest)
         for (auto n = static_cast<std::int64_t>(std::floor((left - v.downbeat) / v.beat));; ++n)
         {
             const double t = v.downbeat + static_cast<double>(n) * v.beat;
             if (t > left + span + v.beat)
                 break;
-            const auto x = picture_->pixelOf(v, t);
+            const auto x = picture_->pixelOf(t);
             if (x < 0 || x >= width_ || t < 0 || t > v.length)
                 continue;
             const bool bar = n % 4 == 0;
             const float w = bar ? 2 * px : px, h = (bar ? 12.0f : 6.0f) * px, at = near_.x + static_cast<float>(x) * px;
             const auto ink = bar ? p.text1 : p.text2;
+            if (grid)
+                dl.fill({at, near_.y, std::min(w, near_.right() - at), near_.h},
+                        theme::withOpacity(ink, bar ? 0.56f : 0.24f));
             dl.fill({at, near_.y, std::min(w, near_.right() - at), h}, ink);
             dl.fill({at, near_.bottom() - h, std::min(w, near_.right() - at), h}, ink);
         }
@@ -181,7 +191,7 @@ void DeckWave::marks(DrawList& dl, const UiContext& ctx, const DeckView& v) cons
         if (t < 0)
             return;
         constexpr float w = 22, h = 20;
-        if (const auto x = picture_->pixelOf(v, t); x > -14 && x < width_)
+        if (const auto x = picture_->pixelOf(t); x > -14 && x < width_)
         {
             const float at = near_.x + static_cast<float>(x) * px, from = std::max(at, near_.x);
             if (x >= 0)
@@ -193,7 +203,7 @@ void DeckWave::marks(DrawList& dl, const UiContext& ctx, const DeckView& v) cons
                 dl.text(chip.x + w / 2, CapMid {chip.y + h / 2}, Align::Centre, TextStyleId::Caption, theme::trackLabelInk(p), name);
             }
         }
-        if (v.length > 0)
+        if (overview_ && v.length > 0)
         {
             const float at = std::floor(static_cast<float>(t / v.length) * static_cast<float>(width_ - 2)) * px;
             dl.fill({whole_.x + at, whole_.y - (DeckPicture::kGap - 1) * px, 3 * px, (DeckPicture::kGap - 2) * px}, ink);

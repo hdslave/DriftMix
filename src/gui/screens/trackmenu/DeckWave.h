@@ -24,7 +24,7 @@ public:
         return static_cast<float>(near + DeckPicture::kGap + DeckPicture::kWhole) * kPixel;
     }
     // Its upper left corner in lpx, its width and the rows of its upper part in pixels.
-    DeckWave(ScreenHost* host, float x, float y, int width, int near) noexcept;
+    DeckWave(ScreenHost* host, float x, float y, int width, int near, bool overview = true) noexcept;
 
     RectF nearArea() const noexcept { return near_; }
     RectF wholeArea() const noexcept { return whole_; }
@@ -45,7 +45,7 @@ public:
     Grip grip() const noexcept { return grip_; }
     double seconds(const DeckView& v) const noexcept; // the place shown: the finger's on the whole song, else the song's
 
-    void draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t colour);
+    void draw(DrawList& dl, const UiContext& ctx, const DeckView& v, std::uint32_t colour, int beats = 0);
     bool dirty(const DeckView& v, double nowMs) const noexcept;
 
 private:
@@ -59,10 +59,11 @@ private:
     };
     Marks marksOf(const DeckView& v) const noexcept { return {v.beat, v.downbeat, v.cue, v.hotCues, aim_}; }
     void hand(bool on);
-    void marks(DrawList& dl, const UiContext& ctx, const DeckView& v) const;
+    void marks(DrawList& dl, const UiContext& ctx, const DeckView& v, bool grid) const;
 
     ScreenHost* host_;
     int width_, rows_;
+    bool overview_;
     RectF near_, whole_;
     std::unique_ptr<DeckPicture> picture_; // from the first song on
     Marks drawn_ {};

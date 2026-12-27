@@ -960,7 +960,8 @@ void Shell::updateFrameModels(double nowMs)
                      (cb.kind != ContextBarKind::Menu || s.id == "home" || s.id == "mixer" || cb.preset) &&
                      viewAs<screens::QuickRoutes>("mod.quick") != nullptr;
     cb.performance = s.id == Navigator::kRoot || s.id == "mixer" || s.id == "xfader" ||
-                     s.id == "mixer.cue" || s.id == "mixer.sync" || s.id == screens::kDeckScreen ||
+                     s.id == "waves.four" || s.id == "waves.two" || s.id == "mixer.cue" ||
+                     s.id == "mixer.sync" || s.id == screens::kDeckScreen ||
                      s.id == screens::kDeckXyScreen || s.id == "track.menu" || s.id == "track.sequence" ||
                      s.id == "track.browse" || screens::showsRackSlot(s.id);
     if (cb.performance)

@@ -9,10 +9,10 @@
 
 namespace gui::screens
 {
-DeckPicture::DeckPicture(int width, int near)
+DeckPicture::DeckPicture(int width, int near, bool overview)
     : width_(width), near_(near), pixels_(static_cast<std::size_t>(width) * static_cast<std::size_t>(near)),
-      wholePixels_(static_cast<std::size_t>(width) * static_cast<std::size_t>(kWhole)),
-      drawn_(static_cast<std::size_t>(width), kNever), drawnWhole_(static_cast<std::size_t>(width), kNever)
+      wholePixels_(overview ? static_cast<std::size_t>(width) * kWhole : 0u),
+      drawn_(static_cast<std::size_t>(width), kNever), drawnWhole_(overview ? static_cast<std::size_t>(width) : 0u, kNever)
 {
     // Splitting the sound leaves the lows less than the whole had, and what lies in front is kept lower, so that as a
     // rule all three show.
@@ -28,8 +28,13 @@ DeckPicture::DeckPicture(int width, int near)
     wholeImage_ = {wholePixels_.data(), w, static_cast<std::uint16_t>(kWhole), w, serials(), {}, true};
 }
 
-void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& inks)
+void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& inks, int beats)
 {
+    const auto rate = beats > 0 && v.beat > 0 ? width_ / (v.beat * beats) : v.wave.perSecond;
+    if (rate != rate_ || another(v))
+        ran_ = false; // no smoothing across a song change, zoom or the first grid arriving
+    rate_ = rate;
+    stepSize_ = rate > 0 ? v.wave.perSecond / rate : 1;
     const bool afresh = ! std::exchange(painted_, true) || inks != inks_;
     if (afresh)
     {
@@ -48,14 +53,14 @@ void DeckPicture::update(const DeckView& v, const UiContext& ctx, const Inks& in
         count_ = v.wave.count;
         known_ = v.wave.known;
         wholeMs_ = ctx.nowMs;
-        if (paintWhole(v.wave))
+        if (! wholePixels_.empty() && paintWhole(v.wave))
             ++wholeImage_.serial;
     }
 }
 
-std::int64_t DeckPicture::columnAt(const DeckView& v, double seconds) noexcept
+std::int64_t DeckPicture::columnAt(double seconds) const noexcept
 {
-    return static_cast<std::int64_t>(std::floor(seconds * v.wave.perSecond));
+    return static_cast<std::int64_t>(std::floor(seconds * rate_));
 }
 
 // The column under the playhead. The audio thread says so a block at a time, and a frame falls anywhere into one: taken
@@ -67,12 +72,12 @@ std::int64_t DeckPicture::follow(const DeckView& v, const UiContext& ctx) noexce
 {
     constexpr double kLean = 0.03, kKeep = 0.7, kFarSeconds = 0.12, kLongMs = 250;
     const double ms = ctx.refreshMs > 0 ? ctx.refreshMs : ctx.nowMs, gone = ms - std::exchange(atMs_, ms);
-    const double told = v.seconds * v.wave.perSecond;
+    const double told = v.seconds * rate_;
     const bool run = runs(v);
     if (std::exchange(ran_, run) && run && gone >= 0 && gone < kLongMs)
     {
-        const double next = at_ + gone * 0.001 * v.wave.perSecond * (v.speed + v.bend), off = told - next;
-        if (std::abs(off) < kFarSeconds * v.wave.perSecond)
+        const double next = at_ + gone * 0.001 * rate_ * (v.speed + v.bend), off = told - next;
+        if (std::abs(off) < kFarSeconds * rate_)
         {
             at_ = std::max(at_, next + kLean * off);
             if (gone > 0 && std::abs(at_ - static_cast<double>(column_ + step_) - 0.5) > kKeep)
@@ -83,6 +88,28 @@ std::int64_t DeckPicture::follow(const DeckView& v, const UiContext& ctx) noexce
     at_ = told;
     step_ = 0;
     return column_ = static_cast<std::int64_t>(std::floor(at_));
+}
+
+// Combine peaks in a pixel without losing a short transient between grid lines. The indices
+// are absolute song positions so the ring keeps identical pixels as it scrolls.
+std::uint32_t DeckPicture::peak(const DeckView::Wave& w, std::int64_t pixel) const noexcept
+{
+    if (pixel < 0 || ! w.columns || stepSize_ <= 0)
+        return kOutside;
+    if (stepSize_ == 1)
+        return pixel >= w.count ? kOutside : w.columns[pixel].load(std::memory_order_relaxed);
+    const auto first = static_cast<std::int64_t>(static_cast<double>(pixel) * stepSize_);
+    if (first >= w.count)
+        return kOutside;
+    const auto end = std::min(w.count, static_cast<std::int64_t>(static_cast<double>(pixel + 1) * stepSize_));
+    auto word = w.columns[first].load(std::memory_order_relaxed);
+    for (auto i = first + 1; i < end; ++i)
+    {
+        const auto next = w.columns[i].load(std::memory_order_relaxed);
+        for (const auto part : {0xFF000000u, 0x00FF0000u, 0x0000FF00u, 0x000000FFu})
+            word = std::max(word & part, next & part) | (word & ~part);
+    }
+    return word;
 }
 
 // The columns from `first` on. A column's place in the ring is its number modulo the width.
@@ -102,7 +129,7 @@ std::size_t DeckPicture::paintNear(const DeckView::Wave& w, std::int64_t first)
     for (int at = 0; at < width_; ++at)
     {
         const auto c = first - turn + at + (at < turn ? width_ : 0);
-        const auto word = c < 0 || c >= w.count ? kOutside : w.columns[c].load(std::memory_order_relaxed);
+        const auto word = peak(w, c);
         auto& shown = drawn_[static_cast<std::size_t>(at)];
         if (shown == word)
             continue;

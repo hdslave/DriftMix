@@ -10,6 +10,8 @@ bool isPeerTab(std::string_view a, std::string_view b) noexcept
 {
     if (a == b)
         return false;
+    if ((a == "waves.two" && b == "waves.four") || (a == "waves.four" && b == "waves.two"))
+        return true;
     const auto isMeter = [](std::string_view id) {
         return id == "mixer.meter" || id == "mixer.image" || id == "mixer.tuner" || id == "mixer.spectrum";
     };

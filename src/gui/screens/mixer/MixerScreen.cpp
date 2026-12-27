@@ -193,8 +193,9 @@ public:
         }
         for (int i = 0; i < static_cast<int>(std::size(kActions)); ++i)
         {
-            const auto text = i == 0 && mixer_ ? "DECKS" : i == 7 && external ? "EXTERNAL" : kActions[i];
-            Button::draw(dl, ctx, action(i), {text, (i == 7 && external) || (i == 5 && phones.active()) ?
+            const auto text = i == 0 && mixer_ ? "DECKS" : i == 5 && ! mixer_ ? "4 WAVES" :
+                              i == 6 && ! mixer_ ? "2 WAVES" : i == 7 && external ? "EXTERNAL" : kActions[i];
+            Button::draw(dl, ctx, action(i), {text, (i == 7 && external) || (i == 5 && mixer_ && phones.active()) ?
                 ButtonStyle::Primary : ButtonStyle::Plain});
             if (i == 4)
                 meter(dl, ctx, host_->feeds().master(), {action(i).x + 7, 613, action(i).w - 14, 18});
@@ -301,8 +302,8 @@ private:
         case 2: return openBusChain(*host_, base::FxScope::Send);
         case 3: return openBusChain(*host_, base::FxScope::SendB);
         case 4: return openBusChain(*host_, base::FxScope::Master);
-        case 5: return host_->open("mixer.cue");
-        case 6: return host_->open("xfader");
+        case 5: return host_->open(mixer_ ? "mixer.cue" : "waves.four");
+        case 6: return host_->open(mixer_ ? "xfader" : "waves.two");
         case 7: toggle("routing.assign", 1); return true;
         case 8: return host_->open("mixer.sync");
         default: return false;

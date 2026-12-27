@@ -27,23 +27,26 @@ public:
         friend bool operator== (const Inks&, const Inks&) = default;
     };
 
-    DeckPicture(int width, int near); // in pixels, `near` rows of the part around the playhead; allocates
+    DeckPicture(int width, int near, bool overview = true); // in pixels, `near` rows of the part around the playhead; allocates
     DeckPicture(const DeckPicture&) = delete; // the image points into it
     DeckPicture& operator= (const DeckPicture&) = delete;
 
-    void update(const DeckView& v, const UiContext& ctx, const Inks& inks);
+    // A common span in beats puts songs of different recorded tempos on the same horizontal scale.
+    // Zero (single player) and songs without a grid keep the native peak resolution.
+    void update(const DeckView& v, const UiContext& ctx, const Inks& inks, int beats = 0);
+    double pixelsPerSecond() const noexcept { return rate_; }
     // Whether a frame now would show something else.
     bool dirty(const DeckView& v, double nowMs) const noexcept
     {
-        return runs(v) || another(v) || columnAt(v, v.seconds) != column_ ||
+        return runs(v) || another(v) || columnAt(v.seconds) != column_ ||
                (v.wave.known != known_ && nowMs - wholeMs_ >= kWholeMs);
     }
     const Image& near() const noexcept { return nearImage_; }
     const Image& whole() const noexcept { return wholeImage_; }
     // The pixel at which a place of the song is in the part around the playhead now; outside 0 … width it is not in it.
-    std::int64_t pixelOf(const DeckView& v, double seconds) const noexcept
+    std::int64_t pixelOf(double seconds) const noexcept
     {
-        return columnAt(v, seconds) - column_ + playhead();
+        return columnAt(seconds) - column_ + playhead();
     }
     int playhead() const noexcept { return width_ / 2; }
 
@@ -52,7 +55,8 @@ private:
     // By itself: a hand on the song moves it as told.
     static bool runs(const DeckView& v) noexcept { return v.playing && ! v.waiting && ! v.held; }
     bool another(const DeckView& v) const noexcept { return v.wave.columns != columns_ || v.wave.count != count_; } // song
-    static std::int64_t columnAt(const DeckView& v, double seconds) noexcept;
+    std::int64_t columnAt(double seconds) const noexcept;
+    std::uint32_t peak(const DeckView::Wave& wave, std::int64_t pixel) const noexcept;
     static constexpr std::uint32_t kNever = 0xFFFFFFFFu, kOutside = 0xFE000000u; // of drawn_, no column's word
     static constexpr int kParts = 4; // of the ring that a frame uploads, at most: more go together
 
@@ -72,6 +76,7 @@ private:
     std::int64_t count_ = 0;
     std::int64_t known_ = -1;            // how many columns the whole song's strip shows
     std::int64_t column_ = 0, step_ = 0;  // under the playhead, and how far it moved there
+    double rate_ = 0, stepSize_ = 1; // pixels per second, source peak columns per pixel
     double at_ = 0, atMs_ = 0, wholeMs_ = -1e9;
     bool ran_ = false;
 };
