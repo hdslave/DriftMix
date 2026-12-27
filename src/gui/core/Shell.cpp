@@ -230,6 +230,20 @@ void Shell::enterScreen(double nowMs)
     if (! nav_.hasCurrent())
         return;
     const auto& s = nav_.current();
+    // Reserve the fifth track address for its insert editor. Leaving it restores the deck
+    // selection, including on HOME, BACK, and a direct jump to another player.
+    if (screens::lineRack(s.id))
+    {
+        if (! state_.lineReturnDeck)
+            state_.lineReturnDeck = state_.selectedTrack;
+        state_.selectedTrack = base::kLineTrack + 1;
+    }
+    else if (state_.lineReturnDeck)
+    {
+        if (state_.selectedTrack == base::kLineTrack + 1)
+            state_.selectedTrack = state_.lineReturnDeck;
+        state_.lineReturnDeck = 0;
+    }
     screenSinceMs_ = nowMs;
     restartTrackText_ = true;
     stripOverride_ = nullptr;
@@ -380,6 +394,8 @@ void Shell::selectTrack(int t)
         return;               // the pad still plays through the surface path
     if (auto* hold = dynamic_cast<HoldOwner*>(body_.get()); hold != nullptr && hold->holdsTrack())
         hold->releaseHold();
+    if (state_.lineReturnDeck && screens::lineRack(nav_.current().id))
+        nav_.backTo("mixer.line");
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
     if (focus_.screen != "home" && focus_.screen != "trackSetting")
         restartTrackText_ = true;
@@ -960,7 +976,7 @@ void Shell::updateFrameModels(double nowMs)
                      (cb.kind != ContextBarKind::Menu || s.id == "home" || s.id == "mixer" || cb.preset) &&
                      viewAs<screens::QuickRoutes>("mod.quick") != nullptr;
     cb.performance = s.id == Navigator::kRoot || s.id == "mixer" || s.id == "xfader" ||
-                     s.id == "waves.four" || s.id == "waves.two" || s.id == "mixer.cue" ||
+                     s.id == "waves.four" || s.id == "waves.two" || s.id == "mixer.line" || s.id == "mixer.cue" ||
                      s.id == "mixer.sync" || s.id == screens::kDeckScreen ||
                      s.id == screens::kDeckXyScreen || s.id == "track.menu" || s.id == "track.sequence" ||
                      s.id == "track.browse" || screens::showsRackSlot(s.id);
@@ -981,7 +997,8 @@ void Shell::updateFrameModels(double nowMs)
             const auto index = static_cast<std::size_t>(i);
             const auto* player = players ? &(*players)[index] : nullptr;
             cb.decks[index] = {values_ ? screens::padColour(*this, i + 1) : i + 1,
-                               player && player->ready(), player && player->playing, player && player->waiting};
+                               player && (player->ready() || player->line), player && (player->playing || player->line),
+                               player && player->waiting};
         }
     }
     cb.presetKey = {};
@@ -1433,7 +1450,10 @@ void Shell::contextAction(ContextBar::Item item)
             selectTrack(t); // also releases any cue or scratch held on the previous deck
             if (state_.selectedTrack == t)
             {
-                if (! cb.decks[static_cast<std::size_t>(index)].loaded)
+                const auto* mixer = viewAs<screens::MixerView>("mixer");
+                if (mixer && mixer->line.route == t)
+                    open("mixer.line");
+                else if (! cb.decks[static_cast<std::size_t>(index)].loaded)
                     open("track.browse");
                 else if (current != screens::kDeckScreen)
                     open(screens::kDeckScreen);

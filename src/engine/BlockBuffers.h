@@ -3,6 +3,7 @@
 // strips and bus sums (its buffer content is then unspecified, never read).
 #pragma once
 
+#include "base/LineInput.h"
 #include "base/TrackFeed.h"
 #include "engine/Block.h"
 #include "engine/Topology.h"
@@ -37,6 +38,24 @@ struct BlockBuffers
     // Step 1: this block's engine input channels (model/InputCodes.h order, one block late; null = absent). The input
     // stage (engine/taps/InputStage) replaces a channel the soft limiter shapes with its post-limiter copy.
     std::array<const float*, model::input::kMaxInputs> inputs {};
+    // The audio thread takes one snapshot before the parallel strip pass. On a route change
+    // the old and new destinations get complementary ramps, including a switch to/from OFF.
+    base::LineInput line {};
+    int previousLine = 0;
+    bool lineAt(int channel) const noexcept { return line.route == channel || previousLine == channel; }
+    void patchLine(int channel, StereoBlock& block, bool hasSong) const noexcept
+    {
+        const float* l = inputs[model::input::kInLineL];
+        const float* r = inputs[model::input::kInLineR];
+        for (int i = 0; i < kBlockFrames; ++i)
+        {
+            const float x = static_cast<float>(i + 1) / kBlockFrames;
+            const float in = previousLine == line.route ? 1.0f : line.route == channel ? x : 1 - x;
+            const float song = hasSong ? 1 - in : 0;
+            block.l[i] = (l ? l[i] * in : 0) + (hasSong ? block.l[i] * song : 0);
+            block.r[i] = (r ? r[i] * in : 0) + (hasSong ? block.r[i] * song : 0);
+        }
+    }
     // The monitored input (the sampler's SOURCE, LINE IN while it resamples): the input monitor, the input meter and
     // the BPM detection; null = no input. Set by the input stage.
     const float* inputL = nullptr;

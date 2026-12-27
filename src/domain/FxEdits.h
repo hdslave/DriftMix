@@ -60,7 +60,7 @@ namespace domain
 bool placeFxDevice(edit::CommandBus&, int scene, int track, base::FxSlot slot, base::FxSlot destination);
 // How many devices the track's chain takes: a DECK track's fewer. They are the first places of its order; an edit that
 // would put a device on a later one is refused.
-int deviceRoom(const model::Track&) noexcept;
+int deviceRoom(const model::Track&, int track = -1) noexcept;
 // The track's chain cut to its first `room` devices (its type changes): the rest go as NONE would take them, `removed`
 // of them. Null: they all fit.
 std::unique_ptr<edit::Command> trimDevices(const model::Project&, int scene, int track, int room, int& removed);

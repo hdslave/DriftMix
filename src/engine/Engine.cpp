@@ -1084,6 +1084,8 @@ void Engine::stepInputs() noexcept
     // Before SamplingStage::input: its limiter replaces a shaped channel's pointer with a processed copy.
     dryLineIn_ = {b.inputs[model::input::kInLineL], b.inputs[model::input::kInLineR]};
     sampling_.input(b);
+    b.previousLine = b.line.route;
+    b.line = lineInput();
     if (inputTapUsers_.load(std::memory_order_relaxed) > 0) // AUDIO INPUT BPM, AUDIO IN sync
     {
         const auto origin = static_cast<std::int64_t>(ctx_.blockIndex) * kBlockFrames - inputTap_->head();
@@ -1470,7 +1472,8 @@ void Engine::stepTracks() noexcept
     fx_.beginBlock(fxContext(), ctx_.startedThisBlock);
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
-    const int activeInserts = fx_.fillHooks(hooks_);
+    const bool thru = b.lineAt(base::LineInput::kThru);
+    const int activeInserts = fx_.fillHooks(hooks_, thru);
     // Overlap the wake with track setup, after draining edits and scheduling events.
     slots_.wakeHelper();
     stretch_.beginBlock(voice::stretch::governorInput(fx_, activeInserts));
@@ -1539,9 +1542,27 @@ void Engine::stepTracks() noexcept
     const bool master = xyFx_.routedOutput() == 0 && xyFx_.routedTracks() != 0;
     hooks_.xyFx = master ? &xyFx_ : nullptr;
     mixer_.setXyTracks(master && xyFx_.routedTracks() > 0 ? static_cast<std::uint16_t>(xyFx_.routedTracks()) : 0);
-    slots_.setKeepAlive(afs_.keepAliveMask());
+    unsigned live = 0;
+    for (int t = 0; t < base::kDecks; ++t)
+        if (b.lineAt(t + 1))
+            live |= 1u << t;
+    slots_.setKeepAlive(afs_.keepAliveMask() | live);
     b.cueCapture = outputs_.hasPhones() ? outputs_.headphones().beginCue(cueSelection()) : 0;
     slots_.process(b, hooks_, idle && activeInserts == 0);
+    // Let a disconnected delay or reverb decay in silence. Nothing from it reaches the
+    // master or the direct pairs. Stop once the rack has gone to sleep.
+    if (thru)
+        lineTail_ = hooks_.insert[base::kLineTrack] != nullptr;
+    else if (lineTail_)
+    {
+        lineTail_ = fx_.insertRings(base::kLineTrack);
+        if (lineTail_)
+        {
+            auto& tail = b.track[base::kLineTrack];
+            tail.clear();
+            fx_.processInsert(base::kLineTrack, tail.l, tail.r);
+        }
+    }
 }
 
 void Engine::stepSend() noexcept { mixer_.processSend(*b_, hooks_); }
@@ -1550,6 +1571,8 @@ void Engine::stepMaster() noexcept
 {
     auto& b = *b_;
     outputs_.monitor(b, mixer_);
+    if (b.line.route || b.previousLine)
+        mixer_.setMonitorInput(nullptr, nullptr); // never add a second, unprocessed copy to the master
     // PREVIEW MONITOR = HEADPHONES: the headphones' own bus; with no headphone port (the desktop), MAIN as MASTER.
     if (preview_.active() && previewPhonesOnly_ && outputs_.hasPhones())
     {

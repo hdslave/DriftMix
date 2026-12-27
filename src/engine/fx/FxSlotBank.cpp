@@ -64,7 +64,7 @@ void FxSlotBank::Hook::process(float* l, float* r) noexcept
         bank->processMaster(l, r);
 }
 
-int FxSlotBank::fillHooks(mix::Hooks& h) noexcept
+int FxSlotBank::fillHooks(mix::Hooks& h, bool lineStrip) noexcept
 {
     int active = 0;
     static constexpr std::array<bool, kInsertSlots> off {};
@@ -72,7 +72,9 @@ int FxSlotBank::fillHooks(mix::Hooks& h) noexcept
         h.insert.fill(nullptr);
     else
     {
-        for (int t = 0; t < base::kDecks; ++t)
+        h.insert[base::kLineTrack] = nullptr;
+        const int strips = base::kDecks + (lineStrip ? 1 : 0);
+        for (int t = 0; t < strips; ++t)
         {
             // The mixer needs one hook per rack. The stretch governor charges for every active slot.
             const int before = active;

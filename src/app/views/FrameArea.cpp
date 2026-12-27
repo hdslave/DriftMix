@@ -335,6 +335,7 @@ struct FrameState
                 if (ctx.samples && ctx.engine->engine().cueSelection().input == base::CueInput::LinkSend)
                     ctx.samples->preview().stop();
                 ctx.engine->engine().setCueSelection({});
+                ctx.engine->engine().setLineInput({});
             }
             openedGeneration = ctx.bus->generation();
             requestedScene = requestedPattern = -1; // a switch still on its way was the last project's
@@ -565,6 +566,7 @@ struct FrameState
         chain(base::inOrder(base::kMasterFxSlots, scene.masterOrder), mixer.masterFx, mixer.masterDevices);
         mixer.busPage = busPage;
         mixer.cue = ctx.engine != nullptr ? ctx.engine->engine().cueSelection() : base::CueSelection{};
+        mixer.line = ctx.engine ? ctx.engine->engine().lineInput() : base::LineInput {};
         mixer.linkAvailable = ctx.midi && ctx.engine && ctx.engine->engine().outputs().hasPhones();
         mixer.sendAvailable = ctx.midi && ctx.samples && ctx.samples->hasLinkAudition();
         mixer.linkState = base::LinkState::Off;
@@ -757,6 +759,19 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
 void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s)
 {
     r.addView("mixer", [s] { return static_cast<const void*>(s->mixerView()); });
+    r.addCommand("mixer.line", [s](const UiCommand& c) {
+        if (! s->ctx.engine || c.a < 0 || c.a > base::LineInput::kThru || c.b < 0 || c.b > 127 ||
+            (c.c != 0 && c.c != 1))
+            return false;
+        auto& engine = s->ctx.engine->engine();
+        if (c.a == base::LineInput::kThru &&
+            s->project().scenes[at(s->current().first)].routing.assignMode == model::AssignMode::EightChannel)
+            return false;
+        if (s->ctx.decks && base::deckIndex(c.a - 1) && engine.lineInput().route != c.a)
+            s->ctx.decks->setPlaying(s->current().first, c.a - 1, false);
+        engine.setLineInput({static_cast<std::uint8_t>(c.a), static_cast<std::uint8_t>(c.b), c.c != 0});
+        return true;
+    });
     r.addCommand("mixer.setCue", [s](const UiCommand& c) {
         if (s->ctx.engine == nullptr || c.a < 0 || c.a > static_cast<int>(base::kDeckMask) ||
             c.b < 0 || c.b > static_cast<int>(base::CueInput::LinkSend))

@@ -162,7 +162,8 @@ void registerPluginXy(ScreenRegistry& screens, BodyRegistry& bodies)
         return std::make_unique<PluginXyPad>(args.host);
     });
     // One under each DEVICE CHAIN (ChainScreens.h), so BACK returns to the chain it was opened from.
-    for (const auto& [id, parent] : {std::pair{chain::kTrackXy, chain::kTrack}, std::pair{chain::kMixerXy, chain::kMixer}})
+    for (const auto& [id, parent] : {std::pair{chain::kTrackXy, chain::kTrack}, std::pair{chain::kMixerXy, chain::kMixer},
+                                     std::pair{chain::kLineXy, chain::kLine}})
         screens.add(ScreenSpec{.id = id, .title = "PLUGIN XY", .parent = parent,
                                .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
                                .rail = {}, .bodyComponent = "PluginXyPad", .strip = {"XY PAD", {}}});

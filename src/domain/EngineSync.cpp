@@ -240,7 +240,7 @@ void EngineSync::installFxSlot(const model::Project& project, int scene, int slo
 {
     int address = 0, track = 0;
     fxSlotOfEngine(slot, address, track);
-    if (slot < engine::fxbank::kInsertSlots && ! base::deckIndex(track))
+    if (slot < engine::fxbank::kInsertSlots && ! base::deckIndex(track) && track != base::kLineTrack)
         return;
     const auto kind = engine::fxbank::FxSlotBank::kindOf(slot);
     const auto settings = engine::fxbank::settingsOf(fxSlotOf(project, address, scene, track), kind, fx_.types(kind));

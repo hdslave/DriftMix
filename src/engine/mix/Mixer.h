@@ -338,6 +338,7 @@ private:
     std::array<std::optional<int>, kScenes> sceneMasterVolume_ {};
     std::uint16_t stepAllowed_ = 0xffffu; // pattern and solo gates before strip and step mutes
     std::uint16_t stepMuted_ = 0; // STOP STEPS tracks that mute / solo would silence: their steps are skipped
+    GainRamp lineLevel_;
     GainRamp returnRamp_, returnBRamp_, masterRamp_, trimRamp_, returnRoute_;
     SoftLimiter limiter_;
     bool stockPlayback_ = false;

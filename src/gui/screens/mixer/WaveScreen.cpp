@@ -84,12 +84,15 @@ public:
             {
                 const RectF field {kLeft, r.y + 8, kColumns * DeckWave::kPixel, r.h - 16};
                 draw::controlFace(dl, p, field, p.surface2, tokens::radiusS);
-                const auto label = d.state == DeckView::State::Loading ? "LOADING" :
+                const auto label = d.line ? "LIVE INPUT   /   IN 1-2" : d.state == DeckView::State::Loading ? "LOADING" :
                                    d.state == DeckView::State::Failed ? "LOAD FAILED   /   RETRY" : "TAP TO LOAD";
                 dl.text(field.x + field.w / 2, CapMid {field.y + field.h / 2}, Align::Centre,
                         TextStyleId::Label, p.text1, label);
             }
-            deckTransport(dl, ctx, key(r, 0), d.ready(), d.playing && ! d.cueing);
+            if (d.line)
+                Button::draw(dl, ctx, key(r, 0), {"IN 1-2", ButtonStyle::Primary});
+            else
+                deckTransport(dl, ctx, key(r, 0), d.ready(), d.playing && ! d.cueing);
             Button::draw(dl, ctx, key(r, 1), {"SYNC", active(d.sync), ! d.ready()});
             const bool pfl = (hp.pads & (1u << (t - 1))) != 0;
             const auto phones = key(r, 2);
@@ -98,7 +101,7 @@ public:
                     pfl ? p.bg : p.text1, "HP CUE");
             if (two_)
             {
-                Button::draw(dl, ctx, key(r, 3), {"LOAD"});
+                Button::draw(dl, ctx, key(r, 3), {d.line ? "INPUT" : "LOAD"});
                 Button::draw(dl, ctx, key(r, 4), {"MUTE", active(muted)});
                 Button::draw(dl, ctx, key(r, 5), {d.loop.active ? "EXIT" : "LOOP 4", active(d.loop.active),
                                                    ! d.ready() || (! d.loop.active && d.beat <= 0)});
@@ -178,6 +181,8 @@ private:
     bool player()
     {
         const auto* d = host_->viewAs<DeckView>(kDeckView);
+        if (d && d->line)
+            return host_->open("mixer.line");
         return host_->open(d && d->ready() && ! host_->state().shift ? kDeckScreen : "track.browse");
     }
     bool activate(int i)
@@ -202,6 +207,8 @@ private:
     bool press(int k, int t)
     {
         const auto* d = host_->viewAs<DeckView>(kDeckView);
+        if (d && d->line && (k == 0 || k == 3))
+            return host_->open("mixer.line");
         switch (k)
         {
         case 0:

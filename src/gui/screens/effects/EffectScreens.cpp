@@ -1112,6 +1112,8 @@ private:
             return canMove(slots, key == Earlier ? -1 : 1);
         if (key == Remove)
             return occupied;
+        if (track() == base::kLineTrack + 1 && (key == Send || key == SendB || key == SendAmount))
+            return false;
         if (key == SendAmount)
             return base::isFxSend(slot_);
         return true;
@@ -1132,7 +1134,8 @@ private:
             const bool enabled = rackKeyEnabled(key, slots, selected);
             const auto style = key == static_cast<int>(scope) ? ButtonStyle::Primary :
                                key == Remove ? ButtonStyle::Destructive : ButtonStyle::Plain;
-            Button::draw(dl, ctx, rackKeyRect(key), {labels[key], style, ! enabled, false, focus == key});
+            const auto label = key == Track && track() == base::kLineTrack + 1 ? "IN 1-2" : labels[key];
+            Button::draw(dl, ctx, rackKeyRect(key), {label, style, ! enabled, false, focus == key});
         }
         if (base::isFxSend(slot_))
             paintSendAmount(dl, ctx);
@@ -2677,7 +2680,8 @@ void registerEffects(ScreenRegistry& screens, BodyRegistry& bodies)
     // DEVICE CHAIN and its DEVICE PANEL, once under TRACK MENU and once under MIXER (ChainScreens.h): one body, one
     // look, and BACK returns to where the chain was opened.
     for (const auto& [chainId, editorId, parent] : {std::tuple{chain::kTrack, chain::kTrackEditor, "track.menu"},
-                                                    std::tuple{chain::kMixer, chain::kMixerEditor, "mixer"}})
+                                                    std::tuple{chain::kMixer, chain::kMixerEditor, "mixer"},
+                                                    std::tuple{chain::kLine, chain::kLineEditor, "mixer.line"}})
     {
         screens.add(ScreenSpec {.id = chainId, .title = "DEVICE CHAIN", .parent = parent,
                                 .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
