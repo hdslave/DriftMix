@@ -294,7 +294,7 @@ struct EffectsPart
                 h = (h ^ static_cast<std::uint32_t>(slot)) * 16777619u;
         };
         hashOrder(slots.trackOrder);
-        slots.trackRoom = static_cast<std::size_t>(domain::deviceRoom(current.tracks[static_cast<std::size_t>(track)]));
+        slots.trackRoom = static_cast<std::size_t>(domain::deviceRoom(current.tracks[static_cast<std::size_t>(track)], track));
         h = (h ^ static_cast<std::uint32_t>(slots.trackRoom)) * 16777619u;
         hashOrder(slots.sendOrder);
         hashOrder(slots.sendBOrder);

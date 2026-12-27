@@ -206,8 +206,10 @@ public:
     }
     void processInsert(int track, float* l, float* r) noexcept
     {
-        for (const int unit : insertOrder_[static_cast<std::size_t>(track)])
+        const int count = track == base::kLineTrack ? base::kLineDevices : kInsertUnits;
+        for (int i = 0; i < count; ++i)
         {
+            const auto unit = insertOrder_[static_cast<std::size_t>(track)][static_cast<std::size_t>(i)];
             const int s = insertSlot(track, unit);
             auto& processor = slot(s);
             if (insertProcessesAudio(processor))
@@ -241,7 +243,7 @@ public:
     const ::fx::ProcessContext& context() const noexcept { return ctx_; }
     // Idle slots get null hooks (Send null = Send FX Off = silent return, which is what an idle Send produces).
     // Return the number of active track inserts for this block's time-stretch budget.
-    int fillHooks(mix::Hooks& h) noexcept;
+    int fillHooks(mix::Hooks& h, bool lineStrip = false) noexcept;
     // Tracks not in `b.activeTracks` whose inserts are not idle (delay/reverb tails): their buffers are cleared so the
     // insert runs from silence; the caller ORs the result into b.activeTracks.
     std::uint32_t claimTailTracks(BlockBuffers& b) noexcept;

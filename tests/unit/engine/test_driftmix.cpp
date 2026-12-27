@@ -2,6 +2,7 @@
 #include "engine/taps/TrackTap.h"
 #include "base/FxSlot.h"
 #include "engine/mix/Xfader.h"
+#include "engine/mix/TrackSlot.h"
 
 #include <catch_amalgamated.hpp>
 #include <algorithm>
@@ -352,4 +353,76 @@ TEST_CASE("DriftMix Link Cue keeps time across repeated ring wraps and uneven pa
     }
     CHECK_FALSE(full);
     CHECK_FALSE(lost);
+}
+
+TEST_CASE("DriftMix line swap feeds just its physical output pair, even with all songs idle", "[driftmix]")
+{
+    FourDecks mix;
+    engine::mix::TrackSlots slots;
+    slots.attach(nullptr, nullptr, &mix.mixer);
+    std::array<float, base::kBlockFrames> l {}, r {};
+    l.fill(0.25f);
+    r.fill(-0.125f);
+    mix.b.inputs[0] = l.data();
+    mix.b.inputs[1] = r.data();
+    REQUIRE(mix.outputs.set(engine::mix::RoutingParam::AssignMode, mix.scene, 1));
+    for (int deck = 1; deck <= 4; ++deck)
+    {
+        const unsigned bit = 1u << (deck - 1);
+        mix.b.line.route = static_cast<std::uint8_t>(deck);
+        slots.setKeepAlive(bit);
+        for (int n = 0; n < 10; ++n)
+        {
+            slots.process(mix.b, mix.hooks, true);
+            mix.mixer.processSend(mix.b, mix.hooks);
+            mix.mixer.processMaster(mix.b, mix.hooks);
+            mix.outputs.process(mix.b, mix.mixer);
+            mix.b.previousLine = deck;
+        }
+        CHECK(mix.b.activeTracks == bit);
+        const auto& ch = mix.outputs.outputs().ch;
+        for (int c = 0; c < 8; ++c)
+        {
+            const auto* channel = ch[static_cast<std::size_t>(c)];
+            const float expected = c / 2 + 1 != deck ? 0 : c % 2 ? r[0] : l[0];
+            CHECK((channel ? channel[0] : 0.0f) == expected);
+        }
+    }
+}
+
+TEST_CASE("DriftMix line fifth strip follows its inserts and mute before the master", "[driftmix]")
+{
+    FourDecks mix;
+    ReturnProbe input, master;
+    input.gain = 0.5f;
+    master.gain = 0.75f;
+    mix.hooks.insert[base::kLineTrack] = &input;
+    mix.hooks.masterFx = &master;
+    std::array<float, base::kBlockFrames> l {}, r {};
+    l.fill(0.25f);
+    r.fill(-0.125f);
+    mix.b.inputs[0] = l.data();
+    mix.b.inputs[1] = r.data();
+    mix.run();
+    CHECK(input.calls == 0);
+    mix.b.line.route = base::LineInput::kThru;
+    mix.run(1);
+    mix.b.previousLine = mix.b.line.route;
+    mix.run(2);
+    CHECK(input.calls == 3);
+    CHECK(input.input == l[0]);
+    constexpr float decks = 10.0f / 64;
+    CHECK(master.input == decks + 0.5f * l[0]);
+    CHECK(mix.b.master.l[0] == 0.75f * (decks + 0.5f * l[0]));
+    CHECK(mix.b.master.r[0] == 0.75f * (-decks + 0.5f * r[0]));
+    mix.b.line.mute = true;
+    mix.run(2);
+    CHECK(master.input == decks);
+    mix.b.line = {};
+    mix.run(1);
+    mix.b.previousLine = 0;
+    const int before = input.calls;
+    mix.run();
+    CHECK(input.calls == before);
+    CHECK(master.input == decks);
 }

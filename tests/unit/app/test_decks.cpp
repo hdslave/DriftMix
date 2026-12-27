@@ -17,6 +17,7 @@
 
 #include "base/threads/ThreadMap.h"
 #include "base/os/Memory.h"
+#include "domain/FxEdits.h"
 #include "domain/SampleEdits.h"
 #include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
@@ -25,6 +26,7 @@
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/browse/BrowseView.h"
+#include "gui/screens/effects/FxView.h"
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/utility/SongDataView.h"
 #include "model/Project.h"
@@ -88,8 +90,8 @@ fs::path folder(const char* name)
 
 struct Rig
 {
-    explicit Rig(const char* name)
-        : lib(folder(name)), samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }), engine(2, 0, 44100),
+    explicit Rig(const char* name, int inputs = 0)
+        : lib(folder(name)), samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }), engine(2, inputs, 44100),
           decks(std::make_unique<app::DeckHost>(bus, engine.bridge(), samples.workers(), base::threads::ThreadMap {},
                                                 [this] { return samples.tracks().roots(); }, app::DeckHost::Occupied {},
                                                 lib / "Songs", &samples.scheduler()))
@@ -117,6 +119,8 @@ struct Rig
             decks->install();
             float* outs[] = {left.data(), right.data()};
             hal::AudioIO io;
+            const float* ins[] = {inputL.data(), inputR.data()};
+            io.inputs = std::span<const float* const>(ins, static_cast<std::size_t>(engine.inputChannels()));
             io.outputs = std::span<float* const>(outs, 2);
             io.frames = 256;
             engine.process(io);
@@ -186,6 +190,7 @@ struct Rig
     app::EngineHost engine;
     edit::CommandBus bus;
     std::unique_ptr<app::DeckHost> decks;
+    std::array<float, 256> inputL {}, inputR {};
     std::vector<float> left = std::vector<float>(256), right = std::vector<float>(256);
 };
 } // namespace
@@ -1708,4 +1713,139 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     tap(980, 295);
     CHECK(shell.current().id == "track.browse");
     CHECK(shell.state().selectedTrack == 1);
+}
+
+TEST_CASE("DriftMix line input replaces one deck or joins four players on a fifth insert strip", "[driftmix]")
+{
+    Rig rig("driftmix-line", 2);
+    std::ranges::fill(rig.inputL, 0.125f);
+    std::ranges::fill(rig.inputR, -0.0625f);
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    app::AppContext context;
+    context.settings = &settings;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                               fs::path {}, context);
+    auto& shell = host->shell();
+    auto& engine = rig.engine.engine();
+    platform::shared::MemorySurface screen({800, 480});
+    double now = 1000;
+    const auto draw = [&] {
+        rig.run(6);
+        host->frame(screen, now += 50);
+    };
+    const auto tap = [&](float x, float y) {
+        for (auto kind : {hal::TouchEvent::Kind::Down, hal::TouchEvent::Kind::Up})
+            host->touch({kind, static_cast<int>(std::lround(x / gui::touch::kToCanvas)),
+                         static_cast<int>(std::lround(y / gui::touch::kToCanvas))}, ++now);
+        draw();
+    };
+    REQUIRE(shell.open("mixer"));
+    draw();
+    CHECK(engine.lineInput().route == 0);
+    CHECK(rig.left.back() == 0);
+    CHECK_FALSE(shell.command({"mixer.line", 6, 100}));
+    CHECK_FALSE(shell.command({"mixer.line", 5, 128}));
+    tap(920, 600);
+    REQUIRE(shell.current().id == "mixer.line");
+    tap(1150, 295);
+    REQUIRE(engine.lineInput().route == 5);
+    for (int i = 0; i < 6; ++i)
+        draw();
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-line.ppm"));
+    const auto l = rig.left.back(), r = rig.right.back();
+    REQUIRE(l > 0.001f);
+    CHECK(r == Catch::Approx(-l * 0.5f));
+    tap(1150, 420);
+    CHECK(engine.lineInput().mute);
+    CHECK(rig.left.back() == 0);
+    tap(1150, 420);
+    tap(730, 420);
+    CHECK(engine.lineInput().level == 95);
+    CHECK(rig.left.back() < l);
+    tap(910, 420);
+    CHECK(rig.left.back() == Catch::Approx(l));
+    tap(780, 580);
+    CHECK(engine.cueSelection().input == base::CueInput::Stereo);
+    tap(780, 580);
+    for (int i = 1; i <= 4; ++i)
+    {
+        tap(110 + static_cast<float>(i) * 209, 295);
+        CHECK(engine.lineInput().route == i);
+        CHECK(rig.left.back() == Catch::Approx(l));
+        CHECK(rig.right.back() == Catch::Approx(r));
+        tap(1150, 420);
+        CHECK(rig.left.back() == 0);
+        tap(1150, 420);
+    }
+    tap(115, 295);
+    CHECK(rig.left.back() == 0);
+
+    rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}});
+    for (int i = 0; i < base::kDecks; ++i)
+    {
+        REQUIRE(rig.ready(i));
+        rig.decks->setPlaying(0, i, true);
+    }
+    REQUIRE(shell.open("mixer.line"));
+    draw();
+    tap(530, 295); // deck two
+    REQUIRE(engine.lineInput().route == 2);
+    const auto parked = rig.status(1).position;
+    draw();
+    CHECK_FALSE(rig.status(1).playing);
+    CHECK(rig.status(1).position == parked);
+    CHECK(rig.track(0, 1).deck.song == "song:two");
+    shell.selectTrack(2);
+    CHECK_FALSE(shell.command({gui::screens::kDeckPlay}));
+    host->control({hal::ControlEvent::Kind::Press, hal::Control::Pad2, 100}, ++now);
+    host->control({hal::ControlEvent::Kind::Release, hal::Control::Pad2, 0}, ++now);
+    draw();
+    CHECK_FALSE(rig.status(1).playing);
+    CHECK(rig.status(0).playing);
+    CHECK(rig.status(2).playing);
+    CHECK(rig.status(3).playing);
+    tap(1150, 295);
+    REQUIRE(engine.lineInput().route == 5);
+    REQUIRE(shell.command({gui::screens::kDeckPlay}));
+    draw();
+    for (int i = 0; i < base::kDecks; ++i)
+        CHECK(rig.status(i).playing);
+    const auto select = [&](int unit, model::EffectType type) {
+        return domain::selectFxType(rig.bus, static_cast<int>(base::insertFxSlot(unit)), 0, base::kLineTrack, type);
+    };
+    CHECK(select(0, model::EffectType::Compressor));
+    CHECK(select(1, model::EffectType::Chorus));
+    CHECK(select(2, model::EffectType::MultiModeFilter));
+    CHECK_FALSE(select(3, model::EffectType::Distortion));
+    tap(1100, 590);
+    REQUIRE(shell.current().id == "line.rack");
+    CHECK(shell.state().selectedTrack == 5);
+    const auto* slots = shell.viewAs<gui::screens::FxSlotsView>("fx.slots");
+    REQUIRE(slots);
+    CHECK(slots->trackRoom == 3);
+    for (int i = 0; i < 6; ++i)
+        draw();
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-line-rack.ppm"));
+    for (int unit = 0; unit < 3; ++unit)
+        CHECK(engine.fx().pendingType(engine::fxbank::insertSlot(base::kLineTrack, unit)) >= 0);
+    CHECK(engine.fx().pendingType(engine::fxbank::insertSlot(base::kLineTrack, 3)) < 0);
+    shell.back();
+    draw();
+    CHECK(shell.current().id == "mixer.line");
+    CHECK(shell.state().selectedTrack == 2);
+    CHECK(engine.lineInput().route == 5);
+    tap(115, 295);
+    CHECK(engine.lineInput().route == 0);
+    tap(450, 580);
+    REQUIRE(shell.current().id == "mixer");
+    tap(1060, 600);
+    CHECK_FALSE(shell.command({"mixer.line", 5, 100}));
+    CHECK(shell.command({"mixer.line", 3, 100}));
+    rig.project({});
+    rig.bus.flush(); // deliver the project change to the same observers as the application
+    draw();
+    CHECK(engine.lineInput().route == 0);
 }

@@ -27,8 +27,17 @@ constexpr unsigned knownCostUs(unsigned costUs) noexcept { return costUs == 0 ? 
 bool TrackSlots::renderSource(std::size_t t, voice::LayerRead* layer) noexcept
 {
     auto& blk = b_->track[t];
+    // Park the selected player and discard pad/MIDI starts while its live input is connected.
+    if (b_->line.route == t + 1 && sources_ != nullptr)
+        if (auto* player = sources_->instrument(static_cast<int>(t)))
+            player->allNotesOff(0);
     bool on = sources_ != nullptr && sources_->render(static_cast<int>(t), b_->inputs.data(),
                                                      static_cast<int>(b_->inputs.size()), blk.l, blk.r, layer);
+    if (b_->lineAt(static_cast<int>(t) + 1))
+    {
+        b_->patchLine(static_cast<int>(t) + 1, blk, on);
+        on = true;
+    }
     if (! on)
     {
         // fillHooks has already visited all six slots. A null hook rules out a tail for this block.

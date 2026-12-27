@@ -157,13 +157,16 @@ FxSlotState sceneState(const model::Project& p, int scene, const FxSlotBank& ban
     st.fxMode = static_cast<std::uint8_t>(sc.routing.fxMode);
     st.quirkMask = quirkMask;
     const auto ins = bank.types(::fx::SlotKind::Insert);
-    for (int t = 0; t < base::kDecks; ++t)
+    for (int t = 0; t <= base::kLineTrack; ++t)
     {
         const auto& track = sc.tracks[static_cast<std::size_t>(t)];
         st.insertOrder[static_cast<std::size_t>(t)] = base::validInsertOrder(track.insertOrder);
-        for (int u = 0; u < kInsertUnits; ++u)
-            st.slot[static_cast<std::size_t>(insertSlot(t, u))] =
-                settingsOf(track.insertFx[static_cast<std::size_t>(u)], ::fx::SlotKind::Insert, ins);
+        const int count = t == base::kLineTrack ? base::kLineDevices : kInsertUnits;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto u = st.insertOrder[static_cast<std::size_t>(t)][static_cast<std::size_t>(i)];
+            st.slot[static_cast<std::size_t>(insertSlot(t, u))] = settingsOf(track.insertFx[u], ::fx::SlotKind::Insert, ins);
+        }
     }
     st.slot[kSendSlot] = settingsOf(sc.sendFx, ::fx::SlotKind::Send, bank.types(::fx::SlotKind::Send));
     st.slot[kMasterSlot] = settingsOf(sc.masterFx, ::fx::SlotKind::Master, bank.types(::fx::SlotKind::Master));

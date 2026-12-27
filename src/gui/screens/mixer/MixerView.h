@@ -4,6 +4,7 @@
 #pragma once
 
 #include "base/CueSelection.h"
+#include "base/LineInput.h"
 
 #include <string_view>
 
@@ -18,5 +19,6 @@ struct MixerView
     bool linkAvailable = false, sendAvailable = false;
     base::LinkState linkState = base::LinkState::Off;
     int linkSource = 0;
+    base::LineInput line {};
 };
 } // namespace gui::screens

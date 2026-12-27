@@ -21,14 +21,20 @@ inline constexpr std::string_view kTrack = "track.rack", kTrackEditor = "track.r
                                   kTrackXy = "track.rack.xy";
 inline constexpr std::string_view kMixer = "mixer.busFx", kMixerEditor = "mixer.busFx.editor",
                                   kMixerXy = "mixer.busFx.xy";
+inline constexpr std::string_view kLine = "line.rack", kLineEditor = "line.rack.editor", kLineXy = "line.rack.xy";
 } // namespace chain
 
-constexpr bool isDeviceChain(std::string_view id) noexcept { return id == chain::kTrack || id == chain::kMixer; }
+constexpr bool lineRack(std::string_view id) noexcept
+{
+    return id == chain::kLine || id == chain::kLineEditor || id == chain::kLineXy;
+}
+
+constexpr bool isDeviceChain(std::string_view id) noexcept { return id == chain::kTrack || id == chain::kMixer || id == chain::kLine; }
 constexpr bool isDeviceEditor(std::string_view id) noexcept
 {
-    return id == chain::kTrackEditor || id == chain::kMixerEditor;
+    return id == chain::kTrackEditor || id == chain::kMixerEditor || id == chain::kLineEditor;
 }
-constexpr bool isDeviceXy(std::string_view id) noexcept { return id == chain::kTrackXy || id == chain::kMixerXy; }
+constexpr bool isDeviceXy(std::string_view id) noexcept { return id == chain::kTrackXy || id == chain::kMixerXy || id == chain::kLineXy; }
 // A screen that shows the device at UiState::rackSlot: a chain, its DEVICE PANEL or its PLUGIN XY.
 constexpr bool showsRackSlot(std::string_view id) noexcept
 {
@@ -41,10 +47,14 @@ constexpr bool fromMixer(std::string_view id) noexcept
 // The DEVICE PANEL and PLUGIN XY under the chain screen `id`.
 constexpr std::string_view deviceEditorOf(std::string_view id) noexcept
 {
+    if (lineRack(id))
+        return chain::kLineEditor;
     return fromMixer(id) ? chain::kMixerEditor : chain::kTrackEditor;
 }
 constexpr std::string_view deviceXyOf(std::string_view id) noexcept
 {
+    if (lineRack(id))
+        return chain::kLineXy;
     return fromMixer(id) ? chain::kMixerXy : chain::kTrackXy;
 }
 

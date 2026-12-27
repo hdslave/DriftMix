@@ -144,7 +144,7 @@ bool commit(edit::CommandBus& bus, int slot, int scene, int track, model::Effect
         const auto& t = bus.project().scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))]
                                      .tracks[static_cast<std::size_t>(track & (base::kTracks - 1))];
         const auto order = base::validInsertOrder(t.insertOrder);
-        if (std::ranges::find(order, static_cast<std::uint8_t>(unit)) - order.begin() >= deviceRoom(t))
+        if (std::ranges::find(order, static_cast<std::uint8_t>(unit)) - order.begin() >= deviceRoom(t, track))
             return false;
     }
     auto change =
@@ -302,8 +302,10 @@ bool placeFxDevice(edit::CommandBus& bus, int scene, int track, base::FxSlot slo
     });
 }
 
-int deviceRoom(const model::Track& t) noexcept
+int deviceRoom(const model::Track& t, int track) noexcept
 {
+    if (track == base::kLineTrack)
+        return base::kLineDevices;
     return t.type == model::TrackType::Deck ? model::DeckTrack::kMaxDevices : base::kInsertsPerTrack;
 }
 

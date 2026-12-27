@@ -61,6 +61,14 @@ Each deck has an insert chain. **SEND A** and **SEND B** have four device slots 
 
 Tap **INTERNAL** or **EXTERNAL** to change the scene's mode. Lower levels before switching. External pairs carry the individual decks after inserts, crossfade, pan and fader. For an external mixer, bypass **XFADER** and set deck levels as needed. The four pairs exclude the shared effects returns and master processing. The internal master remains available for headphone blending and network monitoring.
 
+### Stereo line input
+
+Open **MIXER → IN 1-2**. Start with levels down. **CUE IN 1-2** previews the stereo pair in headphones even when the input is off. It replaces any other input preview and keeps the deck cues.
+
+- Choose **DECK 1** through **DECK 4** to pause that player and feed IN 1–2 through its inserts, fader, sends and crossfader side. In EXTERNAL mode it uses that deck’s physical pair. The song stays loaded. Select **OFF**, then press play to resume it.
+- **5 THRU** keeps all four players and sends IN 1–2 through a separate three-slot **DEVICE CHAIN** into the internal master. This strip has its own level and mute and bypasses the crossfader. Turn the selector for fine level changes. The input has no song player or pad.
+- **OFF** disconnects the live feed. Choose it before switching from 5 THRU to EXTERNAL, where all four stereo outputs are occupied. The route starts off when opening a project. The fifth strip’s devices are stored in the scene.
+
 ## Link Cue
 
 Choose one direction at a time in **HP CUE**. Both use the documented [PRO DJ LINK Touch Audio protocol](https://djl-analysis.deepsymmetry.org/djl-analysis/touch_audio.html) on a wired IPv4 subnet. Keep the MIDI service enabled. Tempo sync is independent. Both directions are experimental until tested on the SP-16 with compatible players and mixers.

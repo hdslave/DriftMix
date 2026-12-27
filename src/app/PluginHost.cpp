@@ -182,7 +182,7 @@ base::Result<void> PluginHost::checkSelection(int scene, bool replacing, int req
         int slot = 0, track = 0;
         domain::fxSlotOfEngine(e, slot, track);
         const auto& effect = domain::fxSlotOf(project, slot, scene, track);
-        assigned += base::deckIndex(track) && effect.type == model::EffectType::Plugin && ! effect.plugin.id.empty() ? 1 : 0;
+        assigned += (base::deckIndex(track) || track == base::kLineTrack) && effect.type == model::EffectType::Plugin && ! effect.plugin.id.empty() ? 1 : 0;
     }
     return active + requested + alsoActive > opt_.maxActive || assigned + requested > opt_.maxActive
                ? R::failure("Active plug-in limit reached")
@@ -608,7 +608,7 @@ void PluginHost::reconcileFx(const plugin::clap::StateStore& store)
             int slot = 0, track = 0;
             domain::fxSlotOfEngine(e, slot, track);
             const auto& fx = domain::fxSlotOf(project, slot, s, track);
-            const bool wanted = base::deckIndex(track) && fx.type == model::EffectType::Plugin && ! fx.plugin.id.empty();
+            const bool wanted = (base::deckIndex(track) || track == base::kLineTrack) && fx.type == model::EffectType::Plugin && ! fx.plugin.id.empty();
             auto& m = mountedFx_[static_cast<std::size_t>(s)][static_cast<std::size_t>(e)];
             if (! wanted)
             {

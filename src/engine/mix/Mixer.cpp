@@ -198,6 +198,7 @@ void Mixer::prepare(double, int, MeterDetail meters)
     busyRamps_ = 0;
     hardCut_ = 0;
     silentTracks_ = false;
+    lineLevel_.reset(0);
     returnRoute_.reset(static_cast<float>(global(GlobalParam::SendIntoMaster)));
     returnBRamp_.reset(faderGain(global(GlobalParam::SendBReturnVolume)));
     returnRamp_.reset(faderGain(global(GlobalParam::SendReturnVolume)));
@@ -899,6 +900,27 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
+    // The auxiliary input strip has no sequencer, crossfade side, song decoder or direct output.
+    // Reuse its reserved block and run its inserts on this thread after the deck workers joined.
+    if (b.lineAt(base::LineInput::kThru))
+    {
+        auto& input = b.track[base::kLineTrack];
+        b.patchLine(base::LineInput::kThru, input, false);
+        if (auto* insert = h.insert[base::kLineTrack])
+            processBusFx(*insert, input, invalidSamples_[base::kLineTrack]);
+        const auto target = b.line.mute || b.line.route != base::LineInput::kThru ? 0.0f : faderGain(b.line.level);
+        lineLevel_.setTarget<kN>(target, 0);
+        lineLevel_.fill(busGain_, kN);
+        for (int i = 0; i < kN; ++i)
+        {
+            input.l[i] *= busGain_[i];
+            input.r[i] *= busGain_[i];
+            b.mainBus.l[i] += input.l[i];
+            b.mainBus.r[i] += input.r[i];
+        }
+        storeMeter(meters_, base::kLineTrack, kernels::meter(input.l, input.r, kN, sumSquares_));
+        silentTracks_ = false;
+    }
     // No return, monitor, click, preview, FX or gain changes: the cleared master meter already matches.
     if (silentTracks_ && ! returnActive_ && monitorL_ == nullptr && ! b.auxActive && ! b.masterAuxActive &&
         h.masterFx == nullptr && h.xyFx == nullptr && returnRoute_.idle() && masterRamp_.idle() && trimRamp_.idle())

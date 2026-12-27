@@ -1,6 +1,7 @@
 // DECK tracks for the screens: the selected track's song (gui/screens/trackmenu/DeckView.h) over the deck host, its
 // buttons as commands on it, and its XY pad.
 #include "app/DeckHost.h"
+#include "app/EngineHost.h"
 #include "app/XyPad.h"
 #include "app/views/track/TrackShared.h"
 
@@ -33,8 +34,14 @@ struct DeckPart
     Shared& sh;
     gui::screens::DeckView view;
 
+    bool line(int track) const
+    {
+        return base::deckIndex(track) && sh.ctx.engine && sh.ctx.engine->engine().lineInput().route == track + 1;
+    }
     DeckStatus status() const
     {
+        if (line(sh.track()))
+            return {};
         return sh.ctx.decks != nullptr ? sh.ctx.decks->status(sh.scene(), sh.track()) : DeckStatus {};
     }
     gui::screens::DeckOverview overview;
@@ -50,6 +57,13 @@ struct DeckPart
         using State = gui::screens::DeckView::State;
         const auto s = sh.ctx.decks ? sh.ctx.decks->status(sh.scene(), track) : DeckStatus {};
         out = {};
+        if (line(track))
+        {
+            out.line = true;
+            out.name = "STEREO IN 1-2";
+            out.track = track + 1;
+            return &out;
+        }
         out.state = s.load == DeckStatus::Load::Empty     ? State::Empty
                      : s.load == DeckStatus::Load::Loading ? State::Loading
                      : s.load == DeckStatus::Load::Ready   ? State::Ready
