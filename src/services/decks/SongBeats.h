@@ -1,6 +1,6 @@
 // Finds a DECK track's tempo, beats and downbeats (dsp/SongGrid.h) from the band levels its picture is made of
 // (SongScan), a column at a time while the song is read in the background. The first answer comes after kFirstSeconds of
-// the song, a better one each time it has heard a third more, the last at the end.
+// the song, updates after a third more (half past the first minute with a pulse) and at the end.
 //
 // It takes the song to keep one tempo and to have four beats in a bar, as most music for DJs does:
 //   1. every column gives the rise of each band's level (the hits);
@@ -83,6 +83,7 @@ private:
         alignas(16) std::array<std::array<std::uint32_t, 4>, static_cast<std::size_t>(kBarBins)> sums {}; // of the rises
         std::array<std::uint32_t, static_cast<std::size_t>(kBarBins)> counts {};
         std::uint32_t at = 0, step = 0;
+        std::size_t laid = 0; // columns already folded at this exact fixed-point step
     };
     struct Found
     {
@@ -105,6 +106,7 @@ private:
     bool over_ = false;
     std::array<float, 3> last_ {};
     float mean_ = 0;
+    double lastFirst_ = 0; // first downbeat of the previous provisional answer, in beats
     double latest_ = 0; // the last answer's columns a beat
     int firstLag_ = 0, lastLag_ = 0; // the ones coarse() asks for, a multiple of four each
     float energy_ = 0; // of the rises

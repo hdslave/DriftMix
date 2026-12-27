@@ -137,8 +137,15 @@ void SongBeats::add(const Levels& column) noexcept
         (F32x4::load(repeats_.data() + lag) + all * F32x4::load(past + lag)).store(repeats_.data() + lag);
     if (columns_.size() >= next_)
     {
-        next_ = columns_.size() * 4 / 3;
-        answer();
+        // Keep quick updates through the intro. With an established pulse, revisit the
+        // longer history less often. The final scan still sees every column.
+        const bool established = latest_ > 0 && static_cast<double>(columns_.size()) >= 60.0 * perSecond_;
+        next_ = columns_.size() + columns_.size() / (established ? 2 : 3);
+        // finish() gives the final estimate. Avoid a second, nearly identical scan just before it.
+        if (next_ < most_ && most_ - next_ < next_ / 12)
+            next_ = most_;
+        if (columns_.size() != most_)
+            answer();
     }
 }
 
@@ -175,11 +182,12 @@ void SongBeats::answer() noexcept
         if (tempo.steady)
         {
             const auto bar = barOf(tempo.beat);
-            latest_ = bar.beat;
             const double frames = static_cast<double>(framesPerColumn_);
             // The song's first one, or the one that a song cut right at it begins just after.
             double first = bar.first + partsBegin(bar);
             first -= first >= dsp::BeatGrid::kBar - 0.1 ? dsp::BeatGrid::kBar : 0;
+            latest_ = bar.beat;
+            lastFirst_ = first;
             grid.beat = bar.beat * frames;
             grid.downbeat = first * bar.beat * frames;
         }
@@ -360,23 +368,34 @@ void SongBeats::lay() noexcept
 {
     // Where in its bar a column lies, as a fraction of 32 bits: it starts over by itself. All bars go in one pass over
     // the song: that is more than half a megabyte to read.
+    std::size_t earliest = columns_.size();
     for (int k = 0; k < tried_; ++k)
     {
         auto& b = bars_[index(k)];
+        const auto step = static_cast<std::uint32_t>(std::llround(4294967296.0 / (dsp::BeatGrid::kBar * b.beat)));
+        // Integer binning is repeatable. Reuse only the prefix accumulated with the identical step.
+        if (b.step == step)
+        {
+            earliest = std::min(earliest, b.laid);
+            continue;
+        }
+        earliest = b.laid = 0;
         for (auto& s : b.sums)
             s.fill(0);
         b.counts.fill(0);
-        b.step = static_cast<std::uint32_t>(std::llround(4294967296.0 / (dsp::BeatGrid::kBar * b.beat)));
+        b.step = step;
         b.at = 0;
     }
-    for (std::size_t from = 0; from < columns_.size(); from += 256)
+    for (std::size_t from = earliest; from < columns_.size(); from += 256)
     {
         const auto to = std::min(columns_.size(), from + 256);
         for (int k = 0; k < tried_; ++k)
         {
             auto& b = bars_[index(k)];
+            if (to <= b.laid)
+                continue;
             auto at = b.at;
-            for (auto i = from; i < to; ++i, at += b.step)
+            for (auto i = b.laid; i < to; ++i, at += b.step)
             {
                 const auto bin = static_cast<std::size_t>((at >> 16) * static_cast<std::uint32_t>(kBarBins) >> 16);
                 auto squares = Squares::load(b.sums[bin].data());
@@ -385,6 +404,7 @@ void SongBeats::lay() noexcept
                 ++b.counts[bin];
             }
             b.at = at;
+            b.laid = to;
             store::Pace::point();
         }
     }
@@ -584,13 +604,22 @@ int SongBeats::partsBegin(const Found& bar) noexcept
     for (const auto& b : beats_)
         loud = std::max(loud, b.rise[0]);
     const auto start = std::find_if(beats_.begin(), beats_.end(), [&](const Beat& b) { return b.rise[0] > 0.5f * loud; });
+    // A cut close to a kick can start on any beat. Prefer the recurring section boundaries
+    // over the first transient when there is no lead-in to distinguish a count-in from a cut.
+    const bool cut = start == beats_.begin() && first < beat / 8 && all > 0.12f;
+    // With incomplete evidence, don't flip the counter on a close vote. The whole-song
+    // result is independent of this tie breaker and a changed pulse gets no preference.
+    int prior = -1;
+    if (columns_.size() < most_ && std::abs(latest_ - beat) < 0.01 * beat)
+        prior = (static_cast<int>(std::round(lastFirst_ - first / beat)) + kBar) % kBar;
+    const float partWeight = kPartBegins / (all + (cut ? 0.25f : 1.0f));
     int best = 0;
     float most = -1e9f;
     for (int k = 0; k < kBar; ++k)
     {
         const int b = (skipped + k) % kBar;
-        const float score = bar.looks[index(k)] + kPartBegins * changes[index(b)] / (all + 1.0f) +
-                            (start != beats_.end() && (start - beats_.begin()) % kBar == b ? kBeatBegins : 0.0f);
+        const float score = bar.looks[index(k)] + partWeight * changes[index(b)] + (b == prior ? 6.0f : 0.0f) +
+                            (! cut && start != beats_.end() && (start - beats_.begin()) % kBar == b ? kBeatBegins : 0.0f);
         if (score > most)
             most = score, best = b - skipped;
     }

@@ -400,3 +400,50 @@ TEST_CASE("song beats: music without one steady beat gets no grid", "[services][
         CHECK_FALSE(listen(Music(0.1)).grid.known());
     }
 }
+
+TEST_CASE("song beats: a cut can begin on any beat of a four-beat bar", "[services][deck][beats][driftmix]")
+{
+    for (int pickup = 0; pickup < 4; ++pickup)
+    {
+        CAPTURE(pickup);
+        Music m(72);
+        for (int n = 0; n < 144; ++n)
+        {
+            const double t = 0.025 + 0.5 * n;
+            const int phrase = (n + 16 - pickup) % 32;
+            m.kick(t, 0.7);
+            if (phrase % 2 != 0)
+                m.clap(t);
+            m.hat(t + 0.25);
+            if (phrase < 16)
+                m.note(t + 0.22, 0.24, 82, 0.25);
+        }
+        check(m, 120, 0.025 + 0.5 * pickup);
+    }
+}
+
+TEST_CASE("song beats: a quiet change of bass places beat one after a two-beat pickup", "[services][deck][beats][driftmix]")
+{
+    // A steady kick and identical backbeats leave 1 and 3 ambiguous. Every 16 beats the bass changes.
+    constexpr int columns = 8500, width = 368;
+    dsp::SongGrid grid;
+    SongBeats detector(grid, columns, width, kRate);
+    for (int i = 0; i < columns; ++i)
+    {
+        const double pulse = i * width / (kRate * 0.5) - 0.05;
+        const auto beat = static_cast<int>(std::floor(pulse));
+        const double phase = pulse - beat;
+        const double kick = 0.68 * std::exp(-10 * phase);
+        const double clap = (beat + 30) % 2 != 0 ? 0.3 * std::exp(-11 * phase) : 0;
+        const double hat = 0.14 * std::exp(-18 * std::fmod(phase + 0.5, 1.0));
+        const double bass = (beat + 30) % 32 < 16 ? 0.1824 : 0.12;
+        detector.add({static_cast<float>(kick + bass), static_cast<float>(0.4 * kick + clap),
+                      static_cast<float>(hat + 0.25 * clap)});
+    }
+    detector.finish();
+    dsp::BeatGrid g;
+    std::uint32_t seen = 0;
+    REQUIRE(grid.read(g, seen));
+    REQUIRE(g.bpm(kRate) == Catch::Approx(120).margin(0.02));
+    CHECK(g.downbeat / kRate == Catch::Approx(1.025).margin(0.012));
+}
