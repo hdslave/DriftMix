@@ -29,6 +29,12 @@
 
 using namespace app::driftnet;
 
+// DriftMix keeps the bus offsets intact and emits silence in all reserved track slots.
+static bool reservedStereoRow(std::size_t row)
+{
+    return row >= 2 * base::kDecks && row < engine::TrackTap::kBusBase;
+}
+
 static bool pop(engine::TrackTap& tap, engine::TrackTap::Block& block)
 {
     return tap.consume(
@@ -72,16 +78,18 @@ TEST_CASE("DriftNet track tap respects the strip mask and mute ramp without bloc
     engine::TrackTap tap;
     std::array<engine::StereoBlock, base::kTracks> tracks{};
     tracks[0].l[4] = 1;
+    tracks[3].r[4] = -1;
     tracks[9].r[4] = -1;
     float gain[base::kBlockFrames]{};
     gain[4] = 0.5f;
     for (std::size_t i = 0; i < engine::TrackTap::kCapacity + 2; ++i)
-        tap.capture(tracks, 1u << 9, gain);
+        tap.capture(tracks, (1u << 3) | (1u << 9), gain);
     CHECK(tap.dropped() == 2);
     engine::TrackTap::Block b;
     REQUIRE(pop(tap, b));
     CHECK(b.samples[0][4] == 0.0f);
-    CHECK(b.samples[9][4] == -0.25f);
+    CHECK(b.samples[3][4] == -0.25f);
+    CHECK(b.samples[9][4] == 0);
     while (pop(tap, b))
     {
     }
@@ -123,7 +131,7 @@ TEST_CASE("DriftNet converts 44.1 kHz blocks to paired millisecond packets and r
     CHECK(converter->resets() == 0);
     for (std::size_t c = 0; c < out.size(); ++c)
     {
-        const bool reserved = c >= 2 * base::kDecks && c < engine::TrackTap::kBusBase;
+        const bool reserved = reservedStereoRow(c);
         CHECK(std::abs(out[c][47] - (reserved ? 0.0f : b.samples[c][0])) < 0.0001f);
     }
     // Delayed producer, no data loss. Retrying an empty render must preserve history.
@@ -357,7 +365,8 @@ TEST_CASE("DriftNet trims stale slots and keeps every channel aligned across rin
             intact = block.index == index;
             for (std::size_t c = 0; c < tracks.size(); ++c)
                 for (int f = 0; f < base::kBlockFrames; ++f)
-                    if (block.samples[c][f] != static_cast<float>(index * 1024 + c * base::kBlockFrames + f))
+                    if (block.row(static_cast<int>(c))[f] !=
+                        (c < base::kDecks ? static_cast<float>(index * 1024 + c * base::kBlockFrames + f) : 0.0f))
                         intact = false;
         });
         REQUIRE(received);
@@ -388,8 +397,8 @@ TEST_CASE("DriftNet bounds startup latency without trimming ongoing bursts", "[d
     // 1024 queued frames against a 136-frame prime: 13 whole blocks go.
     REQUIRE(converter->render(out, 0));
     REQUIRE(converter->trimmed() == 13);
-    for (const auto& channel : out)
-        CHECK(std::abs(channel[24] - 13.0f / 32.0f) < 0.00001f);
+    for (std::size_t c = 0; c < out.size(); ++c)
+        CHECK(std::abs(out[c][24] - (reservedStereoRow(c) ? 0.0f : 13.0f / 32.0f)) < 0.00001f);
     for (unsigned n = 16; n < 20; ++n)
     {
         block.index = n;
@@ -560,10 +569,10 @@ TEST_CASE("DriftNet can prepare a staggered pair early without changing the sour
     CHECK(converter->resets() == 0);
     CHECK(converter->trimmed() == 0);
     for (std::size_t c = 0; c < out.size(); ++c)
-        CHECK(std::abs(out[c].back() - b.samples[c][0]) < 0.0001f);
+        CHECK(std::abs(out[c].back() - (reservedStereoRow(c) ? 0.0f : b.samples[c][0])) < 0.0001f);
 }
 
-TEST_CASE("DriftNet prepares all 16 direct channels through jitter without an extra wake per flow", "[driftnet]")
+TEST_CASE("DriftNet prepares four stereo decks and the reserved slots through jitter without an extra wake per flow", "[driftnet]")
 {
     // A 64-frame producer and a 1 ms network clock start out of phase.
     // Delay each published block by up to 600 us, with independent clocks.
@@ -623,7 +632,7 @@ TEST_CASE("DriftNet prepares all 16 direct channels through jitter without an ex
         CHECK(converter->resets() == 0);
         CHECK(converter->trimmed() == 0);
         for (std::size_t c = 0; c < out.size(); ++c)
-            CHECK(std::abs(out[c].back() - block.samples[c][0]) < 0.0001f);
+            CHECK(std::abs(out[c].back() - (reservedStereoRow(c) ? 0.0f : block.samples[c][0])) < 0.0001f);
     }
 }
 
@@ -1005,9 +1014,9 @@ std::pair<unsigned, int> stereoSlot(int track)
     return {group < kTrackFlows ? group : group + 1, 2 * (track % 4)};
 }
 
-// Distinct constants per track and side; track 6 is hard left (R = 0).
+// Distinct constants per track and side; deck 2 is hard left (R = 0).
 float leftOf(int t) { return static_cast<float>(t + 1) / 64.0f; }
-float rightOf(int t) { return t == 5 ? 0.0f : -static_cast<float>(t + 1) / 128.0f; }
+float rightOf(int t) { return t == 1 ? 0.0f : -static_cast<float>(t + 1) / 128.0f; }
 constexpr float kInputL = 0.6875f, kInputR = -0.3125f;
 
 // The sender's media path without the clock: tap, converter and encoder at 44.1 kHz, 200 packet ticks.
@@ -1135,12 +1144,12 @@ TEST_CASE("DriftNet stereo tap keeps each track's own L and R and a dry, unmuted
         for (int i = 0; i < base::kBlockFrames; ++i)
         {
             CAPTURE(t, i);
-            const bool absent = t == 3;
+            const bool absent = t == 3 || ! base::deckIndex(t);
             CHECK(b.samples[2 * t][i] == (absent ? 0.0f : leftOf(t) * gain[i]));
             CHECK(b.samples[2 * t + 1][i] == (absent ? 0.0f : rightOf(t) * gain[i]));
         }
     const auto zero = std::array<float, base::kBlockFrames> {};
-    CHECK(b.samples[2 * 5 + 1] == zero); // hard left: R exactly 0
+    CHECK(b.samples[2 * 1 + 1] == zero); // hard left: R exactly 0
     for (int c = 0; c < kBusChannels; ++c)
         for (int i = 0; i < base::kBlockFrames; ++i)
             CHECK(b.samples[engine::TrackTap::kBusBase + c][i] == 0.75f * gain[i]);
@@ -1159,13 +1168,14 @@ TEST_CASE("DriftNet stereo tap keeps each track's own L and R and a dry, unmuted
     REQUIRE(pop(*tap, b));
     CHECK(b.samples[in] == zero);
     CHECK(std::equal(b.samples[in + 1].begin(), b.samples[in + 1].end(), inR));
-    // A mono session fills the original rows exactly as before.
+    // Exercise the mono downmix with a non-zero ramp, including every reserved slot.
+    std::fill_n(gain, base::kBlockFrames, 0.5f);
     tap->activate(true, false);
     tap->capture(tracks, valid, gain, buses, {inL, inR});
     REQUIRE(pop(*tap, b));
     for (int t = 0; t < base::kTracks; ++t)
         for (int i = 0; i < base::kBlockFrames; ++i)
-            CHECK(b.samples[t][i] == (t == 3 ? 0.0f : (leftOf(t) + rightOf(t)) * 0.5f * gain[i]));
+            CHECK(b.samples[t][i] == (t == 3 || ! base::deckIndex(t) ? 0.0f : (leftOf(t) + rightOf(t)) * 0.5f * gain[i]));
 }
 
 TEST_CASE("DriftNet engine tap follows pan, fader and mute per side and leaves LINE IN dry", "[driftnet]")
@@ -1203,7 +1213,7 @@ TEST_CASE("DriftNet engine tap follows pan, fader and mute per side and leaves L
     CHECK(block.samples[2] == zero);       // track 2 hard right: L exactly 0
     CHECK(std::fabs(block.samples[3].back() - 0.25f) < 0.00001f);
     for (int t = 2; t < base::kTracks; ++t)
-        CHECK(std::fabs(block.samples[2 * t + 1].back() - 0.25f) < 0.00001f);
+        CHECK(std::fabs(block.samples[2 * t + 1].back() - (base::deckIndex(t) ? 0.25f : 0.0f)) < 0.00001f);
     e->outputs().router().setMuteAll(true);
     process();
     process();
@@ -1242,10 +1252,10 @@ TEST_CASE("DriftNet stereo packets carry each track's L and R on its own flow an
             {
                 CAPTURE(t);
                 const auto [flow, channel] = stereoSlot(t);
-                CHECK(near(sampleAt((*tick)[flow], flow, true, frame, channel), leftOf(t)));
-                CHECK(near(sampleAt((*tick)[flow], flow, true, frame, channel + 1), rightOf(t)));
+                CHECK(near(sampleAt((*tick)[flow], flow, true, frame, channel), base::deckIndex(t) ? leftOf(t) : 0.0f));
+                CHECK(near(sampleAt((*tick)[flow], flow, true, frame, channel + 1), base::deckIndex(t) ? rightOf(t) : 0.0f));
             }
-            CHECK(sampleAt((*tick)[1], 1, true, frame, 3) == 0); // track 6 hard left: R exactly 0
+            CHECK(sampleAt((*tick)[0], 0, true, frame, 3) == 0); // deck 2 hard left: R exactly 0
             for (int c = 0; c < kBusChannels; ++c)
                 CHECK(near(sampleAt((*tick)[kBusFlow], kBusFlow, true, frame, c), 0.0625f * static_cast<float>(c + 1)));
             CHECK(near(sampleAt((*tick)[kBusFlow], kBusFlow, true, frame, 6), kInputL));
@@ -1262,7 +1272,7 @@ TEST_CASE("DriftNet stereo packets carry each track's L and R on its own flow an
     for (int t = 0; t < base::kTracks; ++t)
         CHECK(near(sampleAt(last[static_cast<unsigned>(t / kChannels)], static_cast<unsigned>(t / kChannels), false, 47,
                             t % kChannels),
-                   (leftOf(t) + rightOf(t)) * 0.5f));
+                   base::deckIndex(t) ? (leftOf(t) + rightOf(t)) * 0.5f : 0.0f));
     CHECK(near(sampleAt(last[kBusFlow], kBusFlow, false, 47, 5), 0.375f));
 }
 
@@ -1407,8 +1417,8 @@ TEST_CASE("DriftNet sends every flow of a tick with one sequence number, timesta
     auto tap = std::make_unique<engine::TrackTap>();
     std::array<engine::StereoBlock, base::kTracks> tracks {};
     std::fill_n(tracks[0].l, base::kBlockFrames, 0.5f); // hard left
-    std::fill_n(tracks[9].l, base::kBlockFrames, -0.5f);
-    std::fill_n(tracks[9].r, base::kBlockFrames, 0.25f);
+    std::fill_n(tracks[3].l, base::kBlockFrames, -0.5f);
+    std::fill_n(tracks[3].r, base::kBlockFrames, 0.25f);
     std::array<float, base::kBlockFrames> inL;
     inL.fill(kInputL);
     const auto word = [](const Packet& p, std::size_t at) {
@@ -1496,7 +1506,7 @@ TEST_CASE("DriftNet sends every flow of a tick with one sequence number, timesta
         REQUIRE(last);
         CHECK(near(sampleAt((*last)[0]->packet, 0, true, 47, 0), 0.5));
         CHECK(sampleAt((*last)[0]->packet, 0, true, 47, 1) == 0); // hard left
-        const auto [flow, channel] = stereoSlot(9);
+        const auto [flow, channel] = stereoSlot(3);
         CHECK(near(sampleAt((*last)[flow]->packet, flow, true, 47, channel), -0.5));
         CHECK(near(sampleAt((*last)[flow]->packet, flow, true, 47, channel + 1), 0.25));
         CHECK(near(sampleAt((*last)[kBusFlow]->packet, kBusFlow, true, 47, 6), static_cast<double>(kInputL)));
@@ -1786,7 +1796,7 @@ TEST_CASE("DriftNet's tap uses no more slots than the device period needs", "[dr
         std::uint32_t next = 0, seen = 0;
         const auto put = [&] {
             for (int i = 0; i < base::kBlockFrames; ++i)
-                tracks[15].r[i] = static_cast<float>(next * 64 + static_cast<unsigned>(i));
+                tracks[base::kDecks - 1].r[i] = static_cast<float>(next * 64 + static_cast<unsigned>(i));
             tap->capture(tracks, 0xffff, nullptr);
             ++next;
         };
@@ -1794,7 +1804,8 @@ TEST_CASE("DriftNet's tap uses no more slots than the device period needs", "[dr
             return tap->consume([&](const auto& b) {
                 CHECK(b.index == index);
                 for (int i = 0; i < base::kBlockFrames; ++i)
-                    if (b.row(31)[i] != static_cast<float>(index * 64 + static_cast<unsigned>(i)))
+                    if (b.row(2 * base::kDecks - 1)[i] != static_cast<float>(index * 64 + static_cast<unsigned>(i)) ||
+                        b.row(31)[i] != 0.0f)
                         FAIL("wrong samples");
                 ++seen;
             });

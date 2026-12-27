@@ -4,14 +4,11 @@
 // DEVICE, OUTPUT CHANNEL MAP, LIBRARY LOCATIONS reuse the layout with the page name in the title band and the
 // breadcrumb).
 //
-// Layout (template full): PanelTitle 16, 152, 1248, 48 (page name; right: "n sections" / the page's note); the list
-// from y 200 to 608: section headers 36 tall (surface-3, caption, not focusable), rows 44 (zebra per section, name at
-// x 56, value at x 664, a 1 lpx border divider at x 640 on value rows, › at x 1232 on rows that open a page), only
-// whole rows drawn; Scrollbar 1256, 204, 4, 400. Editing (UID-877): the focused row's value cell becomes the inset
-// box (ListRow editing: 648, y+4, 600 × 36, accent border, ‹ ›, value body-strong).
+// Six 40-pixel touch rows fit the unit display. Section labels share that
+// space. Page buttons move through focusable rows, including by touch alone.
 //
 // Rows: v1's registrations (1.60 rows and Sixteen's, UID-220) regrouped by category, as tables here (v2 has no
-// settings registry), and for the pages whose rows are data (CHANNEL MAPPING: 16 tracks;
+// settings registry), and for the pages whose rows are data (CHANNEL MAPPING: four decks;
 // MIDI PORTS: one group per port; LIBRARY LOCATIONS: one row per location) from the UtilityView. A value row binds a
 // key of the host's ParamSource (the UTILITY settings of SettingsColumns.h, or a catalogue parameter); the composite
 // SYNC SOURCE (midi.syncSource + midi.syncPort), the value lists of a parameter (MIDI OUT MODE (DIN) / (USB) of
@@ -45,6 +42,7 @@
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
+#include "gui/widgets/Button.h"
 #include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/Scrollbar.h"
 
@@ -70,7 +68,8 @@ using Kind = hal::ControlEvent::Kind;
 constexpr int kSyncProDjLink = -1; // syncPorts_ of the PRO DJ LINK option (midi.syncSource 2)
 constexpr int kSyncLink = -3;      // syncPorts_ of the ABLETON LINK option (midi.syncSource 4)
 constexpr int kSyncAudioIn = -2;   // syncPorts_ of the AUDIO IN option (midi.syncSource 3, v2)
-constexpr float kX = 16, kW = 1240, kTitleW = 1248, kListY = 200, kListBottom = 608, kRowH = 44, kHeaderH = 36;
+constexpr float kX = 16, kW = 1240, kTitleW = 1248, kListY = 220, kListBottom = 608, kRowH = 64, kHeaderH = 36;
+constexpr RectF kPrev{964, 152, 144, 64}, kNext{1116, 152, 148, 64};
 constexpr int kPageRows = static_cast<int>((kListBottom - kListY) / kRowH);
 constexpr float kValueX = 664, kDividerX = 640, kCellX = 648, kCellW = 600;
 constexpr int kInlineMax = 8;  // UID-878: more values than this open a ListPopup
@@ -109,14 +108,12 @@ constexpr auto kValue = RowSpec::Kind::Value;
 constexpr auto kAction = RowSpec::Kind::Action;
 constexpr auto kInfo = RowSpec::Kind::Info;
 
-// The category pages (Categories.h), regrouped from v1's PROJECT SETTING / MACHINE SETTING / SYSTEM / INFORMATION
-// sections. Every v1 row is on exactly one page; a row's label drops the words its section header already says.
+// The category pages (Categories.h), regrouped from v1's PROJECT SETTING / DEVICE / SYSTEM / INFORMATION
+// sections. Put deck loading and headphone preview ahead of MIDI sequencing.
 constexpr RowSpec kSequence[] = {
     {kValue, "PATTERN QUANTIZE", "settings.patternQuantize"},
     {kValue, "BAR MODE", "seq.barMode"},
     {kValue, "SEQUENCE FOLLOW", base::BarSelection::kFollowSetting},
-    {kValue, "NOTE TRACKS OPEN IN", "seq.noteStart"},
-    {kValue, "PAD STARTS SEQUENCE", "project.padStartsSequence"},
     {kValue, "PATTERN SWITCH", "scene.switchMode"},
     {kValue, "SCENE BPM", "scene.bpmPolicy"},
     {kValue, "RESTART FX LFOS ON PLAY", "fx.restartLfoOnPlay"},
@@ -128,24 +125,28 @@ constexpr RowSpec kMetronome[] = {
     {kValue, "VOLUME", "transport.metronomeVolume"},
 };
 // What the STOP key's first press cuts (the second press, stopped, always cuts every voice and FX tail).
-constexpr RowSpec kStopButton[] = {
-    {kValue, "FIRST PRESS CUTS LOOPS", "transport.stopCutsLoops"},
-    {kValue, "FIRST PRESS CUTS REPEAT", "transport.stopCutsRepeat"},
-    {kValue, "FIRST PRESS CUTS ALL", "transport.stopCutsAll"},
+constexpr RowSpec kDeckRows[] = {
+    {kValue, "LOCK PLAYING DECKS", "deck.loadLock"},
+    {kValue, "AUTO PREVIEW", "browse.preview"},
+    {kValue, "PREVIEW OUTPUT", "browse.previewMonitor"},
+    {kValue, "PREVIEW LEVEL", "browse.previewVolume"},
+    {kAction, "SONG DATA", {}, kSongDataScreen},
 };
 constexpr SectionSpec kPlayback[] = {
-    {"MIDI SEQUENCER", kSequence}, {"METRONOME", kMetronome}, {"STOP BUTTON", kStopButton}};
+    {"BROWSE", kDeckRows}, {"MIDI SEQUENCER", kSequence}, {"METRONOME", kMetronome}};
 
 constexpr RowSpec kSyncRows[] = {
-    {kValue, "SYNC SOURCE SELECT", "settings.syncSource"},
+    {kValue, "CLOCK SOURCE", "settings.syncSource"},
     // PRO DJ LINK's own settings (A p.72–73), listed while it is the SYNC SOURCE.
     {kValue, "MASTER PLAYER", "pdjl.master", {}, "needs:sync.pdjl"},
-    {kValue, "PRO DJ LINK SYNC SETTING", "pdjl.syncMode", {}, "needs:sync.pdjl"},
+    {kValue, "PRO DJ LINK MODE", "pdjl.syncMode", {}, "needs:sync.pdjl"},
     // AUDIO IN SOURCE (v2): the input AUDIO INPUT BPM and the AUDIO IN sync hear, whatever the SYNC SOURCE (push:
     // the SOURCE picker, inputs only). AUDIO IN OFFSET is listed while AUDIO IN is the SYNC SOURCE.
     {kAction, "AUDIO IN SOURCE", {}, "action:sync.audioSource", "sync.audioSource"},
     {kValue, "AUDIO IN OFFSET", "sync.audioOffset", {}, "needs:sync.audio"},
-    {kValue, "LINK SETTING", "settings.linkStartStop", {}, "needs:sync.link"},
+    {kValue, "ABLETON LINK START / STOP", "settings.linkStartStop", {}, "needs:sync.link"},
+    {kAction, "MIDI CLOCK / OUTPUT", {}, "mixer.sync"},
+    {kAction, "LINK CUE / LINK SEND", {}, "mixer.cue"},
 };
 constexpr SectionSpec kSync[] = {{{}, kSyncRows}};
 
@@ -172,27 +173,28 @@ constexpr RowSpec kMidiConnections[] = {
     {kAction, "MIDI PORTS", {}, "utility.midiPorts", "midi.count"},
     {kAction, "CONTROLLERS", {}, "utility.controllers", "controllers"},
 };
-// The machine's own MIDI IN behaviour (not saved with the project).
-constexpr RowSpec kMidiMachine[] = {
-    {kValue, "MIDI IN TO MIDI TRACKS", "midi.inToMidiTracks"},
-};
 constexpr SectionSpec kMidi[] = {
-    {"PROJECT SETTING (MIDI IN)", kMidiIn},
-    {"PROJECT SETTING (MIDI OUT)", kMidiOut},
+    {"MIDI IN / PROJECT", kMidiIn},
+    {"MIDI OUT / PROJECT", kMidiOut},
     {"PORTS", kMidiConnections},
-    {"MACHINE SETTING", kMidiMachine},
 };
 
+constexpr RowSpec kPadGuide[] = {
+    {kInfo, "PLAY / TRACK", {}, {}, "=PLAY / PAUSE DECKS 1-4"},
+    {kInfo, "MUTE", {}, {}, "=MUTE DECKS 1-4"},
+    {kInfo, "SLICE", {}, {}, "=HOT CUES 1-4"},
+    {kInfo, "SCALE", {}, {}, "=0 TO +3 / SHIFT 0 TO -3"},
+    {kValue, "TRACK PAD BEHAVIOR", "pads.trackMode"},
+};
 constexpr RowSpec kPadRows[] = {
-    {kValue, "CURVE", "pads.velocityCurve"},
+    {kValue, "VELOCITY CURVE", "pads.velocityCurve"},
     {kValue, "THRESHOLD", "pads.threshold"},
     {kValue, "SENSITIVITY", "pads.sensitivity"},
     {kValue, "MODE SELECT RESPONSE", "pads.modeSelectResponse"},
-    {kValue, "TRACK MODE", "pads.trackMode"}, // own: STANDARD, SILENT or SHIFT+PAD (the pads select in TRACK mode)
     {kValue, "PAD/BUTTON BRIGHTNESS", "lamps.brightness"},
     {kValue, "MUTE LED BRIGHTNESS", "lamps.mutedBrightness"}, // own: how bright a muted pad stays (OFF = dark)
     {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
-    {kValue, "SLICE PAD COLOR", "lamps.slicePadColour"}, // own: SLICE pads by slice or in the track colour
+    {kValue, "HOT CUE PAD COLOR", "lamps.slicePadColour"}, // own: SLICE pads by slice or in the track colour
     {kValue, "PAD TRIG FLASH", "lamps.trigFlash"}, // own: steps and MIDI notes flash a track's pad too
     {kAction, "AFTERTOUCH SETTING", {}, "utility.aftertouch"},
 };
@@ -217,7 +219,8 @@ constexpr RowSpec kAftertouchFeelRows[] = {
     {kValue, "AT RELEASE (PROJECT)", "ribbon.atRelease"},
 };
 constexpr SectionSpec kPads[] = {
-    {"PADS", kPadRows}, {"TOUCH STRIP", kStripRows}, {"AFTERTOUCH FEEL", kAftertouchFeelRows}};
+    {"DECK PADS", kPadGuide}, {"PAD RESPONSE", kPadRows}, {"TOUCH STRIP", kStripRows},
+    {"AFTERTOUCH FEEL", kAftertouchFeelRows}};
 
 constexpr RowSpec kDisplayRows[] = {
     {kValue, "LCD BRIGHTNESS", "system.lcdBrightness", {}, "needs:backlight"},
@@ -225,12 +228,9 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "THEME", "ui.theme"},
     {kAction, "WEB DISPLAY", {}, "action:system.webDisplay", "web.code"},
     {kInfo, "BROWSER ADDRESS", {}, {}, "web.address"},
-    {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
     {kValue, "DSP USAGE", "ui.showDsp"},
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
-    {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
     {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
-    {kValue, "TRACK TRIG FLASH", "ui.trackTrigFlash"}, // own: OFF keeps the track tiles still on a trigger
     {kValue, "SCROLL NAMES", "ui.scrollNames"},
     {kValue, "BOOT FILM", "ui.bootFilm", {}, "needs:film"},
     {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
@@ -268,7 +268,7 @@ constexpr SectionSpec kDateTimePage[] = {{{}, kDateTime}};
 constexpr SectionSpec kSetDateTimePage[] = {{{}, kSetDateTime}};
 
 // INFORMATION (UI-328, UID-887): focusable, push does nothing.
-constexpr RowSpec kInformation[] = {{kInfo, "Version No.", {}, {}, "version"},
+constexpr RowSpec kInformation[] = {{kInfo, "DRIFTMIX VERSION", {}, {}, "version"},
                                    {kInfo, "DISK SPACE", {}, {}, "diskSpace"}};
 constexpr SectionSpec kInfoPage[] = {{{}, kInformation}};
 
@@ -279,16 +279,16 @@ constexpr RowSpec kAllPorts[] = {
 constexpr SectionSpec kMidiPorts[] = {{"ALL PORTS", kAllPorts}};
 
 constexpr RowSpec kSound[] = {
-    {kValue, "Sound Mode", kSoundMode},
     {kValue, "MASTER LEVEL PER SCENE", kMasterLevelPerScene},
 };
 constexpr RowSpec kAudioPages[] = {
-    {kValue, "INPUT LATENCY", "live.inputLatency"},
-    {kValue, "STRETCH ENGINE", "audio.stretchBackend"},
     {kAction, "AUDIO DEVICE", {}, "utility.audioDevice", "audio.current"},
+    {kAction, "HEADPHONES / LINK CUE", {}, "mixer.cue"},
+    {kAction, "STEREO INPUT 1-2", {}, "mixer.line"},
+    {kValue, "INPUT LATENCY", "live.inputLatency"},
 };
 constexpr RowSpec kUnitPages[] = {
-    {kAction, "NETWORK AUDIO", {}, "utility.networkAudio"},
+    {kAction, "DRIFTNET", {}, "utility.networkAudio"},
     {kAction, "SP-16 AUDIO", {}, "utility.internalAudio", "=AFTER RELAUNCH"},
 };
 constexpr RowSpec kDevice[] = {
@@ -340,7 +340,7 @@ constexpr RowSpec kPorts[] = {
     {kValue, "HEADPHONES", "audio.out.phones"},
 };
 constexpr SectionSpec kOutputMap[] = {{{}, kPorts}};
-constexpr SectionSpec kAudio[] = {{{}, kSound}, {{}, kAudioPages}, {{}, kUnitPages, true}};
+constexpr SectionSpec kAudio[] = {{{}, kAudioPages}, {{}, kUnitPages, true}, {{}, kSound}};
 
 std::span<const SectionSpec> categorySections(std::string_view page) noexcept
 {
@@ -430,7 +430,6 @@ struct SettingsRow
     std::string action; // Action without a screen: "reset.midiIn" / "reset.midiOut" / "library.add" /
                         // "library.remove:<path>"
     std::string info;   // Info / Action value source: "version", "diskSpace", "audio.device", … or a fixed "=…"
-    std::string needs {}; // "sync.link": disabled unless SYNC SOURCE = LINK
     int track = 0;        // CHANNEL MAPPING: the track colour tick
 };
 
@@ -578,6 +577,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue; // the interface rows: only while an interface is chosen
             if (spec.info == "needs:sync.pdjl" && syncSourceValue(values) != 2)
                 continue;
+            if (spec.info == "needs:sync.link" && syncSourceValue(values) != 4)
+                continue;
             if (spec.info == "needs:sync.audio" && syncSourceValue(values) != 3)
                 continue;
             if (spec.info == "needs:files" && (view == nullptr || ! view->files))
@@ -612,8 +613,6 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 r.bind = resolve(spec.binds, values);
                 if (view && s.rows.data() == kPorts)
                     r.bind.scope = view->outputScope;
-                if (spec.info == "needs:sync.link")
-                    r.needs = "sync.link";
                 break;
             case RowSpec::Kind::Action:
                 r.kind = SettingsRow::Kind::Action;
@@ -675,7 +674,7 @@ std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, c
             const auto n = std::to_string(p);
             out.push_back(header(ports[p].empty() ? "PORT " + std::to_string(p + 1) : ports[p]));
             out.push_back(valueRow("IN", "midi.portIn#" + n, values));
-            // DIN and USB: MACHINE SETTING's MIDI OUT MODE rows (the manual's values); further ports: every mode.
+            // DIN and USB: DEVICE's MIDI OUT MODE rows (the manual's values); further ports: every mode.
             out.push_back(valueRow("OUT MODE",
                                    p == 0   ? std::string("settings.midiOutModeDin")
                                    : p == 1 ? std::string("settings.midiOutModeUsb")
@@ -757,9 +756,9 @@ std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, c
 std::string_view pageNote(std::string_view page)
 {
     if (page == "utility.channelMapIn")
-        return "track \xE2\x86\x90 receive channel";
+        return "deck \xE2\x86\x90 receive channel";
     if (page == "utility.channelMapOut")
-        return "track \xE2\x86\x92 send channel";
+        return "deck \xE2\x86\x92 send channel";
     if (page == "utility.outputMap")
         return "Occupied pairs swap";
     if (page == "utility.audioDevice")
@@ -786,9 +785,6 @@ public:
         rows_ = buildRows(page_, host_->values(), view());
         numberRows();
         makeSyncOptions();
-        if (isCategory(page_))
-            for (const auto& r : rows_)
-                settings_ += r.kind == SettingsRow::Kind::Header ? 0 : 1;
         focus_ = next(-1, 1);
         if (auto it = memory().find({host_, page_}); it != memory().end() && focusable(it->second))
             focus_ = it->second; // BACK from a sub-page lands on the row that opened it (UID-879)
@@ -842,24 +838,29 @@ public:
         // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The name and the
         // values are set in Value in every theme; SP-16 CLASSIC's title band is in the accent wash (others: surface-2).
         const auto titleFill = p.classic && ! p.driftos ? p.accentWeak : p.surface2;
-        dl.fill({kX, 152, kTitleW, 48}, titleFill, p.classic ? 1 : tk::radiusM);
-        dl.fill({kX, 192, kTitleW, 8}, titleFill);
-        draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, CapMid{176}, Align::Left, TextStyleId::Value, p.text1, title_);
-        if (isCategory(page_))
+        dl.fill({kX, 152, kTitleW, 64}, titleFill, p.classic ? 1 : tk::radiusM);
+        dl.text(kX + 24, CapMid{184}, Align::Left, TextStyleId::Value, p.text1, title_);
+        if (editing_)
+            note_.set("Tap value to save");
+        else if (isCategory(page_))
             note_.format("%d setting%s", settings_, settings_ == 1 ? "" : "s");
         else
             note_.set(pageNote(page_));
-        dl.text(kX + kTitleW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, note_.view());
+        const bool pages = hasPages();
+        dl.text((pages ? kPrev.x : kX + kTitleW) - 24, CapMid{184}, Align::Right, TextStyleId::Body, p.text2,
+                note_.view());
+        if (pages)
+        {
+            Button::draw(dl, ctx, kPrev, {"PREV", ButtonStyle::Plain, editing_ || first_ == 0});
+            Button::draw(dl, ctx, kNext, {"NEXT", ButtonStyle::Plain, editing_ || ! moreBelow()});
+        }
         float y = kListY;
         int shown = 0;
-        for (int i = first_; i < static_cast<int>(rows_.size()); ++i)
+        for (int i = first_, end = pageEnd(first_); i < end; ++i)
         {
             const auto& row = rows_[static_cast<std::size_t>(i)];
             const bool head = row.kind == SettingsRow::Kind::Header;
             const float h = head ? kHeaderH : kRowH;
-            if (y + h > kListBottom + 0.5f)
-                break;
             const RectF r {kX, y, kW, h};
             ListRowModel m;
             m.label = row.label;
@@ -888,7 +889,7 @@ public:
                 warning = "EXPERIMENTAL";
             else if (const int sender = head ? 0 : sendsHere(row, setting); sender > 0)
             {
-                std::snprintf(senderText, sizeof senderText, "TRACK %d SENDS HERE", sender);
+                std::snprintf(senderText, sizeof senderText, "DECK %d SENDS HERE", sender);
                 warning = senderText;
             }
             if (! warning.empty())
@@ -922,7 +923,7 @@ public:
                 dl.text(r.right() - (editingHere ? 44 : 24), CapMid{y + h / 2}, Align::Right, TextStyleId::Caption,
                         p.warn, warning);
             if (row.track > 0) // the track's PAD COLOR
-                dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(p, padColour(*host_, row.track)), 2);
+                dl.fill({kX + 24, y + (h - 20) / 2, 4, 20}, theme::trackColour(p, padColour(*host_, row.track)), 2);
             y += h;
             ++shown;
         }
@@ -930,7 +931,7 @@ public:
         sm.total = static_cast<float>(rows_.size());
         sm.visible = static_cast<float>(shown);
         sm.first = static_cast<float>(first_);
-        Scrollbar::draw(dl, ctx, {1256, 204, 4, 400}, sm);
+        Scrollbar::draw(dl, ctx, {1256, kListY, 4, kListBottom - kListY}, sm);
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -963,15 +964,32 @@ public:
                 editTouch(touch::x(e), touch::y(e));
                 return true;
             }
+            if (touch::y(e) < kListY && hasPages())
+            {
+                const auto hit = [&](RectF r) {
+                    return touch::x(e) >= r.x && touch::x(e) < r.right() && touch::y(e) >= r.y && touch::y(e) < r.y + r.h;
+                };
+                if (hit(kPrev) && first_ > 0)
+                    pageByTouch(-1);
+                else if (hit(kNext) && moreBelow())
+                    pageByTouch(1);
+                return true;
+            }
             const int i = rowAt(touch::y(e));
             if (i < 0 || ! focusable(i))
                 return false;
-            if (i == focus_)
-                push(); // a tap on the focused row = push (on its value: enter editing)
+            const auto& row = rows_[static_cast<std::size_t>(i)];
+            if (i == focus_ || (row.kind == SettingsRow::Kind::Action && ! row.opens.empty()))
+            {
+                focusRow(i);
+                push();
+            }
             else
             {
                 focusRow(i);
                 scroll();
+                if (touch::x(e) >= kCellX && rows_[static_cast<std::size_t>(i)].kind == SettingsRow::Kind::Value)
+                    push();
             }
             return true;
         }
@@ -997,7 +1015,7 @@ private:
     const UtilityView* view() const { return host_ != nullptr ? host_->viewAs<UtilityView>(kUtilityView) : nullptr; }
     ParamSource& values() const { return host_->values(); }
     // The EXPERIMENTAL tag (v2) at the right of the value, in the warning colour, also while the value is edited:
-    // SYNC SOURCE SELECT on AUDIO IN or an external AUDIO INTERFACE.
+    // CLOCK SOURCE on AUDIO IN or an external AUDIO INTERFACE.
     bool experimental(const SettingsRow& row, float v) const
     {
         if (row.kind != SettingsRow::Kind::Value)
@@ -1043,7 +1061,7 @@ private:
         return code == popups::kSourceLineSum ? popups::kSourceLine : code;
     }
 
-    // SYNC SOURCE SELECT (manual 1.60 p.13): INTERNAL / PRO DJ LINK / AUDIO IN / DIN MIDI / USB MIDI whatever is
+    // CLOCK SOURCE (manual 1.60 p.13): INTERNAL / PRO DJ LINK / AUDIO IN / DIN MIDI / USB MIDI whatever is
     // connected (SYNC PORT 1 = DIN, 2 = USB), then any further port by name (ours), and a SYNC PORT saved for a port
     // that is not there now. PRO DJ LINK (midi.syncSource 2) and AUDIO IN (3, v2: the beat of the monitored input)
     // are offered where the setting has those values, as is ABLETON LINK (4).
@@ -1144,8 +1162,6 @@ private:
             }
             if (row.bind.store == Binding::Store::None || row.bind.spec == nullptr)
                 return false;
-            if (row.needs == "sync.link")
-                return syncSourceValue(values()) == 4;
             return true;
         }
         return false;
@@ -1488,6 +1504,8 @@ private:
     {
         // A network route too: turning past MULTICAST, or through an address, must not send there.
         return page_ == "utility.outputMap" || row.bind.store == Binding::Store::Interface ||
+               row.bind.store == Binding::Store::Sync || row.bind.key == "deck.loadLock" ||
+               row.bind.key == "browse.previewMonitor" ||
                row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key) ||
                startsWith(row.bind.key, "driftnet.");
     }
@@ -1534,9 +1552,9 @@ private:
     void editTouch(float x, float y)
     {
         const int i = rowAt(y);
-        if (i == focus_ && x >= kCellX && x < kCellX + 40)
+        if (i == focus_ && x >= kCellX && x < kCellX + 64)
             editTurn(-1, false);
-        else if (i == focus_ && x >= kCellX + kCellW - 40 && x < kCellX + kCellW)
+        else if (i == focus_ && x >= kCellX + kCellW - 64 && x < kCellX + kCellW)
             editTurn(1, false);
         else
             editCommit();
@@ -1578,12 +1596,45 @@ private:
     }
     void numberRows()
     {
+        settings_ = 0;
+        for (const auto& r : rows_)
+            settings_ += r.kind == SettingsRow::Kind::Header ? 0 : 1;
         zebra_.assign(rows_.size(), 0);
         int z = 0;
         for (std::size_t i = 0; i < rows_.size(); ++i)
             z = rows_[i].kind == SettingsRow::Kind::Header ? 0 : (zebra_[i] = z, z + 1);
     }
     float heightOf(int i) const { return isHeader(i) ? kHeaderH : kRowH; }
+    int pageEnd(int first) const
+    {
+        float end = kListY;
+        const int n = static_cast<int>(rows_.size());
+        for (int i = first; i < n; ++i)
+        {
+            end += heightOf(i);
+            // Keep a heading with at least one setting.
+            if (end + (isHeader(i) ? kRowH : 0) > kListBottom + 0.5f)
+                return i;
+        }
+        return n;
+    }
+    bool moreBelow() const { return pageEnd(first_) < static_cast<int>(rows_.size()); }
+    bool hasPages() const { return first_ > 0 || moreBelow(); }
+    void pageByTouch(int direction)
+    {
+        const int end = pageEnd(first_);
+        if (direction > 0)
+            first_ = end;
+        else
+        {
+            const int old = first_;
+            while (first_ > 0 && pageEnd(first_ - 1) >= old)
+                --first_;
+        }
+        // An entire page can be unavailable. Leave its controls disabled, but allow paging past it.
+        const int target = next(first_ - 1, 1);
+        focusRow(target >= first_ && target < pageEnd(first_) ? target : first_);
+    }
     // Keeps the focused row (and its section header, when it fits) in view.
     void scroll()
     {
@@ -1612,7 +1663,7 @@ private:
     int rowAt(float y) const
     {
         float top = kListY;
-        for (int i = first_; i < static_cast<int>(rows_.size()); ++i)
+        for (int i = first_, end = pageEnd(first_); i < end; ++i)
         {
             const float h = heightOf(i);
             if (top + h > kListBottom + 0.5f)
@@ -1742,7 +1793,7 @@ constexpr ScreenSpec page(std::string_view id, std::string_view title, std::stri
                        .contextBar = ContextBarKind::Menu,
                        .rail = {},
                        .bodyComponent = "SettingsList",
-                       .strip = {tab, {}}};
+                       .strip = isCategory(id) ? kLiveMixStrip : StripSpec{tab, {}}};
 }
 } // namespace
 
@@ -1767,13 +1818,13 @@ void registerUtility(ScreenRegistry& screens, BodyRegistry& bodies)
     bodies.add("SettingsList", &utility::makeSettingsList);
     bodies.add("SettingsHub", &utility::makeSettingsHub);
     screens.add(ScreenSpec {.id = "utility",
-                            .title = "UTILITY",
+                            .title = "DJ SETTINGS",
                             .parent = "home",
                             .body = BodyTemplate::Full,
                             .contextBar = ContextBarKind::Menu,
                             .rail = {},
                             .bodyComponent = "SettingsHub",
-                            .strip = {"UTILITY", {}}});
+                            .strip = kLiveMixStrip});
     for (const auto& c : utility::kCategories)
         screens.add(utility::page(c.id, c.title, c.title));
     screens.add(utility::page("utility.channelMapIn", "CHANNEL MAPPING (MIDI IN)", "CHANNEL MAPPING", "utility.midi"));
@@ -1781,7 +1832,7 @@ void registerUtility(ScreenRegistry& screens, BodyRegistry& bodies)
     screens.add(utility::page("utility.midiPorts", "MIDI PORTS", "MIDI PORTS", "utility.midi"));
     screens.add(utility::page("utility.audioDevice", "AUDIO DEVICE", "AUDIO DEVICE", "utility.audio"));
     screens.add(utility::page("utility.outputMap", "OUTPUT CHANNEL MAP", "OUTPUT CHANNEL MAP", "utility.audioDevice"));
-    screens.add(utility::page("utility.networkAudio", "NETWORK AUDIO", "NETWORK AUDIO", "utility.audio"));
+    screens.add(utility::page("utility.networkAudio", "DRIFTNET", "DRIFTNET", "utility.audio"));
     screens.add(utility::page("utility.internalAudio", "SP-16 AUDIO", "SP-16 AUDIO", "utility.audio"));
     screens.add(utility::page("utility.dateTime", "DATE & TIME", "DATE & TIME", "utility.system"));
     screens.add(utility::page("utility.library", "LIBRARY LOCATIONS", "LIBRARY LOCATIONS", "utility.system"));

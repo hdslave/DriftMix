@@ -59,7 +59,7 @@ constexpr int kSettings = 7;
 constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType", "browse.sort", "browse.preview",
                                                             "browse.previewVolume", "browse.loadTo", "browse.info",
                                                             "browse.previewMonitor"}};
-constexpr std::array<float, kSettings> kDefaults = {{0, 0, 1, 50, 0, 0, 0}};
+constexpr std::array<float, kSettings> kDefaults = {{0, 0, 1, 50, 0, 0, 1}};
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
 constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
@@ -861,27 +861,63 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return true;
     }
 
+    bool isDeck(int scene, int track) const
+    {
+        return sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].type ==
+               model::TrackType::Deck;
+    }
+
+    bool line(int track) const
+    {
+        return base::deckIndex(track) && sh.ctx.engine && sh.ctx.engine->engine().lineInput().route == track + 1;
+    }
+
+    bool locked(int scene, int track) const
+    {
+        if (! sh.ctx.decks || (sh.ctx.settings && sh.ctx.settings->get("deck.loadLock", 0) < 0.5f))
+            return false;
+        const auto state = sh.ctx.decks->status(scene, track);
+        return state.playing || state.waiting || state.cueing;
+    }
+
+    bool canReplace(int scene, int track)
+    {
+        if (! isDeck(scene, track) || ! sh.ctx.decks)
+            return false;
+        const bool input = line(track);
+        if (! input && ! locked(scene, track))
+            return true;
+        if (sh.ctx.host)
+            sh.ctx.host->showToast(input ? "Switch IN 1-2 back to a deck first"
+                                         : "Pause deck " + std::to_string(track + 1) + " first. Load lock is on");
+        return false;
+    }
+
     bool load(int track, int row, int to)
     {
-        if (! validRow(row))
+        if (! validRow(row) || (sh.ctx.decks && ! base::deckIndex(track)))
             return false;
         const auto& n = nodes[static_cast<std::size_t>(row)];
         if (n.folder || n.message || ! n.readable)
             return false;
         const int scene = sh.scene(), t0 = track & (base::kTracks - 1);
-        host()->preview().stop(); // loading silences the preview (PreviewService)
-        if (sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(t0)].type ==
-            model::TrackType::Deck) // one song, whatever LOAD TO says
+        if (isDeck(scene, t0))
         {
-            if (sh.ctx.decks == nullptr)
+            if (! canReplace(scene, t0))
                 return false;
+            host()->preview().stop();
             sh.ctx.decks->load(scene, t0, n.file,
                                [owner = weak_from_this(), name = n.file.filename().string()](const base::Error& why) {
                                    if (const auto part = owner.lock())
                                        part->fail(name, why.message);
+                               },
+                               [owner = weak_from_this()](int s, int t) {
+                                   const auto part = owner.lock();
+                                   return part && part->canReplace(s, t);
                                });
             return true;
         }
+        host()->preview().stop();
         loadingRow = row;
         loadingScene = scene;
         loadingTrack = t0;
@@ -1035,6 +1071,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.onlyTypes = pickOnly;
         view.freeSpace = freeSpace;
         view.assignedEmpty = assigned.empty();
+        view.deck = ! picking && isDeck(sh.scene(), sh.track());
+        view.line = view.deck && line(sh.track());
+        view.locked = view.deck && ! view.line && locked(sh.scene(), sh.track());
         view.canRename = static_cast<bool>(sh.ctx.nameSample) && pendingLoads == 0;
         view.canTrash = static_cast<bool>(sh.ctx.trashSample) && pendingLoads == 0;
         const auto& pv = host()->preview();
@@ -1162,7 +1201,12 @@ void registerBrowse(UiRouter& r, Shared& sh)
     on("browse.trash", [](BrowsePart& p, const gui::UiCommand& c) { return p.trash(c.a); });
     on("browse.chop", [](BrowsePart& p, const gui::UiCommand& c) { return p.chop(c.a); });
     on("browse.unload", [](BrowsePart& p, const gui::UiCommand& c) {
-        return domain::unloadSample(p.sh.bus(), p.sh.scene(), c.a & (base::kTracks - 1));
+        if (p.sh.ctx.decks && ! base::deckIndex(c.a))
+            return false;
+        const int scene = p.sh.scene(), track = c.a & (base::kTracks - 1);
+        if (p.isDeck(scene, track))
+            return p.canReplace(scene, track) && p.sh.ctx.decks->unload(scene, track);
+        return domain::unloadSample(p.sh.bus(), scene, track);
     });
     on("browse.setting", [](BrowsePart& p, const gui::UiCommand& c) {
         p.setting(c.a, c.b);

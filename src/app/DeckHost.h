@@ -179,7 +179,10 @@ public:
     // BROWSE: `file` onto a DECK track. It is opened on a worker; then the track names it (one undo step). `failed`
     // (optional) hears why not. Of several files chosen in a row for a track the last one counts. The song the track has
     // already keeps what the project says of it: it is only looked for in its new place, and opened if it was not.
-    void load(int scene, int track, const std::filesystem::path& file, std::function<void(const base::Error&)> failed);
+    // Recheck the destination when the worker returns. A live deck can start or move while a file opens.
+    void load(int scene, int track, const std::filesystem::path& file, std::function<void(const base::Error&)> failed,
+              std::function<bool(int, int)> canReplace = {});
+    bool unload(int scene, int track);
 
 private:
     using Player = engine::sources::DeckSource;

@@ -981,7 +981,9 @@ void Shell::updateFrameModels(double nowMs)
                      s.id == "waves.four" || s.id == "waves.two" || s.id == "mixer.line" || s.id == "mixer.cue" ||
                      s.id == "mixer.sync" || s.id == "xyfx" || s.id == screens::kDeckScreen ||
                      s.id == screens::kDeckXyScreen || s.id == "track.menu" || s.id == "track.sequence" ||
-                     s.id == "track.browse" || screens::showsRackSlot(s.id);
+                     s.id == "track.browse" || s.id == "utility" || s.id.starts_with("utility.") ||
+                     s.id == "project" || s.id == "project.open" || s.id == "project.delete" ||
+                     screens::showsRackSlot(s.id);
     if (cb.performance)
     {
         cb.showSources = false;
