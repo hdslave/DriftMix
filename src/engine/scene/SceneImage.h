@@ -10,7 +10,7 @@
 // scene, else at the scene switch).
 //
 // Not in the image: the samples (installed per scene and track with their own swaps: a sample is shared and large),
-// the patterns' steps (seq::PatternData), the motion lanes (mod::MotionSet), the chain and the arrangement (plans).
+// the patterns' steps (seq::PatternData), the motion lanes (mod::MotionSet), the pattern chain.
 // The image is trivially copyable and has no pointer: it may be freed as soon as the install returns, but it goes
 // through the retire path like every swap (one mechanism).
 #pragma once

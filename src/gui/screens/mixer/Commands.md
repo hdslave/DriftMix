@@ -1,5 +1,6 @@
 # MIXER commands (UiCommand ids the domain implements)
 
+- `mixer.filter` uses bits 0–3 of the first argument to assign decks to the SP-16 analog filter. Zero clears the selection and bypasses the filter. One deck uses a post-insert send. A group shares one post-fader return in INTERNAL mode. ACTIVE controls bypass independently.
 - `mixer.setCue` sets the temporary headphone mix. Bits 0–3 of `a` select decks 1–4 before inserts, mute and fader.
   Input `b` selects OFF (0), IN 1 (1), IN 2 (2), stereo IN 1-2 (3), LINK CUE (4) or LINK SEND (5). Each listening input replaces the sampler
   monitor in PHONES. LINK CUE requires a physical phones output and the MIDI service. It enables the mixer side of

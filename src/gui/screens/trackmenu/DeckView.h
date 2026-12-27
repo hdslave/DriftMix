@@ -14,6 +14,7 @@ namespace gui::screens
 {
 inline constexpr std::string_view kDeckView = "deck.view";
 inline constexpr std::string_view kDeckPlay = "deck.play";       // PLAY / PAUSE
+inline constexpr std::string_view kDeckTransport = "deck.transport"; // panel PLAY (1) or STOP to cue (0)
 inline constexpr std::string_view kDeckRestart = "deck.restart"; // to the start, playing on or paused as it is
 inline constexpr std::string_view kDeckCue = "deck.cue";         // a = 1 CUE pressed, 0 let go
 inline constexpr std::string_view kDeckBeatOne = "deck.beatOne"; // a = 1 to restore the analysed bar

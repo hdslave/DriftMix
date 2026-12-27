@@ -1,5 +1,7 @@
 #include "engine/scene/SceneImage.h"
 
+#include <bit>
+
 #include "engine/fx/FxModel.h"
 #include "engine/notes/TrackSettings.h"
 #include "model/BarMode.h"
@@ -324,6 +326,9 @@ afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept
     const bool master = a.route() == model::AfsRouteMode::Master || a.sendTrack < 0 || a.sendTrack >= base::kTracks;
     c.track = static_cast<std::int8_t>(master ? -1 : a.sendTrack);
     c.postFx = ! master && a.route() == model::AfsRouteMode::Post;
+    const auto mask = static_cast<unsigned>(a.deckGroup);
+    if (c.postFx && (mask & ~base::kDeckMask) == 0 && std::popcount(mask) > 1 && (mask & (1u << c.track)))
+        c.deckGroup = mask;
     return c;
 }
 } // namespace engine::scene

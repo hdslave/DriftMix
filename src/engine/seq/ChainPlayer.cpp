@@ -22,7 +22,7 @@ void ChainPlayer::reset() noexcept
 {
     plan_ = nullptr;
     index_ = waiting_ = next_ = resume_ = detour_ = -1;
-    active_ = suspended_ = false;
+    active_ = false;
     advances_ = 0;
 }
 
@@ -137,7 +137,7 @@ void ChainPlayer::setNext(int scene, int pattern) noexcept
 
 bool ChainPlayer::hasNextOverride(const ScenePatternSwitcher& sw) const noexcept
 {
-    if (next() < 0 || suspended_ || sw.state().scene != plan_->scene || sw.state().pendingPattern >= 0)
+    if (next() < 0 || sw.state().scene != plan_->scene || sw.state().pendingPattern >= 0)
         return false;
     const int expected = waiting_ >= 0 ? waiting_ :
                          index_ >= 0 ? plan_->patterns[static_cast<std::size_t>(index_)] : detour_;
@@ -161,7 +161,7 @@ void ChainPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& t
 {
     if (plan != plan_)
         install(plan, sw);
-    if (! active() || suspended_ || ! watch(sw))
+    if (! active() || ! watch(sw))
         return;
     if (next_ >= 0 && ! ctx.playing)
     {

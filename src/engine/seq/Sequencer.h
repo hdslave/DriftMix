@@ -359,7 +359,7 @@ public:
     {
         return genDrums_[static_cast<std::size_t>(scene & kSceneMask)];
     }
-    void clearTrackSources() noexcept { clearSources(); } // every track back on its own steps now (song mode, restart)
+    void clearTrackSources() noexcept { clearSources(); } // every track back on its own steps now (restart)
     void fenceAt(double ppq) noexcept // a follow STOP: nothing of this block from `ppq` on
     {
         fence_ = ppq;

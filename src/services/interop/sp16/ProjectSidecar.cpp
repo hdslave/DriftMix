@@ -424,6 +424,8 @@ void copyLockEnds(const model::Pattern& from, model::Pattern& to, bool restore)
 void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& parts, bool restore = false)
 {
     to.masterVolume = from.masterVolume;
+    if (restore && from.afs && to.afs)
+        to.afs->deckGroup = from.afs->deckGroup;
     copyEffectExtras(from.sendFx, to.sendFx, true);
     copyEffectExtras(from.masterFx, to.masterFx, true);
     const auto copyDevices = [](const auto& source, auto& destination) {
@@ -829,12 +831,18 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     extras->ribbon.aftertouchRelease = project.ribbon.aftertouchRelease;
     const bool oneScene = sourceScene >= 0 && sourceScene < base::kScenes;
     const bool stockTiming = oneScene ? project.stockEnvelopeTiming(sourceScene) : project.origin.usesStockTiming();
+    const auto saveScene = [&](const model::Scene& src, model::Scene& dst) {
+        copySceneExtras(src, dst, Parts {});
+        // Stock export resolves project defaults into each scene. Keep the corresponding
+        // group with that same scene, including a single-scene export.
+        const auto& route = src.afs ? *src.afs : project.settings.afs;
+        if (route.deckGroup != 0)
+            dst.afs.emplace().deckGroup = route.deckGroup;
+        copyPatternLoops(src, dst);
+        copyFollow(src, dst);
+    };
     if (oneScene)
-    {
-        copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front(), Parts {});
-        copyPatternLoops(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
-        copyFollow(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
-    }
+        saveScene(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front());
     else
     {
         extras->ribbon.user = project.ribbon.user;
@@ -843,6 +851,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         extras->ribbon.arpLinkPads = project.ribbon.arpLinkPads;
         extras->settings.masterVolumePerScene = project.settings.masterVolumePerScene;
         extras->settings.masterKey = project.settings.masterKey;
+        extras->settings.afs.deckGroup = project.settings.afs.deckGroup;
         extras->settings.sendBVolume = project.settings.sendBVolume;
         extras->settings.sendIntoMaster = project.settings.sendIntoMaster;
         // SWING past the unit's 100 % (a third of a step): the file holds 100 %, the sidecar this app's value.
@@ -854,9 +863,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         extras->midi.output.programPerPattern = project.midi.output.programPerPattern;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
-            copySceneExtras(project.scenes[i], extras->scenes[i], Parts {});
-            copyPatternLoops(project.scenes[i], extras->scenes[i]);
-            copyFollow(project.scenes[i], extras->scenes[i]);
+            saveScene(project.scenes[i], extras->scenes[i]);
             extras->scenes[i].stockEnvelopeTiming = project.scenes[i].stockEnvelopeTiming;
         }
     }
@@ -1177,6 +1184,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     project.settings.masterKey = extras->settings.masterKey;
     if (extras->settings.swing > model::musictime::kStockMaxSwing) // the file's 100 % stood for more here
         project.settings.swing = std::min(extras->settings.swing, model::musictime::kMaxSwing);
+    project.settings.afs.deckGroup = extras->settings.afs.deckGroup;
     project.settings.sendBVolume = extras->settings.sendBVolume;
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;

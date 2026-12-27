@@ -193,7 +193,7 @@ public:
         if (m.loading >= 0)
             m.freeSpace = "LOADING";
         drawnLink_ = v ? v->linkState : base::LinkState::Off;
-        const bool sending = v && v->linkSend && m.loading < 0;
+        const bool sending = ! forPlugin_ && v && v->linkSend && m.loading < 0;
         if (sending)
         {
             m.title = "LINK SEND";
@@ -210,7 +210,7 @@ public:
             FixedText<36> label;
             label.format("TAP TO SEEK   %d%%", seek_ / 10);
             dl.text(kLinkSeek.x + kLinkSeek.w / 2, CapMid{176}, Align::Centre, TextStyleId::Label,
-                    ready ? p.text1 : p.text3, ready ? label.view() : "PREVIEW A TRACK");
+                    ready ? p.text1 : p.text3, ready ? label.view() : "SELECT A TRACK TO PREVIEW");
         }
         if (m.loading >= 0)
             wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion, {ListTable::kSort.x - 100, 157, 84, 38});
@@ -247,7 +247,7 @@ public:
         if (e.value == touch::kDown && contains(kLinkSeek, x, y) && previewRow_ >= 0)
         {
             const auto* v = view();
-            if (v && v->linkSend && v->loading < 0)
+            if (! forPlugin_ && v && v->linkSend && v->loading < 0)
             {
                 touch_.cancel();
                 const int pos = std::clamp(static_cast<int>(1000 * (x - kLinkSeek.x) / kLinkSeek.w), 0, 999);
@@ -277,7 +277,12 @@ public:
                 if (row == focus_)
                     activate(row);
                 else
+                {
                     setFocus(row);
+                    const auto* v = view();
+                    if (! forPlugin_ && v && v->linkSend && loadable(row) && setting(kPreview) < 0.5f)
+                        setSetting(kPreview, 1);
+                }
             }))
             return true;
         return contains(bounds(), x, y);
@@ -344,7 +349,13 @@ public:
 
     // --- LeaveGuard: the BACK key goes up a folder before it leaves; the BACK button always opens the TRACK MENU ---
     bool mayLeave(std::string_view target) override { return ! target.empty() || host_ == nullptr || ! goUp(); }
-    std::string_view backButtonTarget() const override { return forPlugin_ ? "track.plugin" : "track.menu"; }
+    std::string_view backButtonTarget() const override
+    {
+        if (forPlugin_)
+            return "track.plugin";
+        const auto* v = host_ ? view() : nullptr;
+        return v && v->linkSend ? "mixer.cue" : "track.menu";
+    }
 
     // The file goes to this track's plug-in: a pad plays and leaves the selection here.
     bool keepsSelection(int) const override { return forPlugin_; }
@@ -526,6 +537,17 @@ private:
                 host_->command({"browse.loadPick", i, 0, 0});
             else if (i < static_cast<int>(v->info.size()) && v->info[static_cast<std::size_t>(i)].otherType)
                 host_->showToast(v->onlyTypes);
+            return;
+        }
+        if (const auto* v = view(); v && v->linkSend && loadable(i) && ! host_->state().shift)
+        {
+            // An audition must never replace a playing deck on a second tap or selector press.
+            if (setting(kPreview) < 0.5f)
+                setSetting(kPreview, 1);
+            else
+                host_->command({"browse.preview", i});
+            seek_ = 0;
+            host_->showToast("LINK SEND preview. Hold SHIFT and tap to load");
             return;
         }
         if (loadable(i)) // inline progress in the view; a failure is the domain's "Can't load" message

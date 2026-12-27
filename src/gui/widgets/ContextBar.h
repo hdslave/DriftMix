@@ -1,7 +1,7 @@
 // ContextBar (components/frame.md "ContextBar", "ContextItem", "MenuButton", "TrackContextBox", "TrackTypeBypass";
 // UID-002, UID-115, UID-305, UI-206/207, UI-343): shared key bounds in layout::contextBar. Slot A =
 // PROJECT or BACK, B = BPM | QUANTIZE, C = SCENE | PATTERN, D = BAR:BEAT:STEP over the pattern's bars (BarCounter),
-// E = five menu buttons (TRACKS, MIXER, XY FX, ARRANGER, UTILITY) on top-level screens, the selected track's box on
+// E = five menu buttons (TRACKS, MIXER, XY FX, WAVES, UTILITY) on top-level screens, the selected track's box on
 // track screens, or TRACK TYPE + BYPASS on the TRACK MENU, or the PRESET card of a slot with presets (track screens' FX
 // and PLUGIN pages, MASTER/SEND FX).
 // Hit-testing returns which item a touch lands on; the shell decides what it opens.

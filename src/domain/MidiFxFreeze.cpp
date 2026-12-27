@@ -3,7 +3,6 @@
 #include "domain/MidiFxFreeze.h"
 
 #include "base/rt/RealtimeContract.h"
-#include "domain/Arrangement.h"
 #include "domain/EngineSync.h"
 #include "domain/MidiFxEdits.h"
 #include "domain/SceneOps.h"
@@ -92,7 +91,7 @@ std::size_t at(int i) noexcept { return static_cast<std::size_t>(i); }
 double tempoOf(const model::Project& p, int scene) noexcept
 {
     const auto& s = p.scenes[at(scene)];
-    return s.bpm && *s.bpm >= arrangement::kMinBpm ? *s.bpm : p.settings.tempo;
+    return s.bpm && *s.bpm >= model::musictime::kMinArrangementBpm ? *s.bpm : p.settings.tempo;
 }
 
 bool activeChain(const model::Track& t) noexcept
@@ -332,7 +331,6 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, int scene
     auto p = std::make_unique<model::Project>(source);
     p->settings.currentScene = scene;
     p->settings.currentPattern = pattern;
-    p->settings.playArrangement = false;
     p->settings.tempo = tempoOf(source, scene);
     auto& sc = p->scenes[at(scene)];
     sc.follow = {};

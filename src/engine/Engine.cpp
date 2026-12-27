@@ -903,10 +903,6 @@ void Engine::publishFeed() noexcept
         feedAcc_.stripValues[static_cast<std::size_t>(i)] = ribbon_.mapped(i);
     feedAcc_.scratchStripLeds =
         ribbon_.scratchActive() && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled() ? ribbon_.ledMask() : 0;
-    const auto row = arranger_.playing();
-    feedAcc_.arrangerRow = row.row;
-    feedAcc_.arrangerRemaining = row.remaining;
-    feedAcc_.arrangerRepeats = row.repeats;
     feedAcc_.chainActive = chain_.active();
     feedAcc_.chainNext = static_cast<std::int8_t>(chain_.next());
     feedAcc_.afsOver = afs_.overLevel();
@@ -1155,17 +1151,12 @@ void Engine::stepTransport() noexcept
     else if (! ctx_.playing && ! midi_.startPending() &&
              transport_.transport().stopAction() == transport::StopAction::PauseLoops)
         fadeLoops(true); // the PLAY key's pause fades loops while the transport position is held
-    if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
+    if (follow_.process(ctx_, b.timing, switcher_, chain_, sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
-    chain_.setSuspended(arranger_.suspendsChain());
     chain_.process(ctx_, b.timing, switcher_, chainPlan_);
-    arranger_.process(ctx_, b.timing, switcher_, transport_, arrangementPlan_);
-    const double tempoBefore = transport_.bpm();
     const std::uint16_t heard = mixer_.audibleMask(); // the switch brings the new scene's mutes
     const auto r = switcher_.process(ctx_, b.timing, transport_, mixer_, events_);
-    arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
-    // A take of bars that starts at this switch, or at the queued one, lasts them at the tempo set there (SCENE BPM, an
-    // arrangement row's: the transport runs at it from the next block start; ctx_ keeps this block's).
+    // A take starting on a queued scene change uses that scene's tempo.
     b.timing.boundary.barBpm = b.timing.boundary.has ? transport_.transport().barBpm() : 0.0;
     const auto queuedBpm = static_cast<double>(switcher_.queuedSceneBpm());
     b.timing.nextSwitchBarBpm = queuedBpm > 0.0 ? transport_.transport().barBpmAt(queuedBpm) : 0.0;

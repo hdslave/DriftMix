@@ -119,7 +119,6 @@ constexpr RowSpec kSequence[] = {
     {kValue, "PAD STARTS SEQUENCE", "project.padStartsSequence"},
     {kValue, "PATTERN SWITCH", "scene.switchMode"},
     {kValue, "SCENE BPM", "scene.bpmPolicy"},
-    {kValue, "SONG END", "arrangement.loop"},
     {kValue, "RESTART FX LFOS ON PLAY", "fx.restartLfoOnPlay"},
     {kValue, "MUTE / SOLO MEMORY", "seq.muteMemory"},
     {kValue, "REC INTO OFF LANE", "motion.recOffLane"},

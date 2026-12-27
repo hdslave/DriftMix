@@ -85,7 +85,6 @@ inline constexpr Chord kChords[] = {
     {kHeldShift,             Target::AnyStep, Control::Count,          When::Always,      ChordAction::CopyPasteStep,     "EMBER16"},
     {kHeldShift,             Target::AnyKnob, Control::Count,          When::Always,      ChordAction::Shell,             "A p.89"}, // fine adjust
     {kHeldShift,             Target::Control, Control::Selector,       When::Always,      ChordAction::Shell,             "A p.89"}, // folder jump, zoom, 0.1 BPM
-    {kHeldShift,             Target::Control, Control::SelectorPush,   When::Always,      ChordAction::Shell,             "A p.89"}, // ARRANGER start from
     {kHeldShift,             Target::Control, Control::Rec,            When::RecFree,     ChordAction::UndoRecordingPass, "A p.23, p.89"},
     {kHeldShift,             Target::Control, Control::Pattern,        When::Always,      ChordAction::PatternLength,     "A p.89"},
     {kHeldShift,             Target::Control, Control::Home,           When::Always,      ChordAction::Shell,             "DriftOS"}, // REDO

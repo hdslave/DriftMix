@@ -402,6 +402,7 @@ TEST_CASE("pdjl Link Cue accepts a known Touch player and honours mixer ownershi
     mixer.observe(parse(touchStatus(2), pdjl::kPortStatus), other, 14 * kMs);
     mixer.tick(21 * kMs);
     REQUIRE(mixer.receive(touchData(2, 5, true).b, other, 21 * kMs));
+    CHECK_FALSE(mixer.receive(touchData(1, 4, true).b, from, 22 * kMs)); // late touch from the old player
     mixer.receive(touchData(1, 5).b, from, 21 * kMs);
     CHECK(mixer.elected() == 2);
     CHECK(mixer.audible() == 0);
@@ -613,6 +614,158 @@ TEST_CASE("pdjl Link Send routes a section only on its mixer's clock and yields 
     CHECK(player.state() == base::LinkState::Waiting);
 }
 
+TEST_CASE("pdjl Link Send requires a new audition after late timing, ID loss or a takeover", "[driftmix]")
+{
+    using namespace pdjl;
+    const TouchMixer::Address from{{169, 254, 2, 3}};
+    std::vector<float> samples(12000, 0.25f);
+    voicetest::TestBuffer clip(samples, samples);
+    LinkAudition source;
+    REQUIRE(source.submit({clip.get(), 0, 12000, false, true}));
+    TouchPlayer player(source);
+    TouchPlayer::Audio out;
+    TouchMixer::Cue ring;
+    TouchMixer mixer(ring);
+    player.observe(parse(keepAlive(33, "DJM-900NXS2"), kPortAnnounce), from, 0);
+    player.tick(0);
+    REQUIRE(player.number() == 1);
+    const auto clock = [&](int who, bool on = true) {
+        mixer.tick(0);
+        auto timing = mixer.timing(on);
+        timing[41] = std::byte(who);
+        return timing;
+    };
+    REQUIRE(player.reply(clock(0), from, 0, out));
+    CHECK(out[36] == std::byte{1});
+    REQUIRE(player.reply(clock(1), from, 7 * kMs, out));
+    REQUIRE(player.state() == base::LinkState::Preview);
+    const auto silent = [&] {
+        return std::all_of(out.begin() + 44, out.end(), [](std::byte b) { return b == std::byte{}; });
+    };
+    REQUIRE_FALSE(silent());
+    SECTION("clock gap shorter than the status polling interval")
+    {
+        const bool sent = player.reply(clock(1), from, 170 * kMs, out);
+        CHECK((! sent || silent()));
+        CHECK_FALSE(source.generation());
+    }
+    SECTION("another device takes our number")
+    {
+        player.observe(parse(keepAlive(1, "CDJ-3000"), kPortAnnounce), from, 10 * kMs);
+        player.tick(20 * kMs);
+        CHECK(player.number() == 2);
+        CHECK_FALSE(source.generation());
+        const bool sent = player.reply(clock(2), from, 21 * kMs, out);
+        CHECK((! sent || silent()));
+    }
+    SECTION("a different player wins and the mixer later selects our number")
+    {
+        CHECK_FALSE(player.reply(clock(2), from, 14 * kMs, out));
+        const bool sent = player.reply(clock(1), from, 21 * kMs, out);
+        CHECK((! sent || silent()));
+        REQUIRE(source.submit({clip.get(), 0, 12000, false, true}));
+        REQUIRE(player.reply(clock(0), from, 28 * kMs, out));
+        CHECK(out[36] == std::byte{1});
+        CHECK(silent());
+        REQUIRE(player.reply(clock(1), from, 35 * kMs, out));
+        CHECK_FALSE(silent());
+    }
+    SECTION("mixer cue off suspends audio and resumes only when enabled")
+    {
+        CHECK_FALSE(player.reply(clock(1, false), from, 14 * kMs, out));
+        REQUIRE(player.reply(clock(1, false), from, 21 * kMs, out));
+        CHECK(out[35] == std::byte{44});
+        CHECK(silent());
+        REQUIRE(player.reply(clock(1), from, 28 * kMs, out));
+        CHECK_FALSE(silent());
+    }
+    source.stop();
+}
+
+TEST_CASE("pdjl Link Send DJM timing fixture elects, clocks and releases a stereo audition", "[driftmix]")
+{
+    using namespace pdjl;
+    // Synthetic timing from the published layout, independent of our mixer encoder.
+    const TouchMixer::Address from{{169, 254, 2, 3}};
+    const auto hello = keepAlive(33, "DJM-900NXS2");
+    LinkAudition source;
+    TouchPlayer player(source);
+    player.observe(parse(hello, kPortAnnounce), from, 0);
+    TouchPlayer busy(source);
+    busy.observe(parse(hello, kPortAnnounce), from, 0);
+    for (int id = 1; id <= 6; ++id)
+        busy.observe(parse(keepAlive(id, "CDJ"), kPortAnnounce), from, 0);
+    busy.tick(0);
+    CHECK(busy.state() == base::LinkState::NoSlot);
+    auto unavailable = hello;
+    unavailable.u8(53, 0x80);
+    busy.observe(parse(unavailable, kPortAnnounce), from, kMs);
+    CHECK(busy.state() == base::LinkState::Waiting);
+
+    player.tick(0);
+    REQUIRE(player.number() == 1);
+    const auto status = player.status();
+    CHECK(status[0xcd] == std::byte{0x20});
+    CHECK(status[0x89] == std::byte{0});
+    Fixture clock(42, 0x20);
+    clock.name(11, "DJM-900NXS2");
+    clock.u8(31, 1);
+    clock.u8(33, 33);
+    clock.u16(34, 6);
+    clock.u8(40, 1);
+    TouchPlayer::Audio out{};
+    std::vector<float> left(230000, 0.25f), right(left.size(), -0.125f);
+    voicetest::TestBuffer clip(left, right);
+    source.setGain(1);
+    REQUIRE(source.submit({clip.get(), 0, 230000, false, true}));
+    clock.u32(36, 0xfffffffeu);
+    REQUIRE(player.reply(clock.b, from, 0, out));
+    CHECK(out[36] == std::byte{1});
+    const auto silent = [&] {
+        return std::all_of(out.begin() + 44, out.end(), [](std::byte b) { return b == std::byte{}; });
+    };
+    CHECK(silent());
+    clock.u8(41, 1);
+    for (unsigned tick = 1; tick <= 720; ++tick)
+    {
+        clock.u32(36, 0xfffffffeu + tick);
+        const auto now = tick * 7 * kMs;
+        REQUIRE(player.reply(clock.b, from, now, out));
+        REQUIRE(player.state() == base::LinkState::Preview);
+        REQUIRE(out.size() == 1388);
+        REQUIRE(out[10] == std::byte{0x1e});
+        REQUIRE(out[33] == std::byte{1});
+        REQUIRE(out[34] == std::byte{5});
+        REQUIRE(out[35] == std::byte{0x6c});
+        REQUIRE(out[36] == std::byte{0});
+        REQUIRE(std::equal(out.begin() + 40, out.begin() + 44, clock.b.begin() + 36));
+        // Signed 16-bit little endian. Allow one quantization step after resampling 44.1 to 48 kHz.
+        const auto word = [&](int offset) {
+            return std::to_integer<int>(out[offset]) + (std::to_integer<int>(out[offset + 1]) << 8);
+        };
+        REQUIRE(std::abs(word(1384) - 0x2000) <= 1);
+        REQUIRE(std::abs(word(1386) - 0xf000) <= 1);
+        REQUIRE_FALSE(player.reply(clock.b, from, now, out));
+    }
+    source.stop();
+    clock.u32(36, 719);
+    REQUIRE(player.reply(clock.b, from, 721 * 7 * kMs, out));
+    CHECK(silent());
+    CHECK(player.state() == base::LinkState::Ready);
+    CHECK(clip.get()->refs.load() == 0);
+    // Re-engage a new section while the DJM still identifies this player as the owner.
+    REQUIRE(source.submit({clip.get(), 1024, 230000, false, true}));
+    clock.u32(36, 720);
+    REQUIRE(player.reply(clock.b, from, 722 * 7 * kMs, out));
+    CHECK(out[36] == std::byte{1});
+    CHECK(silent());
+    clock.u32(36, 721);
+    REQUIRE(player.reply(clock.b, from, 723 * 7 * kMs, out));
+    CHECK(out[36] == std::byte{0});
+    CHECK_FALSE(silent());
+    source.stop();
+}
+
 TEST_CASE("pdjl Link Send hands browser audio to an elected mixer over UDP", "[driftmix]")
 {
     using namespace base::os;
@@ -679,7 +832,9 @@ TEST_CASE("pdjl Link Send hands browser audio to an elected mixer over UDP", "[d
     while (listener.audition().generation() && monotonicNs() < loss)
         sleepForNs(kMs);
     CHECK_FALSE(listener.audition().generation());
+    REQUIRE(listener.audition().submit({clip.get(), 0, 8192, false, true}));
+    listener.stop(); // a service restart must release any pending preview too
+    CHECK_FALSE(listener.audition().generation());
     listener.setLinkCue(false);
-    listener.stop();
     CHECK(clip.get()->refs.load() == 0);
 }

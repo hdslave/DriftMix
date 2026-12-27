@@ -1,6 +1,6 @@
 // Toggle (components/controls.md "Toggle"; UID-251): a Button with an LED bar, a 4 × (w − 32) pill 8 lpx below the top
-// edge; off = border-strong, on = accent or the semantic colour the screen names (REC rec, BYPASS / SOFT LIMITER warn,
-// ARRANGEMENT play). The label stays text-1. Also the icon toggle (label = an icon, accessible name = the label).
+// edge; off = border-strong, on = accent or the semantic colour the screen names (REC rec, BYPASS / SOFT LIMITER warn).
+// The label stays text-1. Also the icon toggle (label = an icon, accessible name = the label).
 #pragma once
 
 #include "gui/core/Widget.h"

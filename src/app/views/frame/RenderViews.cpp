@@ -1,7 +1,7 @@
 // RENDER AUDIO (REN-001…021): the screen's RenderHost over domain::render. A batch is one job per target (MIX first,
 // then the tracks in number order), each rendered on its own offline engine from a copy of the project and the
 // document's decoded samples, a few milliseconds of blocks per UI frame (the frame hook), and written as WAV while it is
-// made (a song's length takes no memory) into SampleHost::rendersDirectory, or with EXTERNAL (REN-003) into the player's
+// made into SampleHost::rendersDirectory, or with EXTERNAL (REN-003) into the player's
 // RenderedAudio folder on the USB stick chosen. The batch holds that stick's folder open: no other stick can take its
 // device number, so one swapped in meanwhile is always told apart, and nothing is written to it. All that waits for the
 // drive is done by RenderFiles on its own thread: however slow the drive, the screen goes on.
@@ -136,10 +136,7 @@ public:
         proto.normalize = prefs_.get("render.normalize", 0) >= 0.5f;
         const int rem = static_cast<int>(std::lround(prefs_.get("render.remainder", 0)));
         proto.remainder = rem == 0 ? rd::Remainder::Cut
-            : rem == 1 && ! req.arrangement ? rd::Remainder::Wrap // the page shows it as LEAVE with ARRANGEMENT
-                                            : rd::Remainder::Leave;
-        if (req.arrangement && p.arrangement.sections.empty())
-            return refuse("The arrangement is empty");
+            : rem == 1 ? rd::Remainder::Wrap : rd::Remainder::Leave;
         std::vector<rd::Job> jobs;
         for (int output = 0; output < static_cast<int>(rd::Output::Count); ++output)
         {
@@ -147,15 +144,13 @@ public:
                 continue;
             auto j = proto;
             j.output = static_cast<rd::Output>(output);
-            if (req.arrangement)
-                j.source = rd::Source::Arrangement;
             jobs.push_back(j);
         }
         for (int t = 0; t < base::kTracks; ++t)
             if ((req.tracks >> t) & 1u)
             {
                 auto j = proto;
-                j.source = req.arrangement ? rd::Source::SongTrack : rd::Source::Track;
+                j.source = rd::Source::Track;
                 j.track = t;
                 jobs.push_back(j);
             }
@@ -193,7 +188,6 @@ public:
     {
         return static_cast<int>(rd::freeTracks(c_.bus->project(), scene).size());
     }
-    std::uint16_t songTracks() const override { return rd::songTracks(c_.bus->project()); }
     std::string_view destinationName(bool external) const override
     {
         if (external)
@@ -312,7 +306,7 @@ private:
         finish();
     }
 
-    // Whether the batch's files fit in memory beside what is loaded: a song's are minutes long, and there may be 16.
+    // Whether the batch's files fit in memory beside what is loaded.
     // All are as long as the first; a tail kept by LEAVE comes on top.
     bool fitsOnTracks(const model::Project& p, const std::vector<rd::Job>& jobs) const
     {

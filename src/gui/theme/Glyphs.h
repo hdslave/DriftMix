@@ -2,7 +2,7 @@
 // rounded, drawn on a 24 lpx grid), built from the DrawList's rounded rectangles: a diagonal stroke is a run of small
 // squares one lpx apart (exact at every scale ≥ 0.5 because neighbours overlap), circles are fully rounded rects.
 // Used for the glyphs the glyph atlas does not carry (✕ ✓ ⌄ ⌫ ⏎ ⇧ ← lock, info/caution/error) and for the frame icons
-// (PROJECT, BACK, TRACKS, MIXER, ARRANGER, UTILITY), UTILITY's category tiles (PLAYBACK … DISPLAY) and the SP-16
+// (PROJECT, BACK, TRACKS, MIXER, WAVES, UTILITY), UTILITY's category tiles (PLAYBACK … DISPLAY) and the SP-16
 // Classic header's note on a staff and gear. Coordinates are canvas lpx; colours are palette tokens.
 #pragma once
 
@@ -32,7 +32,6 @@ enum class Kind : std::uint8_t
     Back,
     Tracks, // menu button icons
     Mixer,
-    Arranger,
     Utility,
     Play, // UTILITY category tiles (SettingsHub.cpp), 24 grid
     Sync,
@@ -40,7 +39,7 @@ enum class Kind : std::uint8_t
     Pads,
     Speaker,
     Display,
-    Score, // the Classic header's ARRANGER and UTILITY keys: a note on a staff (the staff runs past the grid), a gear
+    Score, // a note on a staff
     Gear,
     Edit, // pencil: an editable name (TRACK MENU's name row)
     XyPad, // XY FX (freesp16): a pad with its crosshair and the finger

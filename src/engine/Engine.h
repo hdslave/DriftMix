@@ -11,7 +11,7 @@
 //      3 MIDI in      midi_rt::MidiStage::processIn (Appendix A.3: notes, CCs, scene select, Start / Stop / SPP,
 //                     the clock follower's ticks)
 //      4 sync         the transport's correction hook (MIDI clock follower / PRO DJ LINK beat grid), run by step 5
-//      5 transport    TransportStage; ChainPlayer / Arranger; ScenePatternSwitcher (PATTERN QUANTIZE)
+//      5 transport    TransportStage; ChainPlayer; ScenePatternSwitcher (PATTERN QUANTIZE)
 //      6 producers    Ribbon REPEAT quantising pad presses, live sampling boundaries, Sequencer, PerfStage
 //                     (ratchets), Ribbon REPEAT hits, live pads →
 //                     NoteRouter::process (choke, mute, scale, transpose → the sources)
@@ -60,7 +60,6 @@
 #include "engine/notes/mfx/MidiFxStage.h"
 #include "engine/parallel/ForkJoin.h"
 #include "engine/scene/SceneImage.h"
-#include "engine/seq/Arranger.h"
 #include "engine/seq/ChainPlayer.h"
 #include "engine/seq/DrumMachine.h"
 #include "engine/seq/FollowPlayer.h"
@@ -195,9 +194,6 @@ struct UiFeed
     static constexpr int kMaxHeldNotes = 16;
     std::array<HeldNote, kMaxHeldNotes> heldNotes {};
     std::uint8_t numHeldNotes = 0;
-    std::int16_t arrangerRow = -1;          // the arrangement row the song plays (−1 none, ARR-007; seq::RowState)
-    std::uint8_t arrangerRemaining = 0;     // passes left in it, the current one included (0 = no song plays)
-    std::uint8_t arrangerRepeats = 0;       // of its repeats
     bool chainActive = false;               // a pattern chain plays or waits to (seq::ChainPlayer::active)
     std::int8_t chainNext = -1;             // SHIFT + a pattern key: the pattern the chain plays next (−1 none)
     float afsOver = 0.0f;                   // the analog filter's OVER peak, held (OVER ≥ afs::kOverThreshold)
@@ -306,7 +302,6 @@ public:
     seq::ScenePatternSwitcher& switcher() noexcept { return switcher_; }
     seq::ChainPlayer& chain() noexcept { return chain_; }
     seq::FollowPlayer& followPlayer() noexcept { return follow_; } // FOLLOW ACTIONS
-    seq::Arranger& arranger() noexcept { return arranger_; }
     seq::Sequencer& sequencer() noexcept { return sequencer_; }
     seq::PerfStage& perf() noexcept { return perf_; }
     const seq::DrumMachines& drumMachines() const noexcept { return drums_; }
@@ -462,14 +457,8 @@ public:
         ribbon_.setPitchRange(ribbonBottom_, ribbonTop_);
     }
 
-    // Plans installed with the chain / arrangement (bridge swaps; null = none).
+    // Pattern chain (bridge swaps; null = none).
     void setChainPlan(const seq::ChainPlan* p) noexcept { chainPlan_ = p; }
-    void setArrangementPlan(const seq::ArrangementPlan* p) noexcept
-    {
-        arrangementPlan_ = p;
-        arranger_.install(p);
-    }
-
     // ---- live recording (audio thread) ----
     // Frames from the current block's start back to the frame that was being heard at monotonic time `timeNs` (0 =
     // now): the device clock's anchor (the MIDI stage's AudioClock) and its lead, the output latency. 0 without a
@@ -590,7 +579,6 @@ private:
     transport::TransportStage transport_;
     seq::ScenePatternSwitcher switcher_;
     seq::ChainPlayer chain_;
-    seq::Arranger arranger_;
     seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)
     seq::Sequencer sequencer_;
     seq::PerfStage perf_;
@@ -667,7 +655,6 @@ private:
     int fxReleaseAt_ = -1; // a pattern switch's frame: the FX LATCH locks end there (stepTransport → stepModulation)
     std::int64_t framesOut_ = 0; // engine frames handed to the device (the MIDI anchor's frame)
     const seq::ChainPlan* chainPlan_ = nullptr;
-    const seq::ArrangementPlan* arrangementPlan_ = nullptr;
 
     // The per-scene tables of the single-scene stages (the rest keep their own per-scene tables).
     voice::PlaybackParamBlock playback_;

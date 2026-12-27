@@ -56,8 +56,6 @@ app_module(engine
         sources/DeckSource.cpp
         sources/SampleInstrument.cpp
         sources/SourceBank.cpp
-        seq/ArrangementPlan.cpp
-        seq/Arranger.cpp
         seq/ChainPlayer.cpp
         seq/DrumMachine.cpp
         seq/PatternBuilder.cpp

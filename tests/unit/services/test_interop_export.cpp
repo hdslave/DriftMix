@@ -583,6 +583,38 @@ TEST_CASE("external synths export as stock MIDI and recover their preset from th
     CHECK(result[2].midi.synthPreset == tracks[2].midi.synthPreset);
 }
 
+TEST_CASE("DriftMix sidecar restores inherited and overridden analog filter groups", "[services][interop][driftmix]")
+{
+    auto source = model::newProject();
+    auto& group = source->settings.afs;
+    group.enabled = true;
+    group.routeMode = model::AfsRouteMode::Post;
+    group.sendMode = 1;
+    group.sendTrack = 1;
+    group.deckGroup = 10;
+    auto& local = source->scenes[1].afs.emplace(group);
+    local.sendTrack = 0;
+    local.deckGroup = 5;
+    source->scenes[2].afs.emplace(group).deckGroup = 0;
+
+    const auto stock = exportOf(*source, nullptr);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto back = importOf(stock.tree);
+    REQUIRE(back->scenes[0].afs);
+    CHECK(back->scenes[0].afs->deckGroup == 0);
+    REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *back));
+    CHECK(back->settings.afs.deckGroup == 10);
+    REQUIRE(back->scenes[0].afs);
+    CHECK(back->scenes[0].afs->deckGroup == 10);
+    CHECK(back->scenes[0].afs->sendTrack == 1);
+    REQUIRE(back->scenes[1].afs);
+    CHECK(back->scenes[1].afs->deckGroup == 5);
+    CHECK(back->scenes[1].afs->sendTrack == 0);
+    REQUIRE(back->scenes[2].afs);
+    CHECK(back->scenes[2].afs->deckGroup == 0);
+}
+
 TEST_CASE("stock project sidecar restores extra settings without changing stock fields", "[services][interop][sp16x]")
 {
     auto source = model::newProject();

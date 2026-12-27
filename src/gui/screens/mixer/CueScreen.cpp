@@ -29,10 +29,12 @@ constexpr int kLinkKey = kClearKey + static_cast<int>(base::CueInput::Link);
 constexpr int kSendKey = kClearKey + static_cast<int>(base::CueInput::LinkSend);
 constexpr std::array<std::string_view, 6> kInputLabels{"", "IN 1", "IN 2", "IN 1-2", "LINK CUE", ""};
 
-constexpr RectF kBlend{32, 394, 704, 118}, kSplit{764, 394, 228, 118};
+constexpr RectF kBlend{32, 346, 704, 136}, kSplit{764, 346, 228, 136};
+constexpr RectF kBrowse{724, 490, 268, 66};
+constexpr int kBrowseKey = kSendKey + 1;
 constexpr RectF pad(int track) noexcept
 {
-    return {16 + 252 * static_cast<float>(track - 1), 220, 240, 124};
+    return {16 + 252 * static_cast<float>(track - 1), 207, 240, 125};
 }
 
 constexpr RectF inputKey(int column) noexcept
@@ -113,14 +115,21 @@ public:
         const bool split = drawn_.blend == base::CueSelection::kSplit;
         const int blend = split ? savedBlend_ : drawn_.blend;
         dl.fill(kBlend, p.surface1, 6);
-        dl.text(52, 420, Align::Left, TextStyleId::Label, p.text1, "CUE");
-        dl.text(716, 420, Align::Right, TextStyleId::Label, p.text1, "MASTER");
+        dl.text(52, 381, Align::Left, TextStyleId::Label, p.text1, "CUE");
+        dl.text(716, 381, Align::Right, TextStyleId::Label, p.text1, "MASTER");
         FixedText<40> value;
         value.format("%d / %d", 100 - blend, blend);
-        dl.text(384, 420, Align::Centre, TextStyleId::Label, p.text2, split ? "CUE L    MASTER R" : value.view());
-        dl.fill({60, 468, 648, 8}, p.surface3, 4);
-        dl.fill({48 + 6.48f * static_cast<float>(blend), 450, 24, 46}, split ? p.text3 : p.accent, 4);
+        dl.text(384, 381, Align::Centre, TextStyleId::Label, p.text2, split ? "CUE L    MASTER R" : value.view());
+        dl.fill({60, 428, 648, 8}, p.surface3, 4);
+        dl.fill({48 + 6.48f * static_cast<float>(blend), 409, 24, 46}, split ? p.text3 : p.accent, 4);
         Button::draw(dl, ctx, kSplit, {"SPLIT", split ? ButtonStyle::Primary : ButtonStyle::Plain});
+        const std::string_view tip =
+            sending ? "BROWSE sends previews to the linked mixer's headphones"
+            : linked ? "Touch a waveform on the linked player to hear it in these headphones"
+                     : "LINK CUE listens to a player.   LINK SEND previews on a linked mixer.";
+        dl.text(32, CapMid{523}, Align::Left, TextStyleId::BodyStrong, p.text2, tip);
+        if (sending)
+            Button::draw(dl, ctx, kBrowse, {"BROWSE", ButtonStyle::Primary, false, held_ == kBrowseKey});
         Button::draw(dl, ctx, inputKey(0),
                      {"LINK CUE", linked ? ButtonStyle::Primary : ButtonStyle::Plain, ! linked && ! linkAvailable_,
                       held_ == kLinkKey});
@@ -208,6 +217,8 @@ private:
 
     static int hit(float x, float y)
     {
+        if (contains(kBrowse, x, y))
+            return kBrowseKey;
         if (contains(kClear, x, y))
             return kClearKey;
         if (contains(inputKey(0), x, y))
@@ -228,10 +239,22 @@ private:
         if (key == 0)
             return;
         auto cue = selection();
+        if (key == kBrowseKey)
+        {
+            if (cue.input == base::CueInput::LinkSend)
+                host_->open("track.browse");
+            return;
+        }
         if (key == kLinkKey && cue.input != base::CueInput::Link && ! mixer().linkAvailable)
+        {
+            host_->showToast("LINK CUE needs MIDI service and a headphones output");
             return;
+        }
         if (key == kSendKey && cue.input != base::CueInput::LinkSend && ! mixer().sendAvailable)
+        {
+            host_->showToast("LINK SEND needs MIDI service and browser previews");
             return;
+        }
         if (key == kClearKey)
         {
             if (! cue.active())
@@ -362,7 +385,7 @@ void registerCue(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     bodies.add("CuePads", &makeCue);
     screens.add(ScreenSpec {.id = "mixer.cue",
-                            .title = "CUE",
+                            .title = "HP / LINK CUE",
                             .parent = "mixer",
                             .body = BodyTemplate::Full,
                             .contextBar = ContextBarKind::Menu,

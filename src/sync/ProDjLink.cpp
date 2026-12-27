@@ -250,6 +250,7 @@ void ProDjLinkListener::stop() noexcept
     stopping_.store(true, std::memory_order_release);
     stop_.signal();
     thread_.join();
+    audition_->stop(); // a later service start must not resume a pending browser selection
     thread_ = base::os::Thread {};
     for (auto& s : sockets_)
         s = base::os::UdpSocket {};
@@ -271,6 +272,7 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
     auto role = Input::Off;
     std::optional<TouchPlayer> player;
     TouchPlayer::Audio reply{};
+    bool sendFailed = false;
     using namespace base::os;
     std::optional<TouchMixer> touch;
     UdpSocket audio;
@@ -302,6 +304,7 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
             touch.reset();
         }
         player.reset();
+        sendFailed = false;
         if (audio.valid())
         {
             poller.remove(audio.nativeHandle());
@@ -381,8 +384,12 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
                     if (player && local(info.from))
                     {
                         if (player->reply(bytes, info.from, at, reply))
-                            audio.sendTo(info.from, ports_.peerTouch, reply);
-                        linkState_.store(player->state());
+                        {
+                            sendFailed = ! audio.sendTo(info.from, ports_.peerTouch, reply);
+                            linkState_.store(sendFailed ? State::Unavailable : player->state());
+                        }
+                        else if (! sendFailed)
+                            linkState_.store(player->state());
                     }
                     continue;
                 }
@@ -423,7 +430,9 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
                 sockets[2].sendTo(target, ports_.peerStatus, player->status());
             }
             cueSource_.store(static_cast<int>(player->number()));
-            linkState_.store(player->state());
+            if (player->state() != State::Preview)
+                sendFailed = false;
+            linkState_.store(sendFailed ? State::Unavailable : player->state());
         }
         if (touch && now >= next && cue_.load(std::memory_order_acquire) == Input::Link)
         {

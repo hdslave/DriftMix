@@ -179,7 +179,7 @@ private:
     std::array<std::array<Held, base::kTracks>, base::kScenes> instruments_ {};
     std::array<std::array<Held, base::kTracks>, base::kScenes> waves_ {};
     std::array<std::array<Held, fxbank::kFxSlots>, base::kScenes> fxPlugins_{};
-    Held hub_ {}, chain_ {}, arrangement_ {};
+    Held hub_ {}, chain_ {};
 
     bool postingProjectPrograms_ = false; // message thread only
 

@@ -6,7 +6,6 @@
 #include "edit/CommandBus.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
-#include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/widgets/ChannelStrip.h"
 #include "gui/widgets/ListPopup.h"
@@ -434,33 +433,6 @@ TEST_CASE("with TOUCH BUTTON RESPONSE at ON RELEASE a button acts with the SHIFT
         r.down({source == 1 ? 694.0f : 772.0f, 92, 8, 8});
         between(Kind::Release);
         CHECK(r.shell.state().quickSource == source);
-    }
-    SECTION("DELETE in the ARRANGER")
-    {
-        r.open("arranger");
-        for (int n = 0; n < 3; ++n)
-            REQUIRE(r.shell.command({"arranger.insertCurrent", 0}));
-        r.frame();
-        const auto rows = [&] { return r.shell.viewAs<gui::screens::ArrangerView>("arranger")->rows.size(); };
-        const auto before = rows();
-        REQUIRE(r.shell.current().rail[3].label == "DELETE");
-        const auto button = gui::layout::railItem(3);
-        SECTION("SHIFT released before the finger still asks to clear them all")
-        {
-            r.key(Kind::Press, Control::Shift);
-            r.frame();
-            r.down(button);
-            between(Kind::Release);
-            CHECK(r.shell.popupDepth() == 1);
-            CHECK(rows() == before);
-        }
-        SECTION("SHIFT pressed under the finger deletes the one row")
-        {
-            r.down(button);
-            between(Kind::Press);
-            CHECK(r.shell.popupDepth() == 0);
-            CHECK(rows() == before - 1);
-        }
     }
 }
 

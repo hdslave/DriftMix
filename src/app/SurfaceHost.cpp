@@ -14,6 +14,7 @@
 #include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
 #include "gui/screens/setslice/SliceView.h"
+#include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/miditrack/ChordView.h"
 #include "hal/Input.h"
 #include "hal/Platform.h"
@@ -83,6 +84,21 @@ public:
             shell_.dispatch(e, nowMs);
     }
     int selectedTrack() const override { return (shell_.state().selectedTrack - 1) & (base::kTracks - 1); }
+    bool deckTransport(bool play) override
+    {
+        if (! decks_)
+            return false;
+        if (base::deckIndex(selectedTrack()))
+            shell_.command({gui::screens::kDeckTransport, play ? 1 : 0});
+        return true;
+    }
+    std::optional<bool> selectedDeckPlaying() const override
+    {
+        if (! decks_)
+            return {};
+        const auto* player = shell_.viewAs<gui::screens::DeckView>(gui::screens::kDeckView);
+        return player && player->ready() && player->playing && ! player->cueing;
+    }
     void selectTrack(int track0) override { shell_.selectTrack((track0 & (base::kTracks - 1)) + 1); }
     base::BarSelection& barSelection() override { return shell_.state().bars; }
     bool sequenceStepHeld() const override

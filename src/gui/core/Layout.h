@@ -47,7 +47,7 @@ inline constexpr RectF slotB{152, ctlY, 236, ctlH}, menuTempo{152, ctlY, 228, ct
 inline constexpr RectF slotC{398, ctlY, 236, ctlH}, menuScene{390, ctlY, 192, ctlH};
 inline constexpr RectF slotD{644, positionY, 161, ctlH}, menuPosition{592, positionY, 151, ctlH};
 inline constexpr RectF slotE{824, ctlY, 440, ctlH};
-// Menu: TRACKS, MIXER, XY FX (freesp16), ARRANGER, UTILITY — five 96-wide buttons on 8 lpx gaps ending at the right margin:
+// Menu: TRACKS, MIXER, XY FX (freesp16), WAVES, UTILITY — five 96-wide buttons on 8 lpx gaps ending at the right margin:
 // 752, 856, 960, 1064, 1168.
 inline constexpr int menuCount = 5;
 inline constexpr float menuButtonW = 96, menuPitch = menuButtonW + gap;

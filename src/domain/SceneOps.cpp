@@ -1510,7 +1510,16 @@ std::unique_ptr<edit::Command> exchangeTracks(const Project& p, int scene, int a
     // The analog filter's INSERT TRACK follows its track. The project's settings are shared by every scene without
     // its own: rather than re-point the other scenes' filter, the scene takes its own copy, re-pointed.
     const auto swapped = [&](int t) { return t == a ? b : (t == b ? a : t); };
-    if (sc.afs && (sc.afs->sendTrack == a || sc.afs->sendTrack == b))
+    const auto& filter = sc.afs ? *sc.afs : p.settings.afs;
+    const auto group = static_cast<unsigned>(filter.deckGroup);
+    if (group != 0 && base::deckIndex(a) && base::deckIndex(b) && ((group >> a ^ group >> b) & 1u))
+    {
+        auto next = filter;
+        next.deckGroup ^= (1 << a) | (1 << b);
+        next.sendTrack = swapped(next.sendTrack);
+        g->add(std::make_unique<SetSceneAfs>(scene, next));
+    }
+    else if (sc.afs && (sc.afs->sendTrack == a || sc.afs->sendTrack == b))
     {
         auto next = *sc.afs;
         next.sendTrack = swapped(next.sendTrack);

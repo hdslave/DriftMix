@@ -4,14 +4,9 @@
 // ui/screens/project (where it was laid out behind flag `render`) and wired to the offline render through
 // RenderHost (the RenderService in the product).
 //   - RENDERED TARGET: the four stereo output pairs (OUT1-2 MASTER on by default) and INDIVIDUAL TRACKS
-//     1–16 in pad order (empty tracks disabled: in the current scene, or with ARRANGEMENT in every scene of the song).
-//     Each enabled pair captures the pattern or arrangement through its scene routing. Individual tracks render the
-//     same pattern or arrangement through their own inserts (REN-001).
-//   - RENDER MODE PATTERN | ARRANGEMENT (disabled while the arrangement is empty), REMAINDER CUT | WRAP | LEAVE
-//     (render.remainder, REN-002), DESTINATION LIBRARY | EXTERNAL | TO TRACK (REN-003/004; TO TRACK needs one empty
-//     track per file: the summary says so in `warn` and RENDER is disabled. EXTERNAL is a USB stick: RENDER says when
-//     none is in, and asks which one when there are several).
-//   - Knobs: REPEATS (render.repeats walked 1×, 2×, 4×, 8×; disabled in ARRANGEMENT), BIT DEPTH (render.bitDepth,
+//     Tracks follow the current pattern through its scene routing and inserts.
+//   - Choose a tail treatment and destination before rendering.
+//   - Knobs: REPEATS (render.repeats walked 1×, 2×, 4×, 8×), BIT DEPTH (render.bitDepth,
 //     `16-bit` / `24-bit` / `32-bit float`), NORMALIZE (render.normalize, REN-010).
 //   - RENDER → the blocking Progress with CANCEL (live output muted meanwhile, REN-005); the end is a Toast with the
 //     file count and the last file's analysis (peak, bars / BPM: REN-020/021); a failure or a cancel says so.
@@ -27,7 +22,6 @@
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
-#include "gui/screens/arranger/ArrangerView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/Progress.h"
@@ -52,7 +46,6 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
-constexpr std::string_view kModes[] = {"PATTERN", "ARRANGEMENT"};
 constexpr std::string_view kRemainders[] = {"CUT", "WRAP", "LEAVE"};
 constexpr std::string_view kDestinations[] = {"LIBRARY", "EXTERNAL", "TO TRACK"};
 constexpr std::string_view kBitDepths[] = {"16-bit", "24-bit", "32-bit float"};
@@ -67,14 +60,14 @@ constexpr RectF trackToggle(int t) noexcept // pad order: 13–16 on top
 {
     return {32 + 188 * static_cast<float>((t - 1) % 4), 316 + 68 * static_cast<float>(3 - (t - 1) / 4), 180, 60};
 }
-constexpr RectF kSegments[3] = {{808, 200, 456, 56}, {808, 304, 456, 56}, {808, 408, 456, 56}};
+constexpr RectF kSegments[2] = {{808, 204, 456, 88}, {808, 350, 456, 88}};
 constexpr const char* kTrackLabels[] = {"TRACK 1",  "TRACK 2",  "TRACK 3",  "TRACK 4",  "TRACK 5",  "TRACK 6",
                                         "TRACK 7",  "TRACK 8",  "TRACK 9",  "TRACK 10", "TRACK 11", "TRACK 12",
                                         "TRACK 13", "TRACK 14", "TRACK 15", "TRACK 16"};
 // Focus order (project.md "Interactions"): the tracks in pad order, then MIX, then the right column, then RENDER.
 constexpr double kClipShown = 0.05; // dB: less than the message's one decimal
-constexpr int kFocusCount = base::kTracks + 4 + 3 + 1, kFocusMix = base::kTracks, kFocusMode = 20, kFocusRemainder = 21,
-              kFocusDestination = 22, kFocusRender = 23;
+constexpr int kFocusMix = base::kTracks, kFocusRemainder = kFocusMix + 4, kFocusDestination = kFocusRemainder + 1,
+              kFocusRender = kFocusDestination + 1, kFocusCount = kFocusRender + 1;
 constexpr int trackAtFocus(int f) noexcept // focus 0–15 → track 1–16 in pad order
 {
     return 13 - 4 * (f / 4) + f % 4;
@@ -85,7 +78,7 @@ struct Memory
 {
     std::uint8_t mix = 1;
     std::uint16_t tracks = 0;
-    int mode = 0, destination = 0, focus = 0;
+    int destination = 0, focus = 0;
 };
 Memory& memory()
 {
@@ -109,8 +102,6 @@ public:
         const auto& p = ctx.palette;
         auto& mem = memory();
         poll();
-        if (! arrangementAvailable())
-            mem.mode = 0;
         const int focus = mem.focus;
         draw::plotPanel(dl, p, {16, 152, 776, 456}, tk::radiusM);
         dl.stroke({16.5f, 152.5f, 775, 455}, p.border, 1, tk::radiusM);
@@ -130,15 +121,14 @@ public:
             ledToggle(dl, ctx, trackToggle(t), kTrackLabels[t - 1], {}, (mem.tracks >> (t - 1) & 1u) != 0,
                       (usable >> (t - 1) & 1u) == 0, focus == f);
         }
-        static constexpr std::string_view captions[3] = {"RENDER MODE", "REMAINDER", "DESTINATION"};
-        const std::span<const std::string_view> items[3] = {kModes, kRemainders, kDestinations};
-        const int selected[3] = {mem.mode, remainder(), mem.destination};
-        const std::uint32_t disabled[3] = {arrangementAvailable() ? 0u : 2u, wraps() ? 0u : 2u, 0u};
-        for (int k = 0; k < 3; ++k)
+        static constexpr std::string_view captions[] = {"REMAINDER", "DESTINATION"};
+        const std::span<const std::string_view> items[] = {kRemainders, kDestinations};
+        const int selected[] = {remainder(), mem.destination};
+        for (int k = 0; k < 2; ++k)
         {
             caption(dl, ctx, 808, kSegments[k].y - 16, 456, captions[k], p.bg);
-            SegmentedModel m {items[k], selected[k], disabled[k], {}, 0,
-                              focus == kFocusMode + k};
+            SegmentedModel m {items[k], selected[k], 0u, {}, 0,
+                              focus == kFocusRemainder + k};
             Segmented::draw(dl, ctx, kSegments[k], m);
         }
         const int files = targets();
@@ -195,11 +185,11 @@ public:
                 activate(kFocusMix + i, -1);
                 return true;
             }
-        for (int k = 0; k < 3; ++k)
+        for (int k = 0; k < 2; ++k)
             if (contains(kSegments[k], x, y))
             {
-                const int n = k == 0 ? 2 : 3;
-                activate(kFocusMode + k,
+                constexpr int n = 3;
+                activate(kFocusRemainder + k,
                          std::clamp(static_cast<int>((x - kSegments[k].x) / (kSegments[k].w / static_cast<float>(n))),
                                     0, n - 1));
                 return true;
@@ -221,7 +211,6 @@ public:
         {
             c.valueText = kRepeatsText[repeatIndex()];
             c.stepped = true;
-            c.disabled = memory().mode == 1; // ARRANGEMENT renders the song once
         }
         else if (column0 == 1)
             c.valueText = kBitDepths[std::clamp(static_cast<int>(std::lround(c.value)), 0, 2)];
@@ -253,17 +242,9 @@ private:
         const int r = static_cast<int>(std::lround(value("render.repeats")));
         return r >= 8 ? 3 : r >= 4 ? 2 : r >= 2 ? 1 : 0;
     }
-    // WRAP puts a loop's tail on its start. A song does not loop: its tail stays at its end, as LEAVE keeps it.
-    static bool wraps() { return memory().mode == 0; }
     int remainder() const
     {
-        const int r = std::clamp(static_cast<int>(std::lround(value("render.remainder"))), 0, 2);
-        return r == 1 && ! wraps() ? 2 : r;
-    }
-    bool arrangementAvailable() const
-    {
-        const auto* v = shell_ != nullptr ? shell_->viewAs<ArrangerView>("arranger") : nullptr;
-        return v != nullptr && ! v->rows.empty();
+        return std::clamp(static_cast<int>(std::lround(value("render.remainder"))), 0, 2);
     }
     bool busy() const
     {
@@ -278,13 +259,11 @@ private:
                                              : std::string_view("Library / RenderedAudio");
         return h->destinationName(memory().destination == 1);
     }
-    // The tracks with something to render (bit t-1): of the current scene, or of the song's scenes with ARRANGEMENT.
+    // The tracks with something to render (bit t-1): of the current scene.
     std::uint16_t usableTracks() const
     {
         if (shell_ == nullptr)
             return 0xFFFF;
-        if (const auto* h = renderHost(); h != nullptr && memory().mode == 1)
-            return h->songTracks();
         std::uint16_t tracks = 0;
         for (int t = 0; t < base::kTracks; ++t)
             if (shell_->state().tracks[static_cast<std::size_t>(t)].hasContent)
@@ -316,22 +295,13 @@ private:
             if ((usableTracks() >> (t - 1) & 1u) != 0)
                 mem.tracks = static_cast<std::uint16_t>(mem.tracks ^ (1u << (t - 1)));
         }
-        else if (f < kFocusMode)
+        else if (f < kFocusRemainder)
         {
             mem.mix = static_cast<std::uint8_t>(mem.mix ^ (1u << (f - kFocusMix)));
         }
-        else if (f == kFocusMode)
-        {
-            const int want = segment >= 0 ? segment : (mem.mode + 1) % 2;
-            mem.mode = want == 1 && ! arrangementAvailable() ? 0 : want;
-        }
         else if (f == kFocusRemainder)
         {
-            if (segment == 1 && ! wraps())
-                return;
-            int want = segment >= 0 ? segment : (remainder() + 1) % 3;
-            if (want == 1 && ! wraps())
-                want = 2;
+            const int want = segment >= 0 ? segment : (remainder() + 1) % 3;
             if (shell_->values().spec("render.remainder") != nullptr)
                 shell_->values().set("render.remainder", 0, static_cast<float>(want));
         }
@@ -386,7 +356,6 @@ private:
         RenderRequest req;
         req.mix = (mem.mix & 1u) != 0;
         req.directOutputs = static_cast<std::uint8_t>(mem.mix >> 1u);
-        req.arrangement = mem.mode == 1;
         req.tracks = chosenTracks();
         req.repeats = kRepeats[repeatIndex()];
         req.destination = mem.destination;

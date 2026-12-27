@@ -2,7 +2,7 @@
 // UTILITY list, its sub-pages and TOUCH STRIP SETTING edit, which v2 keeps out of the parameter catalogue
 // (params/catalogue.def holds the model's parameters only). One entry per v1 setting id, with v1's label, kind, range,
 // default and display text (v1 core/params/catalogue/settings.cpp, midi.cpp, track.cpp, transport.cpp, scene.cpp,
-// project.cpp, arrangement.cpp, ribbon.cpp, fx.cpp, sampling.cpp; services/settings/ProjectSettings.cpp and Prefs.cpp).
+// project.cpp, ribbon.cpp, fx.cpp, sampling.cpp; services/settings/ProjectSettings.cpp and Prefs.cpp).
 //
 // The screens read and write these values through the host's ParamSource by key, as every other value; the app's
 // ParamSource routes the keys to the settings store (preferences) or the project (the MIDI switches and channel maps)

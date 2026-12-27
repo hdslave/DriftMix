@@ -16,7 +16,7 @@
 // newly installed plan continues from the current pattern's first entry, or enters at entry 1 at the next pattern end
 // when the current pattern is not part of it; a switch the chain did not ask for (a manual selection, a pending user
 // request), stopped or playing, ends the chain at once ("loops until changed", SCN-030); while switching is blocked
-// (SCN-023) the chain holds its entry; setSuspended(true) (song mode) stops it requesting. A switch already queued into
+// (SCN-023) the chain holds its entry. A switch already queued into
 // the chain when the plan arrives (the pattern keys' CHAIN starts on its first pattern: domain::Performer::setChain) is
 // the chain's way in: the chain waits for it to land, whatever PATTERN QUANTIZE, and continues from that pattern.
 //
@@ -39,7 +39,6 @@ class ChainPlayer
 {
 public:
     void reset() noexcept;
-    void setSuspended(bool on) noexcept { suspended_ = on; } // song mode plays
 
     // Step 5, before ScenePatternSwitcher::process. `timing.preCount` is the transport's (step 3).
     void process(const BlockContext& ctx, const BlockBuffers::Timing& timing, ScenePatternSwitcher& switcher,
@@ -53,7 +52,7 @@ public:
         double ppq = 0.0;
         return patternEndInBlock(ctx, preCount, switcher, frame, ppq);
     }
-    // … and `ppq` = the pass end B itself (song rows start there; the switcher lands a request made now on B).
+    // … and the pass end itself (the switcher lands a request made now on that boundary).
     static bool patternEndInBlock(const BlockContext& ctx, bool preCount, const ScenePatternSwitcher& switcher,
                                   int& frame, double& ppq) noexcept;
 
@@ -84,7 +83,7 @@ private:
     int next_ = -1;    // setNext: the pattern to play at the next pattern end (stopped: at once), −1 none
     int resume_ = -1;  // the entry to resume at after a pattern from outside the chain, −1 none
     int detour_ = -1;  // that pattern from outside while it plays (what watch expects), −1 none
-    bool active_ = false, suspended_ = false;
+    bool active_ = false;
     std::uint32_t advances_ = 0;
 };
 } // namespace engine::seq

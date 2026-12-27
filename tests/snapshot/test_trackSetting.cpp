@@ -37,7 +37,7 @@ TEST_CASE("snapshot.trackSetting: TRACKS opens TRACK SETTING from HOME and retur
     REQUIRE(fx.shell->current().id == "trackSetting");
     tapTracks();
     CHECK(fx.shell->current().id == "home");
-    for (const auto* screen : {"mixer", "arranger", "utility", "utility.pads", "project", "sceneManager"})
+    for (const auto* screen : {"mixer", "waves.four", "utility", "utility.pads", "project", "sceneManager"})
     {
         CAPTURE(screen);
         REQUIRE(fx.shell->open(screen));

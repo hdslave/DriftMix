@@ -127,6 +127,7 @@ public:
     // 0-based scene and track.
     DeckStatus status(int scene, int track) const;
     void setPlaying(int scene, int track, bool on);
+    void transport(int scene, int track, bool play);
     void seek(int scene, int track, std::int64_t frame);
     void cue(int scene, int track, bool down);
     void hotCue(int scene, int track, int i); // plays from it, or sets it here

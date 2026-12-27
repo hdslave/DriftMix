@@ -219,12 +219,6 @@ ExchangeSlot<model::Pattern> patternSlot(base::SceneIndex scene, base::PatternIn
             {Structure::Pattern, base::Scope::ofScene(scene), pattern}};
 }
 
-ExchangeSlot<model::Arrangement> arrangementSlot() noexcept
-{
-    return {[](model::Project& p, const StructuralChange&) noexcept -> model::Arrangement& { return p.arrangement; },
-            {Structure::Arrangement, base::Scope::project(), {}}};
-}
-
 // ---- CommandGroup
 void CommandGroup::add(std::unique_ptr<Command> child)
 {

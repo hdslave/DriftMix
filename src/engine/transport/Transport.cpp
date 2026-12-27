@@ -71,11 +71,6 @@ void Transport::setTempo(double bpm) noexcept { applyTempo(mt::clampBpm(bpm)); }
 
 double Transport::barBpmAt(double bpm) const noexcept { return syncBpm_ > 0.0 ? barBpm() : mt::clampBpm(bpm); }
 
-void Transport::setArrangementTempo(double bpm) noexcept
-{
-    applyTempo(mt::clampBpm(bpm, mt::kMinArrangementBpm));
-}
-
 void Transport::applyTempo(double bpm) noexcept
 {
     if (bpm == bpm_)

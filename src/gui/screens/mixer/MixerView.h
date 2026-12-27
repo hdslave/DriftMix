@@ -20,5 +20,7 @@ struct MixerView
     base::LinkState linkState = base::LinkState::Off;
     int linkSource = 0;
     base::LineInput line {};
+    unsigned filterDecks = 0; // zero is the normal master assignment
+    bool filterActive = false;
 };
 } // namespace gui::screens

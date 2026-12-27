@@ -62,9 +62,11 @@ bool LinkAudition::submit(const engine::voice::Audition& region)
     return voice_.active();
 }
 
-void LinkAudition::stop()
+void LinkAudition::stop(unsigned expected)
 {
     const std::lock_guard lock(mutex_);
+    if (expected && generation() != expected)
+        return;
     generation_.store(0, std::memory_order_release);
     voice_.prepare(48000); // release references even when the mixer has gone away
     offset_ = base::kBlockFrames;
@@ -95,13 +97,19 @@ bool LinkAudition::render(unsigned generation, TouchMixer::Cue::Packet& packet)
     return true;
 }
 
+void TouchPlayer::loseClock() noexcept
+{
+    if (preview_)
+        source_.stop(preview_);
+    preview_ = 0;
+    timed_ = enabled_ = playing_ = elected_ = false;
+}
+
 void TouchPlayer::disconnect() noexcept
 {
-    if (elected_ || playing_)
-        source_.stop();
+    loseClock();
     mixer_ = {};
     number_ = 0;
-    timed_ = enabled_ = playing_ = elected_ = yielded_ = false;
     expires_ = 0;
 }
 
@@ -119,6 +127,8 @@ void TouchPlayer::observe(const Packet& p, Address from, std::int64_t now) noexc
         }
         if (mixer_ != Address::any() && mixer_ != from && expires_ > now)
             return;
+        if (mixer_ != Address::any() && (mixer_ != from || now >= expires_))
+            disconnect();
         mixer_ = from;
         expires_ = now + kExpiry;
     }
@@ -128,8 +138,8 @@ void TouchPlayer::observe(const Packet& p, Address from, std::int64_t now) noexc
         busy_[id] = now + kExpiry;
         if (number_ == id)
         {
+            loseClock();
             number_ = 0;
-            timed_ = elected_ = playing_ = false;
         }
     }
 }
@@ -149,11 +159,7 @@ void TouchPlayer::tick(std::int64_t now) noexcept
                 break;
             }
     if (timed_ && now - lastTiming_ > kTimingLoss)
-    {
-        if (elected_ || playing_)
-            source_.stop();
-        timed_ = enabled_ = playing_ = elected_ = false;
-    }
+        loseClock();
 }
 
 base::LinkState TouchPlayer::state() const noexcept
@@ -211,6 +217,9 @@ bool TouchPlayer::reply(std::span<const Byte> timing, Address from, std::int64_t
         timing[31] != Byte{1} || timing[32] != Byte{0} || timing[33] != Byte{TouchMixer::kMixer} ||
         timing[34] != Byte{0} || timing[35] != Byte{6} || timing[40] > Byte{1})
         return false;
+    // A gap can begin and end between two status polls. Check it on the packet path as well.
+    if (timed_ && now - lastTiming_ > kTimingLoss)
+        loseClock();
     std::uint32_t count = 0;
     for (unsigned i = 36; i < 40; ++i)
         count = (count << 8) | std::to_integer<unsigned>(timing[i]);
@@ -221,27 +230,32 @@ bool TouchPlayer::reply(std::span<const Byte> timing, Address from, std::int64_t
     timed_ = true;
     enabled_ = timing[40] == Byte{1};
     const auto generation = source_.generation();
+    // A new audition begins with a silent engage packet even if the mixer kept our number.
+    const bool starting = generation && generation != preview_;
     if (generation != preview_)
     {
         preview_ = generation;
-        yielded_ = false;
         elected_ = false;
     }
     const bool mine = timing[41] == Byte(number_);
-    if (elected_ && ! mine)
-        yielded_ = true; // do not fight another player's touch until a fresh audition
+    if (elected_ && ! mine && generation)
+    {
+        source_.stop(generation); // a later election cannot resume a stale section
+        playing_ = elected_ = false;
+        return false;
+    }
     elected_ = mine;
     playing_ = false;
-    if ((! mine && (! generation || yielded_)) || (! enabled_ && (! generation || (count & 1u))))
+    if ((! mine && ! generation) || (! enabled_ && (! generation || (count & 1u))))
         return false;
     out.fill(Byte{0});
     header(out.data(), 0x1e, number_);
     const auto size = enabled_ ? out.size() : 44u;
     out[34] = Byte(size >> 8);
     out[35] = Byte(size & 255u);
-    out[36] = mine ? Byte{0} : Byte{1};
+    out[36] = mine && ! starting ? Byte{0} : Byte{1};
     put32(out.data() + 40, count);
-    if (mine && enabled_ && generation)
+    if (mine && enabled_ && generation && ! starting)
     {
         TouchMixer::Cue::Packet audio{};
         if (source_.render(generation, audio))

@@ -94,12 +94,6 @@ void noirSymbol(DrawList& dl, const tk::Palette& p, RectF r, glyph::Kind icon, b
         dl.fill({x - 15, y - 6, 30, 2}, ink);
         dl.fill({x + 0.5f, y - 9.5f, 9, 9}, ink, 4.5f);
         break;
-    case glyph::Kind::Score: // staggered arrangement clips
-        dl.fill({x - 16, y - 14, 22, 6}, ink);
-        dl.fill({x - 4, y - 3, 20, 6}, ink);
-        dl.fill({x - 16, y + 8, 12, 6}, ink);
-        dl.fill({x, y + 8, 16, 6}, ink);
-        break;
     case glyph::Kind::Gear:
         for (int d : {-1, 1})
             glyph::line(dl, x - 12, y - d * 12, x + 12, y + d * 12, 3, ink);
@@ -348,7 +342,8 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     const bool sending = m.cue.input == base::CueInput::LinkSend;
     const bool receiving = m.cue.input == base::CueInput::Link;
     const bool split = m.cue.active() && m.cue.blend == base::CueSelection::kSplit;
-    caption(hp, sending ? "LINK SEND" : split ? "SPLIT" : receiving ? "LINK CUE" : "HP CUE");
+    caption(hp, sending ? "LINK SEND" : receiving ? (split ? "LINK CUE / SPLIT" : "LINK CUE")
+                                            : split ? "HP / SPLIT" : "HP / LINK CUE");
     if (! m.cue.active() || m.cue.blend == 100 || (sending && ! m.cue.pads))
         value(hp, "MASTER", p.text2);
     else if (m.cue.pads == 0)
@@ -453,7 +448,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     case ContextBarKind::Menu:
     {
         static constexpr glyph::Kind icons[] = {glyph::Kind::Tracks, glyph::Kind::Mixer, glyph::Kind::XyPad,
-                                                glyph::Kind::Score, glyph::Kind::Gear};
+                                                glyph::Kind::Display, glyph::Kind::Gear};
         static_assert(std::size(icons) == L::menuCount);
         for (int i = 0; i < L::menuCount; ++i)
         {

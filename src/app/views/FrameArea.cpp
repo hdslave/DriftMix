@@ -1,5 +1,5 @@
 // The Frame area's views and commands (app/views/Areas.h): MIXER (bus FX names, the bus page), ANALOG FILTER (afs.*),
-// ARRANGER (rows, every arranger.* command, edit.undo / redo), SCENE MANAGER (the sceneManager view and its scene /
+// edit history, SCENE MANAGER (the sceneManager view and its scene /
 // pattern / steps / track edits, scene.queue to the engine's switcher with the selection following the switch),
 // BPM/QUANTIZE; PROJECT (app/views/frame/ProjectViews.cpp) and RENDER AUDIO (app/views/frame/RenderViews.cpp). The
 // edits are domain:: operations through the CommandBus; this file only translates UiCommand ↔ domain and fills views.
@@ -12,7 +12,6 @@
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 #include "app/views/frame/FrameParts.h"
-#include "domain/Arrangement.h"
 #include "domain/FrameOps.h"
 #include "domain/FxEdits.h"
 #include "domain/InputBpm.h"
@@ -22,7 +21,6 @@
 #include "engine/scene/SceneImage.h"
 #include "gui/core/TouchStripView.h"
 #include "gui/core/UiState.h"
-#include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/bpmquantize/BpmQuantizeView.h"
 #include "gui/screens/mixer/Afs.h"
 #include "gui/screens/mixer/MixerView.h"
@@ -33,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -46,7 +45,6 @@ namespace app
 {
 namespace
 {
-namespace arr = domain::arrangement;
 namespace sc = domain::scenes;
 using gui::UiCommand;
 using SwitchMsg = engine::bridge::SwitchMsg;
@@ -125,6 +123,7 @@ public:
         }
         else if (key == "afs.insertTrack")
         {
+            a.deckGroup = 0;
             a.sendTrack = v - 1;
             if (v == 0)
                 a.routeMode = model::AfsRouteMode::Master;
@@ -133,13 +132,39 @@ public:
         }
         else if (key == "afs.insertOrder")
         {
-            if (cfg.track < 0)
-                return; // MASTER has no order (the row is greyed)
+            if (cfg.track < 0 || cfg.deckGroup)
+                return; // MASTER and a summed group have no insert order
             order(v != 0);
         }
         else
             return; // LP CUTOFF / RESONANCE: analog pots only, nothing reads them
         c_.bus->execute(domain::frame::setAfs(c_.bus->project(), scene(), a, key == "afs.insertTrack"));
+    }
+
+    unsigned decks() const
+    {
+        const auto cfg = engine::scene::afsConfigOf(domain::frame::afsOf(c_.bus->project(), scene()));
+        if (cfg.deckGroup != 0)
+            return cfg.deckGroup;
+        return base::deckIndex(cfg.track) ? (1u << cfg.track) : 0;
+    }
+
+    bool assign(unsigned mask)
+    {
+        if (mask & ~base::kDeckMask)
+            return false;
+        const auto& project = c_.bus->project();
+        const bool group = std::popcount(mask) > 1;
+        if (group && project.scenes[at(scene())].routing.assignMode == model::AssignMode::EightChannel)
+            return false;
+        auto a = domain::frame::afsOf(project, scene());
+        a.deckGroup = group ? static_cast<int>(mask) : 0;
+        a.sendTrack = mask ? std::countr_zero(mask) : -1;
+        a.routeMode = mask ? model::AfsRouteMode::Post : model::AfsRouteMode::Master;
+        a.sendMode = mask ? 1 : 0;
+        if (! mask)
+            a.enabled = false; // removing the last member must not engage the filter on the entire mix
+        return c_.bus->execute(domain::frame::setAfs(project, scene(), a, false));
     }
 
     // The button edits the scene even while an insert supplies the displayed ACTIVE state.
@@ -188,10 +213,6 @@ struct FrameState
     explicit FrameState(AppContext& c) : ctx(c), afs(c) { sceneManager.scenes = slots; }
     AppContext& ctx;
 
-    arr::RowClipboard rows;
-    std::vector<gui::screens::ArrangerRow> arrangerRows;
-    gui::screens::ArrangerView arranger;
-
     sc::Clipboard clip;
     std::uint64_t clipGeneration = 0;
     std::array<gui::screens::SceneSlot, base::kScenes> slots {};
@@ -231,14 +252,11 @@ struct FrameState
         return {project().settings.currentScene, project().settings.currentPattern};
     }
     bool playing() const { return ctx.engine != nullptr && ctx.engine->playing(); }
-    bool songMode() const { return project().settings.playArrangement && arr::rowCount(project()) > 0; }
 
     // ---- scene / pattern switch
     bool appliesSceneTempo() const { return sceneBpmPolicy(ctx.settings) == SceneBpmPolicy::Apply; }
     bool queue(int scene, int pattern)
     {
-        if (songMode())
-            return false;
         return ask(scene, pattern) || request(scene, pattern, appliesSceneTempo());
     }
     // SCENE BPM ASK: a switch by hand to another scene whose own tempo differs from the current one waits for the
@@ -248,7 +266,7 @@ struct FrameState
         if (const auto open = question.lock(); open && ! open->answered && open->popup != nullptr)
             open->popup->cancel(); // another scene chosen meanwhile
         scene &= base::kScenes - 1;
-        if (songMode() || ctx.host == nullptr || sceneBpmPolicy(ctx.settings) != SceneBpmPolicy::Ask ||
+        if (ctx.host == nullptr || sceneBpmPolicy(ctx.settings) != SceneBpmPolicy::Ask ||
             scene == project().settings.currentScene)
             return false;
         const auto& own = project().scenes[at(scene)].bpm;
@@ -269,7 +287,7 @@ struct FrameState
                      {use, gui::ButtonStyle::Primary}};
         r.onResult = [this, q, scene, pattern, generation = ctx.bus->generation()](int button) {
             q->answered = true;
-            if (button > 0 && ! songMode() && ctx.bus->generation() == generation) // not in another project
+            if (button > 0 && ctx.bus->generation() == generation) // not in another project
                 request(scene, pattern, button == 2);
         };
         q->popup = ctx.host->showPopup(std::make_unique<gui::Message>(std::move(r)));
@@ -299,7 +317,7 @@ struct FrameState
         run(sc::setCurrent(project(), scene, pattern, sceneTempo)); // stopped: at once (SCN-021)
         return true;
     }
-    // Once per frame: the model's selection follows the switches the engine made (queued ones, the arranger's).
+    // Once per frame: the model's selection follows the switches the engine made.
     void follow()
     {
         // Another project was opened and the change is not delivered yet: the engine still stands where the last one was.
@@ -309,16 +327,16 @@ struct FrameState
         if (feed.blocks == seenBlocks)
             return; // the engine is not running: nothing new
         seenBlocks = feed.blocks;
-        bool sceneTempo = appliesSceneTempo() && ! songMode(); // a song plays at its rows' tempo
+        bool sceneTempo = appliesSceneTempo();
         if (requestedScene >= 0)
         {
-            if (! songMode() && (feed.scene != requestedScene || feed.pattern != requestedPattern))
+            if (feed.scene != requestedScene || feed.pattern != requestedPattern)
             {
                 const bool queued = feed.pendingScene == requestedScene && feed.pendingPattern == requestedPattern;
                 if (queued || feed.blocks - requestedAt < kSettleBlocks)
                     return; // still on its way (else a key replaced or cancelled it)
             }
-            else if (requestedTempo && ! songMode())
+            else if (requestedTempo)
                 sceneTempo = true;
             requestedScene = requestedPattern = -1;
             requestedTempo = false;
@@ -379,7 +397,7 @@ struct FrameState
 
     void selectSaved()
     {
-        if (ctx.engine == nullptr || playing() || songMode())
+        if (ctx.engine == nullptr || playing())
             return;
         const auto& s = project().settings;
         SwitchMsg m;
@@ -396,36 +414,6 @@ struct FrameState
     }
 
     // ---- views
-    const gui::screens::ArrangerView* arrangerView()
-    {
-        const auto& p = project();
-        const int n = arr::rowCount(p);
-        arrangerRows.resize(at(n));
-        for (int r = 0; r < n; ++r)
-        {
-            const auto& s = p.arrangement.sections[at(r)];
-            auto& row = arrangerRows[at(r)];
-            row.scene = s.scene & (base::kScenes - 1);
-            row.pattern = s.pattern & (base::kPatterns - 1);
-            row.repeats = s.repeats;
-            row.bpm = s.bpm ? static_cast<float>(*s.bpm) : 0.0f;
-            row.length16 = arr::length16(p, s, maxPatternSteps(ctx.settings));
-        }
-        arranger.rows = arrangerRows;
-        arranger.playing = -1;
-        arranger.remaining = 0;
-        if (ctx.engine != nullptr && p.settings.playArrangement)
-        {
-            const auto feed = ctx.engine->feed();
-            arranger.remaining = feed.arrangerRemaining;
-            arranger.repeats = feed.arrangerRepeats;
-            if (feed.arrangerRow < n)
-                arranger.playing = feed.arrangerRow;
-        }
-        arranger.clipboardHasRow = rows.hasRow();
-        return &arranger;
-    }
-
     static gui::screens::FollowRuleView followView(const model::FollowRule& r) noexcept // FOLLOW ACTIONS
     {
         return {static_cast<std::uint8_t>(r.action), r.count, r.chance, r.target, r.bars};
@@ -565,6 +553,8 @@ struct FrameState
         chain(base::inOrder(base::kSendFxSlots, scene.sendOrder), mixer.sendFx, mixer.sendDevices);
         chain(base::inOrder(base::kMasterFxSlots, scene.masterOrder), mixer.masterFx, mixer.masterDevices);
         mixer.busPage = busPage;
+        mixer.filterDecks = afs.decks();
+        mixer.filterActive = afs.get("afs.active", 0) > 0.5f;
         mixer.cue = ctx.engine != nullptr ? ctx.engine->engine().cueSelection() : base::CueSelection{};
         mixer.line = ctx.engine ? ctx.engine->engine().lineInput() : base::LineInput {};
         mixer.linkAvailable = ctx.midi && ctx.engine && ctx.engine->engine().outputs().hasPhones();
@@ -606,41 +596,8 @@ struct FrameState
     }
 };
 
-void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
+void registerHistory(UiRouter& r, const std::shared_ptr<FrameState>& s)
 {
-    r.addView("arranger", [s] { return static_cast<const void*>(s->arrangerView()); });
-    r.addCommand("arranger.insertCurrent", [s](const UiCommand& c) {
-        const auto [scene, pattern] = s->current();
-        return s->run(arr::insertRow(s->project(), c.a, arr::rowOf(scene, pattern)));
-    });
-    r.addCommand("arranger.move", [s](const UiCommand& c) { return s->run(arr::moveRow(s->project(), c.a, c.b)); });
-    r.addCommand("arranger.duplicate", [s](const UiCommand& c) { return s->run(arr::duplicateRow(s->project(), c.a)); });
-    r.addCommand("arranger.copy", [s](const UiCommand& c) { return s->rows.copy(s->project(), c.a); });
-    r.addCommand("arranger.paste", [s](const UiCommand& c) { return s->run(s->rows.pasteBefore(s->project(), c.a)); });
-    r.addCommand("arranger.delete", [s](const UiCommand& c) { return s->run(arr::deleteRow(s->project(), c.a)); });
-    r.addCommand("arranger.clear", [s](const UiCommand&) { return s->run(arr::clear(s->project())); });
-    const auto value = [](int field, int v) { return field == static_cast<int>(arr::RowField::Bpm) ? v / 10.0 : v; };
-    r.addCommand("arranger.edit", [s, value](const UiCommand& c) {
-        if (c.b < 0 || c.b > static_cast<int>(arr::RowField::Bpm))
-            return false;
-        return s->run(arr::editField(s->project(), c.a, static_cast<arr::RowField>(c.b), value(c.b, c.c)));
-    });
-    r.addCommand("arranger.append", [s, value](const UiCommand& c) {
-        if (c.a < 0 || c.a > static_cast<int>(arr::RowField::Bpm))
-            return false;
-        const auto [scene, pattern] = s->current();
-        const auto row = arr::withField(arr::rowOf(scene, pattern), static_cast<arr::RowField>(c.a), value(c.a, c.b));
-        return s->run(arr::appendRow(s->project(), row));
-    });
-    r.addCommand("arranger.start", [s](const UiCommand& c) {
-        if (s->ctx.engine == nullptr || c.a < 0 || c.a >= arr::rowCount(s->project()))
-            return false;
-        SwitchMsg m;
-        m.op = SwitchOp::ArrangerStart;
-        m.value = static_cast<float>(c.a);
-        m.flag = true; // The panel shortcut starts playback as well as selecting the row.
-        return s->ctx.engine->bridge().post(m);
-    });
     const auto runEditHistory = [s](bool undo, bool toastFeedback) -> bool {
         auto* bus = s->ctx.bus;
         if (bus == nullptr)
@@ -759,6 +716,7 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
 void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s)
 {
     r.addView("mixer", [s] { return static_cast<const void*>(s->mixerView()); });
+    r.addCommand("mixer.filter", [s](const UiCommand& c) { return s->afs.assign(static_cast<unsigned>(c.a)); });
     r.addCommand("mixer.line", [s](const UiCommand& c) {
         if (! s->ctx.engine || c.a < 0 || c.a > base::LineInput::kThru || c.b < 0 || c.b > 127 ||
             (c.c != 0 && c.c != 1))
@@ -887,7 +845,7 @@ void registerFrameArea(UiRouter& router, AppContext& context)
     if (context.bus == nullptr)
         return;
     auto state = std::make_shared<FrameState>(context);
-    registerArranger(router, state);
+    registerHistory(router, state);
     registerSceneManager(router, state);
     registerMixerAndTransport(router, state);
     frame::registerProjectViews(router, context);
