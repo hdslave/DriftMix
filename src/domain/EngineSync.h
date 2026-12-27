@@ -2,8 +2,8 @@
 // through here, as typed parameter messages for parameter changes and as rebuilt plain images for structural ones:
 //
 //   ParamChange (id, scope)          → EngineBridge::setParam(id, scope, value now in the model)
-//   Structure::Project               → installProject: 16 SceneImages, every playable pattern and motion set, the
-//                                      arrangement, no pattern chain, every project / scene / track parameter, the
+//   Structure::Project               → installProject: 16 SceneImages, every playable pattern and motion set,
+//                                      no pattern chain, every project / scene / track parameter, the
 //                                      samples (hook)
 //   Addressed Effect                  → one FX slot snapshot, preserving unrelated live state
 //   Addressed LfoTarget              → one track's LFO parameters and matrix routes
@@ -13,7 +13,6 @@
 //   Pattern / Cells / Locks          → that pattern's PatternData (whole edits also update length and masks)
 //   PatternMidiProgram               → that pattern's PatternData
 //   Motion                           → the scene's motion sets
-//   Arrangement                      → the ArrangementPlan, with how its rows moved (model::RowEdit)
 //   TrackExchange (two tracks swapped) → one bundle: the scene's image, its 16 patterns and motion sets, which the
 //                                      engine applies in one block with the move of what it holds for the two tracks
 //                                      (EngineBridge::installTrackExchange); the exchange hooks move the hosts'
@@ -32,7 +31,6 @@
 
 #include "base/Limits.h"
 #include "edit/ChangeSet.h"
-#include "model/RowEdit.h"
 
 #include <cstdint>
 #include <functional>
@@ -82,7 +80,7 @@ public:
     void removeExchangeHook(int id);
     void setQuirkMask(std::uint32_t mask) noexcept { quirkMask_ = mask; }
     // BAR MODE (model/BarMode.h): the most steps a pattern plays (64 in 4 BARS). A change installs again what holds a
-    // pattern's length (every scene image, pattern, motion set and the arrangement); false = it was already so.
+    // pattern's length (every scene image, pattern and motion set); false = it was already so.
     bool setMaxPatternSteps(const model::Project& project, int steps);
     // The same before anything is installed (start-up): the cap alone, so the first install is already capped.
     void startMaxPatternSteps(int steps) noexcept;
@@ -98,12 +96,10 @@ public:
     void installPattern(const model::Project& project, int scene, int pattern, int printTrack = -1,
                         bool updateSettings = false);
     void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
-    // `edits`: how the rows moved since the last call, in order.
-    void installArrangement(const model::Project& project, std::span<const model::RowEdit> edits = {});
     // The bundle of an exchange (the project as it is after it). False = not posted (counted as failed).
     bool installExchange(const model::Project& project, const edit::TrackExchange& exchange);
     void sendParam(const model::Project& project, const edit::ParamChange& change);
-    // Fresh offline engine. Loop one pattern with its choke peers, without samples, FX or arrangement.
+    // Fresh offline engine. Loop one pattern with its choke peers, without samples or FX.
     void installPrintScene(const model::Project& project, int scene, int pattern, int track, double bpm);
     void sendMasks(const model::Project& project, int scene, int pattern); // a pattern's mute and solo masks
     // DRUM MACHINE: a track's drums and notes, if it has the mode on or was just switched. The players the image's kits
@@ -113,7 +109,7 @@ public:
 
     struct Stats
     {
-        std::uint64_t params = 0, scenes = 0, patterns = 0, motions = 0, arrangements = 0, samples = 0, exchanges = 0;
+        std::uint64_t params = 0, scenes = 0, patterns = 0, motions = 0, samples = 0, exchanges = 0;
         std::uint64_t fxSlots = 0, modulations = 0, controls = 0;
         std::uint64_t failed = 0; // a bridge queue was full: the state is repaired by the next installProject
     };
@@ -135,7 +131,6 @@ private:
     };
     std::vector<Hook> exchangeHooks_;
     int nextHook_ = 0;
-    std::vector<model::RowEdit> rowEdits_; // of a plan that could not be posted: the next one carries them
     std::uint32_t quirkMask_ = 0;
     int maxSteps_ = base::kStepsPerPattern;
     Stats stats_ {};

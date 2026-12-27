@@ -751,6 +751,12 @@ void DeckHost::setPlaying(int scene, int track, bool on)
         player->setPlaying(on);
 }
 
+void DeckHost::transport(int scene, int track, bool play)
+{
+    if (auto* player = playerAt(scene, track))
+        player->transport(play);
+}
+
 void DeckHost::seek(int scene, int track, std::int64_t frame)
 {
     if (auto* player = playerAt(scene, track))

@@ -8,7 +8,6 @@
 #include "engine/mod/MotionPlayer.h"
 #include "engine/scene/SceneImage.h"
 #include "model/GenerateKit.h"
-#include "engine/seq/ArrangementPlan.h"
 #include "engine/seq/ChainPlan.h"
 #include "engine/seq/PatternData.h"
 #include "model/Project.h"
@@ -191,9 +190,9 @@ void EngineSync::sendAllParams(const model::Project& project, int printScene, do
         switch (spec.scope)
         {
         case params::ParamScope::Project:
-            if (printScene >= 0 && (spec.id == params::ParamId::ProjectTempo || spec.id == params::ParamId::ProjectPlayArrangement))
+            if (printScene >= 0 && spec.id == params::ParamId::ProjectTempo)
             {
-                const float value = spec.id == params::ParamId::ProjectTempo ? static_cast<float>(bpm) : 0.0f;
+                const float value = static_cast<float>(bpm);
                 if (bridge_.setParam(spec.id, base::Scope::project(), value))
                     ++stats_.params;
                 else
@@ -304,21 +303,6 @@ void EngineSync::installMotion(const model::Project& project, int scene, std::ui
     }
 }
 
-void EngineSync::installArrangement(const model::Project& project, std::span<const model::RowEdit> edits)
-{
-    rowEdits_.insert(rowEdits_.end(), edits.begin(), edits.end());
-    auto plan = std::make_unique<engine::seq::ArrangementPlan>();
-    engine::seq::buildArrangementPlan(project, *plan, maxSteps_);
-    plan->edits = rowEdits_;
-    if (bridge_.install(InstallKind::Arrangement, 0, 0, std::move(plan)))
-    {
-        ++stats_.arrangements;
-        rowEdits_.clear();
-    }
-    else
-        ++stats_.failed;
-}
-
 int EngineSync::addExchangeHook(ExchangeHook hook, bool unposted)
 {
     exchangeHooks_.push_back({++nextHook_, unposted, std::move(hook)});
@@ -383,7 +367,6 @@ bool EngineSync::setMaxPatternSteps(const model::Project& project, int steps)
             installPattern(project, s, p);
         installMotion(project, s);
     }
-    installArrangement(project);
     return true;
 }
 
@@ -409,8 +392,6 @@ void EngineSync::installProject(const model::Project& project)
             installPattern(project, s, p);
         installMotion(project, s);
     }
-    rowEdits_.clear(); // of the document before
-    installArrangement(project);
     // A document starts with no pattern chain (the pattern keys' CHAIN belonged to the one that played before).
     if (! bridge_.install(InstallKind::Chain, 0, 0, std::make_unique<engine::seq::ChainPlan>()))
         ++stats_.failed;
@@ -420,7 +401,7 @@ void EngineSync::installProject(const model::Project& project)
         ++stats_.failed;
     if (! sampleHook_)
         return;
-    // Workers begin with the visible scene and the arrangement's first uses. Every scene is still requested,
+    // Workers begin with the visible scene. Every scene is still requested,
     // so direct scene switches, reverse navigation and offline render keep their existing sample availability.
     std::bitset<base::kScenes> requested;
     const auto requestScene = [&](int scene) {
@@ -434,8 +415,6 @@ void EngineSync::installProject(const model::Project& project)
         }
     };
     requestScene(project.settings.currentScene);
-    for (const auto& row : project.arrangement.sections)
-        requestScene(row.scene);
     for (int scene = 0; scene < base::kScenes; ++scene)
         requestScene(scene);
 }
@@ -503,7 +482,6 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 sampleTracks[s] |= static_cast<std::uint16_t>(1u << t);
             }
         }
-    bool arrangement = false;
     for (const auto& c : changes.structural())
     {
         const int s = c.scope.scene.valid() ? c.scope.scene.value() : -1;
@@ -589,9 +567,6 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             if (s >= 0)
                 motions[static_cast<std::size_t>(s)] |= c.pattern.valid() ? 1ull << c.pattern.value() : UINT64_MAX;
             break;
-        case Structure::Arrangement:
-            arrangement = true;
-            break;
         case Structure::Sample:
             if (s < 0)
                 samplesAll = static_cast<std::uint16_t>((1u << base::kScenes) - 1); // the pool: every track that uses a sample
@@ -653,7 +628,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                 if (change.analogFilter)
                 {
                     const auto cfg = engine::scene::afsConfigOf(scene.afs ? *scene.afs : project.settings.afs);
-                    sent(bridge_.post(engine::bridge::AnalogFilterMsg {s, cfg.active, cfg.track, cfg.postFx}));
+                    sent(bridge_.post(engine::bridge::AnalogFilterMsg {s, cfg.active, cfg.track, cfg.postFx, cfg.deckGroup}));
                 }
                 if (change.busOrder)
                     sent(bridge_.post(engine::bridge::BusOrderMsg {s, scene.sendOrder, scene.masterOrder, scene.sendBOrder}));
@@ -716,7 +691,5 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             ++stats_.samples;
         }
     }
-    if (arrangement)
-        installArrangement(project, changes.rowEdits());
 }
 } // namespace domain

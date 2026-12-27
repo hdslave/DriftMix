@@ -1,4 +1,4 @@
-// The Frame area through app::UiRouter (no GUI, no engine): ARRANGER, SCENE MANAGER, MIXER / AFS and BPM/QUANTIZE
+// The Frame area through app::UiRouter (no GUI, no engine): SCENE MANAGER, MIXER / AFS and BPM/QUANTIZE
 // commands reach the model as undoable domain edits, and their views read it back.
 #include "app/AnalogFilterCv.h"
 #include "app/EngineHost.h"
@@ -14,7 +14,6 @@
 #include "gui/core/Touch.h"
 #include "gui/core/Layout.h"
 #include "gui/screens/Screens.h"
-#include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/bpmquantize/BpmQuantizeView.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
@@ -49,41 +48,6 @@ struct Rig
     const model::Project& p() const { return bus.project(); }
 };
 } // namespace
-
-TEST_CASE("Frame area: ARRANGER commands and view")
-{
-    Rig r;
-    CHECK(r.view<gui::screens::ArrangerView>("arranger").rows.empty());
-    REQUIRE(r.cmd("scene.queue", 2, 5)); // no engine: the selection changes at once
-    CHECK(r.p().settings.currentScene == 2);
-    REQUIRE(r.cmd("arranger.insertCurrent", 0));
-    REQUIRE(r.cmd("arranger.append", 2, 4)); // END OF ARRANGEMENT, REPEAT turned to 4
-    CHECK_FALSE(r.cmd("arranger.insertCurrent", 5)); // past the end
-    REQUIRE(r.cmd("arranger.edit", 0, 3, 1255)); // BPM 125.5
-    const auto& v = r.view<gui::screens::ArrangerView>("arranger");
-    REQUIRE(v.rows.size() == 2);
-    CHECK(v.rows[0].scene == 2);
-    CHECK(v.rows[0].pattern == 5);
-    CHECK(v.rows[0].bpm == 125.5f);
-    CHECK(v.rows[1].repeats == 4);
-    CHECK(v.rows[1].length16 == 4 * 16);
-    CHECK(v.playing == -1);
-
-    REQUIRE(r.cmd("arranger.copy", 1));
-    CHECK(r.view<gui::screens::ArrangerView>("arranger").clipboardHasRow);
-    REQUIRE(r.cmd("arranger.paste", 0));
-    REQUIRE(r.cmd("arranger.move", 0, 2));
-    REQUIRE(r.cmd("arranger.duplicate", 0));
-    REQUIRE(r.cmd("arranger.delete", 0));
-    CHECK(r.p().arrangement.sections.size() == 3);
-    REQUIRE(r.cmd("arranger.clear"));
-    CHECK(r.p().arrangement.sections.empty());
-    REQUIRE(r.cmd("edit.undo"));
-    CHECK(r.p().arrangement.sections.size() == 3);
-    REQUIRE(r.cmd("edit.redo"));
-    CHECK(r.p().arrangement.sections.empty());
-    CHECK_FALSE(r.cmd("arranger.start", 0)); // no rows, no engine
-}
 
 TEST_CASE("Frame area: COPY CURRENT SCENE TO is undoable and leaves the clipboard alone")
 {

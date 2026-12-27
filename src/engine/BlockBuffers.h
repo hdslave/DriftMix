@@ -73,7 +73,7 @@ struct BlockBuffers
             bool has = false;                // a queued switch lands inside this block
             std::uint8_t frame = 0;          // 0 … kBlockFrames − 1
             double ppq = 0.0;
-            double barBpm = 0.0; // the bars' tempo from it (SCENE BPM, an arrangement row's; Engine); 0 = none
+            double barBpm = 0.0; // the bars' tempo from it (SCENE BPM, Engine); 0 = none
         } boundary;
         double nextSwitchPpq = std::numeric_limits<double>::infinity(); // a queued switch beyond this block
         double nextSwitchBarBpm = 0.0; // the bars' tempo that switch sets (its SCENE BPM; Engine); 0 = unchanged

@@ -58,6 +58,9 @@ TEST_CASE("Frame area: RENDER AUDIO writes the batch's files")
     (void) doc.start(0);
     auto p = model::newProject();
     p->scenes[0].patterns[0].length = 16;
+    // An older project can carry a song. Only the requested pattern determines duration and file names.
+    p->settings.playArrangement = true;
+    p->arrangement.sections.push_back({1, 1, 5, 150.0, {}});
     doc.bus().replaceProject(std::move(p));
     app::AppContext context;
     context.bus = &doc.bus();
@@ -82,9 +85,6 @@ TEST_CASE("Frame area: RENDER AUDIO writes the batch's files")
     CHECK_FALSE(host.start(req)); // no USB stick
     CHECK(host.status().error == "No USB stick: insert one to render to it");
     req.destination = 0;
-    req.arrangement = true;
-    CHECK_FALSE(host.start(req)); // the arrangement is empty
-    req.arrangement = false;
     req.tracks = 1u << 2; // + track 3
     REQUIRE(host.start(req));
     CHECK(host.status().busy);
@@ -214,13 +214,11 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     p->scenes[1].tracks[6].playback.sample = "gone"; // its file is not there
     p->scenes[1].patterns[0].cells[6][0].trig = model::Trig::Full;
     p->scenes[1].tracks[7].playback.sample = "gone"; // no step plays it
-    p->scenes[5].tracks[0].playback.sample = "gone"; // in no row of the song
+    p->scenes[5].tracks[0].playback.sample = "gone"; // outside the requested scene
     for (int s = 0; s < 2; ++s)
         p->scenes[static_cast<std::size_t>(s)].patterns[0].cells[0][0].trig = model::Trig::Full;
     for (auto& scene : p->scenes)
         scene.patterns[0].length = 16;
-    p->arrangement.sections.push_back({1, 0, 1, {}, {}});
-    p->arrangement.sections.push_back({0, 0, 1, {}, {}});
     bus.replaceProject(std::move(p)); // the loads start here
 
     app::AppContext context;
@@ -231,7 +229,8 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     auto& host = *static_cast<const gui::screens::RenderView*>(router.view("render"))->host;
     gui::screens::RenderRequest req;
     req.mix = true;
-    req.arrangement = true;
+    req.scene = 1;
+    req.repeats = 2;
     router.values().set("render.bitDepth", 0, 0); // 16-bit
     const auto& s = host.status();
 
@@ -269,10 +268,10 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
         return std::abs(static_cast<int>(v));
     };
     REQUIRE(bytes.size() > 44 + (88200 + 2000) * 4);
-    CHECK(left(2000) > 1000);         // the first row
+    CHECK(left(2000) > 1000);         // the first pass
     CHECK(left(88200 + 2000) > 1000); // and the second
 
-    // INDIVIDUAL TRACKS render the song too: track 1 is all there is to hear in it.
+    // The audible stem matches the mix, and the empty track stays silent.
     req.tracks = 1u << 0 | 1u << 7;
     REQUIRE(host.start(req));
     CHECK(s.count == 3);
@@ -284,32 +283,36 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
         std::ifstream wav(lib / "RenderedAudio" / name, std::ios::binary);
         return std::vector<char>((std::istreambuf_iterator<char>(wav)), std::istreambuf_iterator<char>());
     };
-    CHECK(file("Untitled_ARR_T01_1.wav") == bytes);
-    const auto silent = file("Untitled_ARR_T08_1.wav");
+    CHECK(file("Untitled_02_01_T01_1.wav") == bytes);
+    const auto silent = file("Untitled_02_01_T08_1.wav");
     REQUIRE(silent.size() == bytes.size());
     CHECK(std::all_of(silent.begin() + 44, silent.end(), [](char v) { return v == 0; }));
     req.tracks = 0;
 
     // A pattern whose samples are all there has nothing to tell, and the last batch's gaps are forgotten.
-    req.arrangement = false;
+    req.scene = 0;
+    req.repeats = 1;
     REQUIRE(host.start(req));
-    CHECK_FALSE(s.loading);
+    CHECK_FALSE(s.cancelled);
     for (int frame = 0; frame < 10000 && s.busy; ++frame)
+    {
+        samples.workers().drain();
+        samples.frame();
         nextFrame(router, frame);
+    }
     CHECK(s.missing.empty());
 
-    // The page shows WRAP as LEAVE with ARRANGEMENT, and a track's file of that batch keeps its tail at its end too.
+    // WRAP puts the tail at the start while LEAVE keeps it at the end.
     auto stem = std::make_unique<model::Project>(bus.project());
     stem->scenes[0].patterns[0].cells[0][0].trig = model::Trig::Off;
     stem->scenes[0].patterns[0].cells[0][15].trig = model::Trig::Full;
     bus.replaceProject(std::move(stem));
-    router.values().set("render.remainder", 0, 1);
     req.mix = false;
     req.tracks = 1;
     std::array<std::uintmax_t, 2> sizes {};
-    for (const bool song : {false, true})
+    for (const bool leave : {false, true})
     {
-        req.arrangement = song;
+        router.values().set("render.remainder", 0, leave ? 2 : 1);
         REQUIRE(host.start(req));
         for (int frame = 0; frame < 10000 && s.busy; ++frame)
         {
@@ -318,13 +321,14 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
             nextFrame(router, frame);
         }
         REQUIRE(s.written == 1);
-        sizes[song ? 1 : 0] = fs::file_size(s.lastFile);
+        sizes[leave ? 1 : 0] = fs::file_size(s.lastFile);
     }
     CHECK(sizes[0] == 44 + 88200 * 4); // the pattern alone, its tail on its start
     CHECK(sizes[1] > sizes[0] + 4000 * 4);
 
     // TO TRACK asks for the memory first: two bars of 16-bit stereo are 0.7 MB a file.
     router.values().set("render.remainder", 0, 0);
+    req.repeats = 2;
     auto& pool = samples.pool();
     pool.setConfig({pool.residentBytes() - pool.cachedBytes() + 1'000'000, 0});
     REQUIRE(pool.availableBytes() == 1'000'000);
@@ -344,7 +348,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
         nextFrame(router, frame);
     }
     CHECK(s.error.empty());
-    REQUIRE_FALSE(bus.project().scenes[0].tracks[1].playback.sample.empty());
+    CHECK_FALSE(bus.project().scenes[0].tracks[1].playback.sample.empty());
     CHECK(samples.tracks().current(scene, placed) != nullptr); // it did fit
     bus.setApplyHook({});
     samples.detach();

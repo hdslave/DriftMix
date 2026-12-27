@@ -51,9 +51,6 @@ enum class SwitchOp : std::uint8_t
     Unit,            // value = model::QuantizeUnit
     Continue,        // flag
     FollowSceneBpm,  // flag
-    SongMode,        // flag (project.playArrangement)
-    SongLoop,        // flag = SONG END LOOP: row 1 again after the last row (else STOP)
-    ArrangerStart,   // value = row; flag = start the transport when idle (SHIFT + push)
     ChainNext,       // scene, pattern: SHIFT + a pattern key, the pattern chain kept (seq::ChainPlayer::setNext)
 };
 
@@ -192,7 +189,6 @@ enum class InstallKind : std::uint8_t
     SliceMap,      // voice::SliceMap (model::slice::SliceTable) of (scene, index = track)
     CaptureHub,    // base::capture::CaptureHub (refcounted; destroy = its release)
     Chain,         // seq::ChainPlan
-    Arrangement,   // seq::ArrangementPlan
     FxInstance,    // fx::EffectBase prepared for (scene = FX slot, index = type), D7 (EngineBridge::prefetchFx)
     Instrument,    // sources::InstrumentSource of (scene, index = track): a PLUGIN track's instrument (plan §10.2)
     Preview,       // voice::SampleBuffer for the BROWSE preview voice (LIB-011): a retained reference, null = stop
@@ -252,6 +248,7 @@ struct AnalogFilterMsg
     bool active;
     std::int8_t track;
     bool postFx;
+    unsigned deckGroup = 0;
 };
 
 using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg,

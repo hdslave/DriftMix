@@ -61,8 +61,7 @@ constexpr auto kClassicHomeHeader = [] {
 }();
 
 // Fixed-area targets (UID-305, UI-206/207): the screen ids the screens register.
-constexpr std::string_view kMenuTargets[] = {"trackSetting", "mixer", "xyfx", "arranger", "utility"};
-constexpr int kArrangerMenu = 3; // XY FX (freesp16) sits between MIXER and ARRANGER
+constexpr std::string_view kMenuTargets[] = {"trackSetting", "mixer", "xyfx", "waves.four", "utility"};
 constexpr std::string_view kProject = "project", kSceneManager = "sceneManager", kBpmQuantize = "bpmQuantize",
                            kUtility = "utility";
 constexpr int kMaxPopupDepth = 2; // UID-914 (a Message may stack above, errors only)
@@ -71,13 +70,13 @@ constexpr float kDspHigh = 0.8f;        // the readout turns `warn` at or above 
 constexpr double kShiftTapMs = 500; // SHIFT let go of this soon after the finger landed completes a SHIFT + tap
 
 // UI-102, UI-403: the screen an extension jump key opens; SHIFT gives the neighbouring fixed-area screen that has no
-// key of its own (SHIFT + ext.mixer = ARRANGER, SHIFT + ext.utility = TRACK SETTING). Empty = not a jump key.
+// key of its own (SHIFT + ext.mixer = XY FX, SHIFT + ext.utility = TRACK SETTING). Empty = not a jump key.
 std::string_view jumpTarget(Control c, bool shift) noexcept
 {
     switch (c)
     {
     case Control::ExtMixer:
-        return shift ? kMenuTargets[kArrangerMenu] : kMenuTargets[1];
+        return shift ? kMenuTargets[2] : kMenuTargets[1];
     case Control::ExtUtility:
         return shift ? kMenuTargets[0] : kUtility;
     case Control::ExtProject:
@@ -900,8 +899,11 @@ void Shell::updateFrameModels(double nowMs)
     }
     dspShown_ = showDsp;
     drawnStrip_ = touchStrip();
+    const auto* selectedDeck = viewAs<screens::DeckView>(screens::kDeckView);
+    const bool playing = selectedDeck ? selectedDeck->ready() && selectedDeck->playing && ! selectedDeck->cueing
+                                      : state_.playing;
     statusRow_.set({nav_.breadcrumb(),
-                    state_.playing,
+                    playing,
                     state_.recArmed || state_.samplerRec,
                     state_.midiInAtMs,
                     state_.midiOutAtMs,
@@ -940,7 +942,7 @@ void Shell::updateFrameModels(double nowMs)
     cb.scene = sceneText_.view();
     cb.pattern = patternText_.view();
     cb.position = state_.position.view();
-    cb.playing = state_.playing;
+    cb.playing = playing;
     cb.bars = {state_.maxBars, state_.patternSteps, state_.bars.shown(), state_.playBar, state_.playing};
     cb.sceneSelected = s.id == kSceneManager;
     cb.sceneDimmed = state_.sceneLocked; // UI-206
@@ -977,7 +979,7 @@ void Shell::updateFrameModels(double nowMs)
                      viewAs<screens::QuickRoutes>("mod.quick") != nullptr;
     cb.performance = s.id == Navigator::kRoot || s.id == "mixer" || s.id == "xfader" ||
                      s.id == "waves.four" || s.id == "waves.two" || s.id == "mixer.line" || s.id == "mixer.cue" ||
-                     s.id == "mixer.sync" || s.id == screens::kDeckScreen ||
+                     s.id == "mixer.sync" || s.id == "xyfx" || s.id == screens::kDeckScreen ||
                      s.id == screens::kDeckXyScreen || s.id == "track.menu" || s.id == "track.sequence" ||
                      s.id == "track.browse" || screens::showsRackSlot(s.id);
     if (cb.performance)

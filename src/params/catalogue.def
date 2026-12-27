@@ -344,9 +344,6 @@ APP_PARAM(ProjectMonitorVolume, APP_ON(Project, ProjectSettings, monitorVolume, 
 APP_PARAM(ProjectSoftLimiter, APP_ON(Project, ProjectSettings, softLimiter, settings.softLimiter),
     .key = "project.softLimiter", .label = "SOFT LIMIT", .shortLabel = "LIMIT", .group = "MIXER",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
-APP_PARAM(ProjectPlayArrangement, APP_ON(Project, ProjectSettings, playArrangement, settings.playArrangement),
-    .key = "project.playArrangement", .label = "ARRANGEMENT", .shortLabel = "ARR", .group = "TRANSPORT",
-    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
 APP_PARAM(ProjectSwing, APP_ON(Project, ProjectSettings, swing, settings.swing),
     .key = "project.swing", .label = "SWING", .shortLabel = "SWING", .group = "TRANSPORT", .type = ParamType::Integer,
     .minValue = 0, .maxValue = 225, .defaultValue = 0, .unit = "%", .scope = ParamScope::Project)

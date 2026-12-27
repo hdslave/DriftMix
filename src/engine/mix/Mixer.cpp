@@ -534,6 +534,8 @@ void Mixer::beginTracks(BlockBuffers& b) noexcept
     silentTracks_ = false;
     if (xyTracks_ != 0)
         xyBus_.clear();
+    if (filterTracks_ != 0)
+        filterBus_.clear();
     b.sendBActive = false;
     sendUsed_ = false; // the send bus is cleared by its first tap (or by processSend): most blocks have no send
     stripOut_ = 0;
@@ -787,7 +789,10 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             continue;
         }
         const auto& blk = b.track[ti];
-        auto& bus = (xyTracks_ & (1u << t)) != 0 ? xyBus_ : b.mainBus;
+        // Once summed and returned, the hardware group cannot be split into individual tracks again.
+        const unsigned xy = xyTracks_ & ~filterTracks_;
+        const auto onBus = (filterTracks_ & (1u << t)) ? filterTracks_ : (xy & (1u << t)) ? xy : ~(xy | filterTracks_);
+        auto& bus = (filterTracks_ & (1u << t)) ? filterBus_ : (xy & (1u << t)) ? xyBus_ : b.mainBus;
         const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
         float& g = mainGain_[ti];
         if (g == target)
@@ -795,7 +800,6 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             // Strips summed with an earlier one still run their own sends and meters below.
             if (target != 0.0f && t >= summed)
             {
-                const auto onBus = ((xyTracks_ >> t) & 1u) != 0 ? xyTracks_ : ~xyTracks_;
                 const auto joins = [&](int i) {
                     const auto n = static_cast<std::size_t>(i);
                     return ((onBus & ~mainExcluded_) >> i & 1u) != 0 && rt_[n].result.out && mainGain_[n] == 1.0f;
@@ -900,6 +904,16 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
+    if (filterTracks_ != 0)
+    {
+        // Sends, headphone taps and individual outputs still see their own sources. Even a quiet
+        // group clocks the return. An XY assignment covering the whole group receives its wet sum.
+        processBusFx(*filter_, filterBus_, invalidMaster_);
+        auto& bus = (xyTracks_ & filterTracks_) == filterTracks_ ? xyBus_ : b.mainBus;
+        dsp::add(bus.l, filterBus_.l, kN);
+        dsp::add(bus.r, filterBus_.r, kN);
+        silentTracks_ = false;
+    }
     // The auxiliary input strip has no sequencer, crossfade side, song decoder or direct output.
     // Reuse its reserved block and run its inserts on this thread after the deck workers joined.
     if (b.lineAt(base::LineInput::kThru))

@@ -1,4 +1,4 @@
-// XY FX (freesp16): the context bar's fifth menu button opens it (between MIXER and ARRANGER); the screen lists the
+// XY FX (freesp16): the context bar's fifth menu button opens it (between MIXER and WAVES); the screen lists the
 // effects of its view, the pad, the info column and the MASTER meter (the xy.* values are the app's: the fixture's
 // table reads them as 0, the first effect and knob 1 on both axes).
 #include "snapshot/Fixture.h"

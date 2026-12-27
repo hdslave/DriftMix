@@ -6,6 +6,7 @@
 //                where OUT 1-2 carries its assigned tracks and not the master, on OUT 1-2 (step 12, masterInsert)
 //   TrackPreFx   track t: source → AFS → FX1 → FX2 → pan (INSERT ORDER PRE FX)
 //   TrackPostFx  track t: source → FX1 → FX2 → AFS → pan (INSERT ORDER POST FX: the return replaces the track's path)
+//   DeckGroup    selected strips after faders and crossfade → shared filter return → master bus
 // Track points are reached through a wrapper around the mixer's insert hook of that track (wrapHooks): pre point → the
 // FX bank's insert → post point, one virtual call per block. While ACTIVE on a track, the track renders even when its
 // source is silent (keepAliveMask: the return of the loop still sounds).
@@ -60,7 +61,7 @@
 
 namespace engine::afs
 {
-enum class Route : std::uint8_t { Master, TrackPreFx, TrackPostFx };
+enum class Route : std::uint8_t { Master, TrackPreFx, TrackPostFx, DeckGroup };
 
 // The slot's settings of a scene (the model's AfsSettings, resolved: scene/SceneImage.cpp afsImageOf).
 struct AfsConfig
@@ -68,6 +69,7 @@ struct AfsConfig
     bool active = false;
     std::int8_t track = -1; // −1 = MASTER, else the 0-based track
     bool postFx = false;    // INSERT ORDER POST FX (tracks only)
+    unsigned deckGroup = 0; // several decks share a single post-fader send and return
     friend bool operator== (const AfsConfig&, const AfsConfig&) = default;
 };
 
@@ -201,7 +203,8 @@ public:
 
     // ---- inspection (tests) ----
     Route route() const noexcept { return cur_.route; }
-    int track() const noexcept { return cur_.track; } // −1 on Master
+    int track() const noexcept { return cur_.track; } // −1 on Master or a subgroup
+    unsigned deckGroup() const noexcept { return cur_.deckGroup; }
     bool active() const noexcept { return cur_.active; }
     bool looping() const noexcept { return cur_.active && cur_.loop; } // the loop is in use (else the signal passes)
     bool dipping() const noexcept { return phase_ != Dip::None; }
@@ -218,7 +221,11 @@ private:
         std::int8_t track = -1;
         bool active = false;
         bool loop = false; // the loop in use (both ports present), else pass-through
-        bool samePoint(const Point& o) const noexcept { return route == o.route && track == o.track; }
+        unsigned deckGroup = 0;
+        bool samePoint(const Point& o) const noexcept
+        {
+            return route == o.route && track == o.track && deckGroup == o.deckGroup;
+        }
         friend bool operator== (const Point&, const Point&) = default;
     };
     enum class Dip : std::uint8_t { None, Down, Up };
@@ -226,9 +233,10 @@ private:
     // 0, send → 0). It ends at the block boundary after its ramps reached their ends: then cur_ = target_.
     enum class Xfade : std::uint8_t { None, Prime, In, Out };
     // Dip path bits: 0…15 tracks (dipped after their inserts; the gain also weights a PRE FX point's blend), 16 the
-    // master.
-    static constexpr int kMasterPath = 16;
-    static constexpr int kPaths = kMasterPath + 1;
+    // master, 17 the deck subgroup.
+    static constexpr int kMasterPath = kTracks;
+    static constexpr int kGroupPath = kMasterPath + 1;
+    static constexpr int kPaths = kGroupPath + 1;
 
     class TrackHook final : public mix::BusInsert
     {
@@ -253,9 +261,10 @@ private:
     bool sounds() const noexcept { return cur_.active || xf_ != Xfade::None; } // the slot changes the current point
     static int pathIndex(const Point& p) noexcept
     {
-        return p.route == Route::Master ? kMasterPath : p.track & (kTracks - 1);
+        return p.route == Route::Master ? kMasterPath : p.route == Route::DeckGroup ? kGroupPath : p.track & (kTracks - 1);
     }
-    static std::uint32_t pathBit(const Point& p) noexcept { return 1u << pathIndex(p); }
+    // Fade the incoming and outgoing dry strips as well as the shared return when membership changes.
+    static std::uint32_t pathBit(const Point& p) noexcept { return (1u << pathIndex(p)) | p.deckGroup; }
     bool dipSilent() const noexcept; // every dipped path has reached 0: the switch
     void run(float* l, float* r) noexcept;   // drive → OVER → loop, at the current point
     void rampDriveTo(int index1023) noexcept;
@@ -273,6 +282,13 @@ private:
         void process(float* l, float* r) noexcept override { slot.processAt(Route::Master, -1, l, r); }
         AnalogFilterSlot& slot;
     } masterHook_ {*this};
+    class GroupHook final : public mix::BusInsert
+    {
+    public:
+        explicit GroupHook(AnalogFilterSlot& s) noexcept : slot(s) {}
+        void process(float* l, float* r) noexcept override { slot.processAt(Route::DeckGroup, -1, l, r); }
+        AnalogFilterSlot& slot;
+    } groupHook_ {*this};
     AfsConfig config_ {};
     bool sendPort_ = false, returnPort_ = false;
     std::atomic<bool> loopSeen_ {false};

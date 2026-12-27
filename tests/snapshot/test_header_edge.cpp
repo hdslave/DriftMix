@@ -94,7 +94,7 @@ TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snap
             tap(fx, 40, keyMidY); // PROJECT
             CHECK(fx.shell->current().id == "project");
         }
-        for (const std::string_view atMargin : {"utility", "arranger", "xyfx", "sceneManager"})
+        for (const std::string_view atMargin : {"utility", "waves.four", "xyfx", "sceneManager"})
         {
             CAPTURE(atMargin);
             snapshot::ShellFixture fx;

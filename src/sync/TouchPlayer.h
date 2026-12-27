@@ -15,7 +15,7 @@ class LinkAudition
 {
 public:
     bool submit(const engine::voice::Audition& region);
-    void stop();
+    void stop(unsigned expected = 0); // an old network event must not stop a newer browser selection
     void setGain(float gain) noexcept { gain_.store(gain, std::memory_order_relaxed); }
     unsigned generation() const noexcept { return generation_.load(std::memory_order_acquire); }
     bool render(unsigned generation, TouchMixer::Cue::Packet& packet);
@@ -48,6 +48,7 @@ public:
     bool reply(std::span<const std::byte> timing, Address from, std::int64_t now, Audio& out);
 
 private:
+    void loseClock() noexcept;
     void disconnect() noexcept;
     LinkAudition& source_;
     Address mixer_{};
@@ -55,6 +56,6 @@ private:
     std::int64_t expires_ = 0, lastTiming_ = 0;
     unsigned number_ = 0, preview_ = 0;
     std::uint32_t counter_ = 0, sequence_ = 0;
-    bool timed_ = false, enabled_ = false, elected_ = false, yielded_ = false, playing_ = false;
+    bool timed_ = false, enabled_ = false, elected_ = false, playing_ = false;
 };
 } // namespace pdjl

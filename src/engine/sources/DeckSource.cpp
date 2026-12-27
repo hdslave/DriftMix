@@ -499,6 +499,15 @@ void DeckSource::act(const Command& c) noexcept
     const auto known = [](int i) { return i >= 0 && i < kHotCues; };
     switch (c.what)
     {
+        case Do::Start:
+            cueing_ = false;
+            switchTo(true);
+            break;
+        case Do::Stop:
+            // Stop in one command, even if a held cue, slip or loop was just engaged.
+            playing_ = cueing_ = false;
+            goTo(cue_.load(std::memory_order_relaxed));
+            break;
         case Do::Toggle:
             if (! std::exchange(cueing_, false)) // PLAY while CUE is held keeps it playing
                 switchTo(! playing_);

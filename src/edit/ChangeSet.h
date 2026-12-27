@@ -6,7 +6,6 @@
 
 #include "base/Limits.h"
 #include "base/Types.h"
-#include "model/RowEdit.h"
 #include "params/Params.h"
 
 #include <bitset>
@@ -39,7 +38,6 @@ enum class Structure : std::uint8_t
     PluginXy,     // per-device touch assignments, stored without reinstalling the audio scene
     LfoTarget,    // an LFO destination
     Motion,       // motion lanes of a track
-    Arrangement,  // the arranger
     Ribbon,       // touch strip user sets
     MidiSettings, // MIDI channels and filters
     MidiControls, // one track's CC assignments and synth profile
@@ -103,16 +101,15 @@ public:
     void add(ParamChange c) { params_.push_back(c); }
     void add(StructuralChange c) { structural_.push_back(c); }
     void add(TrackExchange x) { exchanges_.push_back(x); }
-    void add(model::RowEdit e) { rowEdits_.push_back(e); }
     void merge(const ChangeSet& other);
     void clear() noexcept;
     bool empty() const noexcept
     {
-        return params_.empty() && structural_.empty() && exchanges_.empty() && rowEdits_.empty();
+        return params_.empty() && structural_.empty() && exchanges_.empty();
     }
     std::size_t size() const noexcept
     {
-        return params_.size() + structural_.size() + exchanges_.size() + rowEdits_.size();
+        return params_.size() + structural_.size() + exchanges_.size();
     }
     // Sorted, each change once. The exchanges keep their order and their repeats (two exchanges compose in order; the
     // same one twice is none), and so do the row edits.
@@ -121,8 +118,6 @@ public:
     std::span<const ParamChange> params() const noexcept { return params_; }
     std::span<const StructuralChange> structural() const noexcept { return structural_; }
     std::span<const TrackExchange> exchanges() const noexcept { return exchanges_; }
-    // The arrangement's rows that came, went or moved (besides Structure::Arrangement), in order.
-    std::span<const model::RowEdit> rowEdits() const noexcept { return rowEdits_; }
 
     bool touches(params::ParamId id) const noexcept;
     bool touches(Structure kind) const noexcept;
@@ -132,6 +127,5 @@ private:
     std::vector<ParamChange> params_;
     std::vector<StructuralChange> structural_;
     std::vector<TrackExchange> exchanges_;
-    std::vector<model::RowEdit> rowEdits_;
 };
 } // namespace edit

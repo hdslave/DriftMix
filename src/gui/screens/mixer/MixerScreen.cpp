@@ -1,4 +1,5 @@
 // DriftMix's two performance views share the same deck order and transport targets.
+#include "base/XyTracks.h"
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
@@ -14,6 +15,7 @@
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace gui::screens
@@ -21,21 +23,30 @@ namespace gui::screens
 namespace
 {
 using Kind = hal::ControlEvent::Kind;
-constexpr float kPitch = 314, kWidth = 306, kTop = 241, kBottom = 378;
+constexpr float kPitch = 314, kWidth = 306, kTop = 239, kBottom = 525;
 constexpr RectF card(int t) { return {16 + kPitch * static_cast<float>(t - 1), layout::contentTop, kWidth, 402}; }
-constexpr RectF action(int i) { return {16 + static_cast<float>(i) * 139, 566, 135, 66}; }
-constexpr RectF button(float x, int i)
+constexpr RectF action(int i) { return {16 + static_cast<float>(i) * 125, 566, 121, 66}; }
+enum Key { Play, Sync, Mute, Phones, Filter, Fx, Load };
+constexpr RectF button(float x, Key key)
 {
-    if (i == 0)
-        return {x + 9, 398, 166, 82};
-    if (i == 1)
-        return {x + 181, 398, 116, 82};
-    return {x + 9 + 147 * static_cast<float>(i - 2), 486, 141, 60};
+    // The transport stays at the bottom, away from both the fader and the load target.
+    switch (key)
+    {
+    case Play: return {x + 102, 458, 112, 84};
+    case Sync: return {x + 220, 458, 76, 84};
+    case Mute: return {x + 102, 326, 94, 60};
+    case Phones: return {x + 202, 326, 94, 60};
+    case Filter: return {x + 102, 392, 94, 60};
+    case Fx: return {x + 202, 392, 94, 60};
+    case Load: return {x + 211, 162, 85, 52};
+    }
+    return {};
 }
-static_assert(button(0, 0).x + button(0, 0).w < button(0, 1).x);
-static_assert(button(0, 0).y + button(0, 0).h < button(0, 2).y);
-constexpr int kInputKey = 6;
-constexpr std::string_view kActions[] = {"MIXER", "MIDI SEQ", "SEND A", "SEND B", "MASTER", "HP CUE", "IN 1-2", "INTERNAL", "SYNC I/O"};
+static_assert(button(0, Play).y > button(0, Filter).y + button(0, Filter).h);
+static_assert(button(0, Sync).x > button(0, Play).x + button(0, Play).w);
+constexpr int kCueKey = 6, kInputKey = 7;
+constexpr std::string_view kActions[] = {"MIXER", "MIDI SEQ", "SEND A", "SEND B", "MASTER", "MASTER XY",
+                                         "LINK CUE", "IN 1-2", "INTERNAL", "SYNC I/O"};
 constexpr float marker(float volume) { return kBottom - (kBottom - kTop) * volume / 127.0f; }
 
 void meter(DrawList& dl, const UiContext& ctx, const EngineFeeds::Level& level, RectF r)
@@ -55,18 +66,17 @@ void meter(DrawList& dl, const UiContext& ctx, const EngineFeeds::Level& level, 
 void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x, std::uint32_t ink)
 {
     const auto& p = ctx.palette;
-    dl.fill({x + 12, 232, 282, 104}, p.bg, 6);
+    dl.fill({x + 102, 222, 194, 97}, p.bg, 5);
     if (! song.ready())
     {
         const auto text = song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
                           song.state == DeckView::State::Loading ? "LOADING" : "LOAD SONG";
-        dl.text(x + 153, 284, Align::Centre, TextStyleId::ValueS, p.text2, text);
+        dl.text(x + 199, CapMid {271}, Align::Centre, TextStyleId::Label, p.text2, text);
         return;
     }
-    // The overview is already averaged in the decoder. Combine all three bands for
-    // each column so a loud kick does not hide the quieter breaks in a whole song.
-    constexpr int columns = 135;
-    const float head = x + 18 + 270 * song.fraction();
+    constexpr int columns = 92;
+    const float start = x + 107;
+    const float head = start + 184 * song.fraction();
     if (const auto* peaks = song.wave.whole)
         for (int i = 0; i < columns; ++i)
         {
@@ -80,38 +90,37 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
                 sum += level;
                 peak = std::max(peak, level);
             }
-            const float h = 2 + std::min(68.0f, static_cast<float>(peak + 3 * sum / (end - first)) * 0.08f);
-            const float at = x + 18 + 2 * static_cast<float>(i);
-            dl.fill({at, 309 - h, 2, h}, at < head ? p.text3 : ink);
+            const float h = 2 + std::min(39.0f, static_cast<float>(peak + 3 * sum / (end - first)) * 0.05f);
+            const float at = start + 2 * static_cast<float>(i);
+            dl.fill({at, 271 - h, 2, h}, at < head ? p.text3 : ink);
         }
     if (song.length > 0)
+    {
+        const auto at = [&](double t) { return start + 184 * static_cast<float>(t / song.length); };
         for (const auto cue : song.hotCues)
             if (cue >= 0 && cue < song.length)
-                dl.fill({x + 16 + 270 * static_cast<float>(cue / song.length), 236, 5, 8}, p.warn);
-    if (song.length > 0 && (song.loop.active || song.loop.pending() || song.loop.slip))
-    {
-        const auto at = [&](double t) { return x + 18 + 270 * static_cast<float>(t / song.length); };
+                dl.fill({at(cue), 225, 4, 7}, p.warn);
         if (song.loop.active)
-            dl.fill({at(song.loop.in), 303, std::max(4.0f, at(song.loop.out) - at(song.loop.in)), 6}, p.warn);
+            dl.fill({at(song.loop.in), 267, std::max(3.0f, at(song.loop.out) - at(song.loop.in)), 5}, p.warn);
         if (song.loop.returning >= 0)
-            dl.fill({at(song.loop.returning), 236, 3, 75}, p.accent);
-        FixedText<24> label;
-        if (song.loop.active && song.beat > 0)
-            label.format("%s %.3g", song.loop.slip ? "SLIP" : "LOOP", (song.loop.out - song.loop.in) / song.beat);
-        else
-            label.set(song.loop.pending() ? "SET OUT" : song.loop.active ? (song.loop.slip ? "SLIP LOOP" : "LOOP") : "SLIP");
-        const float left = song.fraction() < 0.5f ? x + 164 : x + 20;
-        dl.fill({left, 237, 124, 26}, p.bg, 4);
-        dl.text(left + 62, 250, Align::Centre, TextStyleId::Caption, p.warn, label.view());
+            dl.fill({at(song.loop.returning), 225, 3, 47}, p.accent);
+        if (song.loop.active || song.loop.pending() || song.loop.slip)
+        {
+            FixedText<24> label;
+            if (song.loop.active && song.beat > 0)
+                label.format("%s %.3g", song.loop.slip ? "SLIP" : "LOOP", (song.loop.out - song.loop.in) / song.beat);
+            else
+                label.set(song.loop.pending() ? "SET OUT" : song.loop.slip ? "SLIP" : "LOOP");
+            const float left = song.fraction() < 0.5f ? x + 198 : x + 107;
+            dl.fill({left, 225, 93, 22}, p.bg, 3);
+            dl.text(left + 46, CapMid {236}, Align::Centre, TextStyleId::Caption, p.warn, label.view());
+        }
     }
-    dl.fill({head - 3, 236, 7, 75}, p.bg);
-    dl.fill({head - 1, 236, 3, 75}, p.text1);
+    dl.fill({head - 3, 225, 6, 47}, p.bg);
+    dl.fill({head - 1, 225, 3, 47}, p.text1);
     const int beat = song.beatOfBar(song.seconds);
     for (int i = 0; i < 4; ++i)
-    {
-        const bool active = beat == i;
-        dl.fill({x + 18 + 69 * static_cast<float>(i), 318, 63, 10}, active ? ink : p.surface3, 2);
-    }
+        dl.fill({start + 47 * static_cast<float>(i), 277, 43, 8}, beat == i ? ink : p.surface3, 2);
     const int left = static_cast<int>(std::ceil(std::max(0.0, song.length - song.seconds)));
     FixedText<32> time, bpm;
     time.format("-%02d:%02d", left / 60, left % 60);
@@ -123,8 +132,8 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
         bpm.format("%.1f BPM", song.bpm());
     else
         bpm.set(song.searching ? "ANALYSING" : "FREE");
-    dl.text(x + 14, 355, Align::Left, TextStyleId::ValueS, left <= 30 ? p.warn : p.text1, time.view());
-    dl.text(x + 292, 355, Align::Right, TextStyleId::Label,
+    dl.text(start, CapMid {302}, Align::Left, TextStyleId::Label, left <= 30 ? p.warn : p.text1, time.view());
+    dl.text(x + 291, CapMid {302}, Align::Right, TextStyleId::Caption,
             ! song.error.empty() || song.waiting ? p.warn : song.sync ? p.accent : p.text1, bpm.view());
 }
 
@@ -158,53 +167,59 @@ public:
             dl.fill(r, p.surface1, 8);
             if (selected)
                 dl.stroke(r, ink, 3, 8);
-            dl.fill({x + 12, 164, 8, 30}, ink, 3);
+            dl.fill({x + 11, 163, 7, 24}, ink, 3);
             FixedText<24> label;
             label.format("DECK %d", t);
-            dl.text(x + 28, 180, Align::Left, TextStyleId::ValueS, p.text1, label.view());
-            const bool pfl = (phones.pads & (1u << (t - 1))) != 0;
+            dl.text(x + 25, CapMid {175}, Align::Left, TextStyleId::BodyStrong, p.text1, label.view());
+            const auto bit = 1u << (t - 1);
+            const bool pfl = (phones.pads & bit) != 0;
             const bool muted = trackFlag(*host_, "track.mute", t);
-            if (muted)
-                label.set("MUTED");
-            else if (external)
+            const bool assigned = mixer && (mixer->filterDecks & bit);
+            if (external)
                 label.format("OUT %d-%d", t * 2 - 1, t * 2);
             else if (xf && xf->enabled)
-                label.set((xf->groupB & (1u << (t - 1))) != 0 ? "SIDE B" : "SIDE A");
+                label.set((xf->groupB & bit) != 0 ? "SIDE B" : "SIDE A");
             else
                 label.set("THRU");
-            dl.text(x + 292, 180, Align::Right, TextStyleId::Label, muted ? p.warn : p.text2, label.view());
+            dl.text(x + 201, CapMid {175}, Align::Right, TextStyleId::Caption, p.text2, label.view());
             char buf[128];
-            const auto name = TrackTile::middleTruncate(d.name.empty() ? "No song" : d.name, 280,
+            const auto name = TrackTile::middleTruncate(d.name.empty() ? "No song" : d.name, 188,
                                                         TextStyleId::Label, ctx.measure, buf, sizeof buf);
-            dl.text(x + 14, 213, Align::Left, TextStyleId::Label, p.text1, name);
-            if (mixer_)
-                strip(dl, ctx, t, x, selected);
-            else
-                timeline(dl, ctx, d, x, ink);
+            dl.text(x + 12, CapMid {204}, Align::Left, TextStyleId::Label, p.text1, name);
+            Button::draw(dl, ctx, button(x, Load), {d.line ? "IN 1-2" : "LOAD", ButtonStyle::Plain});
+            strip(dl, ctx, t, x, selected, ink);
             if (! mixer_)
-                meter(dl, ctx, host_->feeds().track(t), {x + 14, 373, 278, 20});
+                timeline(dl, ctx, d, x, ink);
+            const auto key = [&](Key which, std::string_view text, bool on, std::uint32_t colour) {
+                const auto b = button(x, which);
+                draw::controlFace(dl, p, b, on ? colour : p.surface2, tokens::radiusS);
+                dl.text(b.x + b.w / 2, CapMid {b.y + b.h / 2}, Align::Centre, TextStyleId::Label,
+                        on ? p.bg : p.text1, text);
+            };
+            key(Mute, muted ? "MUTED" : "MUTE", muted, p.rec);
+            key(Phones, "HP CUE", pfl, p.warn);
+            key(Filter, "FILTER", assigned && mixer->filterActive, p.accent);
+            if (assigned && ! mixer->filterActive)
+                dl.stroke(button(x, Filter), p.accent, 3, tokens::radiusS);
+            key(Fx, "FX", false, p.accent);
             if (d.line)
-                Button::draw(dl, ctx, button(x, 0), {"IN 1-2", ButtonStyle::Primary});
+                Button::draw(dl, ctx, button(x, Play), {"LIVE", ButtonStyle::Primary});
             else
-                deckTransport(dl, ctx, button(x, 0), d.ready(), d.playing && ! d.cueing);
-            const bool takeTempo = ! mixer_ && host_->state().shift;
-            Button::draw(dl, ctx, button(x, 1), {mixer_ || d.line ? "MUTE" : takeTempo ? "SET BPM" : "SYNC",
-                (mixer_ || d.line ? muted : d.sync) ? ButtonStyle::Primary : ButtonStyle::Plain, ! mixer_ && ! d.line && (! d.ready() ||
-                    (takeTempo && (d.bpm() <= 0 || ! host_->state().syncBadge.empty())))});
-            const auto hp = button(x, 2);
-            draw::controlFace(dl, p, hp, pfl ? p.warn : p.surface2, tokens::radiusS);
-            dl.text(hp.x + hp.w / 2, CapMid{hp.y + hp.h / 2}, Align::Centre, TextStyleId::Label,
-                    pfl ? p.bg : p.text1, "HP CUE");
-            Button::draw(dl, ctx, button(x, 3), {mixer_ || d.line ? "FX CHAIN" : "LOAD"});
+                deckTransport(dl, ctx, button(x, Play), d.ready(), d.playing && ! d.cueing);
+            const bool takeTempo = host_->state().shift;
+            Button::draw(dl, ctx, button(x, Sync), {takeTempo ? "BPM" : "SYNC",
+                d.sync ? ButtonStyle::Primary : ButtonStyle::Plain, d.line || ! d.ready() ||
+                (takeTempo && (d.bpm() <= 0 || ! host_->state().syncBadge.empty()))});
         }
         for (int i = 0; i < static_cast<int>(std::size(kActions)); ++i)
         {
             const bool input = i == kInputKey && mixer_;
             const bool fifth = input && line == base::LineInput::kThru;
-            const auto text = i == 0 && mixer_ ? "DECKS" : i == 5 && ! mixer_ ? "4 WAVES" :
+            const auto text = i == 0 && mixer_ ? "DECKS" : i == kCueKey && ! mixer_ ? "4 WAVES" :
                               i == kInputKey && ! mixer_ ? "2 WAVES" : fifth ? "5 THRU" :
-                              i == 7 && external ? "EXTERNAL" : kActions[i];
-            const bool lit = (i == 7 && external) || (input && line != 0) || (i == 5 && mixer_ && phones.active());
+                              i == 8 && external ? "EXTERNAL" : kActions[i];
+            const bool lit = (i == 8 && external) || (input && line != 0) || (i == kCueKey && mixer_ &&
+                             (phones.input == base::CueInput::Link || phones.input == base::CueInput::LinkSend));
             Button::draw(dl, ctx, action(i), {text, lit ? ButtonStyle::Primary : ButtonStyle::Plain});
             if (fifth)
                 meter(dl, ctx, host_->feeds().track(line), {action(i).x + 7, 613, action(i).w - 14, 18});
@@ -248,51 +263,59 @@ public:
             host_->selectTrack(t);
             const auto* mixer = host_->viewAs<MixerView>("mixer");
             const bool line = mixer && mixer->line.route == t;
-            if (contains(button(r.x, 0), x, y))
+            const auto hit = [&](Key k) { return contains(button(r.x, k), x, y); };
+            if (hit(Play))
             {
                 if (line)
                     return host_->open("mixer.line");
                 host_->command({kDeckPlay});
             }
-            else if (contains(button(r.x, 1), x, y))
-            {
-                if (mixer_ || line)
-                    toggle("track.mute", t);
-                else
-                {
-                    const auto* song = host_->viewAs<DeckView>(kDeckView);
-                    if (song && song->ready())
-                    {
-                        if (! host_->state().shift)
-                            host_->command({kDeckSyncKey, song->sync ? 0 : 1});
-                        else if (song->bpm() > 0 && host_->state().syncBadge.empty())
-                            setTrackParam(*host_, "project.tempo", t, static_cast<float>(song->bpm()));
-                    }
-                }
-            }
-            else if (contains(button(r.x, 2), x, y))
+            else if (hit(Mute))
+                toggle("track.mute", t);
+            else if (hit(Phones))
             {
                 const auto hp = cue();
                 host_->command({"mixer.setCue", hp.pads ^ (1 << (t - 1)), static_cast<int>(hp.input)});
             }
-            else if (contains(button(r.x, 3), x, y))
+            else if (hit(Filter) && mixer)
             {
-                if (mixer_ || line)
-                    openBusChain(*host_, base::FxScope::Track);
-                else
-                    host_->open("track.browse");
+                const unsigned mask = mixer->filterDecks ^ (1u << (t - 1));
+                if (std::popcount(mask) > 1 && trackFlag(*host_, "routing.assign", 1))
+                    host_->showToast("Use INTERNAL for a filter group");
+                else if (host_->command({"mixer.filter", static_cast<int>(mask)}))
+                {
+                    if (! mask)
+                        host_->showToast("Filter cleared. ACTIVE targets the master");
+                    else if (! mixer->filterActive)
+                        host_->showToast("Filter assigned. Press ACTIVE to hear it");
+                }
             }
-            else if (mixer_ && y >= kTop - 12 && y <= kBottom + 12)
+            else if (hit(Fx))
+                openBusChain(*host_, base::FxScope::Track);
+            else if (hit(Load))
+                host_->open(line ? "mixer.line" : "track.browse");
+            else if (hit(Sync) && ! line)
             {
-                if (selected == t && x < r.x + 110)
+                const auto* song = host_->viewAs<DeckView>(kDeckView);
+                if (song && song->ready())
+                {
+                    if (! host_->state().shift)
+                        host_->command({kDeckSyncKey, song->sync ? 0 : 1});
+                    else if (song->bpm() > 0 && host_->state().syncBadge.empty())
+                        setTrackParam(*host_, "project.tempo", t, static_cast<float>(song->bpm()));
+                }
+            }
+            else if (x < r.x + 100 && y >= 219)
+            {
+                if (selected == t)
                     fader_.begin(t, y, marker(trackParam(*host_, "track.volume", t)));
             }
-            else if (y < 395 && (selected == t || (! mixer_ && y >= 230)))
+            else if ((y < 218 && selected == t) || (! mixer_ && y >= 222 && y < 320))
             {
                 const auto* song = host_->viewAs<DeckView>(kDeckView);
                 if (line)
                     return host_->open("mixer.line");
-                if (song && song->ready() && ! mixer_ && y >= 230)
+                if (song && song->ready() && y >= 222)
                     host_->open(kDeckScreen);
                 else
                     host_->open(song && song->state == DeckView::State::Empty ? "track.browse" : "track.menu");
@@ -321,11 +344,20 @@ private:
         case 2: return openBusChain(*host_, base::FxScope::Send);
         case 3: return openBusChain(*host_, base::FxScope::SendB);
         case 4: return openBusChain(*host_, base::FxScope::Master);
-        case 5: return host_->open(mixer_ ? "mixer.cue" : "waves.four");
+        case 5:
+            host_->values().set("xy.output", 0, 0);
+            host_->values().set("xy.tracks", 0, static_cast<float>(base::xy::kOutput));
+            return host_->open("xyfx");
+        case kCueKey: return host_->open(mixer_ ? "mixer.cue" : "waves.four");
         case kInputKey: return host_->open(mixer_ ? "mixer.line" : "waves.two");
-        case 7:
+        case 8:
         {
             const auto* m = host_->viewAs<MixerView>("mixer");
+            if (m && std::popcount(m->filterDecks) > 1 && ! trackFlag(*host_, "routing.assign", 1))
+            {
+                host_->showToast("Select one FILTER deck before switching to EXTERNAL");
+                return true;
+            }
             if (m && m->line.route == base::LineInput::kThru && ! trackFlag(*host_, "routing.assign", 1))
             {
                 host_->showToast("Turn off Track 5 before using all four output pairs");
@@ -334,24 +366,45 @@ private:
             toggle("routing.assign", 1);
             return true;
         }
-        case 8: return host_->open("mixer.sync");
+        case 9: return host_->open("mixer.sync");
         default: return false;
         }
     }
-    void strip(DrawList& dl, const UiContext& ctx, int t, float x, bool selected) const
+    void strip(DrawList& dl, const UiContext& ctx, int t, float x, bool selected, std::uint32_t ink) const
     {
         const auto& p = ctx.palette;
         const float volume = trackParam(*host_, "track.volume", t);
-        dl.fill({x + 48, kTop, 10, kBottom - kTop}, p.bg, 4);
-        for (int tick = 0; tick <= 4; ++tick)
+        const float cap = marker(volume);
+        dl.fill({x + 11, 222, 84, 320}, p.bg, 5);
+        dl.fill({x + 38, kTop, 6, kBottom - kTop}, p.surface3, 3);
+        for (int i = 0; i <= 12; ++i)
         {
-            const float at = kTop + (kBottom - kTop) * static_cast<float>(tick) / 4;
-            dl.fill({x + 26, at, 14, 2}, p.borderStrong);
-            dl.fill({x + 66, at, 14, 2}, p.borderStrong);
+            const float y = kTop + (kBottom - kTop) * static_cast<float>(i) / 12;
+            const float w = i % 3 == 0 ? 14 : 7;
+            dl.fill({x + 33 - w, y, w, 2}, p.borderStrong);
+            dl.fill({x + 49, y, w, 2}, p.borderStrong);
         }
-        dl.fill({x + 14, marker(volume) - 11, 78, 22}, selected ? p.accent : p.text2, 4);
-        dl.fill({x + 20, marker(volume) - 1, 66, 2}, p.bg);
-        meter(dl, ctx, host_->feeds().track(t), {x + 112, 236, 174, 20});
+        dl.fill({x + 17, marker(100), 48, 3}, ink);
+        const auto level = host_->feeds().track(t);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float db = level.db[ch];
+            const float left = x + 71 + 10 * static_cast<float>(ch);
+            const float bottom = kBottom + 6;
+            constexpr float height = kBottom - kTop + 12;
+            const auto lit = std::clamp((db + 54.0f) / 60.0f, 0.0f, 1.0f) * height;
+            dl.fill({left, bottom - height, 7, height}, p.surface2, 2);
+            if (lit > 0)
+                dl.fill({left, bottom - lit, 7, lit}, db >= 0 ? p.warn : ink, 2);
+        }
+        const auto face = selected ? ink : p.text2;
+        dl.fill({x + 14, cap - 15, 54, 30}, face, 4);
+        FixedText<12> value;
+        value.format("%d", static_cast<int>(volume));
+        dl.text(x + 41, CapMid {cap}, Align::Centre, TextStyleId::Label, p.bg, value.view());
+        if (! mixer_)
+            return;
+        dl.fill({x + 102, 222, 194, 97}, p.bg, 5);
         constexpr std::string_view keys[] = {"track.volume", "send.amount", "track.sendB"};
         constexpr std::string_view names[] = {"LEVEL", "SEND A", "SEND B"};
         for (int i = 0; i < 3; ++i)
@@ -359,12 +412,12 @@ private:
             FixedText<12> number;
             const auto amount = trackParam(*host_, keys[i], t);
             number.format("%d", static_cast<int>(amount));
-            const float y = 282 + 42 * static_cast<float>(i);
-            dl.text(x + 112, y, Align::Left, TextStyleId::Label, p.text2, names[i]);
-            dl.text(x + 286, y, Align::Right, TextStyleId::ValueS, p.text1, number.view());
-            dl.fill({x + 112, y + 16, 174, 4}, p.surface3, 2);
+            const float y = 240 + 31 * static_cast<float>(i);
+            dl.text(x + 110, CapMid {y}, Align::Left, TextStyleId::Caption, p.text2, names[i]);
+            dl.text(x + 287, CapMid {y}, Align::Right, TextStyleId::Label, p.text1, number.view());
+            dl.fill({x + 179, y - 3, 69, 6}, p.surface3, 2);
             if (amount > 0)
-                dl.fill({x + 112, y + 16, 174 * amount / 127, 4}, i == 1 ? p.accent : i == 2 ? p.warn : p.text2, 2);
+                dl.fill({x + 179, y - 3, 69 * amount / 127, 6}, i == 1 ? p.accent : i == 2 ? p.warn : ink, 2);
         }
     }
     ScreenHost* host_;
@@ -571,9 +624,9 @@ private:
     static constexpr std::string_view outputs_[] = {"midi.out.clock", "midi.out.startStop", "midi.out.noteCc",
                                                     "midi.out.songPosition", "midi.clockWhileStopped"};
     static constexpr std::string_view outputNames_[] = {"CLOCK", "TRANSPORT", "NOTE / CC", "POSITION", "STOPPED CLK"};
-    static constexpr std::string_view links_[] = {"MIDI PORTS", "CHANNELS", "MIDI SETUP", "DRIFTNET", "DECKS"};
+    static constexpr std::string_view links_[] = {"MIDI PORTS", "CHANNELS", "MIDI SETUP", "DRIFTNET", "LINK CUE"};
     static constexpr std::string_view pages_[] = {"utility.midiPorts", "utility.channelMapOut", "utility.midi",
-                                                  "utility.networkAudio", "home"};
+                                                  "utility.networkAudio", "mixer.cue"};
     static RectF key(int i)
     {
         return {16 + 251 * static_cast<float>(i % 5),

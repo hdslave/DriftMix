@@ -145,7 +145,9 @@ bool TouchMixer::receive(std::span<const Byte> a, Address from, std::int64_t now
     if (id >= peers_.size() || ! peers_[id].active || peers_[id].address != from || (size != kSize && size != kHeader))
         return false;
     const auto count = (u(a[40]) << 24) | (u(a[41]) << 16) | (u(a[42]) << 8) | u(a[43]);
-    if (counter_ - count > 10u)
+    // Check the shared mixer clock before changing ownership. A reordered start from the
+    // previous player must not steal the headphones back or flush the new player's audio.
+    if (counter_ - count > 10u || (haveCounter_ && count - lastCounter_ > 0x7fffffffu))
         return false;
     if (static_cast<int>(id) != elected_)
     {
@@ -153,10 +155,12 @@ bool TouchMixer::receive(std::span<const Byte> a, Address from, std::int64_t now
             return false;
         release();
         elected_ = static_cast<int>(id);
+        lastCounter_ = count;
+        haveCounter_ = true;
         lastAudio_ = now;
         return true;
     }
-    if (haveCounter_ && (count - lastCounter_ == 0 || count - lastCounter_ > 0x7fffffffu))
+    if (haveCounter_ && count == lastCounter_)
         return false;
     if (size != kSize)
         return false;

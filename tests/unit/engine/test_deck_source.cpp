@@ -1869,6 +1869,43 @@ TEST_CASE("deck: manual loop stays pinned across ring rollover and reloops after
     CHECK(song.restarts == 2);
 }
 
+TEST_CASE("deck: STOP clears a slipping loop and PLAY resumes at the marked cue", "[engine][driftmix]")
+{
+    Song song(1000000, 44100, tone(301), 19);
+    Player player(song);
+    auto& d = *song.deck;
+    player.run(4);
+    d.seek(22050);
+    player.run(4);
+    d.cue(true);
+    d.cue(false);
+    player.run(4);
+    REQUIRE(d.state().cue == 22050);
+    song.grid->publish({22050, 0});
+    d.transport(true);
+    player.run(100);
+    d.loop(base::LoopAction::Slip);
+    d.loop(base::LoopAction::Auto, 32);
+    player.run(40);
+    REQUIRE(d.state().loop.active);
+    d.transport(false);
+    player.run(60);
+    CHECK_FALSE(d.state().playing);
+    CHECK_FALSE(d.state().loop.active);
+    CHECK(d.state().position == 22050);
+    d.transport(true);
+    player.run(10);
+    CHECK(d.state().position == 22050 + 10 * kBlockFrames);
+    d.transport(false);
+    d.cue(true);
+    d.transport(false);
+    d.cue(false);
+    player.run(8);
+    CHECK_FALSE(d.state().playing);
+    CHECK_FALSE(d.state().cueing);
+    CHECK(d.state().position == 22050);
+}
+
 TEST_CASE("deck: beat loops preserve fractional time through resizing and slip", "[engine][deck][driftmix]")
 {
     Song song(1000000, 44100, tone(301), 19);

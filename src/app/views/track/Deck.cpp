@@ -259,6 +259,9 @@ void registerDeck(UiRouter& r, Shared& sh)
     r.addCommand(screens::kDeckSyncKey, part->with([](DeckHost& d, int scene, int track, const Command& c) {
         d.setSync(scene, track, c.a != 0);
     }));
+    r.addCommand(screens::kDeckTransport, part->with([](DeckHost& d, int scene, int track, const Command& c) {
+        d.transport(scene, track, c.a != 0);
+    }));
     r.addCommand(screens::kDeckPlay, [part](const gui::UiCommand&) { return part->play(); });
     r.addCommand(screens::kDeckSeek, [part](const gui::UiCommand& c) {
         const auto s = part->status();

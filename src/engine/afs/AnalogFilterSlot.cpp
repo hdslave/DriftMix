@@ -366,7 +366,13 @@ void AnalogFilterSlot::ping() noexcept
 AnalogFilterSlot::Point AnalogFilterSlot::wanted() const noexcept
 {
     Point p;
-    if (config_.track < 0)
+    const auto mask = config_.deckGroup & base::kDeckMask;
+    if (std::popcount(mask) > 1)
+    {
+        p.route = Route::DeckGroup;
+        p.deckGroup = mask;
+    }
+    else if (config_.track < 0)
         p.route = Route::Master;
     else
     {
@@ -644,7 +650,10 @@ std::uint32_t AnalogFilterSlot::keepAliveMask() const noexcept
 
 std::uint32_t AnalogFilterSlot::wrapHooks(mix::Hooks& h, mix::Mixer& mixer) noexcept
 {
-    std::uint32_t need = dipBlock_ ? (dipPaths_ & 0xFFFFu) : 0u;
+    // Each member runs its inserts normally. Process the single summed return after worker completion.
+    const unsigned group = (cur_.active || xfBlock_) ? cur_.deckGroup : 0;
+    mixer.setFilterGroup(group, &groupHook_);
+    std::uint32_t need = dipBlock_ ? (dipPaths_ & 0xFFFFu & ~group) : 0u;
     if (cur_.route != Route::Master && cur_.track >= 0)
         need |= 1u << cur_.track; // whatever ACTIVE says: Prime / CrossfadeIn / CrossfadeOut run in this hook too
     for (int t = 0; t < kTracks; ++t)
@@ -674,8 +683,9 @@ void AnalogFilterSlot::TrackHook::process(float* l, float* r) noexcept
 void AnalogFilterSlot::processAt(Route route, int track, float* l, float* r) noexcept
 {
     const bool point = route == cur_.route && (route == Route::Master || track == cur_.track);
-    const int path = route == Route::Master ? kMasterPath : track & (kTracks - 1);
-    const bool dipped = dipBlock_ && (route == Route::Master || track >= 0) && ((dipPaths_ >> path) & 1u) != 0;
+    const bool group = route == Route::DeckGroup;
+    const int path = route == Route::Master ? kMasterPath : group ? kGroupPath : track & (kTracks - 1);
+    const bool dipped = dipBlock_ && (group || route == Route::Master || track >= 0) && ((dipPaths_ >> path) & 1u) != 0;
     if (point)
     {
         visited_ = true;
@@ -852,6 +862,8 @@ void AnalogFilterSlot::exchangeTracks(int a, int b) noexcept
     for (auto* t : {&config_.track, &cur_.track, &target_.track})
         if (*t >= 0)
             *t = static_cast<std::int8_t>(exchangedTrack(*t, a, b));
+    for (auto* mask : {&config_.deckGroup, &cur_.deckGroup, &target_.deckGroup})
+        *mask = exchangeBits(*mask, a, b) & base::kDeckMask;
     dipPaths_ = exchangeBits(dipPaths_, a, b);
     std::swap(dipCount_[static_cast<std::size_t>(a)], dipCount_[static_cast<std::size_t>(b)]);
     std::swap(dipGain_[a], dipGain_[b]);

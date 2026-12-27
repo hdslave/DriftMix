@@ -94,10 +94,8 @@ EngineBridge::~EngineBridge() // rt-ok: message thread (the engine is stopped)
             drop(h);
     engine_.sampling().install(nullptr);
     engine_.setChainPlan(nullptr);
-    engine_.setArrangementPlan(nullptr);
     drop(hub_);
     drop(chain_);
-    drop(arrangement_);
     retired_.collect(UINT64_MAX, 0);
 }
 
@@ -457,7 +455,7 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
             },
             [&](const AnalogFilterMsg& p) noexcept {
                 if (validScene(p.scene))
-                    e.setAnalogFilter(p.scene, {p.active, p.track, p.postFx});
+                    e.setAnalogFilter(p.scene, {p.active, p.track, p.postFx, p.deckGroup});
                 return true;
             },
             [&](const MuteArmMsg& a) noexcept {
@@ -650,14 +648,7 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
         case InstallKind::Chain:
             if (! swapHeld(chain_, m))
                 return false;
-            // Song mode refuses a new chain as it refuses pattern requests (applySwitch): no chain, not one that
-            // waits for song mode to end.
-            e.setChainPlan(e.arranger().engaged() ? nullptr : static_cast<const seq::ChainPlan*>(m.object));
-            return true;
-        case InstallKind::Arrangement:
-            if (! swapHeld(arrangement_, m))
-                return false;
-            e.setArrangementPlan(static_cast<const seq::ArrangementPlan*>(m.object));
+            e.setChainPlan(static_cast<const seq::ChainPlan*>(m.object));
             return true;
         case InstallKind::TrackExchange:
             return applyTrackExchange(e, m);
@@ -733,46 +724,24 @@ void EngineBridge::applySwitch(Engine& e, const SwitchMsg& m) noexcept
     switch (m.op)
     {
         case SwitchOp::Request:
-            if (! e.arranger().engaged())
-                sw.request(m.scene, m.pattern, m.flag);
+            sw.request(m.scene, m.pattern, m.flag);
             break;
         case SwitchOp::RequestAtPassEnd:
-            if (! e.arranger().engaged())
-                sw.requestAtPassEnd(m.scene, m.pattern);
+            sw.requestAtPassEnd(m.scene, m.pattern);
             break;
         case SwitchOp::Restore:
-            if (! e.arranger().engaged())
-                sw.restore(m.scene, m.pattern);
+            sw.restore(m.scene, m.pattern);
             break;
         case SwitchOp::Cancel: sw.cancel(); break;
         case SwitchOp::Queue:
-            if (! e.arranger().refusesSwitch(m.value))
-                sw.applyQueue(m.value);
+            sw.applyQueue(m.value);
             break;
         case SwitchOp::Switchable: sw.setSwitchable(m.flag); break;
         case SwitchOp::Unit: sw.setUnit(static_cast<seq::SwitchUnit>(m.value)); break;
         case SwitchOp::Continue: sw.setContinue(m.flag); break;
         case SwitchOp::FollowSceneBpm: sw.setFollowSceneBpm(m.flag); break;
-        case SwitchOp::SongMode: e.arranger().setSongMode(m.flag); break;
-        case SwitchOp::SongLoop: e.arranger().setLoop(m.flag); break;
-        case SwitchOp::ArrangerStart:
-        {
-            auto& arranger = e.arranger();
-            auto& transport = e.transport();
-            if (m.flag && ! arranger.engaged())
-                break;
-            const double bpm = arranger.startFrom(static_cast<int>(m.value), transport.playing());
-            if (m.flag && ! transport.playing() && ! transport.preCount() && ! e.midi().clockStarts())
-            {
-                if (bpm > 0.0)
-                    transport.setArrangementTempo(bpm);
-                transport.command({TransportCmd::Play, 0.0});
-            }
-            break;
-        }
         case SwitchOp::ChainNext:
-            if (! e.arranger().engaged())
-                e.chain().setNext(m.scene, m.pattern);
+            e.chain().setNext(m.scene, m.pattern);
             break;
     }
 }
@@ -907,7 +876,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
                 e.midi().beginProjectPrograms();
             else
             {
-                if (! e.transport().playing() && ! e.arranger().engaged())
+                if (! e.transport().playing())
                     e.switcher().restore(m.a, m.b);
                 e.midi().finishProjectPrograms(v != 0);
             }

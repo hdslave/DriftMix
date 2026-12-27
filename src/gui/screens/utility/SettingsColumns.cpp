@@ -109,7 +109,6 @@ constexpr std::string_view kAutosave[] = {"OFF", "1 min", "5 min"};             
 constexpr std::string_view kSaveTo[] = {"USB STICK", "INTERNAL"};
 constexpr std::string_view kTheme[] = {"DARK", "LIGHT", "DRIFTOS", "SP-16 CLASSIC", "NOIR"};    // UID-051 (Skin.h)
 constexpr std::string_view kSwitchMode[] = {"RESTART", "CONTINUE"};                             // SCN-025
-constexpr std::string_view kSongEnd[] = {"STOP", "LOOP"};                                       // ARR-005
 constexpr std::string_view kApplyTo[] = {"HELD PADS", "SELECTED TRACK", "ALL TRACKS"};          // RIB-002
 constexpr std::string_view kPitchMode[] = {"BIPOLAR", "UP"};                                     // model::ribbon::PitchMode
 constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE", "TWO BAND"};
@@ -149,7 +148,6 @@ APP_LABELS(lAutosave, kAutosave)
 APP_LABELS(lSaveTo, kSaveTo)
 APP_LABELS(lTheme, kTheme)
 APP_LABELS(lSwitchMode, kSwitchMode)
-APP_LABELS(lSongEnd, kSongEnd)
 APP_LABELS(lApplyTo, kApplyTo)
 APP_LABELS(lPitchMode, kPitchMode)
 constexpr std::string_view kRepeatZones[] = {"4 (1/4-1/32)", "6 (+TRIPLETS)", "8 (1/2-1/64)"};
@@ -317,7 +315,7 @@ constexpr Setting kSettings[] = {
     integer("system.lcdBrightness", "LCD BRIGHTNESS", 1, 5, 3),
     choice("system.screenSaver", "SCREEN SAVER", lOffOn, 1, Kind::Bool),
     choice("system.autoStandby", "AUTO STANDBY", lOffOn, 1, Kind::Bool),
-    // ---- behaviour and display (v1 scene.cpp, project.cpp, settings.cpp, arrangement.cpp, ribbon.cpp, fx.cpp)
+    // ---- behaviour and display (v1 scene.cpp, project.cpp, settings.cpp, ribbon.cpp, fx.cpp)
     choice("scene.bpmPolicy", "SCENE BPM", lBpmPolicy, 0),
     choice("project.resume", "RESUME", lOffOn, 1, Kind::Bool),
     choice("settings.autosave", "AUTOSAVE", lAutosave, 1),
@@ -347,7 +345,6 @@ constexpr Setting kSettings[] = {
     // the rail's and messages' buttons act on the touch (UID-155); ON RELEASE, on the lift inside them, as on stock.
     choice("ui.touchRelease", "TOUCH BUTTON RESPONSE", lTouchResponse, 0),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
-    choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
     choice("ribbon.pitchMode", "PITCH MODE", lPitchMode, params::display::ribbon::kDefaultPitchMode),
     choice("ribbon.repeatZones", "REPEAT ZONES", lRepeatZones, 0),

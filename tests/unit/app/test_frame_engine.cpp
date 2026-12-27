@@ -1,6 +1,6 @@
 // The Frame area with a running engine: scene.queue switches at once while stopped and at the pattern boundary while
 // playing (the SCENE MANAGER shows the pending switch, the model's selection follows the engine), an opened project's
-// saved selection reaches the engine, the ARRANGER shows the row the song plays, nudge / metronome reach the engine.
+// saved selection reaches the engine, nudge and metronome reach the engine.
 #include "app/EngineHost.h"
 #include "app/ModelParamSource.h"
 #include "app/SettingsValues.h"
@@ -18,7 +18,6 @@
 #include "gui/core/ScreenHost.h"
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/UiState.h"
-#include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
 #include "gui/widgets/Message.h"
@@ -370,7 +369,7 @@ TEST_CASE("Frame area + engine: SCENE BPM ASK waits for the answer", "[scene-bpm
         CHECK(t.r.settings().currentScene == 0);
         CHECK(t.r.settings().tempo == model::newProject()->settings.tempo);
     }
-    SECTION("the song owns the switches")
+    SECTION("a saved song flag leaves the switches available")
     {
         t.answer(kCancel);
         model::Section row;
@@ -380,9 +379,8 @@ TEST_CASE("Frame area + engine: SCENE BPM ASK waits for the answer", "[scene-bpm
         song->settings.playArrangement = true;
         t.r.bus.replaceProject(std::move(song));
         t.run(8);
-        CHECK_FALSE(t.r.cmd("scene.queue", 1, 0));
-        CHECK_FALSE(t.r.cmd("scene.ask", 1, 0));
-        CHECK(t.host.shown == 1);
+        CHECK(t.r.cmd("scene.queue", 1, 0));
+        CHECK(t.host.shown == 2);
     }
 }
 
@@ -548,12 +546,12 @@ TEST_CASE("MASTER LEVEL PER SCENE follows the playing scene and keeps the projec
     checkMaster(5, 100);
 }
 
-TEST_CASE("Frame area + engine: the saved selection and the arrangement")
+TEST_CASE("Frame area + engine: a saved arrangement cannot override manual selection")
 {
     auto p = model::newProject();
     p->settings.currentScene = 7;
     p->settings.currentPattern = 4;
-    p->settings.masterVolumePerScene = true;
+    p->settings.playArrangement = true;
     p->scenes[1].masterVolume = 60;
     p->arrangement.sections.push_back({2, 0, 1, {}, {}});
     p->arrangement.sections.push_back({1, 3, 2, {}, {}});
@@ -563,91 +561,12 @@ TEST_CASE("Frame area + engine: the saved selection and the arrangement")
     CHECK(r.host.feed().pattern == 4);
     CHECK(r.settings().currentScene == 7);
 
-    // Song mode: the arranger owns the switches (a manual one is refused), the selection follows the song.
-    r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPlayArrangement, base::Scope::project(), 1.0));
-    REQUIRE(r.cmd("arranger.start", 1));
-    CHECK_FALSE(r.cmd("arranger.start", 5));
+    CHECK(r.router.view("arranger") == nullptr);
+    CHECK_FALSE(r.cmd("arranger.start", 1));
+    REQUIRE(r.cmd("scene.queue", 1, 3));
     r.run(32);
-    const auto* a = static_cast<const gui::screens::ArrangerView*>(r.router.view("arranger"));
-    REQUIRE(a != nullptr);
-    CHECK(a->playing == 1);
-    CHECK(a->remaining == 2);
-    CHECK(r.settings().currentScene == 1); // the song's switch reached the model
+    CHECK(r.settings().currentScene == 1);
     CHECK(r.settings().currentPattern == 3);
-    CHECK(r.host.engine().mixer().global(engine::mix::GlobalParam::MasterVolume) == 60);
-}
-
-TEST_CASE("Frame area + engine: the song owns tempo and pattern changes while it plays", "[arranger]")
-{
-    const float bpm = GENERATE(96.0f, 30.0f);
-    auto p = model::newProject();
-    p->scenes[0].patterns[0].length = 1;
-    p->scenes[1].patterns[3].length = 1;
-    p->scenes[1].bpm = 177.0;
-    p->arrangement.sections = {{0, 0, 2, static_cast<double>(bpm)}, {1, 3, 2, {}}};
-    p->settings.playArrangement = true;
-    Rig r(std::move(p));
-    r.run(16);
-    CHECK(r.host.feed().bpm == bpm);
-
-    auto chain = std::make_unique<engine::seq::ChainPlan>();
-    chain->length = 2;
-    chain->patterns[0] = 0;
-    chain->patterns[1] = 5;
-    REQUIRE(r.host.bridge().install(engine::bridge::InstallKind::Chain, 0, 0, std::move(chain)));
-    r.host.bridge().transport(engine::TransportCmd::Play);
-    r.run(8);
-    REQUIRE(r.host.feed().arrangerRow == 0);
-    CHECK_FALSE(r.cmd("scene.queue", 2, 2));
-
-    engine::bridge::SwitchMsg manual;
-    manual.scene = 5;
-    manual.pattern = 5;
-    REQUIRE(r.host.bridge().post(manual));
-    r.run(8);
-    CHECK(r.host.feed().pendingPattern == -1);
-    for (int i = 0; i < 64 && r.host.feed().arrangerRemaining == 2; ++i)
-        r.run(8);
-    REQUIRE(r.host.feed().arrangerRow == 0);
-    CHECK(r.host.feed().arrangerRemaining == 1);
-    CHECK(r.host.feed().pattern == 0);
-    for (int i = 0; i < 64 && r.host.feed().arrangerRow == 0; ++i)
-        r.run(8);
-    const auto feed = r.host.feed();
-    CHECK(feed.arrangerRow == 1);
-    CHECK(feed.scene == 1);
-    CHECK(feed.pattern == 3);
-    CHECK(feed.bpm == bpm);
-    const double tempo = r.settings().tempo;
-    r.run(8); // the selection followed: scene 2's own tempo stays out of the song and of the project
-    REQUIRE(r.settings().currentScene == 1);
-    CHECK(r.host.feed().bpm == bpm);
-    CHECK(r.settings().tempo == tempo);
-    CHECK(tempo != 177.0);
-}
-
-TEST_CASE("Frame area + engine: a project that opens in song mode keeps its saved tempo", "[arranger][scene-bpm]")
-{
-    TempoRig t(0);
-    REQUIRE(t.r.cmd("scene.queue", 3, 0)); // the engine stands at a scene of 150 BPM
-    t.run(200);
-    auto p = std::make_unique<model::Project>(t.r.bus.project());
-    p->settings.currentScene = 2;
-    p->settings.tempo = 100.0;
-    p->arrangement.sections = {{1, 0, 2, {}}}; // row 1: a scene of 90 BPM, no tempo of the row
-    p->settings.playArrangement = true;
-    const bool queued = GENERATE(false, true); // a switch of the last project is still on its way
-    CAPTURE(queued);
-    if (queued)
-    {
-        t.play();
-        REQUIRE(t.r.cmd("scene.queue", 1, 0));
-        REQUIRE(t.r.host.bridge().transport(engine::TransportCmd::HardStop));
-    }
-    t.r.bus.replaceProject(std::move(p));
-    t.run(64);
-    CHECK(t.r.settings().tempo == 100.0);
-    CHECK(t.r.host.feed().bpm == Catch::Approx(100.0));
 }
 
 TEST_CASE("SCENE BPM: what is rendered or frozen for a scene takes the tempo it plays at", "[scene-bpm]")

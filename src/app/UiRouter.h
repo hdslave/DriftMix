@@ -4,8 +4,8 @@
 // providers the app's areas register (app/views/*): a view provider fills its struct from the model and the engine and
 // returns it; a command handler applies the edit (domain:: operations through the CommandBus, or a subsystem call).
 //
-// Command ids match exactly, or by prefix when registered with a trailing '.' ("arranger." takes every
-// "arranger.*"); an exact registration wins over a prefix. Frame hooks run once per GUI frame before the shell builds
+// Command ids match exactly, or by prefix when registered with a trailing '.' ("mixer." takes every
+// "mixer.*"); an exact registration wins over a prefix. Frame hooks run once per GUI frame before the shell builds
 // (state that must follow the engine: queued scene switches, capture progress).
 //
 // Keys a screen reads that are neither catalogue parameters nor UTILITY settings (afs.*, render.*, seq.* …) are served

@@ -36,13 +36,11 @@ void FollowPlayer::restart() noexcept
 }
 
 bool FollowPlayer::process(const BlockContext& ctx, const BlockBuffers::Timing& timing, ScenePatternSwitcher& sw,
-                           ChainPlayer& chain, bool arrangerEngaged, Sequencer& seq) noexcept
+                           ChainPlayer& chain, Sequencer& seq) noexcept
 {
-    if (! ctx.playing || arrangerEngaged)
+    if (! ctx.playing)
     {
-        if (running_ && arrangerEngaged)
-            seq.clearTrackSources(); // song mode: every track is back on its own steps
-        running_ = false;            // stopped / song mode: the next pass is counted from 1
+        running_ = false; // the next pass is counted from 1
         return false;
     }
     if (ctx.startedThisBlock || ! running_)

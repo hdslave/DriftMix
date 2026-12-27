@@ -137,7 +137,7 @@ public:
     // ---- from the FIFO drain (audio thread, step 1) ----
     void request(int scene, int pattern) noexcept { request(scene, pattern, false); }
     void request(int scene, int pattern, bool applyBpm) noexcept; // the current pattern again = cancel (SCN-021)
-    // The chain's / the arranger's request: it lands on the current pass end whatever PATTERN QUANTIZE is (OFF would
+    // The chain's request: it lands on the current pass end whatever PATTERN QUANTIZE is (OFF would
     // land on the next block start, before the pass end the requester found in this block).
     void requestAtPassEnd(int scene, int pattern) noexcept;
     // An opened project's selection: its saved tempo stays, not the scene's own.

@@ -50,7 +50,7 @@ RectF DataTable::drawRow(DrawList& dl, const UiContext& ctx, const DataTableMode
     if (row == m.playing && row < m.rows)
     {
         dl.fill({rr.x, rr.y, 3, rr.h}, p.play);
-        // ▶ 10 × 14 at x + 14, centred on the row (arranger.md "No." column).
+        // ▶ 10 × 14 at x + 14, centred on the row.
         for (int k = 0; k < 14; ++k)
         {
             const float w = 10.0f * (1.0f - std::fabs(static_cast<float>(k) + 0.5f - 7.0f) / 7.0f);

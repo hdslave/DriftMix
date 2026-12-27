@@ -1,3 +1,4 @@
+#include "engine/afs/AnalogFilterSlot.h"
 #include "engine/mix/OutputRouterStage.h"
 #include "engine/taps/TrackTap.h"
 #include "base/FxSlot.h"
@@ -425,4 +426,70 @@ TEST_CASE("DriftMix line fifth strip follows its inserts and mute before the mas
     mix.run();
     CHECK(input.calls == before);
     CHECK(master.input == decks);
+}
+
+TEST_CASE("DriftMix filter sends only the chosen post-fader decks and returns once", "[driftmix][afs]")
+{
+    using namespace engine;
+    FourDecks mix;
+    afs::AnalogFilterSlot filter;
+    std::array<float, kBlockFrames> l {}, r {};
+    l.fill(0.25f);
+    r.fill(-0.125f);
+    filter.prepare(base::kEngineRate);
+    ReturnProbe xy;
+    const auto play = [&](int blocks) {
+        for (int n = 0; n < blocks; ++n)
+        {
+            mix.hooks = {};
+            mix.hooks.xyFx = &xy;
+            filter.beginBlock(true, l.data(), r.data());
+            filter.wrapHooks(mix.hooks, mix.mixer);
+            mix.b.cueCapture = base::kDeckMask;
+            mix.run(1);
+            filter.processMaster(mix.b);
+            filter.endBlock();
+        }
+    };
+    for (unsigned mask : {5u, 3u, 6u, 7u, 9u, 10u, 12u, 11u, 13u, 14u, 15u})
+    {
+        CAPTURE(mask);
+        filter.setConfig({.active = true, .deckGroup = mask});
+        play(10);
+        REQUIRE(filter.deckGroup() == mask);
+        float selected = 0;
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            const auto level = static_cast<float>(t + 1) / 64;
+            if ((mask >> t) & 1u)
+                selected += level;
+            CHECK(mix.b.cueTap[static_cast<std::size_t>(t)].l[0] == level);
+        }
+        CHECK(filter.loop().sendL()[0] == selected);
+        CHECK(filter.loop().sendR()[0] == -selected);
+        CHECK(mix.b.master.l[0] == 10.0f / 64 - selected + l[0]);
+        CHECK(mix.b.master.r[0] == -10.0f / 64 + selected + r[0]);
+        CHECK(xy.input == mix.b.master.l[0]);
+    }
+    // A track XY effect can take the complete return, never one member of a physical sum.
+    mix.mixer.setXyTracks(1);
+    play(1);
+    CHECK(xy.input == 0.0f);
+    mix.mixer.setXyTracks(base::kDeckMask);
+    play(1);
+    CHECK(xy.input == l[0]);
+    mix.mixer.setXyTracks(0);
+    auto strip = mix.mixer.strip(0, 1);
+    strip.volume = 0;
+    mix.mixer.setStrip(0, 1, strip, 0);
+    play(10);
+    CHECK(filter.loop().sendL()[0] == 8.0f / 64);
+    CHECK(mix.b.cueTap[1].l[0] == 2.0f / 64);
+    filter.setConfig({.active = false, .deckGroup = 15});
+    play(10);
+    CHECK(mix.b.master.l[0] == 8.0f / 64);
+    filter.setConfig({.active = true, .track = 2, .postFx = true});
+    play(10);
+    CHECK(filter.loop().sendL()[0] == 3.0f / 64);
+    CHECK(mix.b.master.l[0] == 5.0f / 64 + l[0]);
 }

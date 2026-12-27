@@ -4,7 +4,6 @@
 
 #include "base/Log.h"
 #include "base/rt/RealtimeContract.h"
-#include "domain/Arrangement.h"
 #include "domain/EngineSync.h"
 #include "domain/FxEdits.h"
 #include "domain/SliceEdits.h"
@@ -53,7 +52,7 @@ constexpr int kSettleBlocks = 16; // the project's messages (≤ 512 a block) an
 double tempoOf(const model::Project& p, int scene) noexcept
 {
     const auto& s = p.scenes[at(scene & (base::kScenes - 1))];
-    return s.bpm && *s.bpm >= arrangement::kMinBpm ? *s.bpm : p.settings.tempo;
+    return s.bpm && *s.bpm >= model::musictime::kMinArrangementBpm ? *s.bpm : p.settings.tempo;
 }
 
 std::int64_t framesOf(double sixteenths, double bpm, double rate) noexcept
@@ -70,10 +69,7 @@ void clearBuses(model::Scene& scene) noexcept
         fx.type = model::EffectType::Off;
 }
 
-// Leaves only the stem's track to hear, through its inserts. The other tracks lose their sound (their samples and
-// plug-ins are not installed either) and keep their notes: in a song they choke it, duck it and make room for it as in
-// the mix, and every mute and solo is the song's. A pattern's stem plays even when its track is muted. There the others
-// are muted, at the pattern too: a step's MUTE lock does not lift that one.
+// A pattern stem plays its track through its inserts. Pattern mutes keep the others silent even with MUTE locks.
 void isolate(model::Scene& scene, const Job& job)
 {
     const int keep = job.track & (base::kTracks - 1);
@@ -88,19 +84,15 @@ void isolate(model::Scene& scene, const Job& job)
         else
             for (auto& fx : tr.insertFx)
                 fx.type = model::EffectType::Off;
-        if (job.source == Source::Track)
-        {
-            tr.solo = false;
-            tr.mute = t != keep;
-        }
+        tr.solo = false;
+        tr.mute = t != keep;
     }
-    if (job.source == Source::Track)
-        for (auto& pat : scene.patterns)
-        {
-            pat.trackSolos.fill(false);
-            pat.trackMutes.fill(true);
-            pat.trackMutes[at(keep)] = false;
-        }
+    for (auto& pat : scene.patterns)
+    {
+        pat.trackSolos.fill(false);
+        pat.trackMutes.fill(true);
+        pat.trackMutes[at(keep)] = false;
+    }
     clearBuses(scene);
 }
 
@@ -131,10 +123,9 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
     const int s = job.scene & (base::kScenes - 1);
     p->settings.currentScene = s;
     p->settings.currentPattern = job.pattern & (base::kPatterns - 1);
-    p->settings.playArrangement = playsSong(job.source);
     if (isPrint(job))
         p->settings.tempo = printTempo(source, s, job.ignoreSceneBpm);
-    else if (! playsSong(job.source))
+    else
         p->settings.tempo = tempoOf(*p, s); // the scene's BPM from the first block on
     if (isPrint(job)) // a print plays one pattern and stays in it
     {
@@ -145,7 +136,7 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
             pat.follow = {};
     }
     else if (isStem(job.source))
-        for (auto& scene : p->scenes) // a song, or a FOLLOW ACTION, may play any
+        for (auto& scene : p->scenes) // FOLLOW ACTION can reach another scene
             isolate(scene, job);
     return p;
 }
@@ -235,27 +226,22 @@ double normalizeGain(float peak) noexcept { return peak > 0 ? kNormalizeTarget /
 
 double decibels(double peak) noexcept { return peak > 0 ? 20.0 * std::log10(peak) : -120.0; }
 
-// The scenes the job plays (bit s): its own, or the arrangement's rows'.
-std::uint32_t scenesOf(const model::Project& p, const Job& job) noexcept
+// The initial scene before any FOLLOW ACTION.
+std::uint32_t scenesOf(const Job& job) noexcept
 {
-    if (! playsSong(job.source))
-        return 1u << (job.scene & (base::kScenes - 1));
-    std::uint32_t m = 0;
-    for (const auto& row : p.arrangement.sections)
-        m |= 1u << (row.scene & (base::kScenes - 1));
-    return m;
+    return 1u << (job.scene & (base::kScenes - 1));
 }
 
 // scenesOf, and every scene for a pattern that repeats under a FOLLOW ACTION: from the second pass on it may play any.
 std::uint32_t reachedScenesOf(const model::Project& p, const Job& job) noexcept
 {
-    const bool follows = ! playsSong(job.source) && job.repeats > 1 &&
+    const bool follows = job.repeats > 1 &&
                          p.scenes[at(job.scene & (base::kScenes - 1))].follow.on();
-    return follows ? UINT32_MAX : scenesOf(p, job);
+    return follows ? UINT32_MAX : scenesOf(job);
 }
 
 // Every effect the job's scenes have, made before the first block: it plays as with one of every type in every slot, in a
-// fraction of the memory. The scene the engine starts in counts too, a song's first row may leave it.
+// fraction of the memory.
 void holdEffects(Engine& engine, const model::Project& p, const Job& job)
 {
     auto& bank = engine.fx();
@@ -274,20 +260,6 @@ void holdEffects(Engine& engine, const model::Project& p, const Job& job)
     }
 }
 
-// The song's length in frames, as far as a render goes. A row without a tempo of its own keeps the one before it, as
-// the arranger does.
-std::int64_t songFrames(const model::Project& p, double rate) noexcept
-{
-    std::int64_t total = 0;
-    double tempo = p.settings.tempo;
-    for (const auto& row : p.arrangement.sections)
-    {
-        tempo = row.bpm.value_or(tempo);
-        total += framesOf(static_cast<double>(arrangement::length16(p, row)), tempo, rate);
-    }
-    return std::min(total, static_cast<std::int64_t>(OfflineRender::kMaxSeconds * rate));
-}
-
 double patternSixteenths(const model::Project& p, const Job& job) noexcept
 {
     const auto& scene = p.scenes[at(job.scene & (base::kScenes - 1))];
@@ -302,14 +274,10 @@ bool hasSteps(const model::Pattern& pattern, int track) noexcept
                        [](const auto& cell) { return cell.trig == model::Trig::Full || cell.trig == model::Trig::Half; });
 }
 
-// Whether a step of the track plays in the job: in its pattern, in the rows of a song, or in any that may follow.
+// Whether a step of the track plays in the pattern or any that may follow.
 bool heardIn(const model::Project& p, const Job& job, int scene, int track) noexcept
 {
     const auto& patterns = p.scenes[at(scene)].patterns;
-    if (playsSong(job.source))
-        return std::any_of(p.arrangement.sections.begin(), p.arrangement.sections.end(), [&](const auto& row) {
-            return row.scene == scene && hasSteps(patterns[at(row.pattern & (base::kPatterns - 1))], track);
-        });
     if (job.repeats > 1 && p.scenes[at(job.scene & (base::kScenes - 1))].follow.on())
         return std::any_of(patterns.begin(), patterns.end(), [&](const auto& pattern) { return hasSteps(pattern, track); });
     return hasSteps(patterns[at(job.pattern & (base::kPatterns - 1))], track);
@@ -348,25 +316,7 @@ std::vector<SampleTrack> sampleTracksOf(const model::Project& p, const Job& job)
 std::int64_t nominalFrames(const model::Project& project, const Job& job)
 {
     const auto p = prepared(project, job);
-    return playsSong(job.source) ? songFrames(*p, base::kEngineRate)
-                                 : framesOf(patternSixteenths(*p, job), p->settings.tempo, base::kEngineRate);
-}
-
-std::uint16_t songTracks(const model::Project& p) noexcept
-{
-    Job song;
-    song.source = Source::Arrangement;
-    std::uint16_t tracks = 0;
-    for (auto scenes = scenesOf(p, song); scenes != 0; scenes &= scenes - 1)
-    {
-        const auto& scene = p.scenes[at(std::countr_zero(scenes))];
-        for (int t = 0; t < base::kTracks; ++t)
-            if (const auto& track = scene.tracks[at(t)];
-                track.type != model::TrackType::Deck // (a render plays no songs from files: a stem would be silent)
-                && (track.type != model::TrackType::Sample || p.sample(track.playback.sample) != nullptr))
-                tracks = static_cast<std::uint16_t>(tracks | 1u << t);
-    }
-    return tracks;
+    return framesOf(patternSixteenths(*p, job), p->settings.tempo, base::kEngineRate);
 }
 
 double printTempo(const model::Project& project, int scene, bool ignoreSceneBpm) noexcept
@@ -434,8 +384,6 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
 {
     auto& r = *rig_;
     const bool printing = isPrint(job);
-    if (playsSong(job.source) && job.remainder == Remainder::Wrap)
-        job_.remainder = Remainder::Leave;
     r.dryPrint = printing && ! samples;
     if (! r.dryPrint)
         r.project = prepared(project, job);
@@ -513,25 +461,6 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     }
 
     out_.sampleRate = r.engine->sampleRate();
-    if (playsSong(job.source))
-    {
-        eb::SwitchMsg m;
-        m.op = eb::SwitchOp::ArrangerStart;
-        m.value = 0;
-        r.bridge->post(m);
-        for (const auto& row : p.arrangement.sections)
-            out_.sixteenths += static_cast<double>(arrangement::length16(p, row));
-        if (! sink_)
-        {
-            // At once: a vector that grows holds minutes of audio twice while it moves.
-            const double tail = job_.remainder == Remainder::Cut ? 0.0 : kMaxTailSeconds;
-            const auto frames = static_cast<std::size_t>(songFrames(p, out_.sampleRate)) +
-                                static_cast<std::size_t>(tail * out_.sampleRate) + 4 * engine::kBlockFrames;
-            out_.left.reserve(frames);
-            out_.right.reserve(frames);
-        }
-    }
-    else
     {
         eb::SwitchMsg m;
         m.op = eb::SwitchOp::Request;
@@ -638,7 +567,7 @@ void OfflineRender::hostPlugins(const model::Project& p, const Plugins& with)
         out_.missing.push_back(where + " " + ref.pluginId + ": " + added.error().message);
         APP_LOG_WARN("render", "%s: rendered as missing", out_.missing.back().c_str());
     };
-    const std::uint32_t scenes = scenesOf(p, job_);
+    const std::uint32_t scenes = scenesOf(job_);
     for (int s = 0; s < base::kScenes; ++s)
     {
         if (((scenes >> s) & 1u) == 0)
@@ -742,21 +671,6 @@ bool OfflineRender::step(int blocks)
             out_.right.insert(out_.right.end(), right + first, right + end);
         }
         frames_ += engine::kBlockFrames;
-        started_ = true;
-
-        if (playsSong(job_.source) && nominal_ == 0)
-        {
-            const bool stopped = ! r.engine->transport().playing();
-            if (stopped || static_cast<double>(frames_) >= kMaxSeconds * out_.sampleRate)
-            {
-                nominal_ = frames_;
-                if (job_.remainder == Remainder::Cut)
-                    finish();
-                else
-                    tail_ = true;
-            }
-            continue;
-        }
         if (nominal_ > 0 && frames_ >= nominal_)
         {
             if (job_.remainder == Remainder::Cut)
@@ -858,9 +772,7 @@ float OfflineRender::fraction() const noexcept
 {
     if (done_)
         return 1.0f;
-    double total = static_cast<double>(nominal_);
-    if (playsSong(job_.source) && nominal_ == 0 && rig_)
-        total = static_cast<double>(songFrames(*rig_->project, out_.sampleRate));
+    const double total = static_cast<double>(nominal_);
     if (total <= 0)
         return 0.0f;
     return static_cast<float>(std::min(0.99, static_cast<double>(frames_) / total));
@@ -1061,11 +973,7 @@ std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view
 {
     std::string stem = services::library::safeFileName(project.empty() ? std::string_view("Untitled") : project);
     char buf[48];
-    if (job.source == Source::Arrangement)
-        std::snprintf(buf, sizeof buf, "_ARR");
-    else if (job.source == Source::SongTrack)
-        std::snprintf(buf, sizeof buf, "_ARR_T%02d", job.track + 1);
-    else if (job.source == Source::Track)
+    if (job.source == Source::Track)
         std::snprintf(buf, sizeof buf, "_%02d_%02d_T%02d", job.scene + 1, job.pattern + 1, job.track + 1);
     else
         std::snprintf(buf, sizeof buf, "_%02d_%02d", job.scene + 1, job.pattern + 1);

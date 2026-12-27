@@ -6,10 +6,6 @@
 //   Pattern      scene / pattern for repeats × its length (tempo: the scene's BPM, else the project's)
 //   Track        the same with only that track audible, through its insert FX, without the send / master FX
 //                (the other tracks silent, its send at 0, the bus slots off), in stereo whatever output it plays on
-//   Arrangement  the song in song mode from row 1 until the arranger stops the transport (ARR-005)
-//   SongTrack    the same song with only that track audible, through its insert FX. The song's mutes and solos hold,
-//                and the other tracks still choke and duck it: it is what the track adds to the mix before the send /
-//                master FX. CUT makes it as long as the mix, LEAVE keeps its own tail
 //
 // Every stretched note starts on time and at the normal quality: the limits that keep the live engine within its
 // deadline do not apply, so a stem and the mix play it alike however many tracks stretch.
@@ -29,7 +25,7 @@
 // same sample. It lets go of them when it ends. A job without WAVE needs none.
 //
 // Memory: the engine holds the effects of the scenes the job plays, not one of every type. With a Sink the audio leaves
-// as soon as nothing later can change it, so a song takes no more memory than a bar; only a tail that WRAP puts on the
+// as soon as nothing later can change it, so repeated passes fit in the same memory; only a tail that WRAP puts on the
 // start keeps the job's audio until the end.
 //
 // Message thread: step() runs a bounded number of blocks so a UI frame stays responsive (the RENDER screen's
@@ -80,17 +76,14 @@ namespace domain::render
 enum class Source : std::uint8_t
 {
     Pattern,
-    Track,
-    Arrangement,
-    SongTrack
+    Track
 };
-constexpr bool isStem(Source s) noexcept { return s == Source::Track || s == Source::SongTrack; }
-constexpr bool playsSong(Source s) noexcept { return s == Source::Arrangement || s == Source::SongTrack; }
+constexpr bool isStem(Source s) noexcept { return s == Source::Track; }
 enum class Output : std::uint8_t { Main, Out34, Out56, Out78, Count };
 enum class Remainder : std::uint8_t
 {
     Cut,
-    Wrap, // onto the start, for a pattern that loops; a song does not, so its tail stays at its end (LEAVE)
+    Wrap, // onto the start of the pattern
     Leave
 };
 
@@ -148,8 +141,6 @@ struct SampleTrack
 std::vector<SampleTrack> sampleTracksOf(const model::Project&, const Job&);
 // The job's length without a tail, in frames at the engine's rate.
 std::int64_t nominalFrames(const model::Project&, const Job&);
-// The tracks with something on them in any scene the song plays (bit t = track t): a sample, or a type that needs none.
-std::uint16_t songTracks(const model::Project&) noexcept;
 
 // What the render needs to host the job's CLAP plug-ins (app/PluginHost::forRender). Without a registry every PLUGIN
 // slot renders as missing: a PLUGIN track silent, an insert or MASTER slot passing its input, a SEND slot silent. The
@@ -175,7 +166,6 @@ using Sink = std::function<bool(std::vector<float> left, std::vector<float> righ
 class OfflineRender
 {
 public:
-    static constexpr double kMaxSeconds = 30.0 * 60.0; // an arrangement that never stops (looping rows) ends here
     static constexpr double kMaxTailSeconds = 10.0;
 
     OfflineRender(const model::Project&, const Job&, const SampleLookup& samples, const Plugins& plugins = {},
@@ -207,9 +197,9 @@ private:
     std::int64_t sent_ = 0; // the frames sink_ has: out_ holds those after them
     Job job_;
     Rendered out_;
-    std::int64_t nominal_ = 0; // 0 = until the transport stops (a song)
+    std::int64_t nominal_ = 0;
     std::int64_t frames_ = 0;
-    bool started_ = false, tail_ = false, done_ = false, cancelled_ = false;
+    bool tail_ = false, done_ = false, cancelled_ = false;
     int settle_ = 0;
 };
 
@@ -255,13 +245,12 @@ private:
     bool sealed_ = false;
     std::vector<std::byte> bytes_; // the piece on its way
 };
-// REN-003 names in `dir`: "<project>_<scene>_<pattern>_<n>.wav" (1-based, stems add "_T<track>"), the song
-// "<project>_ARR_<n>.wav", a track of it "<project>_ARR_T<track>_<n>.wav"; n = the first free number from 1.
+// REN-003 names use "<project>_<scene>_<pattern>_<n>.wav" (1-based, stems add "_T<track>").
 std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view project, const Job&);
 
 // REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample that nothing
 // plays: no steps in any pattern, no GENERATE. Steps on a track without a sample have a use, they cut its CHOKE GROUP
-// off. With the file on that track they would play it into the song, and into every later render of the song.
+// off. With the file on that track they would play it in every later render.
 std::vector<int> freeTracks(const model::Project&, int scene);
 // The pool gains `refs` (an id it already lists is reused) and the free tracks of `scene` play them in that order,
 // one undo step ("RENDER TO TRACK"); null when `refs` is empty or there are fewer free tracks than refs.

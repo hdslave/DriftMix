@@ -105,6 +105,7 @@ public:
     };
     State state() const noexcept;
     void setPlaying(bool on) noexcept;
+    void transport(bool play) noexcept { command({play ? Do::Start : Do::Stop}); }
     void seek(std::int64_t frame) noexcept;
     void setTempo(double percent) noexcept; // −kMaxTempo … kMaxTempo, 0 = as recorded; not heard while SYNC leads
     void setSync(bool on) noexcept { sync_.store(on, std::memory_order_relaxed); }
@@ -160,7 +161,7 @@ private:
     static_assert(kScratch > kMaxStep * kBlockFrames + voice::kernels::kSincTaps + 4);
     static constexpr int kHits = 8; // pad hits in one block
 
-    enum class Do : std::uint8_t { Toggle, CueDown, CueUp, HotCue, HotDown, HotUp, ClearHotCue, Key, Loop };
+    enum class Do : std::uint8_t { Start, Stop, Toggle, CueDown, CueUp, HotCue, HotDown, HotUp, ClearHotCue, Key, Loop };
     struct Command
     {
         Do what = Do::Toggle;

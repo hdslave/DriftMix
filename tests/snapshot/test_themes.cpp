@@ -285,7 +285,7 @@ TEST_CASE("snapshot.theme: DRIFTOS draws HOME on its backdrop with its own inks 
     REQUIRE(wash != nullptr);
     CHECK(wash->width == 800);
     CHECK(wash->height == 75);
-    // The Classic header: PROJECT's key in the stock display's place, the ARRANGER key a note on a staff.
+    // The Classic header: PROJECT's key in the stock display's place.
     CHECK(hasFill(dl, {29, 58, 113, 78}, p.surface2));
     CHECK(hasRoundedFace(dl, {29, 58, 113, 78}, gui::tokens::radiusM));
     CHECK(hasRoundedFace(dl, pad, gui::tokens::radiusM));

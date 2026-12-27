@@ -8,6 +8,7 @@
 #include "hal/Controls.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace surface
 {
@@ -49,6 +50,9 @@ public:
     virtual void forward(const hal::ControlEvent& e, double nowMs) = 0;
     // The one selected track (TRK-041), 0-based; the shell's UI state holds it.
     virtual int selectedTrack() const = 0;
+    // With a deck host even an empty or live strip owns transport. Never fall through to the sequencer.
+    virtual bool deckTransport(bool) { return false; }
+    virtual std::optional<bool> selectedDeckPlaying() const { return {}; }
     virtual void selectTrack(int track0) = 0;
     virtual base::BarSelection& barSelection() { return bars_; }
     virtual bool sequenceStepHeld() const { return false; }

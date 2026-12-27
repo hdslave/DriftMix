@@ -223,6 +223,11 @@ public:
     void setMainExcluded(std::uint32_t mask) noexcept { mainExcluded_ = mask & ((1u << kTracks) - 1u); }
     // Nonzero splits selected post-fader strips into one XY submix before Master FX. Zero keeps the whole-bus hook.
     void setXyTracks(std::uint16_t mask) noexcept { xyTracks_ = mask; }
+    void setFilterGroup(unsigned mask, BusInsert* insert) noexcept
+    {
+        filterTracks_ = insert ? mask & base::kDeckMask : 0;
+        filter_ = insert;
+    }
     void processSend(BlockBuffers& b, const Hooks& h) noexcept;   // step 9:  send bus → FX → return
     void processMaster(BlockBuffers& b, const Hooks& h) noexcept; // steps 10–11 (+ trim of step 13)
 
@@ -342,7 +347,9 @@ private:
     GainRamp returnRamp_, returnBRamp_, masterRamp_, trimRamp_, returnRoute_;
     SoftLimiter limiter_;
     bool stockPlayback_ = false;
-    StereoBlock return_ {}, xyBus_ {};
+    StereoBlock return_ {}, xyBus_ {}, filterBus_ {};
+    unsigned filterTracks_ = 0;
+    BusInsert* filter_ = nullptr;
     std::uint16_t xyTracks_ = 0;
     bool returnActive_ = false;
     bool silentTracks_ = false; // the main bus is still the silence written in beginTracks

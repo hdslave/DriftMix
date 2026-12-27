@@ -1,4 +1,4 @@
-// DataTable (07-ui-design/screens/arranger.md "Layout", UID-576): a table panel of fixed columns — a header
+// DataTable (UID-576): a table panel of fixed columns — a header
 // band (48 lpx, surface-3, captions with an optional text-3 sub-caption), 44 lpx rows in zebra (surface-2 /
 // surface-1), the ListRow focus (accent-weak fill + 3 lpx accent bar, body-strong text), a 3 lpx `play` bar on the
 // playing row, an optional terminal row (a centred label between two 80 lpx border-strong rules; focusable, always

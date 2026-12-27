@@ -157,7 +157,6 @@ struct ExchangeSlot
 ExchangeSlot<model::Scene> sceneSlot(base::SceneIndex scene) noexcept;
 ExchangeSlot<model::Track> trackSlot(base::SceneIndex scene, base::TrackIndex track) noexcept;
 ExchangeSlot<model::Pattern> patternSlot(base::SceneIndex scene, base::PatternIndex pattern) noexcept;
-ExchangeSlot<model::Arrangement> arrangementSlot() noexcept;
 
 template <typename T>
 class Exchange final : public Command

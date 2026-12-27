@@ -480,7 +480,12 @@ private:
             ink = p.text3;
             break;
         case View::Filter::Out12: std::snprintf(t, sizeof t, "OUT 1-2"); break;
-        case View::Filter::Track: std::snprintf(t, sizeof t, "TRACK %d", v.filterTrack); break;
+        case View::Filter::Track:
+            if (v.filterTrack > 0)
+                std::snprintf(t, sizeof t, "TRACK %d", v.filterTrack);
+            else
+                std::snprintf(t, sizeof t, "GROUP");
+            break;
         case View::Filter::Master:
             if (v.filterDeltaValid)
             {

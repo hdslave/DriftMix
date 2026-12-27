@@ -74,7 +74,6 @@ public:
     void prepare(double sampleRate) noexcept;              // Stopped at 0; tempo, nudge and the hook are kept
     void command(const TransportCmd&) noexcept;            // from the bridge drain
     void setTempo(double bpm) noexcept;                    // = SetTempo (ParamChange transport.tempo)
-    void setArrangementTempo(double bpm) noexcept;
     void setNudge(int direction, float amount) noexcept;   // SYN-005: tempo × (1 + direction · amount) while ≠ 0
     void setCorrection(CorrectionFn fn, void* user) noexcept
     {

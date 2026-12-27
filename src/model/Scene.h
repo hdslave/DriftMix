@@ -27,6 +27,7 @@ struct AfsSettings // the analog filter send (stock DaveSmith*): per project and
     int sendMode = 0;
     int sendTrack = -1; // −1 = none
     Unknown unknown {};
+    int deckGroup = 0; // DriftMix stereo subgroup. The first selected deck remains the single-insert fallback.
     // MASTER until a track is chosen, as the stock software makes it. No screen offers OFF.
     AfsRouteMode route() const noexcept { return routeMode == AfsRouteMode::Off ? AfsRouteMode::Master : routeMode; }
     friend bool operator== (const AfsSettings&, const AfsSettings&) = default;

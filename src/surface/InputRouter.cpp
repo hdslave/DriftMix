@@ -390,6 +390,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             steps_.patternKey(press, false);
         return;
     case Control::Play:
+        if (press && e.source < hal::kSourceMidi && ! shift_ && shell_.deckTransport(true))
+            return;
         // GATE PLAY: PLAY pressed while the same device holds STOP plays from step 1. The key let go first decides:
         // PLAY cuts the cue, STOP lets it play on.
         if (press)
@@ -407,6 +409,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         }
         return;
     case Control::Stop:
+        if (press && e.source < hal::kSourceMidi && ! shift_ && shell_.deckTransport(false))
+            return;
         if (press)
         {
             perf_.stop();

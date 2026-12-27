@@ -42,7 +42,6 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerStereoImage(screens, bodies);
     registerOscilloscope(screens, bodies);
     registerMeterAnalysis(screens, bodies);
-    registerArranger(screens, bodies);
     registerProject(screens, bodies);
     registerRender(screens, bodies);
     registerSceneManager(screens, bodies);

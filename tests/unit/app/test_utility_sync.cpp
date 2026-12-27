@@ -1,5 +1,5 @@
 // app/UtilitySync: the touch strip's USER sets (targets, BOTTOM / TOP VALUE), STRIP ACTS ON, METRONOME VOLUME,
-// RESTART FX LFOS ON PLAY, FIRST PRESS CUTS LOOPS, PATTERN SWITCH, SONG END, SCENE BPM, METRONOME MONITOR and INPUT
+// RESTART FX LFOS ON PLAY, FIRST PRESS CUTS LOOPS, PATTERN SWITCH, SCENE BPM, METRONOME MONITOR and INPUT
 // LATENCY reach the engine; only the differences are posted, undo included (RIB-004, SET-*).
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
@@ -83,7 +83,7 @@ TEST_CASE("UtilitySync: ribbon user sets and the engine-side preferences")
     CHECK(engine.engine().stopCutsRepeat());
 }
 
-TEST_CASE("UtilitySync: PATTERN SWITCH, SONG END and INPUT LATENCY reach the engine")
+TEST_CASE("UtilitySync: PATTERN SWITCH and INPUT LATENCY reach the engine")
 {
     app::EngineHost host(2, 2, 44100.0);
     app::SettingsValues settings;
@@ -98,7 +98,6 @@ TEST_CASE("UtilitySync: PATTERN SWITCH, SONG END and INPUT LATENCY reach the eng
     };
     step();
     CHECK_FALSE(engine.switcher().continues()); // RESTART
-    CHECK_FALSE(engine.arranger().loops());     // STOP
     const int block = engine.sampling().latency(); // LINE IN, INPUT LATENCY 0: the engine's own input block
     CHECK(block == engine::kBlockFrames);
 
@@ -106,12 +105,6 @@ TEST_CASE("UtilitySync: PATTERN SWITCH, SONG END and INPUT LATENCY reach the eng
     step();
     CHECK(posts == 1);
     CHECK(engine.switcher().continues());
-    CHECK_FALSE(engine.arranger().loops());
-
-    settings.set("arrangement.loop", 0, 1); // LOOP
-    step();
-    CHECK(posts == 1);
-    CHECK(engine.arranger().loops());
 
     settings.set("live.inputLatency", 0, 96);
     step();
@@ -121,12 +114,10 @@ TEST_CASE("UtilitySync: PATTERN SWITCH, SONG END and INPUT LATENCY reach the eng
     step();
     CHECK(posts == 0);
     settings.set("scene.switchMode", 0, 0);
-    settings.set("arrangement.loop", 0, 0);
     settings.set("live.inputLatency", 0, 0);
     step();
-    CHECK(posts == 3);
+    CHECK(posts == 2);
     CHECK_FALSE(engine.switcher().continues());
-    CHECK_FALSE(engine.arranger().loops());
     CHECK(engine.sampling().latency() == block);
 }
 
@@ -167,18 +158,16 @@ TEST_CASE("UtilitySync: SCENE BPM and METRONOME MONITOR reach the engine, saved 
     CHECK(second.engine().clickMonitor() == ClickMonitor::Phones);
 }
 
-TEST_CASE("UtilitySync: a program start applies the saved PATTERN SWITCH, SONG END and INPUT LATENCY")
+TEST_CASE("UtilitySync: a program start applies the saved PATTERN SWITCH and INPUT LATENCY")
 {
     app::EngineHost host(2, 2, 44100.0);
     app::SettingsValues settings;
     settings.set("scene.switchMode", 0, 1);
-    settings.set("arrangement.loop", 0, 1);
     settings.set("live.inputLatency", 0, 300);
     app::UtilitySync sync(host.bridge(), settings, nullptr);
     sync.frame();
     host.engine().processBlock();
     CHECK(host.engine().switcher().continues());
-    CHECK(host.engine().arranger().loops());
     CHECK(host.engine().sampling().latency() == engine::kBlockFrames + 300);
 }
 

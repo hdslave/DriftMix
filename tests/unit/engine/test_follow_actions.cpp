@@ -1,7 +1,7 @@
 // FOLLOW ACTIONS (engine/seq/FollowCore.h, FollowPlayer.h): the rules' arithmetic, and the player on the switcher +
 // chain + sequencer rig — switches land on the pass end, STOP lets nothing of the next pass sound, CHANCE repeats with
-// the seed, chains count as one, song mode and the user's requests go first, scene rules, track rules that play
-// another pattern's steps (back to its own in song mode), and counts that start again with every pattern change.
+// the seed, chains count as one, the user's requests go first, scene rules, track rules that play
+// another pattern's steps, and counts that start again with every pattern change.
 #include "SeqRig.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -42,7 +42,6 @@ struct FollowRig : Rig
     es::ChainPlayer chain;
     es::FollowPlayer follow;
     const es::ChainPlan* plan = nullptr;
-    bool songMode = false;
     std::vector<std::int64_t> stopBlocks;   // blocks whose follow STOP fired
     struct Pass
     {
@@ -56,7 +55,7 @@ struct FollowRig : Rig
         lastBlockStart = clock.block * engine::kBlockFrames;
         timing.preCount = clock.preCount;
         const auto ctx = clock.next();
-        if (follow.process(ctx, timing, sw, chain, songMode, seq))
+        if (follow.process(ctx, timing, sw, chain, seq))
             stopBlocks.push_back(clock.block - 1);
         chain.process(ctx, timing, sw, plan);
         sw.process(ctx, timing, transport, mixer, switchEvents);
@@ -250,18 +249,8 @@ TEST_CASE("follow: a chain counts as one and the action ends it", "[follow][chai
     CHECK_FALSE(r.chain.active());
 }
 
-TEST_CASE("follow: song mode and a waiting user request go first", "[follow]")
+TEST_CASE("follow: a waiting user request goes first", "[follow]")
 {
-    SECTION("song mode")
-    {
-        FollowRig r;
-        r.patternsWithSteps(3, {rule(FollowAction::Next, 1)});
-        r.songMode = true;
-        r.clock.play();
-        r.runTo(12.5);
-        CHECK(r.patterns() == std::vector<int> {0, 0, 0, 0});
-        CHECK(r.follow.plays() == 0);
-    }
     SECTION("a user request")
     {
         FollowRig r;
@@ -365,26 +354,6 @@ TEST_CASE("follow: a track's rule plays another pattern's steps until the patter
     REQUIRE(on.size() == 5);
     CHECK(on[3].frame == frameOf(13.0)); // still pattern 2's step 5 in pattern 1's last pass
     CHECK(on[4].frame == frameOf(18.0)); // pattern 3's own step 9
-}
-
-TEST_CASE("follow: song mode puts every track back on its own steps", "[follow][tracks]")
-{
-    FollowRig r;
-    auto a = pattern(16, 0, {0});
-    a.trackFollow[0] = rule(FollowAction::Next, 1);
-    auto b = pattern(16, 0, {4}); // lint-ok: steps
-    r.setPattern(0, 0, a);
-    r.setPattern(0, 1, b);
-    r.clock.play();
-    r.runTo(10.0);
-    REQUIRE(r.seq.trackSource(0) == 1); // pattern 2's steps since the pass end at 4
-    r.songMode = true;
-    r.runTo(15.0);
-    CHECK(r.seq.trackSource(0) == -1);
-    const auto on = r.of(NoteKind::On, 0);
-    REQUIRE(on.size() == 4);
-    CHECK(on[2].frame == frameOf(9.0));
-    CHECK(on[3].frame == frameOf(12.0)); // its own step 1, not pattern 2's step 5 at 13
 }
 
 TEST_CASE("follow: a START while running (MIDI clock) puts every track back on its own steps", "[follow][tracks]")

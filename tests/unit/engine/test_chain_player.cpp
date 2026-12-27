@@ -136,7 +136,7 @@ TEST_CASE("seq.chain: fuzz: the chain never repeats or skips an entry and switch
     (void) seedClock;
 }
 
-TEST_CASE("seq.chain: a manual switch, another scene, a cleared plan or song mode end / stop the chain", "[chain]")
+TEST_CASE("seq.chain: a manual switch, another scene or a cleared plan can stop the chain", "[chain]")
 {
     SECTION("a user request pending at the pattern end wins and ends the chain")
     {
@@ -169,16 +169,12 @@ TEST_CASE("seq.chain: a manual switch, another scene, a cleared plan or song mod
         CHECK(r.sw.state().pattern == 2);
         CHECK_FALSE(r.player.active());
     }
-    SECTION("suspended (song mode) or switching blocked: no requests; the current pattern not in the chain enters at 1")
+    SECTION("switching blocked: no requests, a pattern outside the chain enters at 1")
     {
         ChainRig r;
         const auto p = plan(0, {5, 6});
         r.installed = &p;
-        r.player.setSuspended(true);
         r.clock.play();
-        r.runUntilPpq(9);
-        CHECK(r.switchFrames.empty());
-        r.player.setSuspended(false);
         r.sw.setSwitchable(false);
         r.runUntilPpq(13);
         CHECK(r.switchFrames.empty());

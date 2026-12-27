@@ -47,6 +47,11 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     m.afsActive = feed.afsActive;
     m.over = feed.afsOver;
     modeLamps(m, f);
+    if (const auto running = shell_.selectedDeckPlaying())
+    {
+        f[hal::Control::Play] = {*running ? LampMode::On : LampMode::Off, lampcolour::green};
+        f[hal::Control::Stop] = {*running ? LampMode::Dim : LampMode::On, lampcolour::white};
+    }
     const bool stopping = usbStopDownMs_ >= 0 && ! ejected_;
     const auto usb = ! feed.usbMounted ? LampMode::Off
                    : stopping || feed.usbBusy ? LampMode::BlinkFast : LampMode::On;

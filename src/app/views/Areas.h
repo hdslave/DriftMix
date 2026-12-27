@@ -1,7 +1,7 @@
 // The application's screen areas (app/UiRouter.h): each registers the views and commands of a group of screens.
 // One file per area (app/views/<Area>.cpp); Register.cpp calls them all.
 //
-//   Frame   MIXER, OUTPUT, AFS, ARRANGER, SCENE MANAGER, PROJECT (+ OPEN / DELETE), RENDER AUDIO, BPM/QUANTIZE
+//   Frame   MIXER, OUTPUT, AFS, SCENE MANAGER, PROJECT (+ OPEN / DELETE), RENDER AUDIO, BPM/QUANTIZE
 //   Track   TRACK MENU, PLAYBACK, SLICE, SET SCALE, AMP ENVELOPE, LFO, SEQUENCE, MOTION, MIDI NOTE/CC, FX1/FX2,
 //           TRACK SETTING, BROWSE, SAMPLING / LIVE SAMPLING, the track popups (SELECT CH, BANK/PROG, SELECT FX)
 //   System  UTILITY and its pages, CONTROLLERS, KEYBOARD MAP, TOUCH STRIP SETTING, PITCH RANGE

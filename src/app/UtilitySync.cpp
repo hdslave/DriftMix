@@ -64,7 +64,6 @@ UtilitySync::Config UtilitySync::wanted() const
     c.stopCutsLoops = settings_.get("transport.stopCutsLoops", 0) >= 0.5f;
     c.stopCutsRepeat = settings_.get("transport.stopCutsRepeat", 0) >= 0.5f;
     c.patternContinues = settings_.get("scene.switchMode", 0) >= 0.5f;
-    c.songLoops = settings_.get("arrangement.loop", 0) >= 0.5f;
     c.followSceneBpm = sceneBpmPolicy(&settings_) == SceneBpmPolicy::Apply;
     c.clickMonitor = static_cast<int>(std::lround(settings_.get("transport.metronomeMonitor", 0)));
     c.inputLatency = static_cast<int>(std::lround(settings_.get("live.inputLatency", 0)));
@@ -156,8 +155,6 @@ void UtilitySync::frame()
         post(ControlId::StopCutsRepeat, 0, c.stopCutsRepeat);
     if (all || c.patternContinues != old.patternContinues)
         postSwitch(SwitchOp::Continue, c.patternContinues);
-    if (all || c.songLoops != old.songLoops)
-        postSwitch(SwitchOp::SongLoop, c.songLoops);
     if (all || c.followSceneBpm != old.followSceneBpm)
         postSwitch(SwitchOp::FollowSceneBpm, c.followSceneBpm);
     if (all || c.clickMonitor != old.clickMonitor)

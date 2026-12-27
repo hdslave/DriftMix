@@ -46,7 +46,6 @@ void registerMasterMeter(ScreenRegistry&, BodyRegistry&); // MASTER METER (mixer
 void registerStereoImage(ScreenRegistry&, BodyRegistry&); // its STEREO IMAGE page (mixer/StereoImageScreen.cpp)
 void registerOscilloscope(ScreenRegistry&, BodyRegistry&); // … and OSCILLOSCOPE (mixer/OscilloscopeScreen.cpp)
 void registerMeterAnalysis(ScreenRegistry&, BodyRegistry&); // TUNER and SPECTRUM
-void registerArranger(ScreenRegistry&, BodyRegistry&);
 void registerProject(ScreenRegistry&, BodyRegistry&);
 void registerRender(ScreenRegistry&, BodyRegistry&);
 void registerSceneManager(ScreenRegistry&, BodyRegistry&);
