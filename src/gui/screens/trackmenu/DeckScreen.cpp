@@ -428,7 +428,10 @@ private:
         const auto& p = ctx.palette;
         const float mid = kHead.y + kHead.h / 2;
         chip(dl, p, {kHead.x, mid - 14, 36, 28}, host_->state().selectedTrack);
-        const float x = kHead.x + 52;
+        const bool cover = v && v->song && v->song->cover.pixels;
+        if (cover)
+            dl.image({kHead.x + 48, mid - 28, 56, 56}, v->song->cover);
+        const float x = kHead.x + (cover ? 116 : 52);
         FixedText<32> loop;
         if (v != nullptr && v->ready())
         {
@@ -452,8 +455,14 @@ private:
         if (! loop.view().empty())
             dl.text(kBank.x - 16, CapMid {mid}, Align::Right, TextStyleId::Label, p.warn, loop.view());
         const bool song = v != nullptr && ! v->name.empty();
-        TrackTile::drawName(dl, ctx, x, mid, right - x, TextStyleId::Title, song ? p.text1 : p.text3,
-                            song ? v->name : std::string_view("NO SONG"));
+        const auto* tags = v && v->song ? &v->song->info : nullptr;
+        const bool artist = tags && ! tags->artist.empty();
+        const auto title = tags && ! tags->title.empty() ? std::string_view(tags->title)
+                                                         : song ? v->name : std::string_view("NO SONG");
+        TrackTile::drawName(dl, ctx, x, mid - (artist ? 12 : 0), right - x, TextStyleId::Title,
+                            song ? p.text1 : p.text3, title);
+        if (artist)
+            TrackTile::drawName(dl, ctx, x, mid + 15, right - x, TextStyleId::Caption, p.text2, tags->artist);
         if (v != nullptr && v->ready())
             dl.text(right + 148, CapMid {mid}, Align::Right, TextStyleId::Label, DeckDisplay::inkOf(*v, p),
                     ! v->error.empty() ? std::string_view("READ ERROR") : DeckDisplay::doing(*v));

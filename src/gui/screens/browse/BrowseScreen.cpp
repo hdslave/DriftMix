@@ -169,7 +169,7 @@ public:
         if (host_ != nullptr && forPlugin_)
             host_->command({"browse.pick", 0, 0, 0});
     }
-    RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
+    RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::columnTop - L::contentTop}; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
@@ -177,8 +177,20 @@ public:
             return;
         const_cast<BrowseBody*>(this)->sync();
         const auto* v = view();
+        static_assert(ListTable::kRowY0 + ListTable::kRowH * ListTable::kVisible == L::columnTop);
         ListTableModel m;
         m.title = v != nullptr && ! v->title.empty() ? v->title : std::string_view("FOLDER");
+        FixedText<32> destination;
+        if (v && ! forPlugin_)
+        {
+            m.song = v->song;
+            if (v->title.empty() && ! v->linkSend)
+            {
+                destination.format("LOAD DECK %d", host_->state().selectedTrack);
+                m.title = destination.view();
+                m.monitor = v->headphones ? "PHONES" : "MASTER + PHONES";
+            }
+        }
         const auto sort = base::fileOrder(static_cast<int>(std::lround(setting(kSort))));
         m.sortable = v != nullptr;
         m.sort = base::kFileOrderLabels[static_cast<std::size_t>(sort)];
@@ -186,7 +198,7 @@ public:
         m.rows = v != nullptr ? v->rows : std::span<const TreeRowModel>(&kUnavailable, 1);
         m.first = first_;
         m.focused = focus_;
-        m.previewing = v != nullptr && v->previewing;
+        drawnPreview_ = m.previewing = v != nullptr && v->previewing;
         m.loading = v != nullptr ? v->loading : -1.0f;
         m.loadingRow = v != nullptr ? v->loadingRow : -1;
         drawnProgress_ = m.loading;
@@ -224,7 +236,7 @@ public:
     bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (v->linkState != drawnLink_ || v->locked != drawnLocked_ || v->focusSerial != focusSerial_ ||
+        return v != nullptr && (v->previewing != drawnPreview_ || v->linkState != drawnLink_ || v->locked != drawnLocked_ || v->focusSerial != focusSerial_ ||
                                 v->loading != drawnProgress_ || (v->loading >= 0 && wave_.dirty(nowMs)));
     }
 
@@ -634,6 +646,7 @@ private:
     ScreenHost* host_;
     const bool forPlugin_;
     LoadingWave wave_ {52, 24};
+    mutable bool drawnPreview_ = false;
     mutable bool drawnLocked_ = false;
     mutable base::LinkState drawnLink_ = base::LinkState::Off;
     int seek_ = 0;

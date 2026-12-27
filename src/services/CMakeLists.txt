@@ -31,6 +31,8 @@ app_module(services
         library/LongSamples.cpp
         library/PcmReader.cpp
         library/PreviewService.cpp
+        library/SongArtwork.cpp
+        library/Thumbnail.cpp
         library/Resampler.cpp
         library/SampleLibrary.cpp
         library/SamplePool.cpp
@@ -64,5 +66,6 @@ app_module(services
         universal/sp16app/TristanUpdate.cpp
     DEPS app::base app::dsp app::model app::params app::edit
     LIBS app::zlib app::dr_codecs)
+target_include_directories(app_services SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
 # The vendored FLAC decoder's vector sums overflow on a damaged file. They are to wrap, as the processor's do.
 set_source_files_properties(decks/SongCodec.cpp PROPERTIES COMPILE_OPTIONS "-fwrapv")

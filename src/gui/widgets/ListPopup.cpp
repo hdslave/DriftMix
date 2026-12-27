@@ -579,6 +579,8 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
         const int r = first_ + i;
         const auto entry = row(r);
         const RectF rr{b.x, b.y + rowsTop() + L::rowH * static_cast<float>(i), b.w, L::rowH};
+        const auto song = req_.song && entry.item >= 0 ? req_.song(entry.item, r == focus_) : nullptr;
+        const bool cover = song && song->cover.pixels;
         ListRowModel m;
         m.label = entry.label;
         m.zebra = r;
@@ -594,12 +596,14 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
             if (! m.value.empty())
                 m.valueX = b.w - detailW;
             m.indent = req_.grouped ? 16.0f : 0.0f;
-            m.labelX = it.icon.empty() && ! hasChip(entry.item) ? 24.0f : 72.0f;
+            m.labelX = ! cover && it.icon.empty() && ! hasChip(entry.item) ? 24.0f : 72.0f;
             m.note = it.note;
             m.noteX = noteX;
             m.scrollNote = m.focused && (ctx.popupTextWake != nullptr || noteStep_ > 0);
         }
         ListRow::draw(dl, m.focused ? focusedCtx : ctx, rr, m);
+        if (cover)
+            dl.image({rr.x + 12, rr.y + (rr.h - 48) / 2, 48, 48}, song->cover);
         if (entry.item >= 0 && hasChip(entry.item)) // UID-842: the track's chip before the name
             drawChip(dl, ctx, rr.x + 24 + m.indent, rr.y + (L::rowH - 24) / 2,
                      req_.chips[static_cast<std::size_t>(entry.item)]);

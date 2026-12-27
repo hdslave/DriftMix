@@ -102,7 +102,9 @@ struct AudioFileInfo
 inline constexpr int kMaxFileChannels = 64; // more is refused as damaged
 
 // Reads stream metadata. An MP3 without a frame count is scanned for its duration.
-base::Result<AudioFileInfo> probeAudio(ByteSource& source);
+class CompressedAudio;
+// A sequential preview can take the open MP3 reader instead of scanning to EOF. Its frame count is then unknown.
+base::Result<AudioFileInfo> probeAudio(ByteSource& source, std::unique_ptr<CompressedAudio>* previewMp3 = nullptr);
 base::Result<AudioFileInfo> probeAudioFile(const std::filesystem::path& file);
 
 // The library's audio file names, in any case. Hidden files are ignored.

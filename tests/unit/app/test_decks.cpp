@@ -2,6 +2,8 @@
 // host opens it on a worker, streams it and installs its player; the model is followed over undo, scenes, a track
 // exchange and another project; four songs can play at once; and the TRACK MENU of a DECK track plays and seeks it.
 #include "app/DeckHost.h"
+#include "SongArtworkFixture.h"
+#include "services/library/SongArtwork.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/MidiHost.h"
@@ -77,6 +79,22 @@ void writeTone(const fs::path& file, int frames, double hz)
     for (int i = 0; i < frames; ++i)
         put16(f, static_cast<std::uint16_t>(
                      static_cast<std::int16_t>(16000.0 * std::sin(2.0 * 3.14159265358979 * hz * i / 44100.0))));
+}
+
+void tagTone(const fs::path& path, int i)
+{
+    const auto tag = testart::id3(i, i % 2 == 1);
+    std::ofstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+    REQUIRE(file);
+    file.seekp(0, std::ios::end);
+    file.write("id3 ", 4);
+    put32(file, static_cast<std::uint32_t>(tag.size()));
+    file.write(tag.data(), static_cast<std::streamsize>(tag.size()));
+    if (tag.size() % 2)
+        file.put(0);
+    const auto size = static_cast<std::uint32_t>(file.tellp());
+    file.seekp(4);
+    put32(file, size - 8);
 }
 
 fs::path folder(const char* name)
@@ -1406,6 +1424,9 @@ TEST_CASE("DriftMix console recalls the filter group and ignores a legacy arrang
 TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]")
 {
     Rig rig("driftmix-dj");
+    int tag = 0;
+    for (const auto* name : {"one.wav", "two.wav", "three.wav", "four.wav"})
+        tagTone(rig.lib / "Samples" / name, tag++);
     const auto prefs = rig.lib / "settings.conf";
     app::SettingsValues settings(prefs);
     settings.attachProject(&rig.bus);
@@ -1584,6 +1605,13 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     rig.decks->setPlaying(0, 0, true);
     draw();
     REQUIRE(rig.status(0).playing);
+    capture("track.browse", "locked");
+    REQUIRE(rig.wait([&] {
+        draw();
+        return drew("Atlas") && drew("122 BPM") && drew("North Pier");
+    }));
+    CHECK(drew("PHONES"));
+    CHECK(drew("8A"));
     capture("track.browse", "locked");
     CHECK(drew("1  LOCK"));
     CHECK_FALSE(shell.command({"browse.load", 0, row("two.wav"), 0}));
@@ -2028,6 +2056,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
         const std::string name = std::array {"Atlas", "Cascade", "Northern Lights", "Circuit"}[static_cast<std::size_t>(i)];
         const auto path = rig.lib / "Samples" / (name + ".wav");
         writeTone(path, frames, 110 + i * 90);
+        tagTone(path, i);
         auto file = services::library::FileSource::open(path);
         REQUIRE(file);
         auto id = services::decks::songIdOf(*file.value());
@@ -2092,6 +2121,20 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     }
     tap(1200, 303);
     CHECK(rig.engine.engine().cueSelection().pads == 2);
+    REQUIRE(rig.wait([&] {
+        draw();
+        for (int t = 0; t < 4; ++t)
+        {
+            const auto deck = rig.status(t);
+            if (! deck.file)
+                return false;
+            const auto card = rig.samples.songCards().find(*deck.file, true, {});
+            if (! card || ! card->cover.pixels)
+                return false;
+        }
+        return true;
+    }));
+    draw();
     REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-wave4.ppm"));
     tap(990, 505);
     CHECK_FALSE(rig.status(3).playing);
@@ -2129,6 +2172,9 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     tap(530, 400);
     REQUIRE(shell.current().id == gui::screens::kDeckScreen);
     CHECK(shell.state().selectedTrack == 3);
+    for (int i = 0; i < 6; ++i)
+        draw();
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-art-player.ppm"));
     for (int i = 0; i < 6; ++i)
     {
         tap(92 + 159.0f * static_cast<float>(i), 606);
@@ -2298,4 +2344,78 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     rig.bus.flush(); // deliver the project change to the same observers as the application
     draw();
     CHECK(engine.lineInput().route == 0);
+}
+
+TEST_CASE("DriftMix artwork reads ID3, FLAC, and sidecars and bounds broken images", "[driftmix][artwork]")
+{
+    const auto dir = folder("driftmix-tags") / "Samples";
+    const auto get = [](const fs::path& file) { return services::library::readSongInfo(file); };
+    auto path = dir / "test.mp3";
+    for (bool modern : {false, true})
+    {
+        std::ofstream(path, std::ios::binary) << testart::id3(1, modern);
+        const auto song = get(path);
+        CHECK(song.title == "Cascade");
+        CHECK(song.artist == "West End");
+        CHECK(song.key == "9A");
+        CHECK(song.bpm == "124");
+        REQUIRE(song.pixels.size() == 4096);
+        CHECK(song.pixels.front() == 0xff17263du);
+    }
+    const auto image = testart::png(0);
+    const auto block = testart::word(3) + testart::word(9) + "image/png" + std::string(20, 0) +
+                       testart::word(static_cast<std::uint32_t>(image.size())) + image;
+    const std::string comment = "title=Signal";
+    const auto data = std::string("\0\0\0\0\1\0\0\0\14\0\0\0", 12) + comment;
+    path = dir / "test.flac";
+    std::ofstream(path, std::ios::binary) << "fLaC" << testart::word(0x04000000u + static_cast<unsigned>(data.size()))
+        << data << testart::word(0x86000000u + static_cast<unsigned>(block.size())) << block;
+    CHECK(get(path).title == "Signal");
+    REQUIRE(get(path).pixels.size() == 4096);
+    path = dir / "one.wav";
+    CHECK(get(path).pixels.empty());
+    std::ofstream(dir / "one.png", std::ios::binary) << image.substr(0, 19);
+    CHECK(get(path).pixels.empty());
+    std::ofstream(dir / "cover.png", std::ios::binary) << image;
+    REQUIRE(get(path).pixels.size() == 4096);
+    std::ofstream(dir / "one.png", std::ios::binary) << testart::png(1);
+    CHECK(get(path).pixels != get(dir / "two.wav").pixels);
+    fs::remove(dir / "cover.png");
+    auto corrupt = testart::id3(0, true);
+    corrupt.replace(6, 4, 4, 127);
+    std::ofstream(dir / "bad.mp3", std::ios::binary) << corrupt;
+    CHECK(get(dir / "bad.mp3").pixels.empty());
+}
+
+TEST_CASE("DriftMix artwork coalesces scroll requests and invalidates on media change", "[driftmix][artwork]")
+{
+    const auto dir = folder("driftmix-art-cache") / "Samples";
+    const auto a = dir / "one.wav", b = dir / "two.wav";
+    tagTone(a, 0);
+    tagTone(b, 1);
+    services::library::Workers workers(1);
+    app::SongCards cache;
+    int done = 0;
+    CHECK_FALSE(cache.find(a, true, [&] { FAIL("stale selection"); }));
+    cache.frame(workers, 0);
+    CHECK_FALSE(cache.find(b, true, [&] { ++done; }));
+    cache.frame(workers, 80);
+    cache.frame(workers, 140);
+    CHECK_FALSE(cache.loadingFrom(dir.string()));
+    cache.frame(workers, 200);
+    CHECK(cache.loadingFrom(dir.string()));
+    workers.drain();
+    REQUIRE(done == 1);
+    const auto card = cache.find(b, true, {});
+    REQUIRE(card);
+    CHECK(card->info.title == "Cascade");
+    CHECK(cache.find(b, false, {}) == card);
+    CHECK_FALSE(cache.find(a, false, {}));
+    cache.frame(workers, 300);
+    cache.frame(workers, 440);
+    cache.clear();
+    workers.drain();
+    CHECK_FALSE(cache.loadingFrom(dir.string()));
+    CHECK_FALSE(cache.find(b, false, {}));
+    CHECK_FALSE(cache.find(a, false, {}));
 }

@@ -292,7 +292,7 @@ std::unique_ptr<PopupWidget> makeBrowseSetting(const PopupSpec& s, ScreenHost& h
     monitor.label = "PREVIEW MONITOR";
     monitor.options.assign(std::begin(kPreviewMonitor), std::end(kPreviewMonitor));
     const bool hasMonitor = h.values().spec("browse.previewMonitor") != nullptr;
-    monitor.current = hasMonitor && h.values().get("browse.previewMonitor", 0) >= 0.5f ? 1 : 0;
+    monitor.current = ! hasMonitor || h.values().get("browse.previewMonitor", 0) >= 0.5f ? 1 : 0;
     monitor.disabled = ! hasMonitor;
     req.rows.push_back(std::move(monitor));
     SettingRow volume;

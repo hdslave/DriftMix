@@ -349,6 +349,16 @@ private:
         };
         if (preview)
         {
+            request.song = [items, weak = weak_from_this()](int index, bool focused) -> gui::SongCardPtr {
+                auto self = weak.lock();
+                if (! self || ! self->ctx_.samples || index < 0 || static_cast<std::size_t>(index) >= items->size())
+                    return {};
+                const auto& file = (*items)[static_cast<std::size_t>(index)].audio;
+                return self->ctx_.samples->songCards().find(file, focused, [weak] {
+                    if (auto files = weak.lock(); files && files->ctx_.host)
+                        files->ctx_.host->requestRedraw();
+                });
+            };
             request.rowDetail = [items, weak = weak_from_this()](int index) -> std::string_view {
                 if (index < 0 || static_cast<std::size_t>(index) >= items->size())
                     return {};

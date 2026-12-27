@@ -1564,12 +1564,12 @@ void Engine::stepMaster() noexcept
     outputs_.monitor(b, mixer_);
     if (b.line.route || b.previousLine)
         mixer_.setMonitorInput(nullptr, nullptr); // never add a second, unprocessed copy to the master
-    // PREVIEW MONITOR = HEADPHONES: the headphones' own bus; with no headphone port (the desktop), MAIN as MASTER.
-    if (preview_.active() && previewPhonesOnly_ && outputs_.hasPhones())
+    // PREVIEW MONITOR = HEADPHONES: advance the voice even if this device has no headphone output.
+    if (preview_.active() && previewPhonesOnly_)
     {
         b.phonesAux.clear();
         preview_.render(b.phonesAux.l, b.phonesAux.r);
-        b.phonesAuxActive = true;
+        b.phonesAuxActive = outputs_.hasPhones();
     }
     else if (preview_.active()) // the preview clears aux: before the click, which adds to it
     {

@@ -30,12 +30,14 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
     const float tabY = bounds().y;
+    const float tabWidth = model_.browse ? 168.0f : L::tabTopW;
+    const RectF strip = model_.browse ? RectF{0, L::columnTop, L::canvasW, L::columnH} : L::knobStrip;
     if (p.driftos) // one continuous wash behind all six readouts
-        theme::drawKnobWash(dl, L::knobStrip);
+        theme::drawKnobWash(dl, strip);
     else
-        dl.fill(L::knobStrip, p.noir || (p.classic && ! p.outlined) ? p.bg : p.surface1);
+        dl.fill(strip, p.noir || (p.classic && ! p.outlined) ? p.bg : p.surface1);
     if (! p.noir)
-        draw::hline(dl, 0, L::canvasW, model_.borderBelowTab ? tabY + L::tabH : tabY,
+        draw::hline(dl, 0, L::canvasW, model_.browse ? L::columnTop : model_.borderBelowTab ? tabY + L::tabH : tabY,
                     model_.borderBelowTab ? p.surface2 : p.border);
 
     const bool step = model_.stepHeld > 0;
@@ -43,9 +45,9 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     if (! plain) // StripTab: trapezoid, top edge 0–224, bottom 0–248 (slanted right edge), drawn as 2 lpx bands
     {
         const auto fill = step ? p.mod : p.surface2;
-        dl.fill({0, tabY, L::tabTopW, L::tabH}, fill);
+        dl.fill({0, tabY, tabWidth, L::tabH}, fill);
         for (int k = 0; k < static_cast<int>(L::tabH) / 2; ++k)
-            dl.fill({L::tabTopW, tabY + 2.0f * static_cast<float>(k), 2.0f * static_cast<float>(k) + 1.0f, 2},
+            dl.fill({tabWidth, tabY + 2.0f * static_cast<float>(k), 2.0f * static_cast<float>(k) + 1.0f, 2},
                     fill);
     }
     char tab[16]; // lint-ok: a text buffer ("STEP 16")
@@ -56,7 +58,7 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         label = std::string_view(tab, static_cast<std::size_t>(n > 0 ? n : 0));
     }
     // On plain strips the label sits directly on the surface.
-    constexpr float room = L::tabTopW - 2 * tk::space[4];
+    const float room = tabWidth - 2 * tk::space[4];
     const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, room);
     const float x0 = p.noir ? L::padSlotA.x : tk::space[4];
     const float mid = tabY + (p.noir ? 6.4f : L::tabH / 2);
@@ -68,8 +70,9 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         // The caption and the rule share one axis, inset equally from both display edges.
         const float width = ctx.measure ? spacedTextWidth(ctx.measure, style, label, tracking) : room;
         const float left = label.empty() ? x0 : x0 + width + tk::space[4];
-        if (left < L::canvasW - x0)
-            dl.fill({left, mid - 0.8f, L::canvasW - x0 - left, 1.6f}, p.border);
+        const float right = model_.browse ? tabWidth : L::canvasW - x0;
+        if (left < right)
+            dl.fill({left, mid - 0.8f, right - left, 1.6f}, p.border);
     }
 
     for (int n = 1; n < base::kKnobs; ++n)

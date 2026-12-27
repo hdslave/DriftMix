@@ -71,7 +71,7 @@ int ListTable::scrollFor(int focused, int first, int count) noexcept
 }
 
 void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra, const TreeRowModel& r, bool focused,
-                        bool previewing)
+                        bool previewing, const SongCard* song)
 {
     const auto& p = ctx.palette;
     const float cy = ry + kRowH / 2;
@@ -86,7 +86,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         dl.text(kX + kW / 2, CapMid{cy}, Align::Centre, TextStyleId::Body, r.disabled ? p.text3 : p.text2, r.name);
         return;
     }
-    const float ix = kX + 24 + 24 * static_cast<float>(r.level);
+    const float ix = kX + 24 + 24 * static_cast<float>(std::min(r.level, 10));
     if (r.level > 0)
     {
         draw::vline(dl, ix - 14, ry - (zebra == 0 ? 0 : 8), cy, p.borderStrong);
@@ -96,30 +96,60 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     char fit[512];
     if (r.kind == TreeRowModel::Kind::File)
     {
-        constexpr std::string_view previewLabel = "\xE2\x96\xB6 PREVIEW";
-        const float badgeLeft = kX + kW - (r.assigned ? 100.0f : r.usb ? 64.0f : 16.0f);
-        const float textRight = r.value.empty() ? badgeLeft : kX + 520 - 12;
-        const float previewWidth = focused && previewing ? textW(ctx, TextStyleId::Caption, previewLabel) + 16 : 0;
-        const auto name = TrackTile::middleTruncate(r.name, textRight - (ix + 28) - previewWidth, style,
-                                                    ctx.measure, fit, sizeof fit);
-        fileIcon(dl, ix, cy - 10, r.assigned ? p.accent : p.text2);
-        if (ix + 28 < textRight)
-            dl.text(ix + 28, CapMid{cy}, Align::Left, style,
-                    r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1), name, 0, {ix + 28, textRight});
-        if (r.assigned)
-            glyph::draw(dl, glyph::Kind::Check, kX + kW - 80 - 8, cy - 8, tk::sizeIconS, p.accent);
-        if (previewWidth > 0 && ix + 28 + previewWidth <= textRight)
-            dl.text(ix + 28 + textW(ctx, style, name) + 16, CapMid{cy}, Align::Left, TextStyleId::Caption, p.play,
-                    previewLabel, 0, {ix + 28, textRight});
-        if (! r.value.empty())
+        const bool art = song && song->cover.pixels;
+        const bool playing = focused && previewing;
+        const auto ink = r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1);
+        const float x = ix + 76;
+        if (art)
+            dl.image({ix, cy - 32, 64, 64}, song->cover);
+        else
         {
-            constexpr float kValueX = kX + 520;
-            const auto value = TrackTile::middleTruncate(r.value, badgeLeft - kValueX, TextStyleId::Body,
-                                                        ctx.measure, fit, sizeof fit);
-            dl.text(kValueX, CapMid{cy}, Align::Left, TextStyleId::Body, p.text2, value);
+            dl.fill({ix, cy - 30, 60, 60}, p.surface3, 4);
+            fileIcon(dl, ix + 20, cy - 10, r.assigned ? p.accent : p.text2);
         }
-        if (r.usb)
-            dl.text(kX + kW - 28, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text3, "USB");
+        const auto label = [&](std::string_view text, float pos, float y, float room, TextStyleId font,
+                               std::uint32_t color) {
+            if (room > 0 && ! text.empty())
+                dl.text(pos, CapMid{y}, Align::Left, font, color,
+                        TrackTile::middleTruncate(text, room, font, ctx.measure, fit, sizeof fit), 0, {pos, pos + room});
+        };
+        const bool titled = song && ! song->info.title.empty();
+        const bool artist = song && ! song->info.artist.empty();
+        const bool tagged = song && (! song->info.bpm.empty() || ! song->info.key.empty());
+        const bool timed = r.seconds > 0 && r.seconds < 360000;
+        const float right = (tagged ? 954.0f : timed || playing || r.usb ? 1110.0f : 1232.0f) - (r.assigned ? 32 : 0);
+        const bool detail = artist || titled || ! r.value.empty();
+        label(titled ? std::string_view(song->info.title) : r.name, x, cy - (detail ? 14 : 0), right - x,
+              style, ink);
+        if (detail)
+        {
+            const auto secondary = artist ? std::string_view(song->info.artist) : titled ? r.name : r.value;
+            const bool path = ! r.value.empty() && (artist || titled);
+            const float width = (right - x) * (path ? 0.48f : 1.0f);
+            label(secondary, x, cy + 16, width, TextStyleId::Body, p.text2);
+            if (path)
+                label(r.value, x + width + 12, cy + 16, right - x - width - 12, TextStyleId::Caption, p.text2);
+        }
+        if (r.assigned)
+            glyph::draw(dl, glyph::Kind::Check, right + 6, cy - 8, tk::sizeIconS, p.accent);
+        if (tagged)
+        {
+            FixedText<32> bpm;
+            if (! song->info.bpm.empty())
+                bpm.format("%s BPM", song->info.bpm.c_str());
+            label(bpm.view(), 968, cy - 14, 138, TextStyleId::Label, p.accent);
+            label(song->info.key, 968, cy + 16, 138, TextStyleId::Body, p.text2);
+        }
+        if (timed)
+        {
+            const int seconds = static_cast<int>(r.seconds + 0.5f);
+            FixedText<24> time;
+            time.format("%d:%02d", seconds / 60, seconds % 60);
+            dl.text(1236, CapMid{cy - (r.usb || playing ? 14 : 0)}, Align::Right, TextStyleId::ValueS, ink, time.view());
+        }
+        if (playing || r.usb)
+            dl.text(1236, CapMid{cy + (timed ? 16 : 0)}, Align::Right, TextStyleId::Caption, playing ? p.play : p.text2,
+                    playing ? (r.usb ? "USB  PREVIEW" : "PREVIEW") : "USB");
         return;
     }
     const bool open = r.kind == TreeRowModel::Kind::OpenFolder;
@@ -152,6 +182,9 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
     const auto title = TrackTile::middleTruncate(m.title,
         freeSpaceRight - kX - 48 - textW(ctx, TextStyleId::Label, m.freeSpace), titleStyle, ctx.measure, fit, sizeof fit);
     dl.text(kX + 24, CapMid{184}, Align::Left, titleStyle, p.text1, title);
+    if (! m.monitor.empty())
+        dl.text(kX + 252, CapMid{184}, Align::Left, TextStyleId::Label,
+                m.monitor == "PHONES" ? p.accent : p.warn, m.monitor);
     if (m.sortable)
     {
         FixedText<32> sort;
@@ -175,7 +208,9 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
         auto row = m.rows[static_cast<std::size_t>(k)];
         if (m.folderCount && (row.kind == TreeRowModel::Kind::OpenFolder || row.kind == TreeRowModel::Kind::ClosedFolder))
             row.value = m.folderCount(k);
-        drawRow(dl, ctx, ry, i, row, k == m.focused, m.previewing);
+        const auto song = m.song && row.kind == TreeRowModel::Kind::File && ! row.disabled
+                              ? m.song(k, k == m.focused) : nullptr;
+        drawRow(dl, ctx, ry, i, row, k == m.focused, m.previewing, song.get());
         if (k == m.loadingRow && m.loading >= 0) // inline load progress, never blocking (UID-686)
         {
             const float x0 = kX + 24 + 24 * static_cast<float>(m.rows[static_cast<std::size_t>(k)].level) + 28;

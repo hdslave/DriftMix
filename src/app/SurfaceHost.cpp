@@ -292,7 +292,8 @@ public:
     }
     bool loadingFrom(std::string_view root) const noexcept
     {
-        return samples_ && (samples_->pool().loadingFrom(root) || samples_->preview().loadingFrom(root));
+        return samples_ && (samples_->pool().loadingFrom(root) || samples_->preview().loadingFrom(root) ||
+                            samples_->songCards().loadingFrom(root));
     }
     bool usbBusy(hal::UsbMedia usb) const noexcept
     {
