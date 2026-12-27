@@ -266,6 +266,7 @@ public:
     EffectPanel(const BodyArgs& a, FxSlot slot, bool rack = false) : host_(a.host), slot_(slot), rack_(rack)
     {
         EffectIcon::warm();
+        (void)arcTable();
     }
     ~EffectPanel() override { releaseHold(); } // the screen was left with a momentary option still pressed
 
@@ -405,7 +406,8 @@ public:
         if (touch::isTouch(e) && e.value == touch::kDown)
         {
             gateDrag_ = {};
-            endTouchDrag();
+            if (qDrag_.gesture || stock_.active())
+                endTouchDrag();
         }
         if (rack_ && touch::isTouch(e) && (sendFaderTouch(e) || deviceDragTouch(e)))
             return true;
@@ -586,7 +588,7 @@ public:
         }
         if (slot().stock)
         {
-            if (stock_.down(*host_, slot(), x, y))
+            if (stock_.down(*host_, slot(), shiftPage(), x, y))
                 return true;
             return eqGrab(x, y, ctx) || filterGrab(x, y, ctx);
         }
@@ -1427,6 +1429,8 @@ private:
             glyph::draw(dl, glyph::Kind::Info, 408, 180, 16, p.text2);
             dl.text(440, 189, Align::Left, TextStyleId::Body, p.text2, mixText_.view());
         }
+        if (s.stock)
+            stock_.hint(dl, ctx, kBypass.x - 32, 188, ink(p));
         ToggleModel bypass;
         bypass.label = "BYPASS";
         bypass.on = s.bypass;
@@ -1647,10 +1651,13 @@ private:
                          sv.bypass ? p.text3 : ink(p));
         dl.text(r.x + 80, r.y + 23, Align::Left, TextStyleId::Caption, p.text2, caption.view());
         const auto name = sv.name.empty() ? sv.effect : sv.name;
-        const float w = r.w - 96;
+        const bool hint = sv.stock && r.w >= 492;
+        const float w = r.w - 96 - (hint ? 176 : 0);
         const auto style = fitStyle(ctx.measure, {TextStyleId::Title, TextStyleId::Body, TextStyleId::Label}, name, w);
         dl.text(r.x + 80, r.y + 54, Align::Left, style, p.text1,
                 TrackTile::middleTruncate(name, w, style, ctx.measure, titleText_.data(), titleText_.size()));
+        if (hint)
+            stock_.hint(dl, ctx, r.right() - 16, r.y + 50, ink(p));
         const std::string_view note = sv.bypass ? "BYPASSED" : sv.mixHint ? mixText_.view() : std::string_view{};
         if (! note.empty())
             dl.text(r.right() - 16, r.y + 23, Align::Right, TextStyleId::Caption, sv.bypass ? p.warn : p.text2, note);
@@ -1994,20 +2001,25 @@ private:
     void paintStock(DrawList& dl, const UiContext& ctx) const
     {
         const auto& sv = slot();
-        StockTouch::Axes axes {};
-        for (std::size_t i = 0; i < columns_.size(); ++i)
+        StockTouch::Axes axes{};
+        const bool shifted = shiftPage();
+        const auto& keys = shifted ? sv.shiftColumns : sv.columns;
+        const auto& specs = shifted ? shiftColumns_ : columns_;
+        for (std::size_t i = 0; i < specs.size(); ++i)
         {
-            const auto key = sv.columns[i];
+            const auto key = keys[i];
             auto& a = axes[i];
-            a.spec = columns_[i];
+            a.spec = specs[i];
             if (! a.spec)
                 continue;
+            a.label = a.spec->label;
+            if (sv.effect == "ducker" && (i == 1 || i == 3))
+                a.label = i == 1 ? "ATK CURVE" : "REL CURVE";
             a.value = value(key);
             a.locked = lockedValue(*a.spec, key, a.value);
-            float heard = a.value;
-            if (! a.locked && ! draggingParam(key))
-                liveValue(key, heard);
-            a.heard = a.spec->normalised(heard);
+            float live = 0;
+            const bool heard = ! a.locked && ! draggingParam(key) && liveValue(key, live);
+            a.heard = a.spec->normalised(heard ? live : a.value);
         }
         const bool dim = sv.bypass || ! fxActive(slot_, mode());
         stock_.draw(dl, ctx, axes, theme::withOpacity(ink(ctx.palette), dim ? 0.4f : 1.0f));

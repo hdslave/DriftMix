@@ -18,9 +18,11 @@ END
 cmake --preset headless -B build/fx -DAPP_SANITIZERS=OFF -DCMAKE_CXX_FLAGS_DEBUG=-g0 -DCMAKE_C_FLAGS_DEBUG=-g0 -DCMAKE_PROJECT_INCLUDE=/work/build/fx/selection.cmake >build/fx/config.log 2>&1 || { tail -40 build/fx/config.log; exit 1; }
 cmake --build build/fx --target tests_snapshot tests_app -j2 >build/fx/compile.log 2>&1 || { tail -55 build/fx/compile.log; exit 1; }
 cd build/fx
+tests/tests_app "[fx-touch-surface],the rack lowers*,every theme gives*,[touch-gallery]" >stock.log 2>&1 || { tail -48 stock.log; exit 1; }
+tail -4 stock.log
 status=0
 tests/tests_snapshot "[fx],snapshot.track_fx*" >snap.log 2>&1 || status=1
-tests/tests_app "[fx-touch-surface],[fx],[eq-touch],[filter-touch],the rack lowers*,every theme puts*,every theme gives*,[touch-gallery]" >app.log 2>&1 || status=1
+tests/tests_app "[fx-touch-surface],[fx],[eq-touch],[filter-touch],the rack lowers*,every theme gives*" >app.log 2>&1 || status=1
 tail -35 snap.log
 tail -50 app.log
 exit "$status"

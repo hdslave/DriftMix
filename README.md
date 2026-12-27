@@ -15,6 +15,10 @@ This 0.1.0 development build needs a physical SP-16 check before live use.
 
 Pads 1–4 are available. Pads 5–16 stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
 
+## Touch controls for STOCK effects
+
+In DEVICE CHAIN, choose an effect under **STOCK**. Tap a pair below the graph, then drag across it for the first parameter and up or down for the second. Swipe vertically on a name to change it alone. Drag the pads on LO-FI and DISTORTION, or move the points on MULTI MODE FILTER and 2 BAND EQ. The six hardware encoders still work.
+
 ## Correcting beat one
 
 Tap **SET 1** above the four beat lights on the large player as you hear the first beat of a bar. It marks the closest detected beat. You can also pause and position the playhead before tapping. Hold **SHIFT** and tap **RESET 1** to restore the automatic count. The bar lines, player lights and sync use the same correction. It follows that song on reload and on other decks playing the same file. The tempo, cue points and sound file stay unchanged. Check the count in headphones before engaging sync. DriftMix refreshes older grids in the background the next time you load each song and keeps your saved cues.

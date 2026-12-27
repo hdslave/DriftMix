@@ -58,18 +58,18 @@ RectF StockTouch::field(int i) const
 
 bool StockTouch::owns(std::string_view key) const
 {
-    return active() && !key.empty() && (key == drag_.key[0].view() || key == drag_.key[1].view());
+    return active() && ! key.empty() && (key == drag_.key[0].view() || key == drag_.key[1].view());
 }
 
 // EffectPanel ends the stroke on every slot rebind (including track, scene, SYNC, effect and bypass).
 bool StockTouch::current(ScreenHost& host) const
 {
     const auto& state = host.state();
-    return !host.popupOpen() && state.popupSerial == drag_.popup && state.pattern == drag_.pattern &&
-           state.heldPatternSteps() == drag_.steps;
+    return ! host.popupOpen() && state.popupSerial == drag_.popup && state.pattern == drag_.pattern &&
+           state.shift == drag_.shift && state.heldPatternSteps() == drag_.steps;
 }
 
-bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, float x, float y)
+bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, bool shifted, float x, float y)
 {
     end();
     const auto& state = host.state();
@@ -78,18 +78,21 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, float x, float y
         const auto [a, b] = pairs_[i];
         const auto r = tab(i);
         const bool onTab = contains(r, x, y);
-        if (!onTab && (b < 0 || (!pads_ && selected_ != i) || !contains(field(i), x, y)))
+        if (! onTab && (b < 0 || (! pads_ && selected_ != i) || ! contains(field(i), x, y)))
             continue;
-        const auto first = slot.columns[a];
-        const auto second = b < 0 ? std::string_view{} : slot.columns[b];
+        const auto& columns = shifted ? slot.shiftColumns : slot.columns;
+        const auto first = columns[a];
+        const auto second = b < 0 ? std::string_view{} : columns[b];
         if (first.empty() || (b >= 0 && second.empty()))
             return false;
         const auto scope = state.trackScope();
-        if (onTab && b >= 0)
+        if (onTab && (b >= 0 || state.shift))
         {
             // Tap either axis to choose this pair. Drag its name vertically to turn just that encoder.
-            selected_ = i;
-            host.dragColumn(x < r.x + r.w / 2 ? a : b);
+            // SHIFT keeps the strip's tap-to-reset and fine adjustment on a single fader too.
+            if (b >= 0)
+                selected_ = i;
+            host.dragColumn(b < 0 || x < r.x + r.w / 2 ? a : b);
             return true;
         }
         if (host.mapParameter(first, scope))
@@ -101,7 +104,7 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, float x, float y
         {
             const auto key = stroke.key[axis].view();
             const auto* spec = host.values().spec(key);
-            if (!spec || (state.stepHeld && !spec->lockable))
+            if (! spec || (state.stepHeld && ! spec->lockable))
                 return true;
             float v = host.values().get(key, scope);
             if (state.stepHeld)
@@ -109,6 +112,7 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, float x, float y
             stroke.start[axis] = v;
         }
         stroke.group = i;
+        stroke.shift = state.shift;
         stroke.popup = state.popupSerial;
         stroke.pattern = state.pattern;
         stroke.steps = state.heldPatternSteps();
@@ -124,7 +128,7 @@ bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, float x, float y
 
 bool StockTouch::move(ScreenHost& host, float x, float y)
 {
-    if (!current(host))
+    if (! current(host))
     {
         end();
         return false;
@@ -134,12 +138,10 @@ bool StockTouch::move(ScreenHost& host, float x, float y)
     const auto scope = state.trackScope();
     // Relative pickup, with a small dead zone per axis. A tap never changes a sound, and an orthogonal
     // sweep leaves the untouched value (even an off-grid preset) exactly as it was.
-    const auto travel = [](float delta) {
-        return std::copysign(std::max(0.0f, std::abs(delta) - 8), delta);
-    };
+    const auto travel = [](float delta) { return std::copysign(std::max(0.0f, std::abs(delta) - 8), delta); };
     const float delta[] = {travel(x - drag_.x) / drag_.width, travel(drag_.y - y) / 208};
-    std::array<ParamSource::ParamEdit, 2> params {};
-    std::array<ParamSource::LockEdit, 2 * base::kStepsPerPattern> locks {};
+    std::array<ParamSource::ParamEdit, 2> params{};
+    std::array<ParamSource::LockEdit, 2 * base::kStepsPerPattern> locks{};
     std::size_t n = 0;
     for (int axis = 0; axis < 2; ++axis)
     {
@@ -147,21 +149,25 @@ bool StockTouch::move(ScreenHost& host, float x, float y)
         if (key.empty())
             continue;
         const auto* spec = values.spec(key);
-        if (!spec)
+        if (! spec)
             continue;
         const float start = drag_.start[axis];
         const float next = spec->clamp(start + delta[axis] * (spec->maxValue - spec->minValue));
-        const float target = delta[axis] == 0 || spec->fineStep <= 0 ? next :
-            spec->clamp(spec->minValue + std::round((next - spec->minValue) / spec->fineStep) * spec->fineStep);
+        const float target =
+            delta[axis] == 0 || spec->fineStep <= 0
+                ? next
+                : spec->clamp(spec->minValue + std::round((next - spec->minValue) / spec->fineStep) * spec->fineStep);
+        if (target == start && ! drag_.moved[axis])
+            continue;
         if (state.stepHeld)
         {
-            if (!spec->lockable || (target == start && !drag_.moved[axis]))
+            if (! spec->lockable)
                 continue;
             for (int step = 0; step < base::kStepsPerPattern; ++step)
                 if (drag_.steps[step])
                 {
                     float old = 0;
-                    if (!values.lockOf(key, scope, step + 1, old) || old != target)
+                    if (! values.lockOf(key, scope, step + 1, old) || old != target)
                         locks[n++] = {key, step + 1, target};
                 }
         }
@@ -183,7 +189,8 @@ namespace
 {
 void direction(DrawList& dl, float x, float y, bool vertical, std::uint32_t colour)
 {
-    const auto line = [&](float a, float b, float c, float d) {
+    const auto line = [&](float a, float b, float c, float d)
+    {
         if (vertical)
             glyph::line(dl, x + b, y + a, x + d, y + c, 2.5f, colour);
         else
@@ -197,8 +204,8 @@ void direction(DrawList& dl, float x, float y, bool vertical, std::uint32_t colo
     }
 }
 
-void ribbon(DrawList& dl, const UiContext& ctx, RectF r, const StockTouch::Axis& axis,
-            bool vertical, bool fader, bool hot, std::uint32_t ink)
+void ribbon(DrawList& dl, const UiContext& ctx, RectF r, const StockTouch::Axis& axis, bool vertical, bool fader,
+            bool hot, std::uint32_t ink)
 {
     const auto& p = ctx.palette;
     const auto& s = *axis.spec;
@@ -208,12 +215,11 @@ void ribbon(DrawList& dl, const UiContext& ctx, RectF r, const StockTouch::Axis&
     char value[48], fitted[48];
     s.formatValue(axis.value, value, sizeof value);
     const float mid = r.y + 27;
-    const bool showValue = hot || fader;
-    const std::string_view label = showValue && !fader ? std::string_view{value} : s.label;
+    const auto label = hot && ! fader ? std::string_view{value} : axis.label;
     const float room = fader ? w * 0.54f : w - 36;
-    const auto style = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption},
-                                label, room);
-    if (!fader)
+    const auto style =
+        fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, label, room);
+    if (! fader)
         direction(dl, x + 12, mid, vertical, colour);
     dl.text(fader ? x : x + 34, CapMid{mid}, Align::Left, style, p.text1,
             TrackTile::middleTruncate(label, room, style, ctx.measure, fitted, sizeof fitted));
@@ -224,12 +230,13 @@ void ribbon(DrawList& dl, const UiContext& ctx, RectF r, const StockTouch::Axis&
                 TrackTile::middleTruncate(value, w * 0.44f, size, ctx.measure, fitted, sizeof fitted));
     }
 
-    const float from = s.bipolar ? 0.5f : 0;
+    // FILTER gain is asymmetric (-30 to +15 dB). Its zero is at the default, as are both DUCKER curves.
+    const float from = s.bipolar ? s.normalised(s.defaultValue.value_or(0.5f)) : 0;
     dl.fill({x, y - 3, w, 6}, p.borderStrong, 3);
     if (t != from)
         dl.fill({x + w * std::min(t, from), y - 3, w * std::abs(t - from), 6}, colour, 3);
     if (s.bipolar)
-        dl.fill({x + w * 0.5f - 1, y - 7, 2, 14}, p.text2);
+        dl.fill({x + w * from - 1, y - 7, 2, 14}, p.text2);
     dl.fill({x + w * t - 4, y - 9, 8, 18}, p.text1, 2);
     live::trackMark(dl, p, x, w, y - 1, t, axis.heard);
 }
@@ -257,17 +264,27 @@ void pad(DrawList& dl, const tokens::Palette& p, RectF r, float u, float v, std:
 }
 } // namespace
 
+void StockTouch::hint(DrawList& dl, const UiContext& ctx, float right, float mid, std::uint32_t ink) const
+{
+    const auto text = pads_ ? "DRAG PADS" : pairs_[0].y < 0 ? "DRAG POINTS" : "DRAG GRAPH";
+    const auto style = TextStyleId::Label;
+    const float cx = right - (ctx.measure ? ctx.measure(style, text) : 128) - 26;
+    direction(dl, cx, mid, false, ink);
+    direction(dl, cx, mid, true, ink);
+    dl.text(right, CapMid{mid}, Align::Right, style, ctx.palette.text2, text);
+}
+
 void StockTouch::draw(DrawList& dl, const UiContext& ctx, const Axes& axes, std::uint32_t ink) const
 {
     const auto& p = ctx.palette;
     for (int i = 0; i < count_; ++i)
     {
         const auto [a, b] = pairs_[i];
-        if (!axes[a].spec || (b >= 0 && !axes[b].spec))
+        if (! axes[a].spec || (b >= 0 && ! axes[b].spec))
             continue;
         const auto r = tab(i);
         const bool hot = drag_.group == i;
-        const bool selected = b >= 0 && !pads_ && selected_ == i;
+        const bool selected = b >= 0 && ! pads_ && selected_ == i;
         const auto colour = hot || selected || pads_ || b < 0 ? ink : p.text3;
         dl.fill(r, p.surface2, tokens::radiusS);
         if (hot || selected)
