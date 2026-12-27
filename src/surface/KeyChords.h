@@ -1,0 +1,117 @@
+// The key chords of the panel (plan §12.3): the single place for the manual's Appendix 2 combinations (A p.89) and the
+// freesp16 and DriftOS extras. A chord is a held modifier (SHIFT, PATTERN, the MUTE or TRACK mode key) plus a pressed
+// control, valid in a context (a lit mode key, the pad mode, what the screen captures). surface::InputRouter looks
+// every press up here first; the first matching row that takes the press wins, so the more specific rows come first. A
+// row that refuses it (a pad chord while a popup takes the pads) leaves it to the next matching row, then to the
+// screen. Rows whose action is Shell are the shell's own chords (fine adjust, folder jump, zoom, SHIFT + HOME …): the
+// router passes the event on and does nothing else.
+#pragma once
+
+#include "domain/Performer.h"
+#include "hal/Controls.h"
+
+#include <cstdint>
+#include <string_view>
+
+namespace surface
+{
+enum Held : std::uint8_t
+{
+    kHeldNone = 0,
+    kHeldShift = 1u << 0,
+    kHeldPattern = 1u << 1, // the PATTERN key
+    kHeldMute = 1u << 2,    // the MUTE pad-mode key (SOLO while held)
+    kHeldTrack = 1u << 3,   // the TRACK pad-mode key on its own, TRACK MODE SILENT only (after MUTE: the mute latch)
+};
+
+enum class When : std::uint8_t
+{
+    Always,
+    ScaleLit,    // the SCALE pad mode is on
+    SliceLit,    // the SLICE pad mode is on
+    MuteMode,    // the pads are in MUTE mode (the key lit)
+    NotMuteMode, // any other pad mode
+    RecFree,     // the screen does not take REC (the samplers do)
+};
+
+enum class ChordAction : std::uint8_t
+{
+    SceneManager,      // open SCENE MANAGER (shown: close it)
+    SetScale,          // open SET SCALE of the selected track
+    SetSlice,          // open SLICE of the selected track
+    LiveSampling,      // open LIVE SAMPLING
+    Generate,          // open GENERATE (shown: close it)
+    UndoRecordingPass, // undo the last dynamic-recording pass
+    PatternLength,     // pattern-length mode on the step keys
+    CopyPasteStep,     // SHIFT + step, unless a SCENE, PATTERN or length mode owns the keys
+    ClearTriggers,     // clear that pad's track's triggers in the current pattern (SLICE / SCALE: the selected track)
+    Solo,              // toggle that pad's track's solo
+    MuteOthers,        // mute every other track; the same again unmutes all
+    PauseTrack,        // that pad's track pauses (the engine: SHIFT + pad)
+    SelectTrack,       // select that pad's track with no sound; the screen and the pad mode stay
+    ExitToBootmenu,    // held 1.5 s: exit to the boot menu (SHIFT + USB STOP)
+    BootmenuBack,      // BACK tap or a 2 s hold with SHIFT, in either press order
+    SafeEject,         // held 2 s: safe eject of the removable media
+    Shell,             // the shell's own chord: passed on unchanged
+};
+
+enum class Target : std::uint8_t
+{
+    Control,  // exactly `control`
+    AnyPad,
+    AnyStep,
+    AnyKnob,
+};
+
+struct Chord
+{
+    std::uint8_t held;  // Held bits that must be down
+    Target target;
+    hal::Control control; // Target::Control
+    When when;
+    ChordAction action;
+    std::string_view source; // manual page, or the project it comes from ("freesp16", "DriftOS", …)
+};
+
+using hal::Control;
+// clang-format off
+inline constexpr Chord kChords[] = {
+    {kHeldMute | kHeldShift, Target::AnyPad,  Control::Count,          When::Always,      ChordAction::MuteOthers,        "A p.89"},
+    {kHeldMute,              Target::AnyPad,  Control::Count,          When::Always,      ChordAction::Solo,              "freesp16"},
+    {kHeldPattern,           Target::AnyPad,  Control::Count,          When::Always,      ChordAction::ClearTriggers,     "A p.23"},
+    {kHeldTrack,             Target::AnyPad,  Control::Count,          When::Always,      ChordAction::SelectTrack,       "DriftOS"}, // SHIFT after TRACK too (SHIFT first: LIVE SAMPLING)
+    {kHeldShift,             Target::AnyPad,  Control::Count,          When::MuteMode,    ChordAction::MuteOthers,        "A p.89"},
+    {kHeldShift,             Target::AnyPad,  Control::Count,          When::NotMuteMode, ChordAction::PauseTrack,        "A p.89"},
+    {kHeldShift,             Target::AnyStep, Control::Count,          When::Always,      ChordAction::CopyPasteStep,     "EMBER16"},
+    {kHeldShift,             Target::AnyKnob, Control::Count,          When::Always,      ChordAction::Shell,             "A p.89"}, // fine adjust
+    {kHeldShift,             Target::Control, Control::Selector,       When::Always,      ChordAction::Shell,             "A p.89"}, // folder jump, zoom, 0.1 BPM
+    {kHeldShift,             Target::Control, Control::SelectorPush,   When::Always,      ChordAction::Shell,             "A p.89"}, // ARRANGER start from
+    {kHeldShift,             Target::Control, Control::Rec,            When::RecFree,     ChordAction::UndoRecordingPass, "A p.23, p.89"},
+    {kHeldShift,             Target::Control, Control::Pattern,        When::Always,      ChordAction::PatternLength,     "A p.89"},
+    {kHeldShift,             Target::Control, Control::Home,           When::Always,      ChordAction::Shell,             "DriftOS"}, // REDO
+    {kHeldShift,             Target::Control, Control::PadModeTrack,   When::Always,      ChordAction::LiveSampling,      "A p.89"},
+    {kHeldShift,             Target::Control, Control::Scene,          When::Always,      ChordAction::SceneManager,      "freesp16"},
+    {kHeldShift,             Target::Control, Control::StripHold,      When::Always,      ChordAction::Generate,          "freesp16"},
+    {kHeldShift,             Target::Control, Control::PadModeScale,   When::ScaleLit,    ChordAction::SetScale,          "freesp16"},
+    {kHeldShift,             Target::Control, Control::PadModeSlice,   When::SliceLit,    ChordAction::SetSlice,          "freesp16"},
+    {kHeldShift,             Target::Control, Control::ExtCopy,        When::Always,      ChordAction::Shell,             "freesp16"}, // duplicate
+    {kHeldShift,             Target::Control, Control::ExtClear,       When::Always,      ChordAction::Shell,             "freesp16"}, // clear
+    {kHeldShift,             Target::Control, Control::ExtPaste,       When::Always,      ChordAction::Shell,             "freesp16"}, // swap
+    {kHeldShift,             Target::Control, Control::ExtTap,         When::Always,      ChordAction::Shell,             "freesp16"}, // BPM/QUANTIZE
+    {kHeldShift,             Target::Control, Control::UsbStop,        When::Always,      ChordAction::ExitToBootmenu,    "livesp16"},
+    {kHeldNone,              Target::Control, Control::Back,           When::Always,      ChordAction::BootmenuBack,      "DriftOS"},
+    {kHeldNone,              Target::Control, Control::UsbStop,        When::Always,      ChordAction::SafeEject,         "BM"},
+};
+// clang-format on
+
+// What a chord's context is made of at the moment of a press.
+struct ChordContext
+{
+    std::uint8_t held = kHeldNone;
+    domain::PadMode mode = domain::PadMode::Play;
+    std::uint32_t captures = 0; // surface::Capture bits of the current screen
+};
+
+// The first row after `after` (null = from the top) that matches a press of `c` in `ctx`, null = none.
+const Chord* findChord(hal::Control c, const ChordContext& ctx, const Chord* after = nullptr) noexcept;
+} // namespace surface

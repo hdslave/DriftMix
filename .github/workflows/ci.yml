@@ -1,0 +1,79 @@
+name: DriftMix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: layers and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Layer rules (tools/lint/check-deps.py)
+        run: python3 tools/lint/check-deps.py
+      - name: OS headers, OS macros, literal counts (tools/lint/lint-specifics.py)
+        run: python3 tools/lint/lint-specifics.py
+      - name: Real-time lint (tools/lint/rt-lint.py)
+        run: python3 tools/lint/rt-lint.py
+      - name: Track palette is current (tools/gen/gen_track_palette.py)
+        run: python3 tools/gen/gen_track_palette.py --check
+      - name: README theme slideshow (tools/lint/check-readme-themes.py)
+        run: python3 tools/lint/check-readme-themes.py
+
+  players:
+    name: DriftMix playback and controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build
+      - name: Build the headless player and focused tests
+        run: |
+          cmake --preset driftmix-check
+          cmake --build --preset driftmix-check --target driftmix tests_driftmix tests_midi -j3
+      - name: Decks, streaming, routing and synchronisation
+        run: |
+          ulimit -s 65536
+          cd build/driftmix-check/tests
+          ./tests_driftmix '[driftmix],deck:*,pdjl*,[services][deck],StreamScheduler*,app: BROWSE loads the song*,app: of two songs chosen*,app: a song is loaded*,XFADER views:*,performance views:*'
+          ./tests_midi 'midi.sync: MIDI Start lands*,midi.clockout:*,midi.sync: a clock that drops out*,midi.sync: two minutes*'
+
+  unit:
+    name: SP-16 application
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Toolchain image (toolchain/Dockerfile; cached, GCC is built from source when cold)
+        uses: docker/build-push-action@v6
+        with:
+          context: toolchain
+          tags: sp16-toolchain:v2-gcc13
+          load: true
+          cache-from: type=gha,scope=toolchain-v2
+          cache-to: type=gha,mode=max,scope=toolchain-v2
+      - name: Unit build (scripts/unit-build.sh)
+        run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
+      - name: ARM runtime smoke (Cortex-A9 under QEMU)
+        run: scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke
+      - name: Package for an existing launcher
+        run: python3 tools/driftmix-app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DriftMix-app
+          path: deliverables/unit-armel/DriftMix-app.zip
+          if-no-files-found: error

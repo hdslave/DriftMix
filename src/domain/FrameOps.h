@@ -1,0 +1,34 @@
+// The smaller frame-screen operations (MIXER, ANALOG FILTER, BPM/QUANTIZE): the bus effects' names, the analog filter
+// send's settings (A p.24: per scene, falling back to the project's), and the record quantise grid of BPM/QUANTIZE.
+// Message thread only.
+#pragma once
+
+#include "edit/Command.h"
+#include "model/Project.h"
+
+#include <memory>
+#include <string_view>
+
+namespace domain::frame
+{
+// The registry's display name of an effect type ("NONE" for Off).
+std::string_view effectName(model::EffectType) noexcept;
+
+// The AFS settings scene `scene` runs with: its own when it has them, else the project's.
+const model::AfsSettings& afsOf(const model::Project&, int scene) noexcept;
+// Sets them where afsOf reads them (one undo step; null when nothing changes).
+std::unique_ptr<edit::Command> setAfs(const model::Project&, int scene, const model::AfsSettings&,
+                                      bool coalesce = false);
+
+// One undo step for the key and the roots/scales of the tracks that follow it.
+std::unique_ptr<edit::Command> setMasterKey(const model::Project&, int index);
+std::unique_ptr<edit::Command> setMasterKeyFollow(const model::Project&, base::Scope, int mode);
+
+// SEQ-042 record quantise as BPM/QUANTIZE lists it: OFF, 1/32, 1/16T, 1/16, 1/8T, 1/8, each a value of the model's
+// PAD QUANTIZE (model::QuantizeUnit, what the engine's recorder follows).
+inline constexpr int kRecordQuantizeCount = 6;
+inline constexpr int kRecordQuantizeDefault = 3; // 1/16
+model::QuantizeUnit recordQuantizeUnit(int index) noexcept;
+// The index BPM/QUANTIZE shows for the model's unit (BEAT, BAR and PATTERN, coarser than the list: its 1/8).
+int recordQuantizeIndex(model::QuantizeUnit) noexcept;
+} // namespace domain::frame

@@ -1,2 +1,91 @@
 # DriftMix
-Four-deck DJ system for the TORAIZ SP-16, based on DriftOS
+
+DriftMix is a four-deck DJ application for the TORAIZ SP-16. It branches from [DriftOS](https://github.com/hdslave/DriftOS/commit/3dd33a7ece871b69d619fc15d7bdf4464eb430f2).
+This 0.1.0 development build needs a physical SP-16 check before live use.
+
+## Play a set
+
+1. On **DECKS**, tap **LOAD** under a deck or tap an empty player number at the top. Pick a local song. Repeat for up to four independent players. Each card shows its assigned side or output pair, song overview, beat lights, remaining song time, playback BPM and stereo level. The last 30 seconds turn amber.
+2. Tap **▶** to play that song. The button turns green and shows **Ⅱ** to pause it. Tap any waveform or loaded player number for the large player. The four numbered keys switch players without stopping the music. Each lamp shows playback or buffering. Tap the selected card’s title for the deck menu.
+3. In the player, hold **CUE** to preview from the cue point. Press play during the preview to keep it running. Tap **HOT CUES** to switch the loop keys to sixteen cue slots. Tap one to store or recall it. Hold **SHIFT** while tapping to clear it. The large wave scratches or nudges. The song overview seeks on release. **−4 BEATS** and **+4 BEATS** jump a bar on the analysed grid. Hold **SHIFT** to move 16 beats. Jump buttons wait for a grid.
+4. Use the header to reach **BPM**, **CLOCK**, **XFADER** and **HP CUE** from a player, the mixer or the device chain. Preset controls take the place of the numbered player keys while editing a preset. **CLOCK** shows the source and warns if sync is lost.
+5. Press **MIXER**. Tap a strip to select it. Drag its fader or use the six encoders for level, pan, Send A, Send B, headphones and master. Hold **SHIFT** for the send tap and return controls.
+6. Cue a deck before bringing it in. Lower the deck fader, press **HP CUE** on its strip, then play. **HP CUE** can sum several decks and a line input. Drag the blend or turn the selector from cue to master. **SPLIT** puts mono cue on the left and mono master on the right. **CLEAR CUE** restores the normal headphones. The deck cue taps precede inserts, mute, crossfade and level. Browser previews default to headphones.
+7. **XFADER** starts centered. Decks 1 and 3 start on A, 2 and 4 on B. Tap a deck to change sides for that pattern. **FULL CENTRE** keeps both sides at unity in the middle. **EQUAL POWER** brings each side to about −3 dB there. **CUT** opens each side in 4% of travel. Use the group high-pass filters and resonance, assign the touch strip or use **AUTO** over 1, 2, 4 or 8 pattern lengths. The screen shows the duration in beats for the playing grid, then the beats left. A manual move takes over. Bypass the crossfader for independent level rides.
+
+Pads 1–4 are available. Pads 5–16 stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
+
+## Looping and Slip
+
+Each player opens on its loop controls. **LOOPS** brings them back from **HOT CUES**. The lit buttons and highlighted waveform range show which loop is running.
+
+- Tap **LOOP IN** at the start, then **OUT** at the end. Leave **QUANTIZE** on to snap both to the song grid. Turn it off for free timing. Manual loops also work before analysis finishes.
+- With a beat grid, select **1/2**, **1**, **2**, **4**, **8** or **16 BEATS**. Changing the length keeps the start. **1/2 X** halves it and **2 X** doubles it. A shorter loop folds the playing position into the new length.
+- **EXIT** continues from the audible position. **RELOOP** plays again from the last loop start. Seeking out, cueing or scratching leaves loop playback. Each loaded player remembers its own last loop until replaced.
+- Enable **SLIP** before a loop. A second marker keeps moving with the music. **EXIT** returns there. Slip also works when resuming a paused song, releasing a scratch or letting go of a held on-screen hot cue. Turn Slip off to keep the current position.
+- A loop must fit in half the decoded window, about 23.8 seconds at 44.1 kHz or 10.9 seconds at 96 kHz, and stay within the song. The shortest length is 1/64 second. Loops hold their start in the existing window. A distant reloop or a slip return beyond the buffered audio can require a disk seek. The hidden playhead stops at the end of the file.
+
+## Loading music
+
+Use local stereo files at 44.1 kHz for the first hardware test. An MP3 may be read through once on a loader to make its seek index. The deck can play while the waveform and beat grid fill in. Let a song finish analysing ahead of a set so its waveform and grid can be recalled. A prepared cue can start from RAM while playback catches up. A long seek to an uncached position may need to buffer. Check it in headphones first.
+
+The four rolling audio windows use 32 MiB combined. Main and hot cue heads add about 2.86 MiB combined. This excludes analysis, the waveform, decoders, device chains and the rest of the program. New loads check the reported free memory against the 96 MiB system reserve and a per-load allowance. An unsuccessful browser load leaves the old player in place.
+
+## Audio routing
+
+Each deck has an insert chain. **SEND A** and **SEND B** have four device slots each and separate return levels. A supports pre- or post-fader gain. B follows the fader. Both follow the crossfader. The summed mix has its own six-slot **MASTER** chain. Leave room for peaks when blending several full-level songs.
+
+| Mixer mode | OUT 1–2 | OUT 3–4 | OUT 5–6 | OUT 7–8 |
+| --- | --- | --- | --- | --- |
+| Internal | Stereo master | Silent | Silent | Silent |
+| External | Deck 1 | Deck 2 | Deck 3 | Deck 4 |
+
+Tap **INTERNAL** or **EXTERNAL** to change the scene's mode. Lower levels before switching. External pairs carry the individual decks after inserts, crossfade, pan and fader. For an external mixer, bypass **XFADER** and set deck levels as needed. The four pairs exclude the shared effects returns and master processing. The internal master remains available for headphone blending and network monitoring.
+
+## Sync and MIDI
+
+Choose **SYNC I/O** from either performance view. Select the tempo source, then turn **SYNC** on for each deck that should follow it. With the internal clock, hold **SHIFT** and tap **SET BPM** to copy a deck’s current playback tempo into the project. Beat sync needs a usable song grid. Check the grid and phase in headphones.
+
+- **INTERNAL** uses the project tempo. **MIDI CLOCK** follows the port selected in **SYNC SETUP**. Enable incoming clock in **MIDI SETUP**. Choose whether a clock loss holds the last tempo or stops transport.
+- **PRO DJ LINK** follows a tempo master over Ethernet. Choose **AUTO** or player 1–4, then BPM, beat or bar alignment. The listener is passive. It does not advertise as a player, send master beats or browse a network music library. Leave the MIDI service enabled. **AUDIO IN** and **ABLETON LINK** are also available.
+- **MIDI OUTPUT** gives independent clock, transport, note/CC, song position and clock-while-stopped switches. **MIDI PORTS** configures DIN and USB routing and offsets. **CHANNELS** assigns a transmit channel per deck. Check return routing before enabling through or merge modes.
+- **MIDI SEQ** edits the selected deck's triggers. Start sequencer transport to run them. For example, put steps on deck 1, load Ducker into deck 2's chain, and choose deck 1 as its source. A step can key the effect without restarting the song. Leave **STEP OUT** off for internal triggers. To drive external gear, enable **NOTE / CC** and **STEP OUT**, then set note, velocity and length. Deck cue presses and incoming notes do not become step output.
+- **DRIFTNET** opens network audio settings. Stereo sends decks 1–4 on channels 1–8. Mono uses channels 1–4. Unused track channels are silent. The stereo layout with buses preserves master 33–34, combined effects return 35–36, phones 37–38 and inputs 39–40. The network master is the internal sum even when each physical output carries one deck.
+
+## Development
+
+The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`. The launcher directory is `apps/driftmix`. Its configuration file is `driftmix.conf`, environment prefix `DRIFTMIX_` and settings directory `data/driftmix`. Shared songs and plug-ins remain in the launcher's library folders.
+
+Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After a successful build, `python3 -B tools/driftmix-app.py` verifies the ARM application and produces `deliverables/unit-armel/DriftMix-app.zip` for an existing compatible launcher. This local test package contains only the application folder. It excludes the launcher, firmware, external plug-ins, user settings and songs.
+
+The focused headless target is `tests_driftmix` in the `driftmix-check` preset. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). The remaining upstream tests and [original manual](README-DriftOS.md) describe a sixteen-track sampler. Its release downloads and installer target DriftOS.
+
+## Upstream reference
+
+The inherited theme slideshow shows DriftOS before the DJ console was added.
+
+![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
+
+## Contributors
+
+- [hdslave](https://github.com/hdslave) is the maintainer. hdslave built DriftOS, porting and combining the features
+  from freesp16, LiveSP16 and EMBER16 into one app, and created [DriftNet](https://github.com/hdslave/DriftNet) and
+  its [network audio protocol](https://github.com/hdslave/DriftNet-protocol), the bundled hdslave CLAP plug-ins, the DRIFTOS
+  theme and the original app artwork. hdslave also started freesp16's
+  [`feat/plugin-tracks`](https://github.com/freesp16/freesp16/tree/feat/plugin-tracks) branch, which the
+  [sp16plugins](https://github.com/hdslave/sp16plugins) plug-in standard was based on. It brought CLAP instrument
+  tracks, CLAP effects in FX slots, plug-in presets, the shared plug-in folder and the first `org.sixteen.screen`
+  plug-in screen extension to freesp16, which merged it into main on November 30, 2026. hdslave's other freesp16
+  work on main includes the delays' TAPE mode, live-take protection during track swaps, checked storage before
+  standby, lit pads with MUTE LED BRIGHTNESS and the Ducker source fix.
+- [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
+- [labestiaroot](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for DriftOS. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
+- [Tristantinus](https://github.com/Tristantinus) designed EMBER16, whose features were ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN, WAVE and TWO BAND time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
+
+## License
+
+The application is [AGPL-3.0-only](LICENSE) and the [plug-in SDK](sdk/sp16-clap) is MIT. 2000 MODE's amp envelope
+is a GPL-3.0-only port of VMPC2000XL's, combined with the application under section 13 of both licenses. See [LICENSING.md](LICENSING.md) and [THIRD_PARTY.md](THIRD_PARTY.md) for source and dependency licenses.
+
+TORAIZ and SP-16 are Pioneer DJ / AlphaTheta trademarks and identify the compatible hardware. This project is
+independently maintained.

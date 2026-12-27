@@ -1,0 +1,49 @@
+// What the org.sixteen.screen/1 fixture (Screen1Fixture.cpp) saw, read by the tests through a private extension (the
+// fixture is loaded into the test process, so the struct is shared memory). One set for every instance.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <initializer_list>
+
+#define SCREEN1_EXT_INTROSPECT "org.freesp16.test.screen1-introspect"
+
+struct Screen1Introspect
+{
+    static constexpr int kParams = 8; // Cutoff 10, Reso 11, Drive 12, Mode 13, Level 14, Pan 15, Delay 16, Meter 17
+
+    // The plug-in's values (index = id − 10), set by events and by its screen; reset to the defaults by init().
+    std::atomic<double> values[kParams] = {};
+    std::atomic<int> valueEvents[kParams] = {}; // PARAM_VALUE events per parameter (process and flush)
+    std::atomic<int> flushes = 0, processes = 0;
+    // /1 calls
+    std::atomic<int> opens = 0, closes = 0, renders = 0, fullRenders = 0, touches = 0, knobReads = 0;
+    std::atomic<int> width = 0, height = 0, stride = 0;
+    std::atomic<std::uint32_t> nowMs = 0;
+    std::atomic<bool> animate = false; // every render changes the picture
+    // /2 calls (test.screen12)
+    std::atomic<int> renders2 = 0;
+    std::atomic<bool> small2 = false; // it asks for a 400 x 200 canvas (get_extension gives another struct for it)
+    // org.sixteen.sample-menu/1: askMenu() has the newest instance ask the host; the rest is what came back.
+    bool (*askMenu)(std::uint32_t target, const char* label, const char* current, const char* types) = nullptr;
+    std::atomic<int> menuLoads = 0, menuCloses = 0;
+    std::atomic<std::uint32_t> menuTarget = 0;
+    std::atomic<bool> menuRefuses = false; // load() answers false, "Too long"
+    char menuPath[1024] = {};              // the last load's path
+
+    void resetValues() noexcept;
+    void reset() noexcept
+    {
+        for (auto& v : valueEvents)
+            v = 0;
+        for (auto* a : {&flushes, &processes, &opens, &closes, &renders, &fullRenders, &touches, &knobReads, &width,
+                        &height, &stride, &renders2, &menuLoads, &menuCloses})
+            *a = 0;
+        nowMs = 0;
+        animate = false;
+        small2 = false;
+        menuTarget = 0;
+        menuRefuses = false;
+        menuPath[0] = 0;
+    }
+};

@@ -1,0 +1,247 @@
+#include "engine/mix/StripKernels.h"
+
+#include "base/Compiler.h"
+#include "base/Limits.h"
+#include "base/simd/Interpolation.h"
+#include "base/simd/Peak.h"
+#include "base/simd/Stream.h"
+
+#include <algorithm>
+#include <bit>
+#include <initializer_list>
+
+namespace engine::mix::kernels
+{
+namespace
+{
+using base::simd::F32x4;
+
+struct MeterAcc
+{
+    base::simd::Peak pl, pr;
+    F32x4 sl = F32x4::zero(), sr = F32x4::zero();
+    void add(F32x4 xl, F32x4 xr, bool sumSquares) noexcept
+    {
+        pl.add(xl);
+        pr.add(xr);
+        if (sumSquares)
+        {
+            sl = sl + xl * xl;
+            sr = sr + xr * xr;
+        }
+    }
+    StereoMeter result() const noexcept
+    {
+        return {pl.result(), pr.result(), horizontalSum(sl), horizontalSum(sr)};
+    }
+};
+
+template <bool kRamp, bool kMute, bool kSend, bool kMain> StereoMeter stripT(const StripArgs& a, int n) noexcept
+{
+    MeterAcc m;
+    F32x4 cpl {}, cpr {}, cs {}, cf {};
+    if constexpr (! kRamp)
+    {
+        cpl = F32x4::splat(a.gains[PanL]);
+        cpr = F32x4::splat(a.gains[PanR]);
+        cs = F32x4::splat(a.gains[Send]);
+        cf = F32x4::splat(a.gains[Fader]);
+    }
+    for (int i = 0; i < n; i += 4)
+    {
+        F32x4 pl = cpl, pr = cpr, gs = cs, gf = cf;
+        if constexpr (kRamp)
+        {
+            pl = F32x4::load(a.gains + PanL * n + i);
+            pr = F32x4::load(a.gains + PanR * n + i);
+            gs = F32x4::load(a.gains + Send * n + i);
+            gf = F32x4::load(a.gains + Fader * n + i);
+        }
+        F32x4 xl = F32x4::load(a.l + i) * pl;
+        F32x4 xr = F32x4::load(a.r + i) * pr;
+        if constexpr (kMute)
+        {
+            const auto mg = F32x4::load(a.mute + i);
+            xl = xl * mg;
+            xr = xr * mg;
+        }
+        const auto preL = xl, preR = xr;
+        xl = xl * gf;
+        xr = xr * gf;
+        if constexpr (kSend)
+        {
+            const auto sendL = a.sendPostFader ? xl : preL;
+            const auto sendR = a.sendPostFader ? xr : preR;
+            (F32x4::load(a.sendL + i) + sendL * gs).store(a.sendL + i);
+            (F32x4::load(a.sendR + i) + sendR * gs).store(a.sendR + i);
+        }
+        xl.store(a.l + i);
+        xr.store(a.r + i);
+        if constexpr (kMain)
+        {
+            (F32x4::load(a.mainL + i) + xl).store(a.mainL + i);
+            (F32x4::load(a.mainR + i) + xr).store(a.mainR + i);
+        }
+        m.add(xl, xr, a.sumSquares);
+    }
+    return m.result();
+}
+
+template <bool kMain> StereoMeter stripMain(const StripArgs& a, int n) noexcept
+{
+    const bool send = a.sendL != nullptr;
+    const bool mute = a.mute != nullptr;
+    if (a.rampGains)
+    {
+        if (mute)
+            return send ? stripT<true, true, true, kMain>(a, n) : stripT<true, true, false, kMain>(a, n);
+        return send ? stripT<true, false, true, kMain>(a, n) : stripT<true, false, false, kMain>(a, n);
+    }
+    if (mute)
+        return send ? stripT<false, true, true, kMain>(a, n) : stripT<false, true, false, kMain>(a, n);
+    return send ? stripT<false, false, true, kMain>(a, n) : stripT<false, false, false, kMain>(a, n);
+}
+} // namespace
+
+StereoMeter strip(const StripArgs& a, int n) noexcept
+{
+    return a.mainL != nullptr ? stripMain<true>(a, n) : stripMain<false>(a, n);
+}
+
+StereoMeter unity(const float* l, const float* r, float* mainL, float* mainR, int n) noexcept
+{
+    MeterAcc m;
+    for (int i = 0; i < n; i += 4)
+    {
+        const auto xl = F32x4::load(l + i), xr = F32x4::load(r + i);
+        (F32x4::load(mainL + i) + xl).store(mainL + i);
+        (F32x4::load(mainR + i) + xr).store(mainR + i);
+        m.add(xl, xr, true);
+    }
+    return m.result();
+}
+
+void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
+{
+    // Fast path (the usual block of a ramp): every lane either idle (start = end = 0, step 0, cur = target) or ramping
+    // through the whole block (start 0, end > n): the four ramps advance in one vector, one add per frame.
+    bool whole = (n & 3) == 0;
+    for (int k = 0; k < kLanes; ++k)
+        whole = whole && s.start[k] == 0 &&
+                ((s.end[k] == 0 && s.step[k] == 0.0f && s.cur[k] == s.target[k]) || s.end[k] > n);
+    if (whole)
+    {
+        F32x4 acc = F32x4::load(s.cur);
+        const F32x4 step = F32x4::load(s.step);
+        for (int i = 0; i < n; i += 4)
+        {
+            F32x4 f0 = acc; // frame i: one value per lane
+            acc = acc + step;
+            F32x4 f1 = acc;
+            acc = acc + step;
+            F32x4 f2 = acc;
+            acc = acc + step;
+            F32x4 f3 = acc;
+            acc = acc + step;
+            base::simd::transposeFrames(f0, f1, f2, f3); // → lane k over frames i … i + 3
+            f0.store(out + PanL * n + i);
+            f1.store(out + PanR * n + i);
+            f2.store(out + Send * n + i);
+            f3.store(out + Fader * n + i);
+        }
+        acc.store(accOut);
+        return;
+    }
+    for (int k = 0; k < kLanes; ++k)
+    {
+        // Only the moving part needs sequential adds. Hold the initial value before it and use the
+        // exact target afterwards, keeping the running value separate for finishBlock().
+        const int end = std::clamp(s.end[k], 0, n);
+        const int start = std::clamp(s.start[k], 0, end);
+        float* lane = out + k * n;
+        float acc = s.cur[k];
+        std::fill_n(lane, start, acc);
+        for (int i = start; i < end; ++i)
+        {
+            lane[i] = acc;
+            acc = acc + s.step[k];
+        }
+        std::fill(lane + end, lane + n, s.target[k]);
+        accOut[k] = acc;
+    }
+}
+
+StereoMeter meter(const float* l, const float* r, int n, bool sumSquares) noexcept
+{
+    MeterAcc m;
+    for (int i = 0; i < n; i += 4)
+        m.add(F32x4::load(l + i), F32x4::load(r + i), sumSquares);
+    return m.result();
+}
+
+namespace
+{
+constexpr auto kShiftedInfinity = 0xff000000u; // float infinity with the sign shifted out
+
+// Keep the repair loop and its fallback meter out of the steady-state scan.
+// Otherwise ARMv7 saves the address of every group for the unlikely second pass.
+APP_COLD APP_NOINLINE unsigned repairInvalid(float* left, float* right, StereoMeter* peaks) noexcept
+{
+    unsigned count = 0;
+    for (auto* channel : {left, right})
+        for (int i = 0; i < base::kBlockFrames; ++i)
+            if ((std::bit_cast<std::uint32_t>(channel[i]) << 1) >= kShiftedInfinity)
+            {
+                channel[i] = 0.0f;
+                ++count;
+            }
+    if (peaks != nullptr)
+        *peaks = meter(left, right, base::kBlockFrames, false);
+    return count;
+}
+} // namespace
+
+unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks) noexcept
+{
+    // Removing the sign orders IEEE-754 magnitudes as unsigned integers. This reduces to
+    // vector shifts and maxima, with one test per stereo block and no writes on finite input.
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    // Each load of eight feeds two independent peak reductions on Cortex-A9.
+    static_assert(base::kBlockFrames % 8 == 0);
+    const auto peak = [](const float* src) {
+        auto first = vdupq_n_u32(0), second = first;
+        for (int i = 0; i < base::kBlockFrames; i += 8)
+        {
+            const auto x = base::simd::loadNext(src).v;
+            first = vmaxq_u32(first, vshlq_n_u32(vreinterpretq_u32_f32(x.val[0]), 1));
+            second = vmaxq_u32(second, vshlq_n_u32(vreinterpretq_u32_f32(x.val[1]), 1));
+        }
+        const auto bits = vmaxq_u32(first, second);
+        return vmax_u32(vget_low_u32(bits), vget_high_u32(bits));
+    };
+    const auto lr = vpmax_u32(peak(left), peak(right));
+    const auto largestL = vget_lane_u32(lr, 0), largestR = vget_lane_u32(lr, 1);
+#else
+    std::uint32_t largestL = 0, largestR = 0;
+    for (int i = 0; i < base::kBlockFrames; ++i)
+    {
+        largestL = std::max(largestL, std::bit_cast<std::uint32_t>(left[i]) << 1);
+        largestR = std::max(largestR, std::bit_cast<std::uint32_t>(right[i]) << 1);
+    }
+#endif
+    if (std::max(largestL, largestR) < kShiftedInfinity)
+    {
+        if (peaks != nullptr)
+        {
+            // Use the meter's floating maximum for the platform's subnormal handling.
+            const auto pair = F32x4::set(std::bit_cast<float>(largestL >> 1), std::bit_cast<float>(largestR >> 1),
+                                         0.0f, 0.0f);
+            float values[4];
+            max(pair, F32x4::zero()).store(values);
+            *peaks = {values[0], values[1]};
+        }
+        return 0;
+    }
+    return repairInvalid(left, right, peaks);
+}
+} // namespace engine::mix::kernels

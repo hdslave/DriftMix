@@ -1,0 +1,265 @@
+{
+  "$description": "The app's own palettes (including the contrast-refined LIGHT look), added to the pinned spec tokens (tokens.json) by tools/gen/gen_theme.py. Not part of SPEC_VERSION. A group here must not exist in the spec.",
+  "color": {
+    "light-contrast": {
+      "bg": {
+        "$value": "#D1D8E2"
+      },
+      "surface-1": {
+        "$value": "#E9EEF4"
+      },
+      "surface-2": {
+        "$value": "#FFFFFF"
+      },
+      "surface-3": {
+        "$value": "#C2CCD9"
+      },
+      "overlay": {
+        "$value": "#0B0D107A"
+      },
+      "border": {
+        "$value": "#69788C"
+      },
+      "border-strong": {
+        "$value": "#4F6075"
+      },
+      "text-1": {
+        "$value": "#17212F"
+      },
+      "text-2": {
+        "$value": "#354458"
+      },
+      "text-3": {
+        "$value": "#445369"
+      },
+      "accent": {
+        "$value": "#185AB5"
+      },
+      "accent-weak": {
+        "$value": "#185AB530"
+      },
+      "on-accent": {
+        "$value": "#FFFFFF"
+      },
+      "mod": {
+        "$value": "#AA2844"
+      },
+      "play": {
+        "$value": "#187642"
+      },
+      "rec": {
+        "$value": "#B52431"
+      },
+      "warn": {
+        "$value": "#895400"
+      },
+      "playhead": {
+        "$value": "#17212F"
+      },
+      "meter-low": {
+        "$value": "#187B49"
+      },
+      "meter-mid": {
+        "$value": "#915900"
+      },
+      "meter-high": {
+        "$value": "#C12F3B"
+      }
+    },
+    "driftos": {
+      "bg": {
+        "$value": "#020004"
+      },
+      "surface-1": {
+        "$value": "#190B2D"
+      },
+      "surface-2": {
+        "$value": "#2C144B"
+      },
+      "surface-3": {
+        "$value": "#40216A"
+      },
+      "overlay": {
+        "$value": "#020004C7"
+      },
+      "border": {
+        "$value": "#542D78"
+      },
+      "border-strong": {
+        "$value": "#9663C0"
+      },
+      "text-1": {
+        "$value": "#FAF8FF"
+      },
+      "text-2": {
+        "$value": "#E8D5FF"
+      },
+      "text-3": {
+        "$value": "#C4A0E5"
+      },
+      "accent": {
+        "$value": "#D398FF"
+      },
+      "accent-weak": {
+        "$value": "#D398FF30"
+      },
+      "on-accent": {
+        "$value": "#020004"
+      },
+      "mod": {
+        "$value": "#D3AEFF"
+      },
+      "play": {
+        "$value": "#C2F769"
+      },
+      "rec": {
+        "$value": "#FF6975"
+      },
+      "warn": {
+        "$value": "#FFD473"
+      },
+      "playhead": {
+        "$value": "#FAF8FF"
+      },
+      "meter-low": {
+        "$value": "#C2F769"
+      },
+      "meter-mid": {
+        "$value": "#FFD473"
+      },
+      "meter-high": {
+        "$value": "#FF6975"
+      }
+    },
+    "classic": {
+      "bg": {
+        "$value": "#080B0D"
+      },
+      "surface-1": {
+        "$value": "#101517"
+      },
+      "surface-2": {
+        "$value": "#1C2226"
+      },
+      "surface-3": {
+        "$value": "#303A40"
+      },
+      "overlay": {
+        "$value": "#04070BC7"
+      },
+      "border": {
+        "$value": "#3C474E"
+      },
+      "border-strong": {
+        "$value": "#647983"
+      },
+      "text-1": {
+        "$value": "#E1E8ED"
+      },
+      "text-2": {
+        "$value": "#A8BAC4"
+      },
+      "text-3": {
+        "$value": "#8197A4"
+      },
+      "accent": {
+        "$value": "#52B7FF"
+      },
+      "accent-weak": {
+        "$value": "#214761"
+      },
+      "on-accent": {
+        "$value": "#080C10"
+      },
+      "mod": {
+        "$value": "#FF634E"
+      },
+      "play": {
+        "$value": "#4CE787"
+      },
+      "rec": {
+        "$value": "#FA424C"
+      },
+      "warn": {
+        "$value": "#FFB644"
+      },
+      "playhead": {
+        "$value": "#FFFFFF"
+      },
+      "meter-low": {
+        "$value": "#47D69E"
+      },
+      "meter-mid": {
+        "$value": "#FFBD45"
+      },
+      "meter-high": {
+        "$value": "#FF5157"
+      }
+    },
+    "noir": {
+      "bg": {
+        "$value": "#000000"
+      },
+      "surface-1": {
+        "$value": "#0B0B0B"
+      },
+      "surface-2": {
+        "$value": "#141414"
+      },
+      "surface-3": {
+        "$value": "#2B2B2B"
+      },
+      "overlay": {
+        "$value": "#000000CF"
+      },
+      "border": {
+        "$value": "#404040"
+      },
+      "border-strong": {
+        "$value": "#707070"
+      },
+      "text-1": {
+        "$value": "#F7F6F2"
+      },
+      "text-2": {
+        "$value": "#C9C8C5"
+      },
+      "text-3": {
+        "$value": "#A09F9D"
+      },
+      "accent": {
+        "$value": "#FFFFFF"
+      },
+      "accent-weak": {
+        "$value": "#333333"
+      },
+      "on-accent": {
+        "$value": "#080808"
+      },
+      "mod": {
+        "$value": "#D8D6D0"
+      },
+      "play": {
+        "$value": "#FFFFFF"
+      },
+      "rec": {
+        "$value": "#FF6058"
+      },
+      "warn": {
+        "$value": "#EAD9BF"
+      },
+      "playhead": {
+        "$value": "#FFFFFF"
+      },
+      "meter-low": {
+        "$value": "#A09F9D"
+      },
+      "meter-mid": {
+        "$value": "#F7F6F2"
+      },
+      "meter-high": {
+        "$value": "#FF6058"
+      }
+    }
+  }
+}
