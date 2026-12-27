@@ -533,8 +533,8 @@ TEST_CASE("scenes: XFADER groups per pattern (freesp16)")
 {
     edit::CommandBus bus(sample());
     const auto& pat = [&]() -> const model::Pattern& { return bus.project().scenes[2].patterns[5]; };
-    for (int t = 0; t < base::kTracks; ++t) // a pattern never set: 1–8 in A, 9–16 in B
-        CHECK(pat().xfadeB[static_cast<std::size_t>(t)] == (t >= 8));
+    for (int t = 0; t < base::kTracks; ++t)
+        CHECK(pat().xfadeB[static_cast<std::size_t>(t)] == (t == 2 || t == 3));
     REQUIRE(run(bus, setXfadeGroup(bus.project(), 2, 5, 0, true)));
     CHECK(pat().xfadeB[0]);
     CHECK_FALSE(bus.project().scenes[2].patterns[4].xfadeB[0]); // the other patterns keep theirs

@@ -573,12 +573,12 @@ TEST_CASE("xfader: a group's high-pass that comes back on starts from silence, a
         CHECK_FALSE(x->filters());
         x->onField(XfField::HpA, 60.0f);
     }
-    // Groups as never set: tracks 1–8 in A, 9–16 in B. Only A's high-pass is on.
+    // Default groups follow the four pads. Only A's high-pass is on.
     CHECK(used.filters());
     CHECK(used.filters(0));
-    CHECK(used.filters(7));
-    CHECK_FALSE(used.filters(8));
-    CHECK_FALSE(used.filters(15));
+    CHECK(used.filters(1));
+    CHECK_FALSE(used.filters(2));
+    CHECK_FALSE(used.filters(3));
     used.onField(XfField::Enable, 0.0f);
     CHECK_FALSE(used.filters(0));
     used.onField(XfField::Enable, 1.0f);

@@ -4,6 +4,7 @@
 // (xf.pos for the session, starting centered; xf.hpA / xf.hpB / xf.autoLen / xf.strip preferences; xf.auto).
 #pragma once
 
+#include "base/DeckGroups.h"
 #include "base/Limits.h"
 
 #include <array>
@@ -18,7 +19,7 @@ inline constexpr std::string_view kXfaderView = "xfader";
 struct XfaderView
 {
     int pattern = 0;          // 0-based: the pattern whose groups these are
-    std::uint16_t groupB = 0; // bit t = track t+1 in group B
+    std::uint16_t groupB = base::kDeckGroupB; // bit t = track t+1 in group B
     float pos = 0.0f;         // the fader as the engine has it, 0 = A … 1 = B
     bool autoRunning = false;
     float autoProgress = 0.0f;               // 0–1

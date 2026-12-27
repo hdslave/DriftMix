@@ -191,7 +191,7 @@ TEST_CASE("DriftMix headphone PFL blends and splits against the master in extern
     listen({}, 0.5f, 0.25f);
 }
 
-TEST_CASE("DriftMix crossfader starts neutral and alternates sides", "[driftmix]")
+TEST_CASE("DriftMix crossfader starts centered and pairs adjacent decks", "[driftmix]")
 {
     using namespace engine::mix;
     Xfader xf;
@@ -203,15 +203,25 @@ TEST_CASE("DriftMix crossfader starts neutral and alternates sides", "[driftmix]
             xf.onField(XfField::Pos, static_cast<float>(side));
         xf.beginBlock(0, 0, {}, 4);
         for (int t = 0; t < base::kDecks; ++t)
-            CHECK(xf.gain(t) == ((side < 0 || t % 2 == side) ? 1.0f : 0.0f));
+            CHECK(xf.gain(t) == ((side < 0 || t / 2 == side) ? 1.0f : 0.0f));
     }
     xf.onField(XfField::Curve, 1);
     xf.onField(XfField::Pos, 0.5f);
     CHECK(std::abs(xf.gain(0) - 0.70710678f) < 1e-5f);
-    CHECK(xf.gain(1) == xf.gain(0));
+    for (int t = 1; t < base::kDecks; ++t)
+        CHECK(xf.gain(t) == xf.gain(0));
     xf.onField(XfField::Curve, 2);
     xf.onField(XfField::Pos, 0.05f);
-    CHECK(xf.gain(1) == 1.0f);
+    CHECK(xf.gain(2) == 1.0f);
     xf.onField(XfField::Pos, 0.0f);
+    CHECK(xf.gain(1) == 1.0f);
+    CHECK(xf.gain(2) == 0.0f);
+    CHECK(xf.gain(3) == 0.0f);
+    xf.setGroups(0, 1, 0b1010);
+    xf.beginBlock(0, 1, {}, 4);
     CHECK(xf.gain(1) == 0.0f);
+    CHECK(xf.gain(2) == 1.0f);
+    xf.beginBlock(0, 0, {}, 4);
+    CHECK(xf.gain(1) == 1.0f);
+    CHECK(xf.gain(2) == 0.0f);
 }

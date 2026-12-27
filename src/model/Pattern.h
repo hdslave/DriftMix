@@ -2,6 +2,7 @@
 // playback. Locks are sparse, one record per locked (step, track, slot), kept sorted.
 #pragma once
 
+#include "base/DeckGroups.h"
 #include "base/Limits.h"
 #include "model/Enums.h"
 #include "model/FollowRule.h"
@@ -116,8 +117,8 @@ struct Pattern
     std::array<TrackSteps, base::kTracks> cells {}; // cells[track][step] (track-major, as the stock StepData)
     std::vector<StepLock> locks {};                 // sorted by (step, track, slot), no duplicates
     std::vector<PluginClip> pluginClips {};
-    // XFADER (freesp16): the tracks in the crossfader's group B (the others are in A); a pattern never set: 9–16 in B.
-    std::array<bool, base::kTracks> xfadeB {false, true, false, true};
+    // XFADER stores each deck's side in the pattern. True selects B.
+    std::array<bool, base::kTracks> xfadeB = base::kDeckSides;
     TrackLoops loops {}; // POLYMETER: each track's own loop and rate
     FollowRule follow {};                                  // FOLLOW ACTIONS: after COUNT plays of the pattern
     std::array<FollowRule, base::kTracks> trackFollow {}; // … and per track: it plays another pattern's steps

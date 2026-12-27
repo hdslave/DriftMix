@@ -17,6 +17,7 @@
 #pragma once
 
 #include "base/Compiler.h"
+#include "base/DeckGroups.h"
 #include "engine/Block.h"
 #include "engine/BlockContext.h"
 #include "engine/mix/XfaderKernels.h"
@@ -26,7 +27,7 @@
 
 namespace engine::mix
 {
-inline constexpr std::uint16_t kXfadeDefaultB = 0x000a;  // even-numbered decks on B
+inline constexpr std::uint16_t kXfadeDefaultB = base::kDeckGroupB;
 inline constexpr int kXfadeAutoLengths[] = {1, 2, 4, 8}; // AUTO LENGTH: pattern lengths
 inline constexpr float kXfadeHpMinHz = 20.0f, kXfadeHpMaxHz = 4000.0f;
 // The HP knob 0–100: 0 = off, 1–100 = kXfadeHpMinHz … kXfadeHpMaxHz exponentially.

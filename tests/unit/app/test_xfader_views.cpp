@@ -5,6 +5,7 @@
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
+#include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/xfader/XfaderView.h"
 #include "model/Project.h"
@@ -71,11 +72,26 @@ TEST_CASE("XFADER views: a tap moves the track to the other group of the pattern
     const auto* view = static_cast<const gui::screens::XfaderView*>(r.router.view(gui::screens::kXfaderView));
     REQUIRE(view != nullptr);
     REQUIRE(view->toggle);
+    CHECK(view->groupB == 0b1100);
+    const auto& patterns = r.bus.project().scenes[0].patterns;
+    for (const auto& pattern : patterns)
+        for (int t = 0; t < base::kTracks; ++t)
+            CHECK(pattern.xfadeB[static_cast<std::size_t>(t)] == (t == 2 || t == 3));
     view->toggle(0);
     CHECK(r.bus.project().scenes[0].patterns[0].xfadeB[0]);
     CHECK(((view->groupB >> 0) & 1u) != 0);
     REQUIRE(r.bus.undo());
     CHECK_FALSE(r.bus.project().scenes[0].patterns[0].xfadeB[0]);
+    REQUIRE(r.bus.execute(domain::scenes::setXfadeGroup(r.bus.project(), 0, 0, 1, true)));
+    REQUIRE(r.bus.execute(domain::scenes::setXfadeGroup(r.bus.project(), 0, 0, 2, false)));
+    REQUIRE(r.bus.execute(domain::scenes::resetTrack(r.bus.project(), 0, 2, true)));
+    CHECK(patterns[0].xfadeB[1]);
+    CHECK(patterns[0].xfadeB[2]);
+    REQUIRE(r.bus.undo());
+    CHECK_FALSE(patterns[0].xfadeB[2]);
+    REQUIRE(r.bus.execute(domain::scenes::resetPattern(r.bus.project(), 0, 0)));
+    CHECK_FALSE(patterns[0].xfadeB[1]);
+    CHECK(patterns[0].xfadeB[2]);
 }
 
 TEST_CASE("performance views: XY FX and XFADER share one touch strip")

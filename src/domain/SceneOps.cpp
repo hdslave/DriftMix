@@ -1,5 +1,6 @@
 #include "domain/SceneOps.h"
 
+#include "base/DeckGroups.h"
 #include "base/PluginClips.h"
 #include "base/Sha256.h"
 #include "domain/FxEdits.h"
@@ -1605,7 +1606,7 @@ std::unique_ptr<edit::Command> resetTrack(const Project& p, int scene, int track
             for (int t = first; t < end; ++t)
             {
                 Column cleared;
-                cleared.xfadeB = t < base::kDecks && (t & 1) != 0;
+                cleared.xfadeB = base::kDeckSides[at(t)];
                 putColumnValues(next, t, cleared);
             }
             clearTrackLocks(next, first, end - first);
