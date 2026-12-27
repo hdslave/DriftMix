@@ -32,6 +32,7 @@
 #pragma once
 
 #include "base/CueSelection.h"
+#include "engine/mix/LinkCue.h"
 #include "engine/Topology.h"
 #include "engine/mix/OutputRouter.h"
 #include "engine/mix/RouterKernels.h"
@@ -76,6 +77,7 @@ public:
     static constexpr int kGateFrames = 44;  // F210
 
     HeadphoneRouter() noexcept;
+    LinkCue& linkCue() noexcept { return link_; }
     void prepare(double sampleRate) noexcept; // message thread: every fade and ramp settles on its target
 
     // ---- audio thread (block start) ----
@@ -123,6 +125,7 @@ private:
     void retarget(Cue c) noexcept;
     void mixCue(const MonitorBuses&, float* l, float* r) noexcept;
 
+    LinkCue link_;
     base::CueSelection cue_;
     std::uint16_t capture_ = 0;
     // Index zero is the ordinary input monitor in pad-only mode, then IN 1, IN 2 and IN 1-2.

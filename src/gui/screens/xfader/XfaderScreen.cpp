@@ -31,13 +31,14 @@ constexpr float kChipX0 = 32, kChipPitch = 184, kChipW = 176, kChipH = 104;
 constexpr RectF kBoxes[3] = {{808, 168, 140, 96}, {960, 168, 140, 96}, {1112, 168, 140, 96}};
 constexpr RectF kAutoCard{808, 280, 444, 88};
 // The fader: a shorter travel centred in the panel (a finger crosses it quickly), A and B buttons at its ends.
-constexpr float kGrooveLen = 488, kGrooveY = 520, kHandleW = 52, kHandleH = 104;
+constexpr float kGrooveLen = 488, kGrooveY = 536, kHandleW = 52, kHandleH = 104;
 constexpr float kGrooveX0 = 640 - kGrooveLen / 2, kGrooveX1 = 640 + kGrooveLen / 2;
 constexpr float kSideW = 136, kSideH = 132, kSideGap = kHandleW / 2 + 32;
 constexpr RectF kButtonA{kGrooveX0 - kSideGap - kSideW, kGrooveY - kSideH / 2, kSideW, kSideH};
 constexpr RectF kButtonB{kGrooveX1 + kSideGap, kGrooveY - kSideH / 2, kSideW, kSideH};
-constexpr RectF kEnableButton{1128, 406, 120, 32}; // XFADER ON / OFF (kept), the panel's top right
-constexpr RectF kStripButton{988, 406, 128, 32};   // TOUCH STRIP OFF / XFADE (kept), before it
+constexpr RectF kEnableButton{1082, 406, 166, 56}; // XFADER ON / OFF (kept), the panel's top right
+constexpr RectF kStripButton{902, 406, 168, 56};   // TOUCH STRIP OFF / XFADE (kept), before it
+static_assert(kEnableButton.y + kEnableButton.h < kButtonB.y);
 constexpr RectF kFaderTouch{kGrooveX0 - kSideGap + 8, kGrooveY - kSideH / 2, kGrooveLen + 2 * kSideGap - 16, kSideH};
 constexpr RectF curveKey(int i) { return {32 + static_cast<float>(i) * 244, 328, 236, 48}; }
 
@@ -290,7 +291,7 @@ private:
         const float pos = pos01();
         drawnPos_ = v != nullptr ? v->pos : 0.0f;
         dl.fill(kFader, p.surface1, tk::radiusM);
-        dl.text(32, 418, Align::Left, TextStyleId::Caption, p.text2, "CROSSFADER");
+        dl.text(32, 434, Align::Left, TextStyleId::Caption, p.text2, "CROSSFADER");
         const bool enabled = v == nullptr || v->enabled;
         drawnEnabled_ = enabled;
         dl.fill(kEnableButton, enabled ? theme::withOpacity(p.accent, 0.18f) : p.surface2, tk::radiusS);
@@ -303,7 +304,7 @@ private:
         dl.stroke(kStripButton, strip ? p.accent : p.borderStrong, 1, tk::radiusS);
         dl.text(kStripButton.x + kStripButton.w / 2, CapMid{kStripButton.y + kStripButton.h / 2}, Align::Centre,
                 TextStyleId::Label, strip ? p.accent : p.text2, strip ? "STRIP XFADE" : "STRIP OFF");
-        dl.text(kStripButton.x - 16, 418, Align::Right, TextStyleId::Caption, p.text2,
+        dl.text(kStripButton.x - 16, 434, Align::Right, TextStyleId::Caption, p.text2,
                 "DRAG \xC2\xB7 TAP A / B \xC2\xB7 KNOB 1");
         const float ga = base::crossfadeGain(1.0f - pos, drawnCurve_);
         const float gb = base::crossfadeGain(pos, drawnCurve_);
@@ -344,11 +345,11 @@ private:
         dl.text(hx, kGrooveY - 68, Align::Centre, TextStyleId::Label, p.text1, value);
         if (! enabled) // OFF: the fader veiled, every track plays as without XFADER
         {
-            const RectF veil{24, 444, 1232, kFader.y + kFader.h - 452};
+            const RectF veil{24, 466, 1232, kFader.y + kFader.h - 474};
             dl.fill(veil, theme::withOpacity(p.surface1, 0.9f), tk::radiusM);
             dl.text(640, kGrooveY, Align::Centre, TextStyleId::Title, p.text1, "XFADER OFF");
             dl.text(640, kGrooveY + 32, Align::Centre, TextStyleId::Caption, p.text2,
-                    "EVERY TRACK PLAYS AS WITHOUT IT \xC2\xB7 TAP XFADER OFF TO TURN IT ON");
+                    "ALL DECKS BYPASS THE FADER \xC2\xB7 TAP XFADER OFF TO ENABLE");
         }
     }
 

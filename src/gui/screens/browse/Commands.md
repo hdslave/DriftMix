@@ -4,6 +4,7 @@
 - `browse.open` — a = track 0–15: when the track's sample is a file that exists inside a location (its "$Lib/…" / "$Ext:<name>/…" path, or a "$Bundle/…" or absolute path that lies in one), (re)builds the tree from the locations (LIB-001/002), collapsed, then opens it down to that file and asks the screen to focus it (`BrowseView::focusRow` + `focusSerial`; LIB-018). An empty track, or a file that was moved, deleted or is outside every location, gets the tree as it was last left (its open folders and focused row, kept for the app's run, not across a power-off), or the collapsed roots on the first entry. Sent by ASSIGNED SAMPLE.
 - `browse.focus` — a = row: the focused row changed (the view's free space follows its location, LIB-004; INFO its length).
 - `browse.preview` — a = row, or −1 = stop: plays the row's file (LIB-011, UI-313). The screen sends −1 when it leaves, when PREVIEW goes off and when the focus moves to a folder.
+- `browse.linkSection` takes the highlighted row in `a` and a position in thousandths (0–999) in `b`. With LINK SEND and PREVIEW on it requests a new section of the same file without loading a deck.
 - `browse.toggle` expands or collapses row a in the current sort order. An empty folder has one “Empty” row.
 - `browse.rename` opens RENAME FILE for row a through the same service as FILES. After a rename the selection follows the file in the open folder.
 - SORT uses 0 for A–Z, 1 for Z–A, 2 for smallest first, 3 for largest first, and 4 for time order. It reorders open folders and TEXT results in place.

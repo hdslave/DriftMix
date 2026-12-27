@@ -885,6 +885,7 @@ TrackLook Performer::track(int scene, int track) const noexcept
     l.hasContent = t.type == model::TrackType::Sample ? ! t.playback.sample.empty()
                    : t.type == model::TrackType::Deck ? ! t.deck.song.empty()
                                                       : true;
+    l.deck = t.type == model::TrackType::Deck;
     l.noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 ||
                   (t.type == model::TrackType::Plugin && ! t.isFrozen());
     return l;

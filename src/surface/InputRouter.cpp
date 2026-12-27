@@ -137,7 +137,7 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         if (padsCaptured)
             return false;
         pads_.solo(pad, nowMs);
-        trace("SURFACE chord mute+pad%d -> solo", pad + 1);
+        trace("SURFACE chord mute+pad%d", pad + 1);
         return true;
     case ChordAction::MuteOthers:
         if (padsCaptured)

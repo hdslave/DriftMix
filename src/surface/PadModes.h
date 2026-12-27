@@ -105,8 +105,9 @@ public:
     // SILENT TRACK mode with nothing else on the pads (MUTE held, the mute latch): a pad selects and makes no sound.
     bool padsSelectOnly() const noexcept
     {
-        return silent_ && mode_ == domain::PadMode::Track && ! muteDown_ && ! latching_;
+        return silent_ && mode_ == domain::PadMode::Track && ! muteDown_ && ! latching_ && ! selectedIsDeck();
     }
+    bool selectedIsDeck() const noexcept;
     domain::PadMode base() const noexcept { return base_; } // the TRACK or PLAY a temporary mode came from
     double muteHeldSinceMs() const noexcept { return muteDown_ ? muteDownMs_ : -1.0; }
     // The track of pad `pad`'s lamp: SLICE / SCALE show the selected track on every pad.

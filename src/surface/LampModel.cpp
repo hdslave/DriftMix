@@ -89,7 +89,9 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         p.mutedLevel = options_.mutedPadLevel;
         p.soloed = look.soloed;
         p.anySolo = anySolo;
-        if (mode == LampPadMode::Scale)
+        if (mode == LampPadMode::Scale && look.deck)
+            p.root = pad == 0; // original key
+        else if (mode == LampPadMode::Scale)
             p.root = feed.linkedScene == scene && feed.linkedTrack == selected
                          ? (feed.linkedRootPads >> pad & 1u) != 0
                          : perf_.scaleRoot(scene, selected, pad);

@@ -12,7 +12,7 @@
 //              routing to the PortManager, a port re-attached when its IN switch or CLOCK OFFSET changed). Undo,
 //              project open and the UTILITY screens all land here the same way.
 //   sync       SYNC SOURCE: INTERNAL | MIDI CLOCK on SYNC PORT p (1 = DIN, 2 = USB, ≥ 3 a further port) | PRO DJ
-//              LINK (the listener runs only then; MASTER PLAYER and SYNC SETTING follow pdjl.master / pdjl.syncMode) |
+//              LINK (the listener also runs for HP CUE > LINK CUE, independently of clock selection) |
 //              AUDIO IN (v2, midi.syncSource 3: the beat tracker's thread runs only then; AUDIO IN OFFSET follows
 //              sync.audioOffset; app/AudioBeatSync). AUDIO IN SOURCE (sync.audioSource) is the input the engine's
 //              input tap takes, for the AUDIO IN sync and AUDIO INPUT BPM alike, whatever the SYNC SOURCE.
@@ -122,7 +122,7 @@ public:
         std::array<bool, kSlots> portIn {};
         std::array<std::int64_t, kSlots> offsetNs {};
         std::array<bool, kSlots> tap {};        // controller ports (setTapped)
-        bool pdjl = false;
+        bool pdjl = false, linkCue = false, linkSend = false;
         int pdjlMaster = 0, pdjlMode = 2;
         bool audioSync = false;
         int audioOffsetMs = 0;

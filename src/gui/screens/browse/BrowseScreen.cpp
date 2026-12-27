@@ -44,6 +44,29 @@ namespace
 {
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
+constexpr RectF kLinkSeek{438, 152, 366, 48};
+
+std::string_view linkLabel(base::LinkState state)
+{
+    using State = base::LinkState;
+    switch (state)
+    {
+    case State::Preview:
+        return "SENDING";
+    case State::Ready:
+        return "READY";
+    case State::NoSlot:
+        return "NO FREE ID";
+    case State::Negotiating:
+        return "WAIT CLOCK";
+    case State::MixerOff:
+        return "MIXER CUE OFF";
+    case State::Unavailable:
+        return "UNAVAILABLE";
+    default:
+        return "WAIT MIXER";
+    }
+}
 
 // The strip's settings (v1 core/params/catalogue/library.cpp).
 enum Setting : int
@@ -169,7 +192,26 @@ public:
             m.folderCount = v->folderCount;
         if (m.loading >= 0)
             m.freeSpace = "LOADING";
+        drawnLink_ = v ? v->linkState : base::LinkState::Off;
+        const bool sending = v && v->linkSend && m.loading < 0;
+        if (sending)
+        {
+            m.title = "LINK SEND";
+            m.freeSpace = linkLabel(drawnLink_);
+        }
         ListTable::draw(dl, ctx, m);
+        if (sending)
+        {
+            const auto& p = ctx.palette;
+            const bool ready = previewRow_ >= 0;
+            dl.fill(kLinkSeek, p.surface1, 5);
+            if (ready)
+                dl.fill({kLinkSeek.x + (kLinkSeek.w - 6) * static_cast<float>(seek_) / 1000, 155, 6, 42}, p.accent, 2);
+            FixedText<36> label;
+            label.format("TAP TO SEEK   %d%%", seek_ / 10);
+            dl.text(kLinkSeek.x + kLinkSeek.w / 2, CapMid{176}, Align::Centre, TextStyleId::Label,
+                    ready ? p.text1 : p.text3, ready ? label.view() : "PREVIEW A TRACK");
+        }
         if (m.loading >= 0)
             wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion, {ListTable::kSort.x - 100, 157, 84, 38});
     }
@@ -177,8 +219,8 @@ public:
     bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (v->focusSerial != focusSerial_ || v->loading != drawnProgress_ ||
-                                (v->loading >= 0 && wave_.dirty(nowMs)));
+        return v != nullptr && (v->linkState != drawnLink_ || v->focusSerial != focusSerial_ ||
+                                v->loading != drawnProgress_ || (v->loading >= 0 && wave_.dirty(nowMs)));
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -202,11 +244,23 @@ public:
         if (! touch::isTouch(e))
             return false;
         const float x = touch::x(e), y = touch::y(e);
+        if (e.value == touch::kDown && contains(kLinkSeek, x, y) && previewRow_ >= 0)
+        {
+            const auto* v = view();
+            if (v && v->linkSend && v->loading < 0)
+            {
+                touch_.cancel();
+                const int pos = std::clamp(static_cast<int>(1000 * (x - kLinkSeek.x) / kLinkSeek.w), 0, 999);
+                if (host_->command({"browse.linkSection", previewRow_, pos}))
+                    seek_ = pos;
+                return true;
+            }
+        }
         if (e.value == touch::kDown && view() && contains(ListTable::kSort, x, y))
         {
             touch_.cancel();
             ListRequest request;
-            request.title = "SORT SAMPLES";
+            request.title = "SORT FILES";
             request.current = static_cast<int>(std::lround(setting(kSort)));
             for (const auto label : base::kFileOrderChoices)
                 request.items.push_back({label, {}, {}, static_cast<int>(request.items.size())});
@@ -449,6 +503,7 @@ private:
         }
         if (next != previewRow_ || key != previewKey_)
         {
+            seek_ = 0;
             previewRow_ = next;
             previewKey_ = std::move(key);
             host_->command({"browse.preview", next, 0, 0});
@@ -500,7 +555,7 @@ private:
         case kRailUnload:
         {
             ListRequest request;
-            request.title = "SAMPLE ACTIONS";
+            request.title = "FILE ACTIONS";
             request.items = {{"UNLOAD TRACK", {}, {}, 0, v != nullptr && ! v->assignedEmpty},
                              {"RENAME FILE", {}, {}, 3, canRename(v)},
                              {"MOVE TO TRASH", {}, {}, 1, canTrash(v)},
@@ -532,6 +587,8 @@ private:
     ScreenHost* host_;
     const bool forPlugin_;
     LoadingWave wave_ {52, 24};
+    mutable base::LinkState drawnLink_ = base::LinkState::Off;
+    int seek_ = 0;
     mutable float drawnProgress_ = -1;
     int focus_ = 0, first_ = 0, previewRow_ = -1;
     std::string previewKey_; // name, folder path (TEXT) and level of the previewed row
@@ -547,9 +604,9 @@ std::unique_ptr<Widget> makeListTable(const ScreenSpec& spec, const BodyArgs& a)
 
 constexpr RailItemSpec kBrowseRail[] = {{RailItemSpec::Kind::Option, "FILTER TYPE"},
                                         {RailItemSpec::Kind::Toggle, "PREVIEW"},
-                                        {RailItemSpec::Kind::Button, "SETTING"},
-                                        {RailItemSpec::Kind::Button, "ASSIGNED SAMPLE"},
-                                        {RailItemSpec::Kind::Button, "SAMPLE ACTIONS"}};
+                                        {RailItemSpec::Kind::Button, "PREVIEW SETUP"},
+                                        {RailItemSpec::Kind::Button, "LOADED FILE"},
+                                        {RailItemSpec::Kind::Button, "FILE ACTIONS"}};
 } // namespace
 
 void registerBrowse(ScreenRegistry& screens, BodyRegistry& bodies)

@@ -10,10 +10,19 @@ This 0.1.0 development build needs a physical SP-16 check before live use.
 3. In the player, hold **CUE** to preview from the cue point. Press play during the preview to keep it running. Tap **HOT CUES** to switch the loop keys to sixteen cue slots. Tap one to store or recall it. Hold **SHIFT** while tapping to clear it. The large wave scratches or nudges. The song overview seeks on release. **−4 BEATS** and **+4 BEATS** jump a bar on the analysed grid. Hold **SHIFT** to move 16 beats. Jump buttons wait for a grid.
 4. Use the header to reach **BPM**, **CLOCK**, **XFADER** and **HP CUE** from a player, the mixer or the device chain. Preset controls take the place of the numbered player keys while editing a preset. **CLOCK** shows the source and warns if sync is lost.
 5. Press **MIXER**. Tap a strip to select it. Drag its fader or use the six encoders for level, pan, Send A, Send B, headphones and master. Hold **SHIFT** for the send tap and return controls.
-6. Cue a deck before bringing it in. Lower the deck fader, press **HP CUE** on its strip, then play. **HP CUE** can sum several decks and a line input. Drag the blend or turn the selector from cue to master. **SPLIT** puts mono cue on the left and mono master on the right. **CLEAR CUE** restores the normal headphones. The deck cue taps precede inserts, mute, crossfade and level. Browser previews default to headphones.
+6. Cue a deck before bringing it in. Lower the deck fader, press **HP CUE** on its strip, then play. **HP CUE** can sum several decks with a line input or a [LINK CUE](#link-cue) preview. Drag the blend or turn the selector from cue to master. **SPLIT** puts mono cue on the left and mono master on the right. **CLEAR CUE** restores the normal headphones. The deck cue taps precede inserts, mute, crossfade and level. Browser previews default to headphones.
 7. **XFADER** starts centered. Move left to hear **A · decks 1 and 2** or right to hear **B · decks 3 and 4**. New patterns follow the pad order. Tap a deck to change its side for that pattern. Existing assignments stay as saved. To change an alternating setup, tap decks 2 and 3 once each and save the set. **FULL CENTRE** keeps both sides at unity in the middle. **EQUAL POWER** brings each side to about −3 dB there. **CUT** opens each side in 4% of travel. Use the group high-pass filters and resonance, assign the touch strip or use **AUTO** over 1, 2, 4 or 8 pattern lengths. The screen shows the duration in beats for the playing grid, then the beats left. A manual move takes over. Bypass the crossfader for independent level rides.
 
-Pads 1–4 are available. Pads 5–16 stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
+### Performance pads
+
+| Mode | Pads 1–4 | With SHIFT |
+| --- | --- | --- |
+| PLAY or TRACK | Toggle play/pause on the matching deck. TRACK also selects it. | Pause that deck, or select it with the SHIFT+PAD preference. |
+| MUTE | Toggle mute on that deck. Tap MUTE to stay in this mode or hold MUTE while tapping pads to return to the previous mode on release. | Mute the other decks. |
+| SLICE | Store or recall hot cues 1–4 on the selected player. | Clear that cue. |
+| SCALE | Set the selected player's key to 0, +1, +2 or +3 semitones. Pad 1 restores the original pitch. | Set 0, −1, −2 or −3 semitones. |
+
+Pitch changes leave playback tempo alone. Choose another player with the numbered keys in the header. The touchscreen gives access to all sixteen hot cue slots. Pads 5–16 stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
 
 ## Correcting beat one
 
@@ -23,8 +32,8 @@ Tap **SET 1** above the four beat lights on the large player as you hear the fir
 
 Each player opens on its loop controls. **LOOPS** brings them back from **HOT CUES**. The lit buttons and highlighted waveform range show which loop is running.
 
-- Tap **LOOP IN** at the start, then **OUT** at the end. Leave **QUANTIZE** on to snap both to the song grid. Turn it off for free timing. Manual loops also work before analysis finishes.
-- With a beat grid, select **1/2**, **1**, **2**, **4**, **8** or **16 BEATS**. Changing the length keeps the start. **1/2 X** halves it and **2 X** doubles it. A shorter loop folds the playing position into the new length.
+- Tap **LOOP IN** at the start, then **LOOP OUT** at the end. Leave **QUANTIZE** on to snap both to the song grid. Turn it off for free timing. Manual loops also work before analysis finishes.
+- With a beat grid, select **1/2**, **1**, **2**, **4**, **8** or **16 BEATS**. Changing the length keeps the start. **HALVE** and **DOUBLE** change the loop length. A shorter loop folds the playing position into the new length.
 - **EXIT** continues from the audible position. **RELOOP** plays again from the last loop start. Seeking out, cueing or scratching leaves loop playback. Each loaded player remembers its own last loop until replaced.
 - Enable **SLIP** before a loop. A second marker keeps moving with the music. **EXIT** returns there. Slip also works when resuming a paused song, releasing a scratch or letting go of a held on-screen hot cue. Turn Slip off to keep the current position.
 - A loop must fit in half the decoded window, about 23.8 seconds at 44.1 kHz or 10.9 seconds at 96 kHz, and stay within the song. The shortest length is 1/64 second. Loops hold their start in the existing window. A distant reloop or a slip return beyond the buffered audio can require a disk seek. The hidden playhead stops at the end of the file.
@@ -46,12 +55,37 @@ Each deck has an insert chain. **SEND A** and **SEND B** have four device slots 
 
 Tap **INTERNAL** or **EXTERNAL** to change the scene's mode. Lower levels before switching. External pairs carry the individual decks after inserts, crossfade, pan and fader. For an external mixer, bypass **XFADER** and set deck levels as needed. The four pairs exclude the shared effects returns and master processing. The internal master remains available for headphone blending and network monitoring.
 
+## Link Cue
+
+Choose one direction at a time in **HP CUE**. Both use the documented [PRO DJ LINK Touch Audio protocol](https://djl-analysis.deepsymmetry.org/djl-analysis/touch_audio.html) on a wired IPv4 subnet. Keep the MIDI service enabled. Tempo sync is independent. Both directions are experimental until tested on the SP-16 with compatible players and mixers.
+
+### Hear a linked player on the SP-16
+
+1. Connect the SP-16 and a Touch Audio player such as a CDJ-3000 to the same wired IPv4 subnet. Use one mixer on the link. Leave the MIDI service enabled and keep your preferred tempo source.
+2. Start with headphones low. Open **HP CUE**, tap **LINK CUE** and allow a few seconds for **LINK READY**. Move the blend toward **CUE**.
+3. On the linked player, touch the waveform of a highlighted track in Browse to audition it before loading. Touch the overview of the playing track to check another section. **PLAYER n / PREVIEW** identifies the incoming audio. The most recent player takes over. Release the waveform to finish.
+4. Tap **LINK CUE** again to keep just the selected deck cues, or **CLEAR CUE** to return to normal monitoring. Selecting a line input also turns Link Cue off.
+
+The preview follows the headphone level, blend and **SPLIT**. It takes no deck and stays out of master, sends and physical deck outputs. The optional DriftNet phones pair (37–38) mirrors headphone audio, including the preview.
+
+**WAITING FOR LINK PLAYER** means DriftMix has yet to see a compatible source. Beat sync alone is insufficient. The player handles browsing and seeking. DriftMix receives unencrypted stereo Touch Audio on UDP 50004 and uses UDP 50000–50002 for discovery and sync. Selecting **LINK CUE** starts mixer announcements and preview timing. **ANOTHER MIXER ON LINK** suspends them until the other mixer leaves. For **LINK CUE UNAVAILABLE**, check the phones output and UDP ports, then toggle **LINK CUE** to retry.
+
+### Hear the SP-16 browser on a linked mixer
+
+1. Connect a compatible mixer on the same subnet. Plug headphones into that mixer, lower the level and enable its **LINK CUE**.
+2. On DriftMix choose **HP CUE** → **LINK SEND**. Allow a few seconds for **SEND READY**. DriftMix uses an available player number from 1 to 6. **WAITING FOR LINK MIXER**, **NO FREE LINK PLAYER** and **ENABLE LINK CUE ON MIXER** show what needs attention.
+3. Open **LOAD**, enable **PREVIEW** and highlight a song with the selector. Leave it highlighted to listen without loading a deck. **SENDING** indicates that the mixer has selected this preview. Use **PREVIEW VOLUME** and the mixer's headphone level.
+4. Tap the **TAP TO SEEK** strip to start a preview at that percentage of the song. Each section lasts up to 30 seconds. Highlight another song to change the preview. Turn off **PREVIEW** or leave the browser to stop it.
+5. Tap **LINK SEND** again to restore normal browser routing. **CLEAR CUE** also clears deck cues.
+
+Only preview audio is sent. Decks, master and headphone mixes stay local to this feature. Without a listening mixer the preview stays silent. Use a trusted, isolated network. Protected sessions are unsupported.
+
 ## Sync and MIDI
 
 Choose **SYNC I/O** from either performance view. Select the tempo source, then turn **SYNC** on for each deck that should follow it. With the internal clock, hold **SHIFT** and tap **SET BPM** to copy a deck’s current playback tempo into the project. Beat sync needs a usable song grid. Check the grid and phase in headphones.
 
 - **INTERNAL** uses the project tempo. **MIDI CLOCK** follows the port selected in **SYNC SETUP**. Enable incoming clock in **MIDI SETUP**. Choose whether a clock loss holds the last tempo or stops transport.
-- **PRO DJ LINK** follows a tempo master over Ethernet. Choose **AUTO** or player 1–4, then BPM, beat or bar alignment. The listener is passive. It does not advertise as a player, send master beats or browse a network music library. Leave the MIDI service enabled. **AUDIO IN** and **ABLETON LINK** are also available.
+- **PRO DJ LINK** follows a tempo master over Ethernet. Choose **AUTO** or player 1–4, then BPM, beat or bar alignment. Sync alone is passive. Enabling **LINK CUE** adds mixer traffic. **LINK SEND** advertises an idle player to the mixer. Neither sends master beats. Leave the MIDI service enabled. **AUDIO IN** and **ABLETON LINK** are also available.
 - **MIDI OUTPUT** gives independent clock, transport, note/CC, song position and clock-while-stopped switches. **MIDI PORTS** configures DIN and USB routing and offsets. **CHANNELS** assigns a transmit channel per deck. Check return routing before enabling through or merge modes.
 - **MIDI SEQ** edits the selected deck's triggers. Start sequencer transport to run them. For example, put steps on deck 1, load Ducker into deck 2's chain, and choose deck 1 as its source. A step can key the effect without restarting the song. Leave **STEP OUT** off for internal triggers. To drive external gear, enable **NOTE / CC** and **STEP OUT**, then set note, velocity and length. Deck cue presses and incoming notes do not become step output.
 - **DRIFTNET** opens network audio settings. Stereo sends decks 1–4 on channels 1–8. Mono uses channels 1–4. Unused track channels are silent. The stereo layout with buses preserves master 33–34, combined effects return 35–36, phones 37–38 and inputs 39–40. The network master is the internal sum even when each physical output carries one deck.

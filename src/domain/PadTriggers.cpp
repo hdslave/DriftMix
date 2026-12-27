@@ -1,5 +1,6 @@
 #include "domain/PadTriggers.h"
 
+#include "base/Limits.h"
 #include "engine/bridge/EngineBridge.h"
 
 namespace domain
@@ -45,7 +46,7 @@ PadFeel PadTriggers::feel() const noexcept
 
 void PadTriggers::padHit(base::PadIndex pad, int velocity, std::int64_t timeNs) noexcept
 {
-    if (! pad.valid() || silent_.load(std::memory_order_relaxed))
+    if (! pad.valid() || ! base::deckIndex(pad.value()) || silent_.load(std::memory_order_relaxed))
         return;
     const int v = padVelocity(velocity, feel());
     if (v <= 0)
@@ -58,7 +59,7 @@ void PadTriggers::padHit(base::PadIndex pad, int velocity, std::int64_t timeNs) 
 
 void PadTriggers::padRelease(base::PadIndex pad, std::int64_t) noexcept
 {
-    if (pad.valid() && ! bridge_.postNote(note(pad, 0)))
+    if (pad.valid() && base::deckIndex(pad.value()) && ! bridge_.postNote(note(pad, 0)))
         dropped_.fetch_add(1, std::memory_order_relaxed);
 }
 } // namespace domain

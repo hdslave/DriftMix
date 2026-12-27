@@ -41,18 +41,20 @@ namespace tk = ::gui::tokens;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kBody {16, 152, 1248, 480};
-constexpr RectF kHead {16, 152, 1248, 40};
-constexpr RectF kBank {798, 152, 150, 44};
-constexpr RectF kJumpBack {956, 152, 150, 44}, kJumpAhead {1114, 152, 150, 44};
-constexpr float kWaveX = 35.2f, kWaveY = 198.4f;
-constexpr int kWaveW = 756, kWaveRows = 96;
-constexpr RectF kPad {924, 412, 340, 220};
-constexpr float kLeft = 16, kRight = 908; // of what is beside the pad
+constexpr RectF kHead {16, 152, 1248, 56};
+constexpr RectF kBank {798, 152, 150, 56};
+constexpr RectF kJumpBack {956, 152, 150, 56}, kJumpAhead {1114, 152, 150, 56};
+constexpr float kWaveX = 35.2f, kWaveY = 216;
+constexpr int kWaveW = 756, kWaveRows = 85;
+constexpr RectF kPad {978, 412, 286, 220};
+constexpr float kLeft = 16, kRight = 966; // of what is beside the pad
 
 constexpr RectF kInfo {kLeft, 412, kRight - kLeft, 48};
+static_assert(kBank.y + kBank.h < kWaveY - 4);
+static_assert(kWaveY + DeckWave::height(kWaveRows) + 4 <= kInfo.y);
 constexpr RectF kBeatOne {kInfo.x + 364, kInfo.y, 146, kInfo.h};
-constexpr float kKeysY = 466, kKeysH = 58, kKeyGap = 8;
-constexpr float kCuesY = 530, kCueH = 47, kCueGap = 8;
+constexpr float kKeysY = 462, kKeysH = 64, kKeyGap = 8;
+constexpr float kCuesY = 530, kCueH = 49, kCueGap = 4;
 constexpr int kCuesAcross = base::kPads / 2;
 
 enum Key : int
@@ -99,10 +101,13 @@ bool available(int i, const DeckView* v)
 
 constexpr RectF keyRect(int i) noexcept
 {
-    constexpr int n = kKeys;
-    constexpr float w = (kRight - kLeft - (n - 1) * kKeyGap) / n;
-    return {kLeft + static_cast<float>(i) * (w + kKeyGap), kKeysY, w, kKeysH};
+    constexpr float widths[kKeys] = {126, 192, 122, 103, 132, 107, 120};
+    float x = kLeft;
+    for (int n = 0; n < i; ++n)
+        x += widths[n] + kKeyGap;
+    return {x, kKeysY, widths[i], kKeysH};
 }
+static_assert(keyRect(kStripItem).x + keyRect(kStripItem).w == kRight);
 constexpr RectF hotCueRect(int i) noexcept
 {
     constexpr float w = (kRight - kLeft - (kCuesAcross - 1) * kCueGap) / kCuesAcross;
@@ -443,15 +448,15 @@ private:
             else if (m.slip)
                 loop.set("SLIP");
         }
-        const float right = kBank.x - (loop.view().empty() ? 140 : 292);
+        const float right = kBank.x - (loop.view().empty() ? 168 : 320);
         if (! loop.view().empty())
             dl.text(kBank.x - 16, CapMid {mid}, Align::Right, TextStyleId::Label, p.warn, loop.view());
         const bool song = v != nullptr && ! v->name.empty();
         TrackTile::drawName(dl, ctx, x, mid, right - x, TextStyleId::Title, song ? p.text1 : p.text3,
                             song ? v->name : std::string_view("NO SONG"));
         if (v != nullptr && v->ready())
-            dl.text(right + 112, CapMid {mid}, Align::Right, TextStyleId::Label, DeckDisplay::inkOf(*v, p),
-                    ! v->error.empty() ? std::string_view("NO DISK") : DeckDisplay::doing(*v));
+            dl.text(right + 148, CapMid {mid}, Align::Right, TextStyleId::Label, DeckDisplay::inkOf(*v, p),
+                    ! v->error.empty() ? std::string_view("READ ERROR") : DeckDisplay::doing(*v));
         const bool wide = host_->state().shift;
         const bool off = v == nullptr || ! v->ready() || v->beat <= 0;
         Button::draw(dl, ctx, kBank, {cues_ ? "LOOPS" : "HOT CUES", ButtonStyle::Plain,
@@ -504,8 +509,8 @@ private:
             bpm.format("%s", v->searching ? "..." : "--");
         tempo.format(std::abs(percent) < 0.005 ? "%.2f%%" : "%+.2f%%", std::abs(percent) < 0.005 ? 0.0 : percent);
         key.format(v->key == 0 ? "%d" : "%+d", v->key);
-        pair(kInfo.x + 638, "BPM", bpm.view(), v->beat > 0 ? p.text1 : p.text2);
-        pair(kInfo.x + 780, "TEMPO", tempo.view(), p.text1);
+        pair(kInfo.x + 658, "BPM", bpm.view(), v->beat > 0 ? p.text1 : p.text2);
+        pair(kInfo.x + 814, "TEMPO", tempo.view(), p.text1);
         pair(kInfo.right() - 8, "KEY", key.view(), v->key != 0 ? p.accent : p.text1);
     }
     void keys(DrawList& dl, const UiContext& ctx, const DeckView* v) const
@@ -539,7 +544,7 @@ private:
     }
     void loops(DrawList& dl, const UiContext& ctx, const DeckView* v) const
     {
-        constexpr std::string_view labels[] = {"LOOP IN", "OUT", "1/2 X", "2 X", "RELOOP", "SLIP",
+        constexpr std::string_view labels[] = {"LOOP IN", "LOOP OUT", "HALVE", "DOUBLE", "RELOOP", "SLIP",
                                                "1/2 BEAT", "1 BEAT", "2 BEATS", "4 BEATS", "8 BEATS", "16 BEATS"};
         const auto m = v != nullptr ? v->loop : base::DeckLoop<double> {};
         for (int i = 0; i < 2 * kAcross; ++i)

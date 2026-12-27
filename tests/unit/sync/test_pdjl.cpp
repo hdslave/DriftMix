@@ -5,10 +5,12 @@
 #include "base/os/Time.h"
 #include "base/threads/ThreadMap.h"
 #include "sync/ProDjLink.h"
+#include "unit/engine/VoiceHarness.h"
 #include "unit/midi/MidiRig.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -298,4 +300,386 @@ TEST_CASE("pdjl: the engine follows the published grid (BEAT SYNC) through the M
     CHECK(std::fabs(r.e->transport().effectiveBpm() - 124.0) < 0.5);
     const double beats = (static_cast<double>(r.frame()) - 30000.0) * 124.0 / (60.0 * base::kEngineRate);
     CHECK(std::fabs(std::remainder(r.e->transport().ppq() - beats, 1.0)) < 0.002);
+}
+
+namespace
+{
+Fixture touchData(unsigned player, std::uint32_t count, bool engage = false)
+{
+    Fixture a(0x56c, 0x1e);
+    a.name(11, "CDJ-3000");
+    a.u8(31, 1);
+    a.u8(32, 6);
+    a.u8(33, player);
+    a.u16(34, 0x56c);
+    a.u8(36, engage ? 1 : 0);
+    a.u32(40, count);
+    if (! engage)
+        for (std::size_t i = 44; i < a.b.size(); i += 4)
+        {
+            a.u8(i, 1);
+            a.u8(i + 1, 0x40);
+            a.u8(i + 3, 0xe0);
+        }
+    return a;
+}
+
+Fixture touchStatus(int player)
+{
+    auto f = cdjStatus(player, "CDJ-3000", 0, 12500, pdjl::kPitchNormal);
+    f.u8(0xcd, 0x20);
+    return f;
+}
+} // namespace
+
+TEST_CASE("pdjl Link Cue accepts a known Touch player and honours mixer ownership", "[driftmix]")
+{
+    using Mixer = pdjl::TouchMixer;
+    Mixer::Cue buffer;
+    buffer.prepare(44100);
+    Mixer mixer(buffer);
+    const auto player = parse(keepAlive(1, "CDJ-3000"), pdjl::kPortAnnounce);
+    const Mixer::Address from{player.ip}, other{{169, 254, 2, 7}};
+    Mixer::Interface eth;
+    eth.up = true;
+    eth.address = {{169, 254, 2, 10}};
+    eth.netmask = {{255, 255, 0, 0}};
+    eth.broadcastAddress = {{169, 254, 255, 255}};
+    CHECK(Mixer::local(eth, from));
+    CHECK_FALSE(Mixer::local(eth, eth.broadcastAddress));
+    CHECK_FALSE(Mixer::local(eth, Mixer::Address::loopback()));
+    const auto status = parse(touchStatus(1), pdjl::kPortStatus);
+    REQUIRE(status.touchAudio);
+    mixer.observe(player, from, 0);
+    mixer.observe(status, other, 0);
+    mixer.tick(0);
+    CHECK_FALSE(mixer.ready());
+    mixer.observe(status, from, 0);
+    mixer.tick(0);
+    REQUIRE(mixer.ready());
+    const auto presence = pdjl::parse(mixer.presence(eth), pdjl::kPortAnnounce);
+    CHECK(presence.ip == eth.address.octets);
+    CHECK(presence.device == 33);
+    CHECK(presence.deviceName() == "DriftMix");
+    const auto clock = mixer.timing(true);
+    CHECK(clock[10] == std::byte{0x20});
+    CHECK(clock[33] == std::byte{33});
+    CHECK(clock[35] == std::byte{6});
+    CHECK(clock[39] == std::byte{2});
+    CHECK(clock[40] == std::byte{1});
+    CHECK(clock[41] == std::byte{0});
+    auto request = touchData(1, 2, true);
+    CHECK_FALSE(mixer.receive(request.b, other, 0));
+    CHECK_FALSE(mixer.receive(touchData(1, 2).b, from, 0));
+    CHECK_FALSE(mixer.receive(touchData(1, 3, true).b, from, 0));
+    CHECK_FALSE(mixer.receive(touchData(19, 2, true).b, from, 0));
+    CHECK_FALSE(mixer.receive(std::span(request.b).first(44), from, 0));
+    request.u16(34, 45);
+    CHECK_FALSE(mixer.receive(request.b, from, 0));
+    REQUIRE(mixer.elected() == 0);
+    REQUIRE(mixer.receive(touchData(1, 2, true).b, from, 0));
+    CHECK(mixer.handover()[10] == std::byte{0x1f});
+    CHECK(mixer.timing(true)[41] == std::byte{1});
+    CHECK(mixer.timing(false)[40] == std::byte{0});
+    mixer.tick(7 * kMs);
+    const auto a = touchData(1, 3);
+    mixer.receive(a.b, from, 7 * kMs);
+    mixer.receive(a.b, from, 7 * kMs);
+    REQUIRE(mixer.audible() == 1);
+    std::array<float, base::kBlockFrames> left{}, right{};
+    buffer.mix(left.data(), right.data(), true);
+    CHECK(left.back() == 0); // duplicate doesn't prime the buffer
+    mixer.tick(14 * kMs);
+    mixer.receive(touchData(1, 4).b, from, 14 * kMs);
+    buffer.mix(left.data(), right.data(), true);
+    CHECK(left.back() == 16385.0f / 32768.0f);
+    CHECK(right.back() == -0.25f);
+
+    auto second = player;
+    second.device = 2;
+    second.ip = other.octets;
+    mixer.observe(second, other, 14 * kMs);
+    mixer.observe(parse(touchStatus(2), pdjl::kPortStatus), other, 14 * kMs);
+    mixer.tick(21 * kMs);
+    REQUIRE(mixer.receive(touchData(2, 5, true).b, other, 21 * kMs));
+    mixer.receive(touchData(1, 5).b, from, 21 * kMs);
+    CHECK(mixer.elected() == 2);
+    CHECK(mixer.audible() == 0);
+    left.fill(0);
+    buffer.mix(left.data(), right.data(), true);
+    CHECK(left.back() == 0); // old cue fades in one block
+    mixer.tick(120 * kMs, 14);
+    CHECK(mixer.elected() == 0);
+    mixer.observe(parse(mixerStatus(33, 0, 12300), pdjl::kPortStatus), other, 121 * kMs);
+    mixer.tick(122 * kMs);
+    CHECK(mixer.conflict());
+    CHECK_FALSE(mixer.ready());
+    CHECK_FALSE(mixer.receive(touchData(1, 20, true).b, from, 122 * kMs));
+    mixer.tick(7000 * kMs);
+    CHECK_FALSE(mixer.conflict());
+    CHECK_FALSE(mixer.ready()); // expired peers need fresh announcements and status
+    mixer.observe(player, from, 7000 * kMs);
+    mixer.observe(status, from, 7000 * kMs);
+    mixer.tick(7001 * kMs);
+    CHECK(mixer.ready());
+    auto locked = keepAlive(1, "CDJ-3000");
+    locked.u8(0x35, 0x80);
+    mixer.observe(parse(locked, pdjl::kPortAnnounce), from, 7002 * kMs);
+    CHECK_FALSE(mixer.ready());
+}
+
+TEST_CASE("pdjl Link Cue loopback negotiates, plays and releases without stopping beat sync", "[driftmix]")
+{
+    using namespace base::os;
+    engine::midi_rt::MidiHub hub;
+    engine::mix::LinkCue buffer;
+    buffer.prepare(44100);
+    const auto map = base::threads::desktopThreadMap();
+    pdjl::ProDjLinkListener listener(hub, map, &buffer);
+    const auto ip = Ipv4::loopback();
+    auto player = UdpSocket::bind(ip, 0);
+    REQUIRE(player.ok());
+    const auto port = player->localPort();
+    REQUIRE(listener.start(ip, {0, 0, 0, 0, port, port}).ok());
+    REQUIRE(listener.touchPort() == 0);
+    listener.setLinkCue(true);
+    const auto deadline = monotonicNs() + 5000 * kMs;
+    while (! listener.touchPort() && monotonicNs() < deadline)
+        sleepForNs(kMs);
+    REQUIRE(listener.touchPort() != 0);
+    auto ka = keepAlive(1, "CDJ-3000");
+    ka.u32(0x2c, 0x7f000001);
+    REQUIRE(player->sendTo(ip, listener.boundPorts()[0], ka.b));
+    bool announced = false, handover = false, elected = false, requested = false;
+    int sent = 0;
+    std::array<std::byte, 128> data{};
+    Datagram d;
+    while (monotonicNs() < deadline && (sent < 3 || listener.cueSource() != 1))
+    {
+        if (! player->receive(data, d))
+        {
+            sleepForNs(kMs);
+            continue;
+        }
+        if (d.size == 54 && data[10] == std::byte{6})
+        {
+            announced = true;
+            REQUIRE(player->sendTo(ip, listener.boundPorts()[2], touchStatus(1).b));
+        }
+        if (d.size == 36 && data[10] == std::byte{0x1f})
+            handover = true;
+        if (d.size != 42 || data[10] != std::byte{0x20} || data[40] != std::byte{1})
+            continue;
+        elected = data[41] == std::byte{1};
+        if (requested && ! elected)
+            continue;
+        auto reply = touchData(1, 0, ! elected);
+        std::copy_n(data.begin() + 36, 4, reply.b.begin() + 40);
+        REQUIRE(player->sendTo(ip, listener.touchPort(), reply.b));
+        requested = true;
+        if (elected)
+            ++sent;
+    }
+    REQUIRE(announced);
+    REQUIRE(handover);
+    REQUIRE(elected);
+    REQUIRE(listener.cueSource() == 1);
+    std::array<float, base::kBlockFrames> l{}, r{};
+    buffer.mix(l.data(), r.data(), true);
+    CHECK(l.back() > 0.49f);
+    CHECK(r.back() == -0.25f);
+    listener.setLinkCue(false);
+    const auto until = monotonicNs() + 1000 * kMs;
+    while (listener.linkState() != base::LinkState::Off && monotonicNs() < until)
+        sleepForNs(kMs);
+    CHECK(listener.touchPort() == 0);
+    CHECK(listener.cueSource() == 0);
+    CHECK(listener.running());
+    REQUIRE(player->sendTo(ip, listener.boundPorts()[2],
+                           cdjStatus(1, "CDJ-3000", kMasterPlaying, 12600, pdjl::kPitchNormal).b));
+    while (listener.followedMaster() != 1 && monotonicNs() < until)
+        sleepForNs(kMs);
+    CHECK(listener.followedMaster() == 1);
+}
+
+TEST_CASE("pdjl Link Cue reports a busy audio port and retries independently of sync", "[driftmix]")
+{
+    using namespace base::os;
+    engine::midi_rt::MidiHub hub;
+    engine::mix::LinkCue buffer;
+    const auto map = base::threads::desktopThreadMap();
+    pdjl::ProDjLinkListener listener(hub, map, &buffer);
+    const auto ip = Ipv4::loopback();
+    auto occupied = UdpSocket::bind(ip, 0, false);
+    REQUIRE(occupied.ok());
+    const auto port = occupied->localPort();
+    listener.setLinkCue(true);
+    CHECK_FALSE(listener.start(ip, {port, 0, 0, 0}).ok());
+    CHECK(listener.linkState() == base::LinkState::Unavailable);
+    REQUIRE(listener.start(ip, {0, 0, 0, port}).ok());
+    const auto waitFor = [&](base::LinkState state)
+    {
+        const auto until = monotonicNs() + 1000 * kMs;
+        while (listener.linkState() != state && monotonicNs() < until)
+            sleepForNs(kMs);
+        REQUIRE(listener.linkState() == state);
+    };
+    waitFor(base::LinkState::Unavailable);
+    CHECK(listener.running());
+    listener.setLinkCue(false);
+    waitFor(base::LinkState::Off);
+    occupied.value() = UdpSocket{};
+    listener.setLinkCue(true);
+    waitFor(base::LinkState::Waiting);
+    CHECK(listener.touchPort() == port);
+    listener.stop();
+    CHECK(listener.touchPort() == 0);
+    CHECK(listener.linkState() == base::LinkState::Off);
+}
+
+TEST_CASE("pdjl Link Send routes a section only on its mixer's clock and yields to a new player", "[driftmix]")
+{
+    using namespace pdjl;
+    const TouchMixer::Address from{{169, 254, 2, 3}}, other{{169, 254, 2, 4}};
+    std::vector<float> left(4096, 0.125f), right(4096, -0.125f);
+    std::fill_n(left.data(), 1024, -0.5f);
+    voicetest::TestBuffer clip(left, right);
+    LinkAudition source;
+    source.setGain(1.0f);
+    REQUIRE(source.submit({clip.get(), 1024, 4096, false, true}));
+    TouchPlayer player(source);
+    TouchMixer::Cue cue;
+    TouchMixer mixer(cue);
+    TouchPlayer::Audio packet;
+    player.observe(parse(keepAlive(1, "CDJ-3000"), kPortAnnounce), from, 0);
+    player.tick(0);
+    CHECK(player.state() == base::LinkState::Waiting);
+    player.observe(parse(keepAlive(33, "DJM"), kPortAnnounce), from, 0);
+    player.tick(0);
+    REQUIRE(player.number() == 2);
+    CHECK(player.state() == base::LinkState::Negotiating);
+    TouchMixer::Interface nic;
+    nic.address = other;
+    mixer.observe(pdjl::parse(player.presence(nic), kPortAnnounce), other, 0);
+    const auto status = pdjl::parse(player.status(), kPortStatus);
+    CHECK(status.device == 2);
+    CHECK(status.touchAudio);
+    CHECK_FALSE(status.master());
+    CHECK_FALSE(status.playing());
+    mixer.observe(status, other, 0);
+    mixer.tick(0);
+    REQUIRE(mixer.ready());
+    CHECK_FALSE(player.reply(mixer.timing(true), other, 0, packet));
+    player.reply(mixer.timing(false), from, 0, packet);
+    CHECK(player.state() == base::LinkState::MixerOff);
+    mixer.tick(7 * kMs);
+    REQUIRE(player.reply(mixer.timing(true), from, 7 * kMs, packet));
+    CHECK(packet[36] == std::byte{1});
+    REQUIRE(mixer.receive(packet, other, 7 * kMs));
+    CHECK_FALSE(player.reply(mixer.timing(true), from, 7 * kMs, packet));
+    for (int t = 2; t <= 4; ++t)
+    {
+        mixer.tick(t * 7 * kMs);
+        REQUIRE(player.reply(mixer.timing(true), from, t * 7 * kMs, packet));
+        mixer.receive(packet, other, t * 7 * kMs);
+        CHECK(player.state() == base::LinkState::Preview);
+        CHECK(mixer.audible() == 2);
+    }
+    std::array<float, base::kBlockFrames> l{}, r{};
+    cue.prepare(44100);
+    mixer.tick(35 * kMs);
+    REQUIRE(player.reply(mixer.timing(true), from, 35 * kMs, packet));
+    mixer.receive(packet, other, 35 * kMs);
+    mixer.tick(42 * kMs);
+    REQUIRE(player.reply(mixer.timing(true), from, 42 * kMs, packet));
+    mixer.receive(packet, other, 42 * kMs);
+    cue.mix(l.data(), r.data(), true);
+    // The 44.1 kHz preview is resampled before quantization on the 48 kHz wire.
+    constexpr double oneStep = 1.0 / 32768.0;
+    CHECK(l.back() == Catch::Approx(0.125).margin(oneStep));
+    CHECK(r.back() == Catch::Approx(-0.125).margin(oneStep));
+    for (int i = 0; i < 3; ++i)
+    {
+        mixer.tick(49 * kMs + i * 7 * kMs);
+        auto takeover = mixer.timing(true);
+        takeover[41] = std::byte{3};
+        CHECK_FALSE(player.reply(takeover, from, 49 * kMs + i * 7 * kMs, packet));
+    }
+    source.stop();
+    CHECK(clip.get()->refs.load() == 0);
+    player.tick(300 * kMs);
+    CHECK(player.state() == base::LinkState::Negotiating);
+    player.tick(7000 * kMs);
+    CHECK(player.state() == base::LinkState::Waiting);
+}
+
+TEST_CASE("pdjl Link Send hands browser audio to an elected mixer over UDP", "[driftmix]")
+{
+    using namespace base::os;
+    const auto ip = Ipv4::loopback();
+    auto peer = UdpSocket::bind(ip, 0);
+    REQUIRE(peer.ok());
+    const auto port = peer->localPort();
+    const auto map = base::threads::desktopThreadMap();
+    engine::midi_rt::MidiHub hub;
+    std::vector<float> l(8192, 0.25f), r(8192, -0.125f);
+    voicetest::TestBuffer clip(l, r);
+    pdjl::ProDjLinkListener listener(hub, map, nullptr);
+    listener.setLinkCue(true, true);
+    REQUIRE(listener.start(ip, {0, 0, 0, 0, port, port, port}).ok());
+    const auto until = monotonicNs() + 6000 * kMs;
+    while (! listener.touchPort() && monotonicNs() < until)
+        sleepForNs(kMs);
+    REQUIRE(listener.touchPort());
+    listener.audition().setGain(1.0f);
+    REQUIRE(listener.audition().submit({clip.get(), 0, 8192, false, true}));
+    pdjl::TouchMixer::Cue cue;
+    pdjl::TouchMixer mixer(cue);
+    pdjl::TouchMixer::Interface nic;
+    nic.address = ip;
+    REQUIRE(peer->sendTo(ip, listener.boundPorts()[0], mixer.presence(nic)));
+    std::array<std::byte, 1500> bytes{};
+    Datagram info;
+    int replies = 0;
+    bool elected = false;
+    while (monotonicNs() < until && replies < 3)
+    {
+        if (! peer->receive(bytes, info))
+        {
+            sleepForNs(kMs);
+            continue;
+        }
+        const std::span<const std::byte> packet{bytes.data(), info.size};
+        if (info.size == 54 || info.size == 0xd4)
+        {
+            mixer.observe(pdjl::parse(packet, info.size == 54 ? pdjl::kPortAnnounce : pdjl::kPortStatus), ip,
+                          monotonicNs());
+            if (elected)
+                continue;
+        }
+        else
+        {
+            REQUIRE(info.size == pdjl::TouchPlayer::Audio{}.size());
+            if (mixer.receive(packet, ip, monotonicNs()))
+                elected = true;
+            else if (mixer.audible())
+                ++replies;
+        }
+        mixer.tick(monotonicNs());
+        if (mixer.ready())
+            REQUIRE(peer->sendTo(ip, listener.touchPort(), mixer.timing(true)));
+    }
+    REQUIRE(elected);
+    REQUIRE(replies == 3);
+    CHECK(listener.cueSource() == 1);
+    CHECK(listener.linkState() == base::LinkState::Preview);
+    CHECK(listener.followedMaster() != 1);
+    // Stop clocking the player. A cable reconnection must not resume a stale section.
+    const auto loss = monotonicNs() + 1000 * kMs;
+    while (listener.audition().generation() && monotonicNs() < loss)
+        sleepForNs(kMs);
+    CHECK_FALSE(listener.audition().generation());
+    listener.setLinkCue(false);
+    listener.stop();
+    CHECK(clip.get()->refs.load() == 0);
 }

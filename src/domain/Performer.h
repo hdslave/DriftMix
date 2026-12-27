@@ -91,6 +91,7 @@ struct TrackLook
     int colour = 0;            // the track colour 0–15
     bool muted = false, soloed = false;
     bool hasContent = false;   // a sample, or a track type that needs none (THRU, MIDI, AS-1, PLUGIN)
+    bool deck = false;
     bool noteTrack = false;    // MIDI / AS-1 / PLUGIN: no SLICE mode (manual p.49)
 };
 

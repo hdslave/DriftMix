@@ -34,6 +34,11 @@
 #include <string>
 #include <vector>
 
+namespace pdjl
+{
+class LinkAudition;
+}
+
 namespace app
 {
 class EngineHost;
@@ -97,6 +102,8 @@ public:
     // BROWSE: the library tree ($Lib = the data root) and the preview feed (installed into the attached engine's
     // preview voice).
     services::library::SampleLibrary& library() noexcept { return *browser_; }
+    void setLinkAudition(std::weak_ptr<pdjl::LinkAudition> target) noexcept { linkAudition_ = target; }
+    bool hasLinkAudition() const noexcept { return ! linkAudition_.expired(); }
     services::library::PreviewService& preview() noexcept { return *preview_; }
     void keepLiveVoiceFor(int scene, int track, std::string path)
     {
@@ -132,6 +139,7 @@ private:
     std::unique_ptr<services::library::SamplePool> pool_;
     std::unique_ptr<services::library::TrackSamples> tracks_;
     std::unique_ptr<services::library::SampleLibrary> browser_;
+    std::weak_ptr<pdjl::LinkAudition> linkAudition_; // owned by the MIDI host
     std::unique_ptr<services::library::PreviewService> preview_;
     EngineHost* engine_ = nullptr;
     int exchangeHook_ = 0;

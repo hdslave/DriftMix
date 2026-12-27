@@ -4,4 +4,6 @@ app_module(sync
     SOURCES
         PdjlPackets.cpp
         ProDjLink.cpp
+        TouchMixer.cpp
+        TouchPlayer.cpp
     DEPS app::engine app::hal app::base)
