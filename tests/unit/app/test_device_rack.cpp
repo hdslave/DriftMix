@@ -347,7 +347,7 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     edit::CommandBus bus;
     REQUIRE(domain::selectFxType(bus, fx1, 0, 0, EffectType::Chorus));           // SYNC and its knobs
     REQUIRE(domain::selectFxType(bus, fx1, 0, 1, EffectType::ParametricEqFour)); // the EQ's handles
-    REQUIRE(domain::selectFxType(bus, fx1, 0, 2, EffectType::LoFi));            // two switches and large dials
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 2, EffectType::LoFi));            // two switches and three pads
     app::GuiHost host(bus, nullptr, "");
     auto& shell = host.shell();
     double now = 1000;
@@ -374,19 +374,19 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
         draw();
     // At 800 × 480 both rows are 35 pixels tall. The effect controls start 8 lpx below the devices.
-    for (int i = 0; i < 7; ++i)
-        CHECK(drewRect({28 + 176.0f * static_cast<float>(i), 154, 168, 56}));
+    for (int i = 0; i < 8; ++i)
+        CHECK(drewRect({28 + 154.0f * static_cast<float>(i), 154, 146, 56}));
     CHECK(drewRect({28, 216, 194, 56}));
     CHECK(drewRect({1060, 280, 192, 80}));
     CHECK_FALSE(drewRect({24, 240, 192, 80}));
     CHECK(drewRect({32, 376, 1216, 152}));
-    CHECK(drewRect({92 - 26, 588 - 26, 52, 52}));
+    CHECK_FALSE(drewRect({92 - 26, 588 - 26, 52, 52}));
 
     const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
     const auto params = chorus.params;
-    gesture(92, 508, 92, 448); // where the page's first knob is, above the rack's: nothing turns
+    gesture(92, 368, 92, 318); // gap between the option row and the rack plot
     CHECK(chorus.params == params);
-    gesture(92, 626, 92, 566); // the foot of the rack's first knob, under the page's: a drag up turns it
+    gesture(92, 610, 92, 550); // drag the RATE label beneath the rack plot
     CHECK(chorus.params != params);
     REQUIRE_FALSE(chorus.sync);
     gesture(1150, 276, 1150, 276); // the margin above SYNC
@@ -411,7 +411,7 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     shell.selectTrack(3);
     draw();
     const auto& lofi = bus.project().scenes[0].tracks[2].insertFx[0];
-    CHECK(drewRect({92 - 39, 468 - 39, 78, 78}));
+    CHECK_FALSE(drewRect({92 - 39, 468 - 39, 78, 78}));
     REQUIRE(lofi.type2 == 1);
     // The four filter modes get 60 screen pixels each. The caption and the segments share a touch target.
     for (int mode = 0; mode < 4; ++mode)
@@ -425,7 +425,7 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     CHECK(lofi.type2 == 0);
     CHECK(lofi.type1 == 3);
     const auto before = lofi.params;
-    gesture(92, 492, 92, 420); // the large first dial takes a drag where the EQ plot was
+    gesture(924, 492, 1000, 492); // PREAMP is the right pad’s horizontal axis
     CHECK(lofi.params[0] > before[0]);
     CHECK(lofi.params[1] == before[1]);
 }
@@ -562,7 +562,7 @@ TEST_CASE("the rack's devices show place, icon, name and state; empty places are
     CHECK(outlinedEmpty({440, 216, 194, 56}));
 }
 
-TEST_CASE("every theme puts the effect knobs over the strip's readouts, and their drags follow", "[app][device-rack]")
+TEST_CASE("every theme gives STOCK wide touch labels that follow the graph without rotary controls", "[app][device-rack]")
 {
     using base::FxSlot;
     using model::EffectType;
@@ -601,21 +601,20 @@ TEST_CASE("every theme puts the effect knobs over the strip's readouts, and thei
     for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
         draw();
     const float y = page == "track.rack" ? 588 : 548;
-    // Knob 1 over readout 1 (x 92) and knob 6 over readout 6 (x 1187), not over their columns' centres (120, 1160).
-    CHECK(knobBody(92, y));
-    CHECK(knobBody(1187, y));
+    CHECK_FALSE(knobBody(92, y));
+    CHECK_FALSE(knobBody(1187, y));
     CHECK_FALSE(knobBody(120, y));
     CHECK_FALSE(knobBody(1160, y));
     const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
     const auto params = chorus.params;
-    gesture(150, y + 30, 150, y - 30); // 58 lpx right of knob 1: past its reach
+    gesture(436, y + 20, 436, y - 40); // gap between the two axis selectors
     CHECK(chorus.params == params);
-    gesture(60, y + 30, 60, y - 30); // 32 lpx left of knob 1: inside it
+    gesture(150, y + 20, 150, y - 40); // the whole RATE label takes a swipe
     CHECK(chorus.params != params);
     host.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift}, ++now);
     gesture(60, y + 10, 79, y - 10); // 12 px each way, as a tap on the unit wanders
     CHECK(chorus.params == params);
-    gesture(60, y + 30, 60, y - 60); // several steps, so that the next touch can only get back by a reset
+    gesture(60, y + 20, 60, y - 70); // several steps, so that the next touch can only get back by a reset
     CHECK(chorus.params != params);
     gesture(60, y - 10, 79, y + 10); // downward too
     CHECK(chorus.params == params);
