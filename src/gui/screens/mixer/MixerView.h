@@ -15,5 +15,8 @@ struct MixerView
     int sendDevices = 0, masterDevices = 0;              // devices on SEND 1–4, MASTER 1–6
     int busPage = 0;                                     // 0 SEND, 1 MASTER
     base::CueSelection cue {}; // empty follows HP CUE
+    bool linkAvailable = false, sendAvailable = false;
+    base::LinkState linkState = base::LinkState::Off;
+    int linkSource = 0;
 };
 } // namespace gui::screens

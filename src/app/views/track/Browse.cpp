@@ -14,6 +14,7 @@
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
+#include "app/MidiHost.h"
 #include "app/SettingsValues.h"
 #include "app/SampleHost.h"
 #include "domain/SampleEdits.h"
@@ -657,6 +658,11 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         });
     }
 
+    bool linkSend() const
+    {
+        return sh.ctx.midi && sh.ctx.engine && sh.ctx.engine->engine().cueSelection().input == base::CueInput::LinkSend;
+    }
+
     void preview(int i)
     {
         auto& pv = host()->preview();
@@ -666,7 +672,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             pv.focus({});
             return;
         }
-        pv.focus(nodes[static_cast<std::size_t>(i)].file);
+        pv.focus(nodes[static_cast<std::size_t>(i)].file, linkSend());
     }
 
     // A project install can fill the control queue at startup. Keep only the latest
@@ -1032,6 +1038,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.canRename = static_cast<bool>(sh.ctx.nameSample) && pendingLoads == 0;
         view.canTrash = static_cast<bool>(sh.ctx.trashSample) && pendingLoads == 0;
         const auto& pv = host()->preview();
+        view.linkSend = linkSend();
+        view.linkState = view.linkSend ? sh.ctx.midi->proDjLink().linkState() : base::LinkState::Off;
         view.previewing = pv.enabled() && validRow(focus) && ! pv.playing().empty() &&
                           pv.playing() == nodes[static_cast<std::size_t>(focus)].file;
         view.loading = -1;
@@ -1128,6 +1136,12 @@ void registerBrowse(UiRouter& r, Shared& sh)
     on("browse.preview", [](BrowsePart& p, const gui::UiCommand& c) {
         p.preview(c.a);
         return true;
+    });
+    on("browse.linkSection", [](BrowsePart& p, const gui::UiCommand& c) {
+        if (! p.linkSend() || ! p.validRow(c.a) || ! p.host())
+            return false;
+        auto& pv = p.host()->preview();
+        return pv.focused() == p.nodes[static_cast<std::size_t>(c.a)].file && pv.section(c.b);
     });
     on("browse.toggle", [](BrowsePart& p, const gui::UiCommand& c) {
         if (! p.validRow(c.a))

@@ -221,6 +221,14 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
         }
         if (suppressPadPresses_)
             return true;
+        // Four absolute pitch offsets. Pad 1 always restores the original key.
+        if (pads_.mode == PadMode::Scale && settings_[scene_][pads_.selected].type == TrackType::Deck)
+        {
+            e.track = pads_.selected;
+            e.deck = DeckPad::Key;
+            e.semitones = clampSemis(pads_.shift ? -pad : pad);
+            return push(e);
+        }
         if (pads_.shift && pads_.mode != PadMode::Mute) // SHIFT + pad: pause that track (A p.89)
         {
             if (pads_.mode == PadMode::Slice && settings_[scene_][pads_.selected].type == TrackType::Deck)
@@ -266,12 +274,6 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             {
                 e.track = pads_.selected;
                 const auto& settings = settings_[scene_][pads_.selected];
-                if (settings.type == TrackType::Deck)
-                {
-                    e.deck = DeckPad::Key;
-                    e.semitones = clampSemis(semis + scalePadSemitones(settings, pad));
-                    return push(e);
-                }
                 e.scalePad = isNoteTrack(settings.type);
                 e.pluginScalePad = settings.type == TrackType::Plugin;
                 if (settings.midiScaleType == model::scales::kDrumMap && isNoteTrack(settings.type))

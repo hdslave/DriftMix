@@ -25,7 +25,9 @@ constexpr RectF kPanel {1024, layout::contentTop, 240, 400};
 constexpr RectF kClear {kPanel.x, 564, kPanel.w, 68};
 constexpr float kCentre = kPanel.x + kPanel.w / 2;
 constexpr int kClearKey = base::kDecks + 1;
-constexpr std::array<std::string_view, 4> kInputLabels {"", "IN 1", "IN 2", "IN 1-2"};
+constexpr int kLinkKey = kClearKey + static_cast<int>(base::CueInput::Link);
+constexpr int kSendKey = kClearKey + static_cast<int>(base::CueInput::LinkSend);
+constexpr std::array<std::string_view, 6> kInputLabels{"", "IN 1", "IN 2", "IN 1-2", "LINK CUE", ""};
 
 constexpr RectF kBlend{32, 394, 704, 118}, kSplit{764, 394, 228, 118};
 constexpr RectF pad(int track) noexcept
@@ -35,8 +37,7 @@ constexpr RectF pad(int track) noexcept
 
 constexpr RectF inputKey(int column) noexcept
 {
-    const auto tile = pad(column + 1);
-    return {tile.x, kClear.y, tile.w, kClear.h};
+    return {16 + 201 * static_cast<float>(column), kClear.y, 189, kClear.h};
 }
 
 class CueBody final : public Widget
@@ -49,15 +50,66 @@ public:
     {
         if (host_ == nullptr)
             return;
-        drawn_ = selection();
+        const auto& view = mixer();
+        drawn_ = view.cue;
+        linkAvailable_ = view.linkAvailable;
+        sendAvailable_ = view.sendAvailable;
+        linkState_ = view.linkState;
+        linkSource_ = view.linkSource;
         if (drawn_.blend <= 100)
             savedBlend_ = drawn_.blend;
         for (int t = 1; t <= base::kDecks; ++t)
             drawPad(dl, ctx, t, (drawn_.pads & (1u << (t - 1))) != 0);
         const auto& p = ctx.palette;
         dl.text(24, 174, Align::Left, TextStyleId::BodyStrong, p.text1, "HEADPHONE CUE    /    PRE-FADER");
-        dl.text(992, 174, Align::Right, TextStyleId::Label, p.text2,
-                drawn_.active() ? "CLEAR TO MONITOR MASTER" : "MONITORING MASTER");
+        const bool linked = drawn_.input == base::CueInput::Link;
+        FixedText<40> preview;
+        std::string_view info = drawn_.active() ? "CLEAR TO MONITOR MASTER" : "MONITORING MASTER";
+        const bool sending = drawn_.input == base::CueInput::LinkSend;
+        if (linked || sending)
+        {
+            using State = base::LinkState;
+            switch (linkState_)
+            {
+            case State::Off:
+            case State::Waiting:
+                info = sending ? "WAITING FOR LINK MIXER" : "WAITING FOR LINK PLAYER";
+                break;
+            case State::Ready:
+                info = sending ? "SEND READY / BROWSE TRACKS" : "LINK READY / TOUCH WAVEFORM";
+                break;
+            case State::Preview:
+                preview.format("%s %d / PREVIEW",
+                               sending             ? "SENDING AS PLAYER"
+                               : linkSource_ >= 17 ? "COMPUTER"
+                                                   : "PLAYER",
+                               linkSource_);
+                info = preview.view();
+                break;
+            case State::MixerPresent:
+                info = "ANOTHER MIXER ON LINK";
+                break;
+            case State::NoSlot:
+                info = "NO FREE LINK PLAYER";
+                break;
+            case State::Negotiating:
+                info = "WAITING FOR MIXER CLOCK";
+                break;
+            case State::MixerOff:
+                info = "ENABLE LINK CUE ON MIXER";
+                break;
+            case State::Unavailable:
+                info = "LINK CUE UNAVAILABLE";
+                break;
+            }
+        }
+        const bool warn = linkState_ == base::LinkState::MixerPresent || linkState_ == base::LinkState::Unavailable ||
+                          linkState_ == base::LinkState::NoSlot;
+        dl.text(992, 174, Align::Right, TextStyleId::Label,
+                warn                  ? p.warn
+                : (linked || sending) ? p.accent
+                                      : p.text2,
+                info);
         const bool split = drawn_.blend == base::CueSelection::kSplit;
         const int blend = split ? savedBlend_ : drawn_.blend;
         dl.fill(kBlend, p.surface1, 6);
@@ -69,14 +121,18 @@ public:
         dl.fill({60, 468, 648, 8}, p.surface3, 4);
         dl.fill({48 + 6.48f * static_cast<float>(blend), 450, 24, 46}, split ? p.text3 : p.accent, 4);
         Button::draw(dl, ctx, kSplit, {"SPLIT", split ? ButtonStyle::Primary : ButtonStyle::Plain});
-        const auto label = inputKey(0);
-        dl.text(label.x + label.w / 2, CapMid{label.y + label.h / 2}, Align::Centre, TextStyleId::BodyStrong,
-                ctx.palette.text2, "CUE INPUT");
+        Button::draw(dl, ctx, inputKey(0),
+                     {"LINK CUE", linked ? ButtonStyle::Primary : ButtonStyle::Plain, ! linked && ! linkAvailable_,
+                      held_ == kLinkKey});
+        Button::draw(dl, ctx, inputKey(1),
+                     {"LINK SEND", sending ? ButtonStyle::Primary : ButtonStyle::Plain, ! sending && ! sendAvailable_,
+                      held_ == kSendKey});
         for (int i = 1; i <= 3; ++i)
         {
             const bool on = drawn_.input == static_cast<base::CueInput>(i);
-            Button::draw(dl, ctx, inputKey(i), {kInputLabels[static_cast<std::size_t>(i)],
-                         on ? ButtonStyle::Primary : ButtonStyle::Plain, false, held_ == kClearKey + i});
+            Button::draw(dl, ctx, inputKey(i + 1),
+                         {kInputLabels[static_cast<std::size_t>(i)], on ? ButtonStyle::Primary : ButtonStyle::Plain,
+                          false, held_ == kClearKey + i});
         }
         drawPhones(dl, ctx);
         Button::draw(dl, ctx, kClear, {"CLEAR CUE", ButtonStyle::Plain, ! drawn_.active(), held_ == kClearKey});
@@ -87,7 +143,9 @@ public:
         if (host_ == nullptr)
             return false;
         const auto& f = host_->feeds();
-        return drawn_ != selection() || available_ != f.phonesAvailable() ||
+        const auto& view = mixer();
+        return drawn_ != view.cue || sendAvailable_ != view.sendAvailable || linkAvailable_ != view.linkAvailable ||
+               linkState_ != view.linkState || linkSource_ != view.linkSource || available_ != f.phonesAvailable() ||
                (available_ && redraw_.dirty(f.phones(), nowMs));
     }
 
@@ -139,18 +197,25 @@ public:
     }
 
 private:
-    base::CueSelection selection() const
+    const MixerView& mixer() const
     {
+        static constexpr MixerView empty;
         const auto* view = host_->viewAs<MixerView>("mixer");
-        return view != nullptr ? view->cue : base::CueSelection{};
+        return view != nullptr ? *view : empty;
     }
+
+    base::CueSelection selection() const { return mixer().cue; }
 
     static int hit(float x, float y)
     {
         if (contains(kClear, x, y))
             return kClearKey;
+        if (contains(inputKey(0), x, y))
+            return kLinkKey;
+        if (contains(inputKey(1), x, y))
+            return kSendKey;
         for (int i = 1; i <= 3; ++i)
-            if (contains(inputKey(i), x, y))
+            if (contains(inputKey(i + 1), x, y))
                 return kClearKey + i;
         for (int t = 1; t <= base::kDecks; ++t)
             if (contains(pad(t), x, y))
@@ -163,6 +228,10 @@ private:
         if (key == 0)
             return;
         auto cue = selection();
+        if (key == kLinkKey && cue.input != base::CueInput::Link && ! mixer().linkAvailable)
+            return;
+        if (key == kSendKey && cue.input != base::CueInput::LinkSend && ! mixer().sendAvailable)
+            return;
         if (key == kClearKey)
         {
             if (! cue.active())
@@ -228,11 +297,11 @@ private:
         char status[32];
         const int count = std::popcount(drawn_.pads);
         const auto input = kInputLabels[static_cast<std::size_t>(drawn_.input)];
-        std::string_view source = input.empty() ? "HP CUE" : input;
+        std::string_view source = input.empty() ? "MASTER" : input;
         if (count > 0)
         {
-            std::snprintf(status, sizeof status, "%d PAD%s%s%s", count, count == 1 ? "" : "S",
-                          input.empty() ? " / PRE-FADER" : " + ", input.data());
+            std::snprintf(status, sizeof status, "%d DECK%s%s%s", count, count == 1 ? "" : "S",
+                          input.empty() ? " / PFL" : " + ", input.data());
             source = status;
         }
         dl.text(kCentre, CapMid{207}, Align::Centre, TextStyleId::Label, available_ ? p.text2 : p.warn,
@@ -276,7 +345,9 @@ private:
     bool dragging_ = false;
     mutable int savedBlend_ = 0;
     mutable base::CueSelection drawn_ {};
-    mutable bool available_ = false;
+    mutable bool available_ = false, linkAvailable_ = false, sendAvailable_ = false;
+    mutable base::LinkState linkState_ = base::LinkState::Off;
+    mutable int linkSource_ = 0;
     mutable MeterRedraw redraw_;
     mutable MasterMeterRamp ramp_;
 };

@@ -47,6 +47,7 @@ Packet parse(std::span<const std::byte> datagram, std::uint16_t port) noexcept
     {
         p.kind = PacketKind::KeepAlive;
         r.name(0x0c, p);
+        p.protectedLink = (r.u8(0x35) & 0x80) != 0;
         p.device = r.u8(0x24);
         for (std::size_t i = 0; i < p.mac.size(); ++i)
             p.mac[i] = r.u8(0x26 + i);
@@ -73,6 +74,8 @@ Packet parse(std::span<const std::byte> datagram, std::uint16_t port) noexcept
         p.pitch = r.u32(0x8c);
         p.bpm100 = r.u16(0x92);
         p.beatNumber = r.u32(0xa0);
+        p.touchAudio = (r.u8(0xcd) & 0x20) != 0 ||
+                       ((r.u8(0xcd) & 0x10) != 0 && p.deviceName().starts_with("CDJ-3000"));
         p.beatInBar = r.u8(0xa6);
     }
     else if (port == kPortStatus && kind == kKindMixerStatus && size >= 0x38)

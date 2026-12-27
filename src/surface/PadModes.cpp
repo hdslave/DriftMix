@@ -61,6 +61,11 @@ void PadModes::post()
     perf_.setPadMode(muteDown_ || latching_ ? PadMode::Mute : mode_);
 }
 
+bool PadModes::selectedIsDeck() const noexcept
+{
+    return perf_.track(perf_.currentScene(), shell_.selectedTrack()).deck;
+}
+
 bool PadModes::selectedIsNoteTrack() const noexcept
 {
     return perf_.track(perf_.currentScene(), shell_.selectedTrack()).noteTrack;
@@ -356,7 +361,7 @@ bool PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
     case PadMode::Track:
         if (mode_ == PadMode::Track)
             select(pad); // TRACK mode: pad n selects track n; in PLAY the selection stays, as on the stock unit
-        if (mode_ == PadMode::Track && silent_)
+        if (mode_ == PadMode::Track && silent_ && ! perf_.track(perf_.currentScene(), pad).deck)
             break; // TRACK MODE SILENT: it only selects (no note, no pad flash; the fast path's pads are silent)
         if (perf_.padPress(pad, velocity) > 0)
             hit(pad, pad, nowMs);
@@ -384,7 +389,11 @@ void PadModes::solo(int pad, double nowMs)
     soloUsed_ = true;
     if (heldMode_ == PadMode::Mute)
         heldMode_ = PadMode::Play; // OVER 1sec: the held key no longer switches the mode
-    perf_.toggleSolo(perf_.currentScene(), pad);
+    // A DJ must be able to hold MUTE and cut a deck without silencing the other three.
+    if (perf_.track(perf_.currentScene(), pad).deck)
+        perf_.toggleMute(perf_.currentScene(), pad);
+    else
+        perf_.toggleSolo(perf_.currentScene(), pad);
 }
 
 void PadModes::muteOthers(int pad, double nowMs)

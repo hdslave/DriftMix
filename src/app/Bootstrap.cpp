@@ -641,6 +641,8 @@ int run(hal::PlatformSettings settings)
     if (get(settings, "midi", "1") != "0")
         midi = std::make_unique<MidiHost>(platform.midi(), *engine, map, utility, &bus, platform.network(),
                                            platform.inputWake());
+    if (midi)
+        samples.setLinkAudition(midi->proDjLink().auditionTarget());
     // The MIDI controllers (ports whose ROLE is CONTROLLER drive the logical controls).
     ControllerHost controllers(midi.get(), utility);
     // KEYBOARD MAP: the user's key bindings live in the preferences.
@@ -671,7 +673,13 @@ int run(hal::PlatformSettings settings)
     PowerHost power(&platform, &utility, static_cast<double>(base::os::monotonicNs()) / 1e6);
     power.setStandbyHook([&standby] { standby.request(); });
     power.setSources({
-        [&midi] { return midi && midi->wanted().pdjl; },
+        [&midi]
+        {
+            if (! midi)
+                return false;
+            const auto config = midi->wanted();
+            return config.pdjl || config.linkCue;
+        },
         [&platform, &extAudio, &bootStick]
         {
             if (! bootStick.empty())

@@ -17,7 +17,7 @@ inline void deckTransport(DrawList& dl, const UiContext& ctx, RectF r, bool read
     const auto ink = ! ready ? p.text3 : running ? p.bg : p.play;
     draw::controlFace(dl, p, r, face, tokens::radiusS, focused);
     const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-    const float size = std::min({32.0f, r.h * 0.54f, r.w * 0.54f});
+    const float size = std::min({52.0f, r.h * 0.65f, r.w * 0.55f});
     if (running)
     {
         for (float side : {-1.0f, 1.0f})
@@ -31,7 +31,7 @@ inline void deckTransport(DrawList& dl, const UiContext& ctx, RectF r, bool read
         for (int i = 0; i < columns; ++i)
         {
             const float h = size * (1 - static_cast<float>(i) / columns);
-            dl.fill({cx - size * 0.32f + w * static_cast<float>(i), cy - h / 2, w + 0.5f, h}, ink);
+            dl.fill({cx - size * 0.32f + w * static_cast<float>(i), cy - h / 2, w + 1.6f, h}, ink);
         }
     }
     if (focused)

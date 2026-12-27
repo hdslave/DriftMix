@@ -6,7 +6,9 @@
 
 namespace base
 {
-enum class CueInput : std::uint8_t { Off, In1, In2, Stereo };
+enum class CueInput : std::uint8_t { Off, In1, In2, Stereo, Link, LinkSend };
+
+enum class LinkState : std::uint8_t { Off, Waiting, Ready, Preview, MixerPresent, Unavailable, Negotiating, MixerOff, NoSlot };
 
 struct CueSelection
 {

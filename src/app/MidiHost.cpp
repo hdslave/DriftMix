@@ -47,9 +47,10 @@ bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
            a.syncSource == b.syncSource && a.dinPort == b.dinPort && a.usbPort == b.usbPort &&
            a.clockLoss == b.clockLoss && a.clockWhileStopped == b.clockWhileStopped &&
            sameRouting(a.routing, b.routing, a.own, b.own) && a.portIn == b.portIn && a.offsetNs == b.offsetNs &&
-           a.tap == b.tap && a.pdjl == b.pdjl && a.pdjlMaster == b.pdjlMaster && a.pdjlMode == b.pdjlMode &&
-           a.audioSync == b.audioSync && a.audioOffsetMs == b.audioOffsetMs && a.audioSource == b.audioSource &&
-           a.linkStartStop == b.linkStartStop && a.inToMidiTracks == b.inToMidiTracks;
+           a.tap == b.tap && a.pdjl == b.pdjl && a.linkCue == b.linkCue && a.linkSend == b.linkSend &&
+           a.pdjlMaster == b.pdjlMaster && a.pdjlMode == b.pdjlMode && a.audioSync == b.audioSync &&
+           a.audioOffsetMs == b.audioOffsetMs && a.audioSource == b.audioSource && a.linkStartStop == b.linkStartStop &&
+           a.inToMidiTracks == b.inToMidiTracks;
 }
 
 MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
@@ -59,7 +60,7 @@ MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::thre
 {
     auto& hub = engine_.engine().midi().hub();
     ports_ = std::make_unique<midi::PortManager>(hub, map, ccWake);
-    pdjl_ = std::make_unique<pdjl::ProDjLinkListener>(hub, map);
+    pdjl_ = std::make_unique<pdjl::ProDjLinkListener>(hub, map, &engine_.engine().outputs().headphones().linkCue());
     audio_ = std::make_unique<AudioBeatSync>(engine_.engine(), map);
 }
 
@@ -90,10 +91,16 @@ void MidiHost::frame(double nowMs)
         rescan();
         gate_.again(); // the ports are part of what is wanted
     }
+    const auto input = engine_.engine().cueSelection().input;
+    if (applied_ && (applied_->linkCue != (input == base::CueInput::Link || input == base::CueInput::LinkSend) ||
+                     applied_->linkSend != (input == base::CueInput::LinkSend)))
+        gate_.again();
     if (gate_.due({bus_ != nullptr ? bus_->changes() : 0, settings_.revision()}))
     {
         const auto c = wanted();
         linkStartStop_ = c.linkStartStop;
+        if (c.linkSend)
+            pdjl_->audition().setGain(std::clamp(settings_.get("browse.previewVolume", 0), 0.0f, 127.0f) / 127.0f);
         if (! applied_ || ! (*applied_ == c))
         {
             apply(c);
@@ -283,6 +290,9 @@ MidiHost::Config MidiHost::wanted() const
         c.in[0] = true; // the DJS-1000 SYNC button follows MIDI clock for this session
     const int port = std::clamp(intOf(settings_, "midi.syncPort"), 1, kSlots);
     c.pdjl = source == 2;
+    const auto input = engine_.engine().cueSelection().input;
+    c.linkSend = input == base::CueInput::LinkSend;
+    c.linkCue = c.linkSend || input == base::CueInput::Link;
     c.audioSync = source == 3;
     c.linkStartStop = intOf(settings_, "settings.linkStartStop") != 0;
     if (source == 1)
@@ -389,17 +399,20 @@ void MidiHost::apply(const Config& c)
                 (c.portIn[i] != old.portIn[i] || c.offsetNs[i] != old.offsetNs[i] || c.tap[i] != old.tap[i]))
                 attachSlot(s);
         }
-    // PRO DJ LINK: the listener runs while it is the sync source.
+    // Preview does not change the tempo source. Keep the listener alive for either function.
+    pdjl_->setLinkCue(c.linkCue, c.linkSend);
     pdjl_->setMaster(static_cast<pdjl::MasterChoice>(std::clamp(c.pdjlMaster, 0, 4)));
     pdjl_->setMode(static_cast<mrt::BeatGrid::Mode>(std::clamp(c.pdjlMode, 0, 2)));
-    if (c.pdjl && ! pdjl_->running() && (all || ! old.pdjl)) // a failed start is tried again when chosen again
+    if ((c.pdjl || c.linkCue) && ! pdjl_->running() &&
+        (all || c.pdjl != old.pdjl || c.linkCue != old.linkCue ||
+         c.linkSend != old.linkSend)) // a failed start is tried again when chosen again
     {
         if (auto r = pdjl_->start(); ! r)
             APP_LOG_WARN("sync", "PRO DJ LINK: %s (%s)", r.error().message.c_str(), r.error().detail.c_str());
         else
             APP_LOG_INFO("sync", "PRO DJ LINK: listening");
     }
-    else if (! c.pdjl && pdjl_->running())
+    else if (! c.pdjl && ! c.linkCue && pdjl_->running())
         pdjl_->stop();
     // AUDIO IN: the beat tracker's thread runs while it is the sync source. AUDIO IN SOURCE is the input tap's, which
     // AUDIO INPUT BPM hears too.

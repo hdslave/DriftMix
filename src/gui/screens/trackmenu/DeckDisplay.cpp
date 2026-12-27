@@ -55,10 +55,10 @@ std::uint32_t DeckDisplay::inkOf(const DeckView& v, const tokens::Palette& p) no
 void DeckDisplay::nothing(DrawList& dl, const UiContext& ctx, const DeckView* v, RectF area)
 {
     const auto& p = ctx.palette;
-    std::string_view what = "NO SONG", more = "BROWSE loads one: WAV, AIFF, FLAC or MP3";
+    std::string_view what = "NO SONG", more = "Tap to browse WAV, AIFF, FLAC or MP3";
     auto ink = p.text2;
     if (v == nullptr)
-        what = "NO DECK TRACK", more = "TRACK SETTING makes it one";
+        what = "NO PLAYER", more = "Select a deck from 1 to 4";
     else if (v->state == DeckView::State::Loading)
         what = "LOADING", more = v->name;
     else if (v->state == DeckView::State::Failed)

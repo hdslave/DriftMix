@@ -225,3 +225,131 @@ TEST_CASE("DriftMix crossfader starts centered and pairs adjacent decks", "[drif
     CHECK(xf.gain(1) == 1.0f);
     CHECK(xf.gain(2) == 0.0f);
 }
+
+TEST_CASE("DriftMix Link Cue stays on headphones with all four decks live", "[driftmix]")
+{
+    using namespace engine::mix;
+    FourDecks mix;
+    engine::AudioTopology topology;
+    topology.outputs = 31; // four stereo outs and PHONES
+    mix.outputs.setTopology(topology);
+    REQUIRE(mix.outputs.set(RoutingParam::AssignMode, mix.scene, 1));
+    auto& hp = mix.outputs.headphones();
+    LinkCue::Packet packet;
+    packet.fill({0.5f, -0.25f});
+    mix.run();
+    REQUIRE(hp.beginCue({0, base::CueInput::Link}) == 0);
+    REQUIRE(hp.linkCue().push(packet));
+    REQUIRE(hp.linkCue().push(packet));
+    mix.run(4);
+    CHECK(mix.outputs.phonesTap(0)[0] == 0.5f * hp.level());
+    CHECK(mix.outputs.phonesTap(1)[0] == -0.25f * hp.level());
+    REQUIRE(hp.linkCue().push(packet));
+    hp.beginCue({0, base::CueInput::Link, 50});
+    mix.run(4);
+    CHECK(mix.outputs.phonesTap(0)[0] == (0.5f + 10.0f / 64) * 0.5f * hp.level());
+    CHECK(mix.outputs.phonesTap(1)[0] == (-0.25f - 10.0f / 64) * 0.5f * hp.level());
+    REQUIRE(hp.linkCue().push(packet));
+    hp.beginCue({0, base::CueInput::Link, base::CueSelection::kSplit});
+    mix.run(4);
+    CHECK(mix.outputs.phonesTap(0)[0] == 0.125f * hp.level());
+    CHECK(mix.outputs.phonesTap(1)[0] == 0);
+    CHECK(mix.b.master.l[0] == 10.0f / 64);
+    CHECK(mix.b.master.r[0] == -10.0f / 64);
+    const auto& out = mix.outputs.outputs().ch;
+    for (unsigned t = 0; t < base::kDecks; ++t)
+    {
+        const auto level = static_cast<float>(t + 1) / 64;
+        CHECK(out[t * 2][0] == level);
+        CHECK(out[t * 2 + 1][0] == -level);
+    }
+    hp.linkCue().flush();
+    mix.run(2);
+    CHECK(mix.outputs.phonesTap(0)[0] == 0);
+    CHECK(mix.outputs.phonesTap(1)[0] == 0);
+}
+
+TEST_CASE("DriftMix Link Cue converts the preview rate, bounds backlog and recovers from loss", "[driftmix]")
+{
+    using engine::mix::LinkCue;
+    LinkCue cue;
+    LinkCue::Packet packet{};
+    std::array<float, base::kBlockFrames> l{}, r{};
+    const auto read = [&](bool selected = true)
+    {
+        l.fill(0);
+        r.fill(0);
+        cue.mix(l.data(), r.data(), selected);
+    };
+    cue.prepare(44100);
+    for (unsigned i = 0; i < packet.size(); ++i)
+        packet[i] = {static_cast<float>(i) / 512, 0};
+    REQUIRE(cue.push(packet));
+    read();
+    CHECK(l.back() == 0);
+    REQUIRE(cue.push(packet));
+    read();
+    read();
+    CHECK(std::abs(l.front() - (64.0f * 48000 / 44100 / 512)) < 0.00001f);
+    for (int i = 0; i < 12; ++i)
+        read();
+    CHECK(l.front() == 0);
+    CHECK(l.back() == 0);
+    packet.fill({0.125f, 0.5f});
+    REQUIRE(cue.push(packet));
+    read();
+    CHECK(r.back() == 0);
+    REQUIRE(cue.push(packet));
+    read();
+    CHECK(r.back() == 0.5f);
+    read(false);
+    CHECK(r.back() == 0);
+    read();
+    CHECK(r.front() == 0);
+    cue.prepare(48000);
+    for (int i = 0; i < 6; ++i)
+    {
+        packet.fill({static_cast<float>(i) / 8, 0});
+        REQUIRE(cue.push(packet));
+    }
+    CHECK_FALSE(cue.push(packet));
+    read();
+    CHECK(l.back() == 0.5f); // resumed at latest packet pair
+    cue.flush();
+    packet.fill({-0.125f, 0});
+    REQUIRE(cue.push(packet));
+    REQUIRE(cue.push(packet));
+    read();
+    CHECK(l.back() == 0);
+    read();
+    CHECK(l.back() == -0.125f);
+}
+
+TEST_CASE("DriftMix Link Cue keeps time across repeated ring wraps and uneven packet arrivals", "[driftmix]")
+{
+    using engine::mix::LinkCue;
+    LinkCue cue;
+    cue.prepare(44100);
+    LinkCue::Packet packet;
+    packet.fill({0.25f, -0.125f});
+    std::array<float, base::kBlockFrames> l{}, r{};
+    // Every 7 ms, with up to 2 ms late delivery. Check every frame across one minute of engine time.
+    int next = 0;
+    bool lost = false, full = false;
+    for (int frame = 0; frame < 60 * 44100; frame += base::kBlockFrames)
+    {
+        while (frame * 1000LL >= (7 * next + next % 3) * 44100LL)
+        {
+            full |= ! cue.push(packet);
+            ++next;
+        }
+        l.fill(0);
+        r.fill(0);
+        cue.mix(l.data(), r.data(), true);
+        if (frame > 1024)
+            for (std::size_t i = 0; i < l.size(); ++i)
+                lost |= l[i] != 0.25f || r[i] != -0.125f;
+    }
+    CHECK_FALSE(full);
+    CHECK_FALSE(lost);
+}

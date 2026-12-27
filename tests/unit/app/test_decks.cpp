@@ -4,12 +4,16 @@
 #include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
+#include "app/MidiHost.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/XyPad.h"
 #include "app/views/Areas.h"
+#include "platform/shared/display/MemorySurface.h"
+#include "platform/shared/input/QueuedPanel.h"
+#include "platform/shared/midi/LoopbackMidi.h"
 
 #include "base/threads/ThreadMap.h"
 #include "base/os/Memory.h"
@@ -595,12 +599,11 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     REQUIRE(rig.track(0, 0).deck.hotCues.size() == 1);
     CHECK(rig.track(0, 0).deck.hotCues[0].pad == 0);
     const bool quantized = rig.track(0, 0).deck.quantize;
-    const auto key = [](int i) { return 16 + 60 + 128.5f * static_cast<float>(i); };
-    tap(key(4), 494);
+    tap(657, 494);
     CHECK(rig.track(0, 0).deck.quantize != quantized);
-    tap(key(5), 494); // JOG: NUDGE
+    tap(784, 494); // JOG: NUDGE
     CHECK(rig.track(0, 0).deck.nudge);
-    tap(key(6), 494); // STRIP: SEARCH
+    tap(906, 494); // STRIP: SEARCH
     draw();
     CHECK(rig.decks->strip(0) == app::DeckHost::Strip::Search);
 
@@ -1168,6 +1171,133 @@ TEST_CASE("app: a song that is still being opened follows its track, and a cue b
     CHECK(rig.track(1, 6).deck.hotCues.empty());
 }
 
+TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]")
+{
+    Rig rig("driftmix-pads");
+    rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}});
+    for (int i = 0; i < base::kDecks; ++i)
+        REQUIRE(rig.ready(i));
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    platform::shared::LoopbackMidiSystem system(0);
+    const auto map = base::threads::desktopThreadMap();
+    app::MidiHost midi(system, rig.engine, map, settings, &rig.bus);
+    rig.samples.setLinkAudition(midi.proDjLink().auditionTarget());
+    app::AppContext context;
+    context.settings = &settings;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    context.midi = &midi;
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                               fs::path {}, context);
+    auto& shell = host->shell();
+    platform::shared::MemorySurface screen({800, 480});
+    double now = 1000;
+    const auto draw = [&] {
+        rig.run(4);
+        host->frame(screen, now += 50);
+    };
+    using C = hal::Control;
+    using K = hal::ControlEvent::Kind;
+    platform::shared::QueuedPanel panel;
+    REQUIRE(rig.engine.attachPanel(panel).ok());
+    const auto send = [&](hal::ControlEvent event) {
+        REQUIRE(panel.inject(event));
+        REQUIRE(panel.pop(event));
+        host->control(event, ++now);
+    };
+    const auto down = [&](C key) { send({K::Press, key, 100}); };
+    const auto up = [&](C key) { send({K::Release, key, 0}); };
+    const auto tap = [&](C key) {
+        down(key);
+        up(key);
+        draw();
+    };
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(C::PadModeTrack);
+    for (int i = 1; i <= base::kDecks; ++i)
+    {
+        tap(hal::pad(i));
+        CHECK(shell.state().selectedTrack == i);
+        CHECK(rig.status(i - 1).playing);
+    }
+    const auto played = rig.engine.triggers().hits();
+    tap(C::Pad5);
+    tap(C::Pad16);
+    CHECK(rig.engine.triggers().hits() == played);
+    CHECK(shell.state().selectedTrack == 4);
+    tap(C::Pad2);
+    CHECK_FALSE(rig.status(1).playing);
+    CHECK(rig.status(0).playing);
+    CHECK(rig.status(2).playing);
+    CHECK(rig.status(3).playing);
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-decks.ppm"));
+
+    down(C::PadModeMute);
+    tap(C::Pad1);
+    up(C::PadModeMute);
+    CHECK(rig.bus.project().scenes[0].patterns[0].trackMutes[0]);
+    CHECK(shell.values().get("track.mute", 0) == 1);
+    CHECK(shell.values().get("track.solo", 0) == 0);
+    CHECK(rig.status(0).playing);
+    tap(C::PadModeMute);
+    tap(C::Pad1);
+    CHECK(shell.values().get("track.mute", 0) == 0);
+    CHECK(rig.status(0).playing);
+
+    tap(C::PadModeSlice);
+    tap(C::Pad3);
+    REQUIRE(rig.track(0, 1).deck.hotCues.size() == 1);
+    CHECK(rig.track(0, 1).deck.hotCues.front().pad == 2);
+    tap(C::Pad3);
+    CHECK(rig.status(1).playing);
+    down(C::Shift);
+    tap(C::Pad3);
+    up(C::Shift);
+    CHECK(rig.track(0, 1).deck.hotCues.empty());
+
+    tap(C::PadModeScale);
+    tap(C::Pad4);
+    CHECK(rig.status(1).key == 3);
+    down(C::Shift);
+    tap(C::Pad3);
+    up(C::Shift);
+    CHECK(rig.status(1).key == -2);
+    CHECK(rig.status(1).playing);
+    CHECK(rig.status(2).key == 0);
+    const auto capture = [&](std::string_view id, const char* path) {
+        REQUIRE(shell.open(id));
+        for (int frame = 0; frame < 7; ++frame)
+            draw(); // follow the entry fade even on panels without animated meters
+        REQUIRE(host->writeScreenshot(path));
+    };
+    capture(gui::screens::kDeckScreen, APP_ARTIFACT_DIR "/driftmix-player.ppm");
+    tap(C::Pad1);
+    CHECK(rig.status(1).key == 0);
+    capture("mixer", APP_ARTIFACT_DIR "/driftmix-mixer.ppm");
+    engine::AudioTopology topology;
+    topology.outputs = 31; // four stereo pairs and headphones
+    rig.engine.engine().outputs().setTopology(topology);
+    REQUIRE(shell.command({"mixer.setCue", 5, static_cast<int>(base::CueInput::Link)}));
+    capture("mixer.cue", APP_ARTIFACT_DIR "/driftmix-cue.ppm");
+    REQUIRE(shell.command({"mixer.setCue", 0, 0}));
+    capture("mixer.sync", APP_ARTIFACT_DIR "/driftmix-sync.ppm");
+    capture("xfader", APP_ARTIFACT_DIR "/driftmix-xfader.ppm");
+    const auto pressAt = [&](int x, int y) {
+        for (auto kind : {hal::TouchEvent::Kind::Down, hal::TouchEvent::Kind::Up})
+            host->touch({kind, x, y}, ++now);
+        draw();
+    };
+    pressAt(680, 285); // bottom left of the larger XFADER ON target on an 800x480 panel
+    CHECK(shell.values().get("xf.enabled", 0) == 0);
+    pressAt(680, 285);
+    CHECK(shell.values().get("xf.enabled", 0) == 1);
+    pressAt(570, 285);
+    CHECK(shell.values().get("xf.strip", 0) == 1);
+    panel.stop();
+}
+
 TEST_CASE("DriftMix console controls address the touched deck and the selected bus", "[driftmix]")
 {
     Rig rig("driftmix-console");
@@ -1231,12 +1361,12 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(rig.engine.engine().cueSelection().pads == 0);
     const auto bars = [&] {
         return std::ranges::count_if(dl.commands(), [](const auto& c) {
-            return c.op == gui::DrawCmd::Op::Fill && c.rect.x > 75 && c.rect.x < 114 &&
-                   c.rect.y > 430 && c.rect.y < 436 && c.rect.w > 7 && c.rect.w < 9 && c.rect.h > 30;
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x > 85 && c.rect.x < 120 &&
+                   c.rect.y > 410 && c.rect.y < 416 && c.rect.w > 13 && c.rect.w < 14 && c.rect.h >= 50;
         });
     };
     CHECK(bars() == 0);
-    tap(90, 450);
+    tap(182, 404); // inside the larger play target, clear of SYNC
     draw();
     CHECK(rig.status(0).playing);
     CHECK(bars() == 2);
@@ -1249,6 +1379,9 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(shell.state().selectedTrack == 2);
     CHECK(drew("+4 BEATS"));
     CHECK(drew("LOOP IN"));
+    CHECK(drew("LOOP OUT"));
+    CHECK(drew("HALVE"));
+    CHECK(drew("DOUBLE"));
     tap(840, 552);
     CHECK(rig.status(1).loop.slip);
     tap(86, 552);
@@ -1338,4 +1471,111 @@ TEST_CASE("DriftMix refuses a low-memory replacement before disturbing a live se
     CHECK(rig.status(0).playing);
     CHECK(rig.status(1).playing);
     CHECK(rig.status(3).playing);
+}
+
+TEST_CASE("DriftMix Link Send auditions a browser section without loading or leaking to master", "[driftmix]")
+{
+    Rig rig("driftmix-link-send");
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    settings.set("browse.preview", 0, 1);
+    settings.set("browse.previewMonitor", 0, 0); // even MASTER + HEADPHONES must never leak a send
+    const auto map = base::threads::desktopThreadMap();
+    platform::shared::LoopbackMidiSystem system(0);
+    app::MidiHost midi(system, rig.engine, map, settings, &rig.bus);
+    rig.samples.setLinkAudition(midi.proDjLink().auditionTarget());
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.settings = &settings;
+    context.midi = &midi;
+    context.decks = rig.decks.get();
+    const auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                                     fs::path{}, context);
+    auto& shell = host->shell();
+    REQUIRE(shell.open("mixer.cue"));
+    gui::DrawList dl;
+    double now = 1000;
+    const auto draw = [&]
+    {
+        dl.clear();
+        shell.frame(dl, now += 250);
+    };
+    const auto tap = [&](float x, float y)
+    {
+        using Kind = hal::TouchEvent::Kind;
+        for (auto kind : {Kind::Down, Kind::Up})
+            host->touch({kind, static_cast<int>(std::lround(x / gui::touch::kToCanvas)),
+                         static_cast<int>(std::lround(y / gui::touch::kToCanvas))},
+                        ++now);
+        draw();
+    };
+    draw();
+    tap(310, 590);
+    REQUIRE(midi.wanted().linkSend);
+    REQUIRE_FALSE(midi.wanted().pdjl);
+    REQUIRE(shell.open("track.browse"));
+    draw();
+    const auto row = [&](std::string_view name)
+    {
+        const auto* view = shell.viewAs<gui::screens::BrowseView>("browse");
+        for (std::size_t i = 0; i < view->rows.size(); ++i)
+            if (view->rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    REQUIRE(shell.command({"browse.toggle", row("Library")}));
+    REQUIRE(rig.wait([&] { return row("Samples") >= 0; }));
+    REQUIRE(shell.command({"browse.toggle", row("Samples")}));
+    REQUIRE(rig.wait([&] { return row("one.wav") >= 0; }));
+    draw();
+    const int song = row("one.wav");
+    const auto turn = [&](int n) {
+        host->control({hal::ControlEvent::Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(n)}, ++now);
+        draw();
+    };
+    turn(-20);
+    for (int i = 0; i < song; ++i)
+        turn(1);
+    const auto shows = [&](std::string_view label) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == label;
+        });
+    };
+    REQUIRE(shows("LINK SEND"));
+    CHECK_FALSE(shows("INPUT"));
+    REQUIRE(shows("TAP TO SEEK   0%"));
+    auto& source = midi.proDjLink().audition();
+    REQUIRE(rig.wait([&] { return source.generation() != 0; }));
+    CHECK_FALSE(rig.engine.engine().preview().active());
+    CHECK(rig.run(8) == 0.0f);
+    const auto serial = source.generation();
+    CHECK_FALSE(shell.command({"browse.linkSection", song, 1000}));
+    REQUIRE(shell.command({"browse.linkSection", song, 250}));
+    tap(768, 176);
+    CHECK(shows("TAP TO SEEK   90%"));
+    platform::shared::MemorySurface screen({800, 480});
+    for (int frame = 0; frame < 7; ++frame)
+        host->frame(screen, now += 50);
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-browse.ppm"));
+    REQUIRE(rig.wait([&] { return source.generation() && source.generation() != serial; }));
+    int packets = 0;
+    bool audible = false;
+    while (source.generation() && packets < 120)
+    {
+        engine::mix::LinkCue::Packet data{};
+        source.render(source.generation(), data);
+        audible |= std::any_of(data.begin(), data.end(), [](auto s) { return std::abs(s.left) > 0.01f; });
+        ++packets;
+    }
+    CHECK(audible);
+    CHECK(packets >= 71);
+    CHECK(packets <= 73); // last 10% of five seconds, at 7 ms per packet
+    CHECK(rig.run(10) == 0.0f);
+    CHECK_FALSE(rig.status(0).playing);
+    CHECK(rig.track(0, 0).deck.hotCues.empty());
+    REQUIRE(shell.command({"browse.linkSection", song, 450}));
+    REQUIRE(shell.command({"mixer.setCue", 0, 0}));
+    CHECK_FALSE(midi.wanted().linkSend);
+    CHECK_FALSE(source.generation());
+    CHECK_FALSE(rig.engine.engine().preview().active());
 }

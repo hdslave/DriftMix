@@ -22,6 +22,7 @@ app_module(engine
         midi_rt/OutScheduler.cpp
         midi_rt/TxTrack.cpp
         mix/HeadphoneRouter.cpp
+        mix/LinkCue.cpp
         mix/InputMonitor.cpp
         mix/MasterMeter.cpp
         mix/SignalScope.cpp

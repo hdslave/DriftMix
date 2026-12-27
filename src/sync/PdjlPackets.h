@@ -53,6 +53,7 @@ struct Packet
     std::uint32_t nextBeatMs = 0, nextBarMs = 0; // beat
 
     std::string_view deviceName() const noexcept;
+    bool touchAudio = false, protectedLink = false;
     bool master() const noexcept { return (flags & flags::kMaster) != 0; }
     bool playing() const noexcept { return (flags & flags::kPlaying) != 0; }
     // BPM with the pitch applied (0 = no track).

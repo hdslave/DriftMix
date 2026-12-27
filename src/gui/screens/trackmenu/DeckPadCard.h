@@ -39,7 +39,7 @@ public:
     bool dirty(const DeckView* v, double nowMs) const;
 
 private:
-    static constexpr float kHead = 44, kHoldW = 92;
+    static constexpr float kHead = 56, kHoldW = 96;
     RectF holdKey() const noexcept { return {area_.right() - kHoldW, area_.y, kHoldW, kHead - 6}; }
     bool plays(const DeckView* v) const { return v != nullptr && v->ready() && v->padActive; }
 

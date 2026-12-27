@@ -4,6 +4,7 @@
 // and asks for changes with UiCommands (browse/Commands.md). Null: "Library not available".
 #pragma once
 
+#include "base/CueSelection.h"
 #include "gui/widgets/ListTable.h"
 
 #include <cstdint>
@@ -30,6 +31,8 @@ struct BrowseView
     bool canTrash = false;
     bool canRename = false;
     bool assignedEmpty = true;              // the selected track has no sample (ASSIGNED SAMPLE, UNLOAD disabled)
+    bool linkSend = false;
+    base::LinkState linkState = base::LinkState::Off;
     bool previewing = false;                // the focused file plays (▶ PREVIEW)
     float loading = -1;                     // the load's progress 0–1, < 0 none
     int loadingRow = -1;

@@ -1,9 +1,16 @@
 // XFADER (freesp16) in the Frame area (app/views/frame/XfaderViews.cpp): the xf.* values — HP A / HP B / AUTO
 // LENGTH / TOUCH STRIP kept as preferences, the fader for the session only — the view "xfader" toggling a track's
 // group in the pattern (undoable).
+#include "app/EngineHost.h"
+#include "app/GuiHost.h"
+#include "app/MidiHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
+#include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
+#include "gui/screens/mixer/MixerView.h"
+#include "platform/shared/midi/LoopbackMidi.h"
 
 #include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
@@ -13,6 +20,9 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <string>
 
 namespace
@@ -124,4 +134,84 @@ TEST_CASE("performance views: XY FX and XFADER share one touch strip")
     CHECK(v.get("xy.strip", 0) == 0.0f);
     CHECK(v.get("xf.strip", 0) == 1.0f);
     CHECK(r.settings.text("xy.strip") == "0");
+}
+
+TEST_CASE("DriftMix Link Cue needs a phones bus, preserves deck cues and leaves sync alone", "[driftmix]")
+{
+    edit::CommandBus bus;
+    app::SettingsValues settings;
+    settings.attachProject(&bus);
+    app::EngineHost engine(10, 2, 44100.0, app::EngineHost::ChannelMap::UnitCodecs);
+    engine.sync().installProject(bus.project());
+    platform::shared::LoopbackMidiSystem system(0);
+    const auto map = base::threads::desktopThreadMap();
+    app::MidiHost midi(system, engine, map, settings, &bus);
+    app::AppContext ctx;
+    ctx.bus = &bus;
+    ctx.engine = &engine;
+    ctx.settings = &settings;
+    app::UiRouter router;
+    app::registerFrameArea(router, ctx);
+    const auto view = [&] { return static_cast<const gui::screens::MixerView*>(router.view("mixer")); };
+    constexpr int link = static_cast<int>(base::CueInput::Link);
+    REQUIRE(view());
+    CHECK_FALSE(view()->linkAvailable);
+    CHECK_FALSE(router.command({"mixer.setCue", 0, link}));
+    ctx.midi = &midi;
+    REQUIRE(view()->linkAvailable);
+    const auto before = midi.wanted();
+    CHECK_FALSE(before.linkCue);
+    REQUIRE(router.command({"mixer.cueBlend", 35}));
+    REQUIRE(router.command({"mixer.setCue", 5, link}));
+    CHECK(view()->cue.pads == 5);
+    CHECK(view()->cue.blend == 35);
+    CHECK(midi.wanted().linkCue);
+    CHECK(midi.wanted().syncSource == before.syncSource);
+    CHECK(midi.wanted().pdjl == before.pdjl);
+    CHECK_FALSE(router.command({"mixer.setCue", 0, link + 1}));
+    REQUIRE(router.command({"mixer.setCue", 5, static_cast<int>(base::CueInput::In1)}));
+    CHECK_FALSE(midi.wanted().linkCue);
+    CHECK(view()->cue.pads == 5);
+    REQUIRE(router.command({"mixer.setCue", 0, 0}));
+    CHECK_FALSE(view()->cue.active());
+    const auto guiHost = std::make_unique<app::GuiHost>(bus, &engine, "", std::filesystem::path{}, ctx);
+    auto& shell = guiHost->shell();
+    REQUIRE(shell.open("mixer.cue"));
+    gui::DrawList dl;
+    double now = 1000;
+    shell.frame(dl, now);
+    const auto tap = [&](float x)
+    {
+        using Kind = hal::TouchEvent::Kind;
+        for (auto kind : {Kind::Down, Kind::Up})
+            guiHost->touch({kind, static_cast<int>(std::lround(x / gui::touch::kToCanvas)),
+                            static_cast<int>(std::lround(590 / gui::touch::kToCanvas))},
+                           ++now);
+        dl.clear();
+        shell.frame(dl, now += 300);
+    };
+    const auto drew = [&](std::string_view label)
+    {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd)
+                                   { return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label; });
+    };
+    REQUIRE(drew("LINK CUE"));
+    REQUIRE(drew("LINK SEND"));
+    tap(120);
+    REQUIRE(midi.wanted().linkCue);
+    CHECK(drew("WAITING FOR LINK PLAYER")); // the next MIDI frame will start the listener
+    tap(120);
+    CHECK_FALSE(midi.wanted().linkCue);
+    tap(120);
+    tap(490);
+    CHECK(engine.engine().cueSelection().input == base::CueInput::In1);
+    tap(120);
+    tap(1150);
+    CHECK_FALSE(engine.engine().cueSelection().active());
+    engine::AudioTopology mainOnly;
+    engine.engine().outputs().setTopology(mainOnly);
+    CHECK_FALSE(view()->linkAvailable);
+    CHECK_FALSE(router.command({"mixer.setCue", 0, link}));
+    tap(120);
+    CHECK_FALSE(midi.wanted().linkCue);
 }

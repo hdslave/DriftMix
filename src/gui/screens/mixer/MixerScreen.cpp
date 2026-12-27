@@ -21,13 +21,19 @@ namespace gui::screens
 namespace
 {
 using Kind = hal::ControlEvent::Kind;
-constexpr float kPitch = 314, kWidth = 306, kTop = 259, kBottom = 398;
+constexpr float kPitch = 314, kWidth = 306, kTop = 241, kBottom = 378;
 constexpr RectF card(int t) { return {16 + kPitch * static_cast<float>(t - 1), layout::contentTop, kWidth, 402}; }
 constexpr RectF action(int i) { return {16 + static_cast<float>(i) * 139, 566, 135, 66}; }
 constexpr RectF button(float x, int i)
 {
-    return {x + 10 + 147 * static_cast<float>(i % 2), i < 2 ? 420.0f : 486.0f, 139, 58};
+    if (i == 0)
+        return {x + 9, 398, 166, 82};
+    if (i == 1)
+        return {x + 181, 398, 116, 82};
+    return {x + 9 + 147 * static_cast<float>(i - 2), 486, 141, 60};
 }
+static_assert(button(0, 0).x + button(0, 0).w < button(0, 1).x);
+static_assert(button(0, 0).y + button(0, 0).h < button(0, 2).y);
 constexpr std::string_view kActions[] = {"MIXER", "MIDI SEQ", "SEND A", "SEND B", "MASTER", "HP CUE", "XFADER", "INTERNAL", "SYNC I/O"};
 constexpr float marker(float volume) { return kBottom - (kBottom - kTop) * volume / 127.0f; }
 
@@ -48,12 +54,12 @@ void meter(DrawList& dl, const UiContext& ctx, const EngineFeeds::Level& level, 
 void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x, std::uint32_t ink)
 {
     const auto& p = ctx.palette;
-    dl.fill({x + 12, 252, 282, 104}, p.bg, 6);
+    dl.fill({x + 12, 232, 282, 104}, p.bg, 6);
     if (! song.ready())
     {
         const auto text = song.state == DeckView::State::Failed ? "READ ERROR" :
                           song.state == DeckView::State::Loading ? "LOADING" : "LOAD SONG";
-        dl.text(x + 153, 304, Align::Centre, TextStyleId::ValueS, p.text2, text);
+        dl.text(x + 153, 284, Align::Centre, TextStyleId::ValueS, p.text2, text);
         return;
     }
     // The overview is already averaged in the decoder. Combine all three bands for
@@ -75,49 +81,49 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
             }
             const float h = 2 + std::min(68.0f, static_cast<float>(peak + 3 * sum / (end - first)) * 0.08f);
             const float at = x + 18 + 2 * static_cast<float>(i);
-            dl.fill({at, 329 - h, 2, h}, at < head ? p.text3 : ink);
+            dl.fill({at, 309 - h, 2, h}, at < head ? p.text3 : ink);
         }
     if (song.length > 0)
         for (const auto cue : song.hotCues)
             if (cue >= 0 && cue < song.length)
-                dl.fill({x + 16 + 270 * static_cast<float>(cue / song.length), 256, 5, 8}, p.warn);
+                dl.fill({x + 16 + 270 * static_cast<float>(cue / song.length), 236, 5, 8}, p.warn);
     if (song.length > 0 && (song.loop.active || song.loop.pending() || song.loop.slip))
     {
         const auto at = [&](double t) { return x + 18 + 270 * static_cast<float>(t / song.length); };
         if (song.loop.active)
-            dl.fill({at(song.loop.in), 323, std::max(4.0f, at(song.loop.out) - at(song.loop.in)), 6}, p.warn);
+            dl.fill({at(song.loop.in), 303, std::max(4.0f, at(song.loop.out) - at(song.loop.in)), 6}, p.warn);
         if (song.loop.returning >= 0)
-            dl.fill({at(song.loop.returning), 256, 3, 75}, p.accent);
+            dl.fill({at(song.loop.returning), 236, 3, 75}, p.accent);
         FixedText<24> label;
         if (song.loop.active && song.beat > 0)
             label.format("%s %.3g", song.loop.slip ? "SLIP" : "LOOP", (song.loop.out - song.loop.in) / song.beat);
         else
             label.set(song.loop.pending() ? "SET OUT" : song.loop.active ? (song.loop.slip ? "SLIP LOOP" : "LOOP") : "SLIP");
         const float left = song.fraction() < 0.5f ? x + 164 : x + 20;
-        dl.fill({left, 257, 124, 26}, p.bg, 4);
-        dl.text(left + 62, 270, Align::Centre, TextStyleId::Caption, p.warn, label.view());
+        dl.fill({left, 237, 124, 26}, p.bg, 4);
+        dl.text(left + 62, 250, Align::Centre, TextStyleId::Caption, p.warn, label.view());
     }
-    dl.fill({head - 3, 256, 7, 75}, p.bg);
-    dl.fill({head - 1, 256, 3, 75}, p.text1);
+    dl.fill({head - 3, 236, 7, 75}, p.bg);
+    dl.fill({head - 1, 236, 3, 75}, p.text1);
     const int beat = song.beatOfBar(song.seconds);
     for (int i = 0; i < 4; ++i)
     {
         const bool active = beat == i;
-        dl.fill({x + 18 + 69 * static_cast<float>(i), 338, 63, 10}, active ? ink : p.surface3, 2);
+        dl.fill({x + 18 + 69 * static_cast<float>(i), 318, 63, 10}, active ? ink : p.surface3, 2);
     }
     const int left = static_cast<int>(std::ceil(std::max(0.0, song.length - song.seconds)));
     FixedText<32> time, bpm;
     time.format("-%02d:%02d", left / 60, left % 60);
     if (! song.error.empty())
-        bpm.set("NO DISK");
+        bpm.set("READ ERROR");
     else if (song.waiting)
         bpm.set("BUFFERING");
     else if (song.bpm() > 0)
         bpm.format("%.1f BPM", song.bpm());
     else
         bpm.set(song.searching ? "ANALYSING" : "FREE");
-    dl.text(x + 14, 375, Align::Left, TextStyleId::ValueS, left <= 30 ? p.warn : p.text1, time.view());
-    dl.text(x + 292, 375, Align::Right, TextStyleId::Label,
+    dl.text(x + 14, 355, Align::Left, TextStyleId::ValueS, left <= 30 ? p.warn : p.text1, time.view());
+    dl.text(x + 292, 355, Align::Right, TextStyleId::Label,
             ! song.error.empty() || song.waiting ? p.warn : song.sync ? p.accent : p.text1, bpm.view());
 }
 
@@ -167,13 +173,13 @@ public:
             char buf[128];
             const auto name = TrackTile::middleTruncate(d.name.empty() ? "No song" : d.name, 280,
                                                         TextStyleId::Label, ctx.measure, buf, sizeof buf);
-            dl.text(x + 14, 222, Align::Left, TextStyleId::Label, p.text1, name);
+            dl.text(x + 14, 213, Align::Left, TextStyleId::Label, p.text1, name);
             if (mixer_)
                 strip(dl, ctx, t, x, selected);
             else
                 timeline(dl, ctx, d, x, ink);
             if (! mixer_)
-                meter(dl, ctx, host_->feeds().track(t), {x + 14, 394, 278, 20});
+                meter(dl, ctx, host_->feeds().track(t), {x + 14, 373, 278, 20});
             deckTransport(dl, ctx, button(x, 0), d.ready(), d.playing && ! d.cueing);
             const bool takeTempo = ! mixer_ && host_->state().shift;
             Button::draw(dl, ctx, button(x, 1), {mixer_ ? "MUTE" : takeTempo ? "SET BPM" : "SYNC",
@@ -263,10 +269,10 @@ public:
                 if (selected == t && x < r.x + 110)
                     fader_.begin(t, y, marker(trackParam(*host_, "track.volume", t)));
             }
-            else if (y < 416 && (selected == t || (! mixer_ && y >= 246)))
+            else if (y < 395 && (selected == t || (! mixer_ && y >= 230)))
             {
                 const auto* song = host_->viewAs<DeckView>(kDeckView);
-                if (song && song->ready() && ! mixer_ && y >= 246)
+                if (song && song->ready() && ! mixer_ && y >= 230)
                     host_->open(kDeckScreen);
                 else
                     host_->open(song && song->state == DeckView::State::Empty ? "track.browse" : "track.menu");
@@ -315,7 +321,7 @@ private:
         }
         dl.fill({x + 14, marker(volume) - 11, 78, 22}, selected ? p.accent : p.text2, 4);
         dl.fill({x + 20, marker(volume) - 1, 66, 2}, p.bg);
-        meter(dl, ctx, host_->feeds().track(t), {x + 112, 256, 174, 20});
+        meter(dl, ctx, host_->feeds().track(t), {x + 112, 236, 174, 20});
         constexpr std::string_view keys[] = {"track.volume", "send.amount", "track.sendB"};
         constexpr std::string_view names[] = {"LEVEL", "SEND A", "SEND B"};
         for (int i = 0; i < 3; ++i)
@@ -323,7 +329,7 @@ private:
             FixedText<12> number;
             const auto amount = trackParam(*host_, keys[i], t);
             number.format("%d", static_cast<int>(amount));
-            const float y = 302 + 42 * static_cast<float>(i);
+            const float y = 282 + 42 * static_cast<float>(i);
             dl.text(x + 112, y, Align::Left, TextStyleId::Label, p.text2, names[i]);
             dl.text(x + 286, y, Align::Right, TextStyleId::ValueS, p.text1, number.view());
             dl.fill({x + 112, y + 16, 174, 4}, p.surface3, 2);
@@ -368,10 +374,10 @@ public:
         drawKey(dl, ctx, 5, port.view(), source == 1);
         drawKey(dl, ctx, kPlayerChoice, master[value("pdjl.master", 4)], source == 2);
         drawKey(dl, ctx, 7, mode[value("pdjl.syncMode", 2)], source == 2);
-        drawKey(dl, ctx, 8, value("midi.clockLoss", 1) ? "LOSS STOP" : "HOLD BPM", false);
+        drawKey(dl, ctx, 8, value("midi.clockLoss", 1) ? "STOP ON LOSS" : "HOLD BPM", false);
         drawKey(dl, ctx, 9, "SYNC SETUP", false);
         dl.text(24, 413, Align::Left, TextStyleId::BodyStrong, p.text2, "MIDI OUTPUT");
-        dl.text(1250, 413, Align::Right, TextStyleId::Label, p.text2, "ARM STEP OUT ON EACH MIDI SEQUENCER");
+        dl.text(1250, 413, Align::Right, TextStyleId::Label, p.text2, "ENABLE STEP OUT PER MIDI SEQUENCER");
         for (int i = 0; i < 5; ++i)
         {
             drawKey(dl, ctx, i + 10, outputNames_[i], value(outputs_[i], 1) == 1);

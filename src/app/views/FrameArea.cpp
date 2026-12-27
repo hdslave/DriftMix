@@ -7,6 +7,7 @@
 #include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/MidiHost.h"
+#include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
@@ -330,7 +331,11 @@ struct FrameState
         if (changes.touches(edit::Structure::Project))
         {
             if (ctx.engine != nullptr)
+            {
+                if (ctx.samples && ctx.engine->engine().cueSelection().input == base::CueInput::LinkSend)
+                    ctx.samples->preview().stop();
                 ctx.engine->engine().setCueSelection({});
+            }
             openedGeneration = ctx.bus->generation();
             requestedScene = requestedPattern = -1; // a switch still on its way was the last project's
             requestedTempo = false;
@@ -560,6 +565,20 @@ struct FrameState
         chain(base::inOrder(base::kMasterFxSlots, scene.masterOrder), mixer.masterFx, mixer.masterDevices);
         mixer.busPage = busPage;
         mixer.cue = ctx.engine != nullptr ? ctx.engine->engine().cueSelection() : base::CueSelection{};
+        mixer.linkAvailable = ctx.midi && ctx.engine && ctx.engine->engine().outputs().hasPhones();
+        mixer.sendAvailable = ctx.midi && ctx.samples && ctx.samples->hasLinkAudition();
+        mixer.linkState = base::LinkState::Off;
+        mixer.linkSource = 0;
+        const bool sending = mixer.cue.input == base::CueInput::LinkSend;
+        if (sending || mixer.cue.input == base::CueInput::Link)
+        {
+            mixer.linkState = base::LinkState::Unavailable;
+            if (sending ? mixer.sendAvailable : mixer.linkAvailable)
+            {
+                mixer.linkState = ctx.midi->proDjLink().linkState();
+                mixer.linkSource = ctx.midi->proDjLink().cueSource();
+            }
+        }
         return &mixer;
     }
 
@@ -740,11 +759,19 @@ void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s
     r.addView("mixer", [s] { return static_cast<const void*>(s->mixerView()); });
     r.addCommand("mixer.setCue", [s](const UiCommand& c) {
         if (s->ctx.engine == nullptr || c.a < 0 || c.a > static_cast<int>(base::kDeckMask) ||
-            c.b < 0 || c.b > static_cast<int>(base::CueInput::Stereo))
+            c.b < 0 || c.b > static_cast<int>(base::CueInput::LinkSend))
             return false;
         auto& engine = s->ctx.engine->engine();
-        engine.setCueSelection({static_cast<std::uint16_t>(c.a), static_cast<base::CueInput>(c.b),
-                                engine.cueSelection().blend});
+        if (c.b == static_cast<int>(base::CueInput::Link) && (! s->ctx.midi || ! engine.outputs().hasPhones()))
+            return false;
+        const auto input = static_cast<base::CueInput>(c.b);
+        const bool send = input == base::CueInput::LinkSend;
+        if (send && (! s->ctx.midi || ! s->ctx.samples || ! s->ctx.samples->hasLinkAudition()))
+            return false;
+        const auto old = engine.cueSelection();
+        if (s->ctx.samples && send != (old.input == base::CueInput::LinkSend))
+            s->ctx.samples->preview().stop(); // cancel pending decodes before switching destinations
+        engine.setCueSelection({static_cast<std::uint16_t>(c.a), input, old.blend});
         return true;
     });
     r.addCommand("mixer.cueBlend", [s](const UiCommand& c) {

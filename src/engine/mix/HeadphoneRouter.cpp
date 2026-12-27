@@ -138,8 +138,9 @@ HeadphoneRouter::HeadphoneRouter() noexcept
         gain.reset(0.0f);
 }
 
-void HeadphoneRouter::prepare(double) noexcept
+void HeadphoneRouter::prepare(double rate) noexcept
 {
+    link_.prepare(rate);
     active_ = pending_ = effectiveCue(requested_, mode_);
     curSrc_ = tgtSrc_ = sourceOf(active_);
     sel_.reset(1.0f);
@@ -177,6 +178,9 @@ void HeadphoneRouter::setLevel(float index) noexcept
 
 std::uint16_t HeadphoneRouter::beginCue(base::CueSelection cue) noexcept
 {
+    // LINK SEND is a remote audition destination, not a local PFL source.
+    if (cue.input == base::CueInput::LinkSend)
+        cue.input = base::CueInput::Off;
     cue.pads &= base::kDeckMask;
     if (cue != cue_)
     {
@@ -323,6 +327,8 @@ void HeadphoneRouter::process(const OutputBuffers& out, const float* const* mast
 
     if (cueOnly || ! normalGain_.idle())
         mixCue(mon, l, r);
+
+    link_.mix(l, r, cue_.input == base::CueInput::Link);
 
     // The headphone blend never changes a physical deck output or the network master.
     // Fade the split matrix on entry and exit as well as when moving the blend control.

@@ -40,7 +40,9 @@ public:
     PreviewService& operator= (const PreviewService&) = delete;
 
     void setEngineRate(double rate) noexcept { rate_ = rate; }
-    void focus(const std::filesystem::path& file); // the browser's focus moved to this file (a folder / none: {})
+    void focus(const std::filesystem::path& file, bool memoryOnly = false); // the browser's focus moved to this file (a folder / none: {})
+    // Explicit LINK SEND seek in thousandths of the focused song. No deck is opened or modified.
+    bool section(int position);
     void setEnabled(bool);                         // browse.preview (default ON)
     bool enabled() const noexcept { return enabled_; }
     void playClip(const std::filesystem::path&, SampleBufferPtr); // explicit audition of an edited file region
@@ -61,7 +63,7 @@ public:
     std::function<void(const base::Error&)> onError;      // a file that cannot be previewed
 
 private:
-    void start(const std::filesystem::path&);
+    void start(const std::filesystem::path&, int position = -1);
     void publish(const std::filesystem::path&, const dsp::SampleBuffer*);
     double now() const;
     void supersede() noexcept;
@@ -70,7 +72,7 @@ private:
     Workers& workers_;
     double rate_;
     Clock clock_;
-    bool enabled_ = true;
+    bool enabled_ = true, memoryOnly_ = false;
     std::filesystem::path focused_, playing_;
     double focusAt_ = 0;
     bool pending_ = false;

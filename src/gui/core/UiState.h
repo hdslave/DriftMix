@@ -149,7 +149,7 @@ struct UiState
     int stripMode = 0;
     bool stripHold = false;
     bool stripScratch = false;
-    enum class PadMuteView : std::uint8_t { None, Mute, Solo, Latch, Armed } padMuteView = PadMuteView::None;
+    enum class PadMuteView : std::uint8_t { None, Mute, Solo, Latch, Armed, HotCues, PitchUp, PitchDown } padMuteView = PadMuteView::None;
     // Which THRU / sampling SOURCE the running devices deliver: the view "audio.inputs" (gui/popups/InputSourcesView.h);
     // a THRU track's `missing` is set by the app from it.
 

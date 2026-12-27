@@ -1,4 +1,5 @@
 #include "app/SampleHost.h"
+#include "sync/TouchPlayer.h"
 
 #include "app/EngineHost.h"
 #include "app/SampleVolumes.h"
@@ -300,10 +301,23 @@ void SampleHost::attach(EngineHost& engine)
         }
         installSlices(s.value(), t.value()); // the table follows the new frame count
     };
-    preview_->onPlay = [this](const dsp::SampleBuffer* b) {
+    preview_->onPlay = [this](const dsp::SampleBuffer* b)
+    {
+        const auto target = linkAudition_.lock();
+        if (! b && target && target->generation())
+            target->stop();
+        if (b && engine_ && engine_->engine().cueSelection().input == base::CueInput::LinkSend)
+            return target && target->submit({b, 0, b->frames, false, true});
         return engine_ != nullptr && engine_->bridge().installPreview(b);
     };
-    preview_->onAudition = [this](const dsp::SampleBuffer* b, std::int64_t from, std::int64_t to, bool loop, bool restart) {
+    preview_->onAudition =
+        [this](const dsp::SampleBuffer* b, std::int64_t from, std::int64_t to, bool loop, bool restart)
+    {
+        if (engine_ && engine_->engine().cueSelection().input == base::CueInput::LinkSend)
+        {
+            auto target = linkAudition_.lock();
+            return target && target->submit({b, from, to, loop, restart});
+        }
         return engine_ != nullptr && engine_->bridge().installAudition({b, from, to, loop, restart});
     };
     engine.sync().setSampleHook(

@@ -9,10 +9,11 @@
 //                       between beats. A master silent for kLossNs (or gone, or replaced) invalidates the grid: the
 //                       engine keeps the last tempo (SYN-013).
 //   ProDjLinkListener   the pdjl thread (Role::Pdjl): UDP 50000–50002 through base::os::UdpSocket, a Poller, the
-//                       follower, MidiHub::publishGrid on every change. Passive: it sends nothing (the unit as a
-//                       PRO DJ LINK device — keep-alives, its own beat — is not implemented, §17).
+//                       follower, MidiHub::publishGrid on every change. Passive unless LINK CUE or LINK SEND is selected.
+//                       Touch Audio never participates in master election.
 #pragma once
 
+#include "base/CueSelection.h"
 #include "base/Result.h"
 #include "base/os/Event.h"
 #include "base/os/Socket.h"
@@ -20,10 +21,13 @@
 #include "base/threads/ThreadMap.h"
 #include "engine/midi_rt/MidiWire.h"
 #include "sync/PdjlPackets.h"
+#include "sync/TouchMixer.h"
+#include "sync/TouchPlayer.h"
 
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 
@@ -88,12 +92,15 @@ private:
 struct ListenerPorts
 {
     std::uint16_t announce = kPortAnnounce, beat = kPortBeat, status = kPortStatus; // 0 = any free port (tests)
+    std::uint16_t touch = kPortTouch, peerTouch = kPortTouch, peerAnnounce = kPortAnnounce;
+    std::uint16_t peerStatus = kPortStatus;
 };
 
 class ProDjLinkListener
 {
 public:
-    ProDjLinkListener(engine::midi_rt::MidiHub& hub, const base::threads::ThreadMap& map) noexcept;
+    ProDjLinkListener(engine::midi_rt::MidiHub& hub, const base::threads::ThreadMap& map,
+                      engine::mix::LinkCue* phones = nullptr);
     ~ProDjLinkListener(); // stops
     ProDjLinkListener(const ProDjLinkListener&) = delete;
     ProDjLinkListener& operator= (const ProDjLinkListener&) = delete;
@@ -112,6 +119,13 @@ public:
     }
     void setLatencyNs(std::int64_t ns) noexcept { latency_.store(ns, std::memory_order_relaxed); }
 
+    void setLinkCue(bool selected, bool sending = false) noexcept;
+    LinkAudition& audition() noexcept { return *audition_; }
+    std::weak_ptr<LinkAudition> auditionTarget() const noexcept { return audition_; }
+    base::LinkState linkState() const noexcept { return linkState_.load(std::memory_order_relaxed); }
+    int cueSource() const noexcept { return cueSource_.load(std::memory_order_relaxed); }
+    std::uint16_t touchPort() const noexcept { return touchPort_.load(std::memory_order_relaxed); }
+
     int followedMaster() const noexcept { return followed_.load(std::memory_order_relaxed); } // 0 = none
     std::uint64_t packets() const noexcept { return packets_.load(std::memory_order_relaxed); }
 
@@ -120,6 +134,14 @@ private:
 
     engine::midi_rt::MidiHub& hub_;
     const base::threads::ThreadMap& map_;
+    engine::mix::LinkCue* phones_;
+    base::os::Ipv4 address_{};
+    ListenerPorts ports_;
+    std::shared_ptr<LinkAudition> audition_ = std::make_shared<LinkAudition>();
+    std::atomic<base::CueInput> cue_{base::CueInput::Off};
+    std::atomic<base::LinkState> linkState_{base::LinkState::Off};
+    std::atomic<int> cueSource_{0};
+    std::atomic<std::uint16_t> touchPort_{0};
     base::os::Thread thread_;
     base::os::Event stop_;
     std::atomic<bool> stopping_ {false};

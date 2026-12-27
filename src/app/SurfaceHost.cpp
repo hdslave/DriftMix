@@ -540,11 +540,15 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     st.stripHold = perf_.stripHold();
     st.stripScratch = perf_.stripScratch();
     using View = gui::UiState::PadMuteView;
-    st.padMuteView = router_.pads().latching()                        ? View::Latch // mute latch: MUTE + TRACK held
-                     : router_.pads().muteHeld()                      ? View::Solo
-                     : perf_.muteArmed()                              ? View::Armed // waiting for the pattern end
-                     : router_.pads().mode() == domain::PadMode::Mute ? View::Mute
-                                                                      : View::None;
+    const auto& pads = router_.pads();
+    const bool deck = pads.selectedIsDeck();
+    st.padMuteView = pads.latching()                                ? View::Latch
+                     : pads.muteHeld()                              ? (deck ? View::Mute : View::Solo)
+                     : perf_.muteArmed()                            ? View::Armed
+                     : pads.mode() == domain::PadMode::Mute         ? View::Mute
+                     : deck && pads.mode() == domain::PadMode::Slice ? View::HotCues
+                     : deck && pads.mode() == domain::PadMode::Scale ? (st.shift ? View::PitchDown : View::PitchUp)
+                                                                     : View::None;
     if (perf_.takeArmCanceled())
         shell_.showToast("ARM CANCELED");
     const int step = playheadStep(feed);
