@@ -9,6 +9,7 @@ namespace app
 {
 gui::SongCardPtr SongCards::find(const std::filesystem::path& file, bool priority, std::function<void()> redraw)
 {
+    constexpr std::size_t kMaxPendingCards = 16;
     if (file.empty())
         return {};
     if (fresh_)
@@ -22,7 +23,7 @@ gui::SongCardPtr SongCards::find(const std::filesystem::path& file, bool priorit
         recent_.splice(recent_.begin(), recent_, hit);
         return hit->card;
     }
-    if (file != reading_ && pending_.size() < 16 &&
+    if (file != reading_ && pending_.size() < kMaxPendingCards &&
         std::ranges::find(pending_, file, &Request::file) == pending_.end())
         pending_.insert(priority ? pending_.begin() : pending_.end(), Request{file, std::move(redraw)});
     return {};

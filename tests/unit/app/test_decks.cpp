@@ -1606,6 +1606,9 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     draw();
     REQUIRE(rig.status(0).playing);
     capture("track.browse", "locked");
+    // The browser only requests tags for visible rows. The root folders can push one.wav below the first page.
+    turn(hal::Control::Selector, -100);
+    turn(hal::Control::Selector, row("one.wav"));
     REQUIRE(rig.wait([&] {
         draw();
         return drew("Atlas") && drew("122 BPM") && drew("North Pier");
@@ -2360,7 +2363,9 @@ TEST_CASE("DriftMix artwork reads ID3, FLAC, and sidecars and bounds broken imag
         CHECK(song.key == "9A");
         CHECK(song.bpm == "124");
         REQUIRE(song.pixels.size() == 4096);
-        CHECK(song.pixels.front() == 0xff17263du);
+        // png(1) starts with a six-pixel orange bar, then the dark background.
+        CHECK(song.pixels.front() == 0xffff7140u);
+        CHECK(song.pixels[6] == 0xff17263du);
     }
     const auto image = testart::png(0);
     const auto block = testart::word(3) + testart::word(9) + "image/png" + std::string(20, 0) +

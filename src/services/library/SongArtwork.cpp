@@ -214,6 +214,9 @@ void comments(Bytes data, base::SongInfo& song)
 
 void flac(ByteSource& source, base::SongInfo& song)
 {
+    constexpr int kVorbisComment = 4;
+    constexpr int kPicture = 6;
+    constexpr std::size_t kPictureFieldsBytes = 4 * sizeof(std::uint32_t); // width, height, depth, palette size
     std::int64_t at = 4;
     std::size_t budget = kTagLimit;
     bool front = false;
@@ -224,20 +227,20 @@ void flac(ByteSource& source, base::SongInfo& song)
             break;
         const auto length = be(head.data()) & 0xffffff;
         const int type = head[0] & 127;
-        if ((type == 4 || (type == 6 && ! front)) && length <= budget)
+        if ((type == kVorbisComment || (type == kPicture && ! front)) && length <= budget)
         {
             const auto block = read(source, at + 4, length);
             budget -= length;
-            if (type == 4)
+            if (type == kVorbisComment)
                 comments(block, song);
             else if (block.size() >= 4)
             {
                 const bool cover = be(block.data()) == 3;
                 Bytes data = Bytes(block).subspan(4), item;
                 if ((cover || song.pixels.empty()) && stringBlock(data, item, false) &&
-                    stringBlock(data, item, false) && data.size() >= 16)
+                    stringBlock(data, item, false) && data.size() >= kPictureFieldsBytes)
                 {
-                    data = data.subspan(16);
+                    data = data.subspan(kPictureFieldsBytes);
                     if (stringBlock(data, item, false) && thumbnail(item, song))
                         front = cover;
                 }
