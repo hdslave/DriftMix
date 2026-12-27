@@ -11,7 +11,7 @@ class StockTouch
 {
 public:
     void bind(const FxSlotView&, RectF plot);
-    bool down(ScreenHost&, const FxSlotView&, float x, float y);
+    bool down(ScreenHost&, const FxSlotView&, bool shifted, float x, float y);
     bool move(ScreenHost&, float x, float y);
     void end() { drag_ = {}; }
     bool active() const { return drag_.gesture != 0; }
@@ -23,8 +23,10 @@ public:
         const ColumnSpec* spec = nullptr;
         float value = 0, heard = 0; // base or lock in display units, live position normalised
         bool locked = false;
+        std::string_view label;
     };
     using Axes = std::array<Axis, base::kKnobs>;
+    void hint(DrawList&, const UiContext&, float right, float mid, std::uint32_t ink) const;
     void draw(DrawList&, const UiContext&, const Axes&, std::uint32_t ink) const;
 
 private:
@@ -37,19 +39,20 @@ private:
         std::uint64_t gesture = 0;
         std::uint32_t popup = 0;
         int pattern = 0;
-        base::StepMask steps {};
-        std::array<FixedText<64>, 2> key {};
-        std::array<float, 2> start {};
-        std::array<bool, 2> moved {};
+        bool shift = false;
+        base::StepMask steps{};
+        std::array<FixedText<64>, 2> key{};
+        std::array<float, 2> start{};
+        std::array<bool, 2> moved{};
         float x = 0, y = 0, width = 0;
         int group = -1;
     };
     RectF tab(int i) const;
     RectF field(int i) const;
-    std::array<Pair, 3> pairs_ {};
-    RectF plot_ {};
+    std::array<Pair, 3> pairs_{};
+    RectF plot_{};
     int count_ = 0, selected_ = 0;
     bool pads_ = false;
-    Stroke drag_ {};
+    Stroke drag_{};
 };
 } // namespace gui::screens

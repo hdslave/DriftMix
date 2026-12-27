@@ -5,6 +5,14 @@ TRACK MENU opens `track.rack` on the stable address of the tapped device. MIXER'
 BACK returns to MIXER. Each chain has its own DEVICE PANEL and PLUGIN XY (`track.rack.editor` / `track.rack.xy`,
 `mixer.busFx.editor` / `mixer.busFx.xy`), so their BACK returns to it (gui/screens/effects/ChainScreens.h). Both effect
 pickers use that address.
+
+The STOCK picker group uses the same `StockTouch` layout on the chain and the dedicated effect pages. Tap a pair
+below the graph to choose the horizontal and vertical parameters. Drag on the graph to move them together, or swipe
+up or down on one name for its encoder. A lone horizontal strip is a fader. LO-FI and DISTORTION each have three
+independent pads. MULTI MODE FILTER and 2 BAND EQ keep their graph handles with faders for the other parameters.
+Graph pairs, pads and faders pick up from the current setting. Lifting keeps the edit, and one undo restores the
+stroke. They use the strip's SYNC and SHIFT keys, and held steps target locks on lockable inserts.
+
 `fx.placeDevice` takes the addresses of a device and of the place it moves to, both in the same chain: a track’s, SEND’s
 or MASTER’s. Dragging a grip in TRACK MENU sends it, and so do dragging a device along the rack’s row and SHIFT + a turn of
 the selector (one place per detent). After a move the empty places are behind the devices, so a grip dropped on an empty

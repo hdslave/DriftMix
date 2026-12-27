@@ -591,7 +591,7 @@ TEST_CASE("every theme gives STOCK wide touch labels that follow the graph witho
         });
     };
     const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Dark, gui::theme::Skin::Light,
-                               gui::theme::Skin::DriftOS);
+                               gui::theme::Skin::DriftOS, gui::theme::Skin::Noir);
     CAPTURE(static_cast<int>(skin));
     shell.state().skin = skin;
     const auto page = GENERATE(std::string_view("track.rack"), std::string_view("track.fx1"));

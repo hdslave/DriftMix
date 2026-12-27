@@ -144,20 +144,22 @@ TEST_CASE("fx visuals: LFO-modulated STOCK EQ handle grabs at its live position 
     p.fx.values.set("fx1.p3", scope, 2.0f / 3.0f);
     p.fx.values.set("fx1.p5", scope, 0.80f);
     p.fx.values.set("fx1.p6", scope, 2.0f / 3.0f);
+    p.fx.values.set("fx1.p1", scope, 0.25f);
+    p.fx.values.live[{"fx1.p1", scope}] = 0.65f;
     p.fx.values.live[{"fx1.p2", scope}] = 0.55f;
     p.fx.values.live[{"fx1.p3", scope}] = 1.0f;
     ++p.fx.values.liveChanges;
     const auto& before = p.open();
 
-    const auto countLiveDots = [](const gui::DrawList& dl) {
-        int n = 0;
+    const auto qTick = [](const gui::DrawList& dl) {
         for (const auto& c : dl.commands())
-            if (c.op == gui::DrawCmd::Op::Fill && c.argb == gui::tokens::dark.accent && c.rect.w == 8 &&
-                c.rect.h == 8 && c.rect.y >= 500 && c.rect.y <= 590)
-                ++n;
-        return n;
+            if (c.op == gui::DrawCmd::Op::Fill && c.argb == gui::tokens::dark.accent && c.rect.w == 4 &&
+                c.rect.h == 12 && c.rect.y >= 540 && c.rect.y <= 555)
+                return c.rect.x + 2;
+        return -1.0f;
     };
-    CHECK(countLiveDots(before) == 0); // no legacy dial markers on the Q faders
+    const auto liveX = 50.0f + 566.0f * 0.65f; // left fader inset and travel
+    CHECK(qTick(before) == Catch::Approx(liveX).margin(1));
 
     // Locate the drawn "1" handle text (which sits at the live modulated position, not base 0.30).
     float lx = 0, ly = 0;
@@ -188,9 +190,9 @@ TEST_CASE("fx visuals: LFO-modulated STOCK EQ handle grabs at its live position 
     CHECK(p.fx.values.get("fx1.p2", scope) == Catch::Approx(0.30f).margin(0.002f));
     CHECK(p.fx.values.get("fx1.p3", scope) == Catch::Approx(2.0f / 3.0f).margin(0.02f));
 
-    // The Q faders stay clear of live dots during and after the drag.
+    // Moving frequency and gain leaves the independently modulated Q visible.
     const auto& during = p.fx.settle();
-    CHECK(countLiveDots(during) == 0);
+    CHECK(qTick(during) == Catch::Approx(liveX).margin(1));
 
     // Drag right by ~100 lpx from live grab point -> base moves right smoothly without snapping to 0.55.
     sendTouch(gui::touch::kDrag, lx + 100.0f, ly);
@@ -200,7 +202,15 @@ TEST_CASE("fx visuals: LFO-modulated STOCK EQ handle grabs at its live position 
 
     sendTouch(gui::touch::kUp, lx + 100.0f, ly);
     const auto& after = p.fx.settle();
-    CHECK(countLiveDots(after) == 0);
+    CHECK(qTick(after) == Catch::Approx(liveX).margin(1));
+
+    sendTouch(gui::touch::kDown, 180, 548);
+    sendTouch(gui::touch::kDrag, 296, 548);
+    CHECK(qTick(p.fx.settle()) < 0);
+    sendTouch(gui::touch::kUp, 296, 548);
+    CHECK(qTick(p.fx.settle()) == Catch::Approx(liveX).margin(1));
+    p.fx.shell->state().stepHeld = 2;
+    CHECK(qTick(p.fx.settle()) < 0);
 }
 
 TEST_CASE("fx visuals: a NEW effect without a visual leaves the zone empty", "[snapshot][fx]")
