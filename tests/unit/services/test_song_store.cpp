@@ -91,10 +91,10 @@ TEST_CASE("song store: only a song's id names a file, and a damaged one reads as
     const auto put = [&](const std::string& text) { std::ofstream(path / "00ab34.song", std::ios::binary) << text; };
     put("something else\nframes 100\nrate 44100\n");
     CHECK_FALSE(store.read(kSong));
-    put("driftos-song 1\nframes 100\nrate nan\n");
+    put("driftos-song 2\nframes 100\nrate nan\n");
     CHECK_FALSE(store.read(kSong));
     // Another version of the analysis: that is done again, the cues stay. A place outside the song is none.
-    put("driftos-song 0\nframes 100\nrate 44100\nanalysed 1\nbeats 20000 3\ncolumn 367\ncue 50\nhotcue 2 60\n"
+    put("driftos-song 1\nframes 100\nrate 44100\nanalysed 1\nbeats 20000 3\ncolumn 367\ncue 50\nhotcue 2 60\n"
         "hotcue 3 101\nhotcue 99 1\nnew 1 2 3\n");
     const auto old = store.read(kSong);
     REQUIRE(old);

@@ -17,7 +17,7 @@ Pads 1–4 are available. Pads 5–16 stay dark and cannot trigger or select tra
 
 ## Correcting beat one
 
-Tap **SET 1** above the four beat lights on the large player as you hear the first beat of a bar. It marks the closest detected beat. You can also pause and position the playhead before tapping. Hold **SHIFT** and tap **RESET 1** to restore the automatic count. The bar lines, player lights and sync use the same correction. It follows that song on reload and on other decks playing the same file. The tempo, cue points and sound file stay unchanged. Check the count in headphones before engaging sync.
+Tap **SET 1** above the four beat lights on the large player as you hear the first beat of a bar. It marks the closest detected beat. You can also pause and position the playhead before tapping. Hold **SHIFT** and tap **RESET 1** to restore the automatic count. The bar lines, player lights and sync use the same correction. It follows that song on reload and on other decks playing the same file. The tempo, cue points and sound file stay unchanged. Check the count in headphones before engaging sync. DriftMix refreshes older grids in the background the next time you load each song and keeps your saved cues.
 
 ## Looping and Slip
 

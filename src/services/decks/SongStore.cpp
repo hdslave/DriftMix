@@ -19,7 +19,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr std::string_view kFirstLine = "driftos-song 1"; // another analysis is another number
+constexpr std::string_view kFirstLine = "driftos-song 2"; // another analysis is another number
 constexpr std::string_view kAnyVersion = "driftos-song ";
 constexpr std::string_view kWave = "DWV1";
 constexpr std::size_t kMostText = 64 * 1024;
