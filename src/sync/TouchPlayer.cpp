@@ -48,6 +48,7 @@ bool LinkAudition::submit(const engine::voice::Audition& region)
         generation_.store(0, std::memory_order_release);
         voice_.setGain(gain_.load(std::memory_order_relaxed));
         voice_.prepare(48000);
+        paused_ = false;
         offset_ = base::kBlockFrames;
     }
     if (! region.buffer || region.buffer->streamed() || region.buffer->frames <= 0)
@@ -60,6 +61,15 @@ bool LinkAudition::submit(const engine::voice::Audition& region)
         generation_.store(serial_, std::memory_order_release);
     }
     return voice_.active();
+}
+
+bool LinkAudition::pause(unsigned expected, bool hold)
+{
+    const std::lock_guard lock(mutex_);
+    if (! expected || expected != generation())
+        return false;
+    paused_ = hold;
+    return true;
 }
 
 void LinkAudition::stop(unsigned expected)
@@ -77,6 +87,11 @@ bool LinkAudition::render(unsigned generation, TouchMixer::Cue::Packet& packet)
     const std::lock_guard lock(mutex_);
     if (! generation || generation != this->generation())
         return false;
+    if (paused_)
+    {
+        packet = {}; // Keep the mixer's packet cadence and the exact offset in the partial block.
+        return true;
+    }
     voice_.setGain(gain_.load(std::memory_order_relaxed));
     for (auto& frame : packet)
     {

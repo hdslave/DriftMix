@@ -142,6 +142,8 @@ private:
     std::unique_ptr<services::library::TrackSamples> tracks_;
     std::unique_ptr<services::library::SampleLibrary> browser_;
     std::weak_ptr<pdjl::LinkAudition> linkAudition_; // owned by the MIDI host
+    unsigned linkedPreview_ = 0;
+    std::uint64_t previewBlock_ = 0;
     std::unique_ptr<services::library::PreviewService> preview_;
     SongCards songCards_;
     EngineHost* engine_ = nullptr;

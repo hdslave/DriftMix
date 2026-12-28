@@ -29,7 +29,7 @@ struct BrowseView
     std::string_view freeSpace {};          // "1.0 GB FREE" of the focused row's location (LIB-004)
     std::function<std::string_view(int)> folderCount {};
     SongRow song {};
-    bool headphones = true;
+    bool paused = false;
     bool analysing = false;
     bool canTrash = false;
     bool canRename = false;

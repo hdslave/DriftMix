@@ -103,32 +103,25 @@ TEST_CASE("track popups: every id the Track screens open is registered and opens
     }
 }
 
-TEST_CASE("track popups: BROWSE's SETTING chooses PREVIEW MONITOR and VOLUME and writes both", "[popups][preview]")
+TEST_CASE("track popups: BROWSE adjusts headphone preview volume on the first row", "[popups][preview]")
 {
     PopupFixture fx;
     using Kind = hal::ControlEvent::Kind;
-    fx.values.set("browse.previewMonitor", 0, 0.0f);
     fx.values.set("browse.previewVolume", 0, 50.0f);
     REQUIRE(fx.shell->open("browse.setting"));
     fx.settle();
-    fx.selector(Kind::Press); // PREVIEW MONITOR, the first row: edit
-    fx.selector(Kind::Turn, 1);
-    fx.selector(Kind::Press); // HEADPHONES
-    CHECK(fx.values.get("browse.previewMonitor", 0) == 1.0f);
-    fx.selector(Kind::Turn, 1); // PREVIEW VOLUME
     fx.selector(Kind::Press);
     fx.selector(Kind::Turn, 3);
     fx.selector(Kind::Press);
     CHECK(fx.values.get("browse.previewVolume", 0) == 53.0f);
-    CHECK(fx.values.get("browse.previewMonitor", 0) == 1.0f);
     fx.shell->back();
     fx.settle();
-    REQUIRE(fx.shell->open("browse.setting")); // opens on the saved choice
+    REQUIRE(fx.shell->open("browse.setting"));
     fx.settle();
     fx.selector(Kind::Press);
     fx.selector(Kind::Turn, -1);
-    fx.selector(Kind::Press); // back to MASTER + HEADPHONES
-    CHECK(fx.values.get("browse.previewMonitor", 0) == 0.0f);
+    fx.selector(Kind::Press);
+    CHECK(fx.values.get("browse.previewVolume", 0) == 52.0f);
 }
 
 TEST_CASE("track popups: GRID SLICE asks before discarding edited points, then sends slice.setCount", "[popups]")

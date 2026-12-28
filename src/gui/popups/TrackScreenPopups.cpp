@@ -4,8 +4,7 @@
 // ADD PARAMETER, FILTER TYPE) whose choice is a UiCommand. Every value goes through the host's
 // ParamSource or a command; nothing here knows the model.
 //
-// v2 differs from v1: the SCALE list has no per-row degree strip yet and BROWSE's SETTING shows PREVIEW MONITOR as a
-// fixed row (the preview always plays on MAIN).
+// BROWSE exposes the headphone preview level. The preview route is fixed.
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
@@ -282,32 +281,17 @@ std::unique_ptr<PopupWidget> makeFilterType(const PopupSpec& s, ScreenHost& h)
     return std::make_unique<ListPopup>(std::move(req));
 }
 
-constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"};
-
-std::unique_ptr<PopupWidget> makeBrowseSetting(const PopupSpec& s, ScreenHost& h)
+std::unique_ptr<PopupWidget> makeBrowseSetting(const PopupSpec&, ScreenHost& h)
 {
     SettingRequest req;
-    req.title = s.title;
-    SettingRow monitor; // MAIN and the headphones, or the headphones only (engine::Engine::setPreviewPhonesOnly)
-    monitor.label = "PREVIEW MONITOR";
-    monitor.options.assign(std::begin(kPreviewMonitor), std::end(kPreviewMonitor));
-    const bool hasMonitor = h.values().spec("browse.previewMonitor") != nullptr;
-    monitor.current = ! hasMonitor || h.values().get("browse.previewMonitor", 0) >= 0.5f ? 1 : 0;
-    monitor.disabled = ! hasMonitor;
-    req.rows.push_back(std::move(monitor));
+    req.title = "HEADPHONE PREVIEW";
     SettingRow volume;
     volume.label = "PREVIEW VOLUME";
     volume.spec = h.values().spec("browse.previewVolume");
     volume.value = volume.spec != nullptr ? h.values().get("browse.previewVolume", 0) : 50.0f;
     volume.disabled = volume.spec == nullptr;
     req.rows.push_back(std::move(volume));
-    req.onCommit = [&h](int row, int option, float value)
-    {
-        if (row == 0)
-            h.values().set("browse.previewMonitor", 0, static_cast<float>(option));
-        else if (row == 1)
-            h.values().set("browse.previewVolume", 0, value);
-    };
+    req.onCommit = [&h](int, int, float value) { h.values().set("browse.previewVolume", 0, value); };
     return std::make_unique<SettingPopup>(std::move(req));
 }
 

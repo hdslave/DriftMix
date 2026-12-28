@@ -333,7 +333,7 @@ private:
     }
 
     void list(std::string_view title, std::vector<Entry> entries, bool preview = false,
-              std::function<void()> back = {}, bool manual = false)
+              std::function<void()> back = {}, fs::path previewFile = {})
     {
         auto items = std::make_shared<std::vector<Entry>>(std::move(entries));
         gui::ListRequest request;
@@ -343,9 +343,15 @@ private:
             request.items.push_back({(*items)[i].label, {}, {}, static_cast<int>(i), true, (*items)[i].detail});
         if (request.items.empty())
             request.items.push_back({"EMPTY FOLDER", {}, {}, -1});
-        // The first audio file action stays open for a second press to stop playback.
+        const bool manual = ! previewFile.empty();
         if (manual)
+        {
             request.items.front().stays = true;
+            request.previewPlaying = [weak = weak_from_this(), file = std::move(previewFile)] {
+                const auto self = weak.lock();
+                return self && self->ctx_.samples && self->ctx_.samples->preview().previewing(file);
+            };
+        }
         request.onChoose = [items, manual, weak = weak_from_this()](int, const gui::ListItem& item) {
             if (auto self = weak.lock(); self && manual && ! item.stays)
                 self->stopPreview();
@@ -514,7 +520,7 @@ private:
         addProtection(actions, guard, readOnly);
         if (ctx_.samples != nullptr)
         {
-            actions.push_back({"PREVIEW SETTING", [this] { ctx_.host->open("browse.setting"); }}); // VOLUME, MONITOR
+            actions.push_back({"PREVIEW LEVEL", [this] { ctx_.host->open("browse.setting"); }});
         }
         actions.push_back({"DISK SPACE", [this, path] {
             std::error_code ec;
@@ -572,12 +578,9 @@ private:
         std::vector<Entry> actions;
         const bool audio = ctx_.samples && lib::isAudioFileName(file.filename().string());
         if (audio)
-            actions.push_back({"PREVIEW / STOP", [this, file] {
+            actions.push_back({"PREVIEW", [this, file] {
                 auto& player = ctx_.samples->preview();
-                if (player.previewing(file))
-                    stopPreview();
-                else
-                    player.playFile(file, true);
+                player.transport(file, ! player.previewing(file), true);
             }});
         if (domain::projects::extensionIs(file, ".mid") || domain::projects::extensionIs(file, ".midi"))
             actions.push_back({"IMPORT TO TRACK", [this, file] { confirmImport(file); }});
@@ -602,7 +605,7 @@ private:
         }
         actions.push_back({"BACK TO FILES", [this, path, root, readOnly] { folder(path, root, readOnly); }});
         list("FILE ACTIONS", std::move(actions), false, [this, path, root, readOnly] { folder(path, root, readOnly); },
-             audio);
+             audio ? file : fs::path {});
     }
 
     chop::Options chopDefaults() const

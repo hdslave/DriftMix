@@ -2,6 +2,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/DeckTransport.h"
 #include "gui/widgets/OptionSelector.h"
 #include "gui/widgets/Toggle.h"
 
@@ -20,7 +21,10 @@ void RailItem::build(DrawList& dl, const UiContext& ctx) const
     switch (spec_->kind)
     {
     case RailItemSpec::Kind::Button:
-        Button::draw(dl, ctx, r, {spec_->label, ButtonStyle::Plain, state_.disabled, state_.pressed, state_.focused});
+        if (state_.transport)
+            deckTransport(dl, ctx, r, ! state_.disabled, state_.on, state_.focused, spec_->label);
+        else
+            Button::draw(dl, ctx, r, {spec_->label, ButtonStyle::Plain, state_.disabled, state_.pressed, state_.focused});
         break;
     case RailItemSpec::Kind::Toggle:
         Toggle::draw(dl, ctx, r,

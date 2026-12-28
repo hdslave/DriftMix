@@ -93,3 +93,23 @@ TEST_CASE("routing: a saved stereo pair needs both outputs, explicit mono still 
     m.setOutputs("usb", OutPort::Main, {{3, 0}});
     CHECK(m.routeFor("usb", true, 0, 0, 3).outputs[2].engineOutput == 0);
 }
+
+TEST_CASE("routing: headphone cue cannot replace a saved USB master pair", "[audio][routing][preview]")
+{
+    RoutingMatrix m;
+    m.setOutputs("usb", OutPort::Main, {{1, 2, 0.75f}});
+    m.setOutputs("usb", OutPort::Phones, {{1, 2}, {2, 3}, {5, 6}});
+    const auto route = m.routeFor("usb", true, 0, 0, 8);
+    CHECK(route.outputs[0].engineOutput == 0);
+    CHECK(route.outputs[0].gain == 0.75f);
+    CHECK(route.outputs[1].engineOutput == 1);
+    CHECK(route.outputs[2].engineOutput == -1);
+    CHECK(route.outputs[4].engineOutput == 2 * static_cast<int>(OutPort::Phones));
+    CHECK(route.outputs[5].engineOutput == 2 * static_cast<int>(OutPort::Phones) + 1);
+
+    m.setOutputs("usb", OutPort::Main, {{7, 8}});
+    const auto moved = m.routeFor("usb", true, 0, 0, 8);
+    CHECK(moved.outputs[0].engineOutput == 2 * static_cast<int>(OutPort::Phones));
+    CHECK(moved.outputs[6].engineOutput == 0);
+    CHECK(moved.outputs[7].engineOutput == 1);
+}

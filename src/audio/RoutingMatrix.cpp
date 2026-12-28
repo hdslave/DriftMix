@@ -81,6 +81,7 @@ bridge::BridgeRoute RoutingMatrix::routeFor(const std::string& device, bool curr
         for (int k = 0; k < kEngineUsbInputs && k < deviceInputs; ++k)
             if ((usbInputMask >> k & 1u) != 0)
                 r.addInput(k, kEngineUsbFirst + k);
+    std::uint64_t masterChannels = 0;
     for (int p = 0; p < engine::kPorts; ++p)
     {
         const auto port = static_cast<engine::OutPort>(p);
@@ -89,10 +90,22 @@ bridge::BridgeRoute RoutingMatrix::routeFor(const std::string& device, bool curr
             // A saved pair is silent if either side disappeared. Only an explicit mono map uses chR 0.
             if (d.chL < 1 || d.chL > deviceOutputs || d.chR < 0 || d.chR > deviceOutputs)
                 continue;
+            // Never replace a master output with headphone cue. Skip the conflicting pair as a
+            // whole, preserving the saved map so moving MAIN makes it available again.
+            if (port == engine::OutPort::Phones)
+            {
+                const auto overlaps = [masterChannels](int ch) {
+                    return ch > 0 && ch <= bridge::kMaxDeviceChannels && ((masterChannels >> (ch - 1)) & 1u);
+                };
+                if (overlaps(d.chL) || overlaps(d.chR))
+                    continue;
+            }
             r.setOutput(d.chL - 1, 2 * p, d.gain);
             if (d.chR > 0)
                 r.setOutput(d.chR - 1, 2 * p + 1, d.gain);
         }
+        if (port == engine::OutPort::Main)
+            masterChannels = r.outputMask();
     }
     if (currentInterface)
     {

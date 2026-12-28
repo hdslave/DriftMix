@@ -133,7 +133,7 @@ enum class ControlId : std::uint8_t
     MidiProgramScope,    // flag = per pattern (otherwise per scene)
     MidiProjectPrograms, // flag = begin load; finish: a/b = saved selection, value = per-pattern mode
     PreviewGain,          // value = the BROWSE preview's linear gain (PREVIEW VOLUME)
-    PreviewPhones,        // flag = PREVIEW MONITOR HEADPHONES (the preview plays only in the headphones)
+    PreviewPause,         // flag holds the current preview head until resumed
     MetronomeMonitor,     // value = mix::ClickMonitor (METRONOME MONITOR: master and headphones, or one of them)
     // Live sampling (engine/taps/LiveSampler, SMP-020…027)
     SamplingNewProject,   // invalidate capture history at the next audio block

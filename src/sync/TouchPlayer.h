@@ -15,6 +15,7 @@ class LinkAudition
 {
 public:
     bool submit(const engine::voice::Audition& region);
+    bool pause(unsigned expected, bool hold);
     void stop(unsigned expected = 0); // an old network event must not stop a newer browser selection
     void setGain(float gain) noexcept { gain_.store(gain, std::memory_order_relaxed); }
     unsigned generation() const noexcept { return generation_.load(std::memory_order_acquire); }
@@ -28,6 +29,7 @@ private:
     std::atomic<float> gain_{50.0f / 127};
     std::atomic<unsigned> generation_{0};
     unsigned serial_ = 0;
+    bool paused_ = false;
 };
 
 class TouchPlayer

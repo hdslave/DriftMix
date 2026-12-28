@@ -127,7 +127,7 @@ constexpr RowSpec kMetronome[] = {
 // What the STOP key's first press cuts (the second press, stopped, always cuts every voice and FX tail).
 constexpr RowSpec kDeckRows[] = {
     {kValue, "LOCK PLAYING DECKS", "deck.loadLock"},
-    {kValue, "PREVIEW OUTPUT", "browse.previewMonitor"},
+    {kInfo, "PREVIEW OUTPUT", {}, {}, "=HEADPHONES ONLY"},
     {kValue, "PREVIEW LEVEL", "browse.previewVolume"},
     {kAction, "SONG DATA", {}, kSongDataScreen},
 };
@@ -1504,7 +1504,6 @@ private:
         // A network route too: turning past MULTICAST, or through an address, must not send there.
         return page_ == "utility.outputMap" || row.bind.store == Binding::Store::Interface ||
                row.bind.store == Binding::Store::Sync || row.bind.key == "deck.loadLock" ||
-               row.bind.key == "browse.previewMonitor" ||
                row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key) ||
                startsWith(row.bind.key, "driftnet.");
     }

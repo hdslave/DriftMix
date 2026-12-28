@@ -221,6 +221,7 @@ void PreviewService::stop()
     supersede();
     pending_ = false;
     playing_.clear();
+    paused_ = false;
     if (onPlay)
         onPlay(nullptr);
 }
@@ -245,7 +246,9 @@ void PreviewService::publish(const fs::path& file, const dsp::SampleBuffer* buff
     if (onPlay && onPlay(buffer))
     {
         playing_ = file;
-        playingUntil_ = now() + 1000.0 * static_cast<double>(buffer->frames) / rate_;
+        paused_ = false;
+        const double rate = buffer->sampleRate > 0 ? buffer->sampleRate : rate_;
+        playingUntil_ = now() + 1000.0 * static_cast<double>(buffer->frames) / rate;
     }
 }
 
@@ -293,9 +296,38 @@ bool PreviewService::previewing(const fs::path& file) const
 {
     if (file.empty() || file != focused_)
         return false;
-    if (file == playing_ && now() < playingUntil_)
-        return true;
+    if (file == playing_)
+        return ! paused_ && (onActive ? onActive() : now() < playingUntil_);
     return std::any_of(reads_.begin(), reads_.end(), [](const auto& read) { return ! read->cancel.load(); });
+}
+
+bool PreviewService::paused(const fs::path& file) const
+{
+    return paused_ && file == focused_ && file == playing_ && (! onActive || onActive());
+}
+
+bool PreviewService::transport(const fs::path& file, bool play, bool memoryOnly)
+{
+    if (file.empty())
+        return false;
+    if (play && ! paused(file))
+        return previewing(file) || playFile(file, memoryOnly);
+    if (! play)
+    {
+        if (! previewing(file))
+            return false;
+        if (file != playing_)
+        {
+            stop(); // No audio yet. Cancel the pending read before it can start later.
+            return true;
+        }
+    }
+    if (! onPause || ! onPause(! play))
+        return false;
+    paused_ = ! play;
+    // Standalone clients without a voice status callback use the remaining duration.
+    playingUntil_ = play ? now() + playingUntil_ : std::max(0.0, playingUntil_ - now());
+    return true;
 }
 
 bool PreviewService::section(int position)

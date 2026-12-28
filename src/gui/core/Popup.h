@@ -114,6 +114,7 @@ struct ListRequest
     std::function<void(const ListItem&)> onFocus; // called when the focused row changes
     SongRow song {};
     std::function<std::string_view(int)> rowDetail {}; // queried for visible rows only
+    std::function<bool()> previewPlaying {}; // manual FILES preview on the first action row
     std::function<void()> onBack {}; // open the parent after BACK; HOME and outside dismissal only cancel
     // Optional live search. The provider returns indices into items in display order.
     std::function<void(std::string_view, std::vector<int>&)> search {};

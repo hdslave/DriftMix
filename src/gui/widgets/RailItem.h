@@ -16,6 +16,7 @@ struct RailItemState
     bool on = false, disabled = false, pressed = false, focused = false;
     std::string_view value{};   // Option: current value text
     std::uint32_t onColour = 0; // Toggle: semantic LED colour (0 = accent)
+    bool transport = false; // Button: show play or pause according to on
 };
 
 class RailItem final : public Widget

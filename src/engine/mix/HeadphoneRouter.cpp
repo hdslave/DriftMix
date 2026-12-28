@@ -347,7 +347,7 @@ void HeadphoneRouter::process(const OutputBuffers& out, const float* const* mast
         }
     }
 
-    // 2b. what only the headphones play (the preview with PREVIEW MONITOR = HEADPHONES), whatever the cue.
+    // 2b. what only the headphones play (the headphone preview), whatever the cue.
     addPair(l, r, mon.phonesL, mon.phonesR, nullptr);
 
     // 3. the HEADPHONES level (100-sample ramp).

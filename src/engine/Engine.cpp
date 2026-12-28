@@ -1564,19 +1564,12 @@ void Engine::stepMaster() noexcept
     outputs_.monitor(b, mixer_);
     if (b.line.route || b.previousLine)
         mixer_.setMonitorInput(nullptr, nullptr); // never add a second, unprocessed copy to the master
-    // PREVIEW MONITOR = HEADPHONES: advance the voice even if this device has no headphone output.
-    if (preview_.active() && previewPhonesOnly_)
+    // Auditions never enter the shared aux bus. Advance silently on devices without PHONES.
+    if (preview_.active())
     {
         b.phonesAux.clear();
         preview_.render(b.phonesAux.l, b.phonesAux.r);
         b.phonesAuxActive = outputs_.hasPhones();
-    }
-    else if (preview_.active()) // the preview clears aux: before the click, which adds to it
-    {
-        if (! b.auxActive)
-            b.aux.clear();
-        preview_.render(b.aux.l, b.aux.r);
-        b.auxActive = true;
     }
     const bool clickHeard = clickMonitor_ == mix::ClickMonitor::Phones
                                 ? outputs_.hasPhones()

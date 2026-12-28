@@ -1520,7 +1520,12 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     for (const auto* name : {"one.wav", "two.wav", "three.wav", "four.wav"})
         tagTone(rig.lib / "Samples" / name, tag++);
     const auto prefs = rig.lib / "settings.conf";
+    std::ofstream(prefs) << "browse.preview 0 1\nbrowse.previewMonitor 0 0\nbrowse.previewVolume 0 58\n"
+                         << "audio.out.main 27 3\naudio.out.phones 27 5\ndriftnet.master 0 1\n";
     app::SettingsValues settings(prefs);
+    CHECK_FALSE(settings.spec("browse.preview"));
+    CHECK(settings.get("browse.previewMonitor", 0) == 0);
+    CHECK(settings.get("browse.previewVolume", 0) == 58);
     settings.attachProject(&rig.bus);
     const auto map = base::threads::desktopThreadMap();
     platform::shared::LoopbackMidiSystem system(0);
@@ -1622,6 +1627,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     }
     tap(160, 334);
     REQUIRE(drew("LOCK PLAYING DECKS"));
+    CHECK(drew("HEADPHONES ONLY"));
     CHECK(drew("HEADPHONES"));
     CHECK(drew("SONG DATA"));
     REQUIRE(settings.get("deck.loadLock", 0) == 1);
@@ -1710,9 +1716,20 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->focusRow == row("two.wav"));
     CHECK(preview.playing().filename() == "two.wav");
     tap(100, 280);
-    CHECK(preview.playing().empty());
+    const auto paused = rig.lib / "Samples" / "two.wav";
+    CHECK(preview.paused(paused));
+    CHECK_FALSE(preview.previewing(paused));
+    CHECK(drew("PAUSED"));
+    turn(hal::Control::Knob4, 1);
+    REQUIRE(settings.save());
+    const app::SettingsValues savedRouting(prefs);
+    CHECK(savedRouting.get("browse.previewVolume", 0) == 59);
+    CHECK(savedRouting.get("browse.previewMonitor", 0) == 0);
+    CHECK(savedRouting.get("audio.out.main", 27) == 3);
+    CHECK(savedRouting.get("audio.out.phones", 27) == 5);
+    CHECK(savedRouting.get("driftnet.master", 0) == 1);
     turn(hal::Control::Knob3, 1);
-    REQUIRE(rig.wait([&] { return preview.playing().filename() == "two.wav"; }));
+    REQUIRE(rig.wait([&] { return preview.previewing(paused); }));
     turn(hal::Control::Selector, 1);
     CHECK(preview.playing().empty());
     turn(hal::Control::Selector, -1);
@@ -1742,7 +1759,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     turn(hal::Control::Selector, row("one.wav"));
     REQUIRE(rig.wait([&] {
         draw();
-        return drew("Atlas") && drew("122 BPM") && drew("North Pier");
+        return drew("Atlas") && drew("BPM") && drew("122") && drew("KEY") && drew("North Pier");
     }));
     CHECK(drew("PHONES"));
     CHECK(drew("8A"));
@@ -2061,8 +2078,6 @@ TEST_CASE("DriftMix Link Send auditions a browser section without loading or lea
     Rig rig("driftmix-link-send");
     app::SettingsValues settings;
     settings.attachProject(&rig.bus);
-    settings.set("browse.preview", 0, 1);
-    settings.set("browse.previewMonitor", 0, 0); // even MASTER + HEADPHONES must never leak a send
     const auto map = base::threads::desktopThreadMap();
     platform::shared::LoopbackMidiSystem system(0);
     app::MidiHost midi(system, rig.engine, map, settings, &rig.bus);
@@ -2137,7 +2152,7 @@ TEST_CASE("DriftMix Link Send auditions a browser section without loading or lea
     CHECK_FALSE(shows("INPUT"));
     REQUIRE(shows("TAP TO SEEK   0%"));
     auto& source = midi.proDjLink().audition();
-    // Even a previously saved automatic preview preference cannot transmit while scrolling.
+    // Scrolling must never transmit preview audio.
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     draw();
     rig.samples.workers().drain();
@@ -2148,6 +2163,14 @@ TEST_CASE("DriftMix Link Send auditions a browser section without loading or lea
     CHECK_FALSE(rig.engine.engine().preview().active());
     CHECK(rig.run(8) == 0.0f);
     const auto serial = source.generation();
+    tap(100, 280);
+    REQUIRE(rig.samples.preview().paused(rig.samples.preview().focused()));
+    engine::mix::LinkCue::Packet held {};
+    REQUIRE(source.render(serial, held));
+    CHECK(std::ranges::all_of(held, [](auto s) { return s.left == 0 && s.right == 0; }));
+    tap(100, 280);
+    REQUIRE(source.generation() == serial);
+    CHECK(rig.samples.preview().previewing(rig.samples.preview().focused()));
     CHECK_FALSE(shell.command({"browse.linkSection", song, 1000}));
     REQUIRE(shell.command({"browse.linkSection", song, 250}));
     tap(768, 176);
@@ -2662,14 +2685,15 @@ TEST_CASE("DriftMix FILES auditions only a manual file action", "[driftmix][musi
     CHECK(preview.focused().empty());
     CHECK(preview.playing().empty());
     REQUIRE(shell.textKey(Key::Return));
-    REQUIRE(shows("PREVIEW / STOP"));
+    REQUIRE(shows("PREVIEW"));
     CHECK(preview.playing().empty());
     REQUIRE(shell.textKey(Key::Return));
     REQUIRE(rig.wait([&] { return preview.playing() == file; }));
     REQUIRE(shell.textKey(Key::Return));
-    CHECK(preview.playing().empty());
+    CHECK(preview.paused(file));
+    CHECK_FALSE(preview.previewing(file));
     REQUIRE(shell.textKey(Key::Return));
-    REQUIRE(rig.wait([&] { return preview.playing() == file; }));
+    REQUIRE(rig.wait([&] { return preview.previewing(file); }));
     REQUIRE(shell.textKey(Key::Escape));
     CHECK(preview.playing().empty());
     REQUIRE(rig.wait([&] { return shows("NEW FOLDER"); }));

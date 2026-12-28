@@ -206,3 +206,47 @@ TEST_CASE("DriftMix previews MP3 without needing a frame-count tag", "[preview][
     CHECK(f.engine.installed->frames == info.value().frames);
     CHECK(f.engine.installed->sampleRate == info.value().sampleRate);
 }
+
+TEST_CASE("DriftMix preview transport cancels a late read and resumes without a second install", "[driftmix][preview]")
+{
+    Fixture f;
+    const auto a = writeSample(f.tmp / "a.wav", 44100, 220);
+    const auto b = writeSample(f.tmp / "b.wav", 44100, 330);
+    bool held = false;
+    f.preview.onPause = [&](bool pause) { held = pause; return true; };
+
+    REQUIRE(f.preview.transport(a, true));
+    REQUIRE(f.preview.previewing(a));
+    REQUIRE(f.preview.transport(a, false));
+    f.workers.drain();
+    CHECK_FALSE(f.preview.previewing(a));
+    CHECK(f.engine.installed == nullptr);
+    REQUIRE(f.preview.transport(a, true));
+    f.workers.drain();
+    REQUIRE(f.engine.installed);
+    const auto requests = f.engine.plays;
+    f.now = 250;
+    REQUIRE(f.preview.transport(a, false));
+    CHECK(held);
+    f.now = 4000;
+    CHECK(f.preview.paused(a));
+    CHECK_FALSE(f.preview.previewing(a));
+    REQUIRE(f.preview.transport(a, true));
+    CHECK_FALSE(held);
+    CHECK(f.engine.plays == requests);
+    f.now = 4749;
+    CHECK(f.preview.previewing(a));
+    f.now = 4751;
+    CHECK_FALSE(f.preview.previewing(a));
+
+    REQUIRE(f.preview.transport(a, true));
+    f.workers.drain();
+    REQUIRE(f.preview.transport(a, false));
+    REQUIRE(f.preview.transport(b, true));
+    f.workers.drain();
+    CHECK_FALSE(f.preview.paused(a));
+    CHECK(f.preview.previewing(b));
+    f.preview.stop();
+    f.preview.tick();
+    CHECK(f.preview.ownedBuffers() == 0);
+}

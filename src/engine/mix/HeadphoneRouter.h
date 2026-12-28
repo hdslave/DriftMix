@@ -19,9 +19,9 @@
 //              from the gain reached instead.
 //   live cue   MIXER temporarily replaces the scene source with pre-strip pads and/or physical IN 1, IN 2 or
 //              stereo IN 1-2. Keep advancing the scene selector so clearing CUE restores the current assignment.
-//   phones-only the preview with PREVIEW MONITOR = HEADPHONES (MonitorBuses::phonesL / phonesR) is added at unity, with
+//   phones-only the headphone preview (MonitorBuses::phonesL / phonesR) is added at unity, with
 //              no gate: the master never carries it.
-//   monitors   preview + metronome (the aux bus) and the input monitor are added at unity (MIX-041), each behind a
+//   monitors   metronome (the aux bus) and the input monitor are added at unity (MIX-041), each behind a
 //              44-sample gate (the research MuteSmoother(44), F210) that is closed while the cue is MASTER (the master
 //              already carries them in the app). App: the audible cue decides; reference profile: the selected
 //              one, from the change on (the reference's CueMaster flag is set with the selection).
@@ -53,7 +53,7 @@ struct MonitorBuses
     const float* auxR = nullptr;
     const float* inputL = nullptr; // the input monitor (InputMonitor)
     const float* inputR = nullptr;
-    // Only the headphones' (BlockBuffers::phonesAux: the preview with PREVIEW MONITOR = HEADPHONES): added at unity
+    // Only the headphones' (BlockBuffers::phonesAux: the headphone preview): added at unity
     // whatever the cue, MASTER included, since the master does not carry it.
     const float* phonesL = nullptr;
     const float* phonesR = nullptr;

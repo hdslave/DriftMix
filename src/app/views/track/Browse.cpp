@@ -52,18 +52,14 @@ enum Setting : int
     kPreview,
     kPreviewVolume,
     kLoadTo,
-    kInfo,          // read-only
-    kPreviewMonitor // SETTING › PREVIEW MONITOR (not on the strip)
+    kInfo // read-only
 };
-constexpr int kSettings = 7;
-constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType", "browse.sort", "browse.preview",
-                                                            "browse.previewVolume", "browse.loadTo", "browse.info",
-                                                            "browse.previewMonitor"}};
-constexpr std::array<float, kSettings> kDefaults = {{0, 0, 0, 50, 0, 0, 1}};
+constexpr int kSettings = 6;
+constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType", "browse.sort", {},
+                                                            "browse.previewVolume", "browse.loadTo", "browse.info"}};
+constexpr std::array<float, kSettings> kDefaults = {{0, 0, 0, 50, 0, 0}};
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
-constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
-constexpr std::string_view kMonitorLabels[] = {"MASTER + HEADPHONES", "HEADPHONES"};
 
 // Ordinary hits should stay at their original speed. For untagged loops use the same whole-file
 // tempo estimate as SAMPLING, including when the player explicitly chooses LOAD TO SLICES.
@@ -109,9 +105,7 @@ template <std::size_t N> int formatLabel(const std::string_view (&labels)[N], fl
 }
 int formatFilter(const void*, float v, char* buf, int n) noexcept { return formatLabel(kFilterLabels, v, buf, n); }
 int formatSort(const void*, float v, char* buf, int n) noexcept { return formatLabel(base::kFileOrderLabels, v, buf, n); }
-int formatOffOn(const void*, float v, char* buf, int n) noexcept { return formatLabel(kOffOnLabels, v, buf, n); }
 int formatLoadTo(const void*, float v, char* buf, int n) noexcept { return formatLabel(kLoadToLabels, v, buf, n); }
-int formatMonitor(const void*, float v, char* buf, int n) noexcept { return formatLabel(kMonitorLabels, v, buf, n); }
 int formatInt(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%d", static_cast<int>(std::lround(v)));
@@ -130,11 +124,10 @@ gui::ColumnSpec column(std::string_view label, gui::ColumnSpec::Kind kind, float
 const std::array<gui::ColumnSpec, kSettings> kColumns = {
     {column("FILTER TYPE", gui::ColumnSpec::Kind::Enum, 1, &formatFilter),
      column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::kLastFileOrder), &formatSort),
-     column("PREVIEW", gui::ColumnSpec::Kind::Bool, 1, &formatOffOn),
+     gui::ColumnSpec {}, // Knob 3 controls transport directly.
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
      column("LOAD TO", gui::ColumnSpec::Kind::Enum, 2, &formatLoadTo),
-     column("INFO", gui::ColumnSpec::Kind::Integer, 0, &formatInt),
-     column("PREVIEW MONITOR", gui::ColumnSpec::Kind::Enum, 1, &formatMonitor)}};
+     column("INFO", gui::ColumnSpec::Kind::Integer, 0, &formatInt)}};
 
 enum LoadTo : int
 {
@@ -187,8 +180,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             }, {}, node.older);
         };
         if (sh.ctx.settings != nullptr && host() != nullptr)
-            for (const int k : {kPreviewVolume, kPreviewMonitor}) // as saved: after a power-off too
-                setting(k, static_cast<int>(std::lround(sh.ctx.settings->get(kKeys[static_cast<std::size_t>(k)], 0))));
+            setting(kPreviewVolume, static_cast<int>(std::lround(sh.ctx.settings->get(kKeys[kPreviewVolume], 0))));
     }
     Shared& sh;
     FolderCounts counts;
@@ -227,7 +219,6 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     };
     std::array<float, kSettings> values = kDefaults;
     bool gainPending = false;
-    bool monitorPending = false;
     std::string query, title; // FILTER TYPE = TEXT: the last search ("" = FOLDER)
 
     struct TreeState
@@ -706,20 +697,17 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     // requested values and retry rejected controls on the UI thread.
     void postPreviewControls()
     {
-        if ((! gainPending && ! monitorPending) || ! sh.ctx.engine)
+        if (! gainPending || ! sh.ctx.engine)
             return;
         auto& bridge = sh.ctx.engine->bridge();
-        if (gainPending && bridge.roomForControl())
+        if (bridge.roomForControl())
             gainPending = ! bridge.control(engine::bridge::ControlId::PreviewGain,
                                            std::clamp(values[kPreviewVolume], 0.0f, 127.0f) / 127.0f);
-        if (monitorPending && bridge.roomForControl())
-            monitorPending = ! bridge.control(engine::bridge::ControlId::PreviewPhones, 0.0f,
-                                              values[kPreviewMonitor] != 0.0f);
     }
 
     void setting(int k, int v)
     {
-        if (k >= 0 && k < kSettings)
+        if (k >= 0 && k < kSettings && k != kPreview)
             values[static_cast<std::size_t>(k)] = static_cast<float>(v);
         switch (k)
         {
@@ -737,22 +725,11 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 reorder();
             }
             break;
-        case kPreview:
-            // A preview is a one-shot command, never a preference to restore or arm while scrolling.
-            values[kPreview] = 0;
-            preview(v ? focus : -1);
-            break;
         case kPreviewVolume:
             gainPending = true;
             postPreviewControls();
             if (sh.ctx.settings != nullptr)
                 sh.ctx.settings->set("browse.previewVolume", 0, static_cast<float>(v));
-            break;
-        case kPreviewMonitor: // FILES' preview too: the engine's one preview voice
-            monitorPending = true;
-            postPreviewControls();
-            if (sh.ctx.settings != nullptr)
-                sh.ctx.settings->set("browse.previewMonitor", 0, static_cast<float>(v != 0));
             break;
         case kLoadTo:
             loadTo = std::clamp(v, 0, 2);
@@ -1142,9 +1119,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.canRename = static_cast<bool>(sh.ctx.nameSample) && pendingLoads == 0;
         view.canTrash = static_cast<bool>(sh.ctx.trashSample) && pendingLoads == 0;
         const auto& pv = host()->preview();
-        view.headphones = values[kPreviewMonitor] != 0;
         view.linkSend = linkSend();
         view.linkState = view.linkSend ? sh.ctx.midi->proDjLink().linkState() : base::LinkState::Off;
+        view.paused = validRow(focus) && pv.paused(nodes[static_cast<std::size_t>(focus)].file);
         view.previewing = validRow(focus) && pv.previewing(nodes[static_cast<std::size_t>(focus)].file);
         view.loading = -1;
         view.loadingRow = -1;
@@ -1186,7 +1163,7 @@ private:
     static int index(std::string_view key) noexcept
     {
         for (int k = 0; k < kSettings; ++k)
-            if (kKeys[static_cast<std::size_t>(k)] == key)
+            if (k != kPreview && kKeys[static_cast<std::size_t>(k)] == key)
                 return k;
         return -1;
     }
@@ -1241,6 +1218,13 @@ void registerBrowse(UiRouter& r, Shared& sh)
         p.preview(c.a);
         return true;
     });
+    on("browse.transport", [](BrowsePart& p, const gui::UiCommand& c) {
+        if (c.a != p.focus || ! p.validRow(c.a))
+            return false;
+        const auto& row = p.nodes[static_cast<std::size_t>(c.a)];
+        return row.readable && ! row.folder && ! row.message && p.takes(row) &&
+               p.host()->preview().transport(row.file, c.b != 0, p.linkSend());
+    });
     on("browse.linkSection", [](BrowsePart& p, const gui::UiCommand& c) {
         if (! p.linkSend() || ! p.validRow(c.a) || ! p.host())
             return false;
@@ -1275,6 +1259,8 @@ void registerBrowse(UiRouter& r, Shared& sh)
         return domain::unloadSample(p.sh.bus(), scene, track);
     });
     on("browse.setting", [](BrowsePart& p, const gui::UiCommand& c) {
+        if (c.a == kPreview)
+            return false;
         p.setting(c.a, c.b);
         return true;
     });

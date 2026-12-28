@@ -444,3 +444,38 @@ TEST_CASE("DriftMix browser covers fill their rows and reuse textures during a d
     CHECK(cards[0]->cover.serial != oldSerial);
     render(0, count - 1, 1);
 }
+
+TEST_CASE("DriftMix browser keeps titles, tempo, key and time in distinct columns", "[driftmix][music]")
+{
+    Frame f;
+    f.measure = [](gui::TextStyleId, std::string_view s) { return static_cast<float>(s.size()) * 12; };
+    const base::SongTags tags {.tempo = 12345, .key = 20, .estimatedTempo = true, .estimatedKey = true};
+    gui::TreeRowModel row;
+    row.name = "A very long title and an even longer artist name to fit next to the BPM field.wav";
+    row.seconds = 245;
+    row.assigned = true;
+    row.music = &tags;
+    gui::DrawList draw;
+    gui::ListTable::drawRow(draw, f.ctx, 216, 0, row, true, false);
+    const auto textX = [&](std::string_view text) {
+        for (const auto& c : draw.commands())
+            if (c.op == gui::DrawCmd::Op::Text && draw.textOf(c) == text)
+                return c.rect.x;
+        return -1.0f;
+    };
+    float divider = 0, titleEnd = 0;
+    for (const auto& c : draw.commands())
+    {
+        if (c.op == gui::DrawCmd::Op::Fill && c.rect.h == gui::ListTable::kRowH && c.rect.w <= 2)
+            divider = c.rect.x;
+        if (c.op == gui::DrawCmd::Op::Text && c.textClip.active())
+            titleEnd = c.textClip.right;
+    }
+    CHECK(titleEnd > 0);
+    CHECK(titleEnd < divider);
+    CHECK(divider < textX("BPM"));
+    CHECK(textX("BPM") == textX("~123.45"));
+    CHECK(textX("KEY") == textX("~10B"));
+    CHECK(textX("KEY") > textX("BPM"));
+    CHECK(textX("4:05") > textX("KEY"));
+}

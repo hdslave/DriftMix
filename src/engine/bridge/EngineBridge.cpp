@@ -883,7 +883,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             break;
         case ControlId::MidiInToMidiTracks: e.midi().setInToNoteTracks(m.flag); break;
         case ControlId::PreviewGain: e.preview().setGain(m.value); break;
-        case ControlId::PreviewPhones: e.setPreviewPhonesOnly(m.flag); break;
+        case ControlId::PreviewPause: e.preview().pause(m.flag); break;
         case ControlId::MetronomeMonitor:
             e.setClickMonitor(v == 1   ? mix::ClickMonitor::Master
                               : v == 2 ? mix::ClickMonitor::Phones

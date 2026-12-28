@@ -2043,7 +2043,7 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     CHECK(a.cmd("live.screen", 0));
 }
 
-TEST_CASE("track area: BROWSE's PREVIEW MONITOR and VOLUME are saved and applied again after a power-off",
+TEST_CASE("track area: BROWSE saves headphone preview volume without offering a master send",
           "[app][track][preview]")
 {
     const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-preview-memory";
@@ -2076,21 +2076,16 @@ TEST_CASE("track area: BROWSE's PREVIEW MONITOR and VOLUME are saved and applied
         app::UiRouter router;
         app::registerTrackArea(router, ctx);
         auto& values = router.values();
-        REQUIRE(values.spec("browse.previewMonitor") != nullptr);
-        CHECK(values.get("browse.previewMonitor", 0) == 0.0f); // MASTER + HEADPHONES by default
-        values.set("browse.previewMonitor", 0, 1.0f);
+        CHECK(values.spec("browse.previewMonitor") == nullptr);
+        CHECK(values.spec("browse.preview") == nullptr);
         values.set("browse.previewVolume", 0, 90.0f);
-        char text[32];
-        CHECK(std::string_view(text, static_cast<std::size_t>(
-                                         values.spec("browse.previewMonitor")->formatValue(1.0f, text, 32))) ==
-              "HEADPHONES");
         runBlock(engine);
-        CHECK(engine.engine().previewPhonesOnly());
+        CHECK(engine.engine().preview().gain() == Catch::Approx(90.0f / 127.0f));
         REQUIRE(settings.save());
     }
     // Power on again: a fresh settings store from the same file, a fresh engine.
     app::SettingsValues settings(file);
-    CHECK(settings.get("browse.previewMonitor", 0) == 1.0f);
+    CHECK(settings.get("browse.previewMonitor", 0) == 1);
     CHECK(settings.get("browse.previewVolume", 0) == 90.0f);
     app::EngineHost engine {2, 2, 44100.0};
     edit::CommandBus bus;
@@ -2098,11 +2093,9 @@ TEST_CASE("track area: BROWSE's PREVIEW MONITOR and VOLUME are saved and applied
     attach(ctx, bus, settings, engine);
     app::UiRouter router;
     app::registerTrackArea(router, ctx);
-    CHECK(router.values().get("browse.previewMonitor", 0) == 1.0f);
+    CHECK(router.values().spec("browse.previewMonitor") == nullptr);
     CHECK(router.values().get("browse.previewVolume", 0) == 90.0f);
-    CHECK_FALSE(engine.engine().previewPhonesOnly());
     runBlock(engine); // what the part posted at start reaches the engine
-    CHECK(engine.engine().previewPhonesOnly());
     CHECK(engine.engine().preview().gain() == Catch::Approx(90.0f / 127.0f));
 }
 
@@ -2115,7 +2108,6 @@ TEST_CASE("track area: the first preview uses the saved gain even when startup f
     app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
     app::SettingsValues settings(lib / "settings.cfg");
     settings.set("browse.previewVolume", 0, 5);
-    settings.set("browse.previewMonitor", 0, 1);
     app::EngineHost engine {2, 2, 44100.0};
     edit::CommandBus bus;
     app::AppContext ctx;
@@ -2152,7 +2144,6 @@ TEST_CASE("track area: the first preview uses the saved gain even when startup f
     }
     CHECK(engine.bridge().dropped() == dropped);
     CHECK(engine.engine().preview().gain() == Catch::Approx(volume / 127.0f));
-    CHECK(engine.engine().previewPhonesOnly());
 }
 
 TEST_CASE("track area: BROWSE preferences are a parameter layer; TEXT search lists the hits", "[app][track]")

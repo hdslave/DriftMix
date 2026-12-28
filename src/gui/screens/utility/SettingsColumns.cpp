@@ -123,7 +123,7 @@ constexpr std::string_view kSequenceFollow[] = {"AUTO", "OFF", "ON"}; // base::S
 constexpr std::string_view kBarMode[] = {"4 BARS", "8 BARS"}; // model::BarMode
 constexpr std::string_view kNoteStart[] = {"STEP", "ROLL"}; // the SEQUENCE screen's own two views
 constexpr std::string_view kTouchResponse[] = {"ON TOUCH", "ON RELEASE"}; // gui::UiContext::touchOnRelease
-constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"}; // Engine::setPreviewPhonesOnly
+constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"};
 
 #define APP_LABELS(name, array) constexpr Labels name {array, static_cast<int>(std::size(array))};
 APP_LABELS(lOffOn, kOffOn)
@@ -245,9 +245,8 @@ constexpr Setting normalised(std::string_view key, std::string_view label, float
 
 constexpr Setting kSettings[] = {
     choice("deck.loadLock", "LOCK PLAYING DECKS", lOffOn, 1, Kind::Bool),
-    choice("browse.preview", "PREVIEW", lOffOn, 0, Kind::Bool),
     integer("browse.previewVolume", "PREVIEW VOLUME", 0, 127, 50),
-    // BROWSE / FILES SETTING › PREVIEW MONITOR: the preview on MAIN and the headphones, or the headphones only.
+    // Preserve the saved destination for older builds. DriftMix previews always use the headphone bus.
     choice("browse.previewMonitor", "PREVIEW MONITOR", lPreviewMonitor, 1),
     // ---- the project's MIDI switches and channel maps (v1 ProjectSettings: saved with the project, undoable)
     choice("midi.in.clock", "CLOCK", lEnable, 1),

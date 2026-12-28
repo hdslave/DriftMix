@@ -9,15 +9,19 @@
 
 namespace gui
 {
-inline void deckTransport(DrawList& dl, const UiContext& ctx, RectF r, bool ready, bool playing, bool focused = false)
+inline void deckTransport(DrawList& dl, const UiContext& ctx, RectF r, bool ready, bool playing, bool focused = false,
+                          std::string_view label = {})
 {
     const auto& p = ctx.palette;
     const bool running = ready && playing;
     const auto face = ! ready ? p.surface1 : running ? p.play : p.surface2;
     const auto ink = ! ready ? p.text3 : running ? p.bg : p.play;
     draw::controlFace(dl, p, r, face, tokens::radiusS, focused);
-    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-    const float size = std::min({52.0f, r.h * 0.65f, r.w * 0.55f});
+    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2 - (label.empty() ? 0.0f : 12.0f);
+    const float size = std::min({52.0f, r.h * (label.empty() ? 0.65f : 0.39f), r.w * 0.55f});
+    if (! label.empty())
+        dl.text(cx, CapMid{r.bottom() - 17}, Align::Centre, TextStyleId::Label,
+                running || ! ready ? ink : p.text1, label);
     if (running)
     {
         for (float side : {-1.0f, 1.0f})

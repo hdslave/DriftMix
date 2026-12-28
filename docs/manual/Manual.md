@@ -631,11 +631,11 @@ Some PLUGIN instruments, Slink among them, play a pattern of their own. Turning 
 
 Choose sounds in **BROWSE** and manage files in **FILES**. Both use the same preview monitor.
 
-![Green PREVIEW means you’re auditioning a file. Push the selector to load it.](images/browse-track3.png)
+![The pause bars on PREVIEW mean you’re auditioning a file. Push the selector to load it.](images/browse-track3.png)
 
 1. Select a Sample track on HOME. Hold SHIFT and push the selector. BROWSE opens at the linked file or the last view for an empty track. Use **ASSIGNED SAMPLE** to find the file again.
 2. For a search across locations, set **FILTER TYPE** to TEXT, enter part of a name and tap GO. Results can persist when you leave. Choose FOLDER to return to the tree.
-3. **SORT** by name, size or newest. Drag to scroll. Enable PREVIEW. On SP-16 use **SETTING > PREVIEW MONITOR > HEADPHONES** to keep previews out of MAIN and resamples. Without a headphone bus they play on MAIN.
+3. **SORT** by name, size, time, BPM or key. Drag to scroll and select a song. Tap **PREVIEW** to play, pause or resume in headphones. Change the level with knob 4. Without headphone output, local previews stay silent.
 4. Set **LOAD TO**. TRACK loads one file. SLICES resets the slice layout. FOLDER TO TRACKS fills tracks from this one onwards. In a search, only matching files in the chosen folder load.
 
 ### Library locations
@@ -766,7 +766,7 @@ Choose an unused Sample track and open TRACK MENU > SAMPLING/EDIT. This page rec
 
 **Play while it records.** Once REC is armed or running you can go to other tracks and pages, and change scene. The take goes on and lands on the track and scene where you pressed REC. HOME marks the track, and the top line shows **ARMED T04** or **REC T04** on every page. Tap that label to return to the take, then press REC to finish it or choose DROP THE TAKE. Once a finished take is saved or discarded, BACK returns to the page and track you left. With REC LENGTH off a take ends by itself after 32 seconds. Only one of these takes runs at a time, and its SOURCE stays fixed until it ends. On other pages REC still records steps.
 
-> RESAMPLE takes the whole mix, with any sound you audition on another page. The input is not heard while SOURCE is RESAMPLE or a track, so a microphone stays out of the take, even with INPUT MONITOR on in LIVE SAMPLING. To record an input with the mix, play it through a THRU track ([[thru]]). To keep auditions out, set **SETTING > PREVIEW MONITOR > HEADPHONES** in BROWSE.
+> RESAMPLE takes the whole mix. Headphone previews stay out of the recording. The input is not heard while SOURCE is RESAMPLE or a track, so a microphone stays out of the take, even with INPUT MONITOR on in LIVE SAMPLING. To record an input with the mix, play it through a THRU track ([[thru]]).
 
 > For a clean resample, first mute anything you want to exclude. Record a short test and listen with the original parts muted so you hear the recording only once.
 

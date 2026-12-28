@@ -7,6 +7,7 @@
 #include "gui/core/UiState.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
+#include "gui/widgets/DeckTransport.h"
 #include "gui/widgets/Scrollbar.h"
 #include "gui/widgets/SoftwareKeyboard.h"
 #include "gui/widgets/TextField.h"
@@ -122,6 +123,8 @@ bool ListPopup::coversStrip() const
 
 bool ListPopup::dirty(double nowMs) const
 {
+    if (req_.previewPlaying && drawnPreview_ != req_.previewPlaying())
+        return true;
     return search_ && (search_->drawnCaret != search_->field.caretVisible(nowMs) ||
                        search_->drawnPress != search_->keyboard.highlightedKey(nowMs));
 }
@@ -555,6 +558,7 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
                     p.text2, "No matching devices");
         search_->keyboard.build(dl, ctx);
     }
+    drawnPreview_ = req_.previewPlaying && req_.previewPlaying();
     const int n = std::min(rowCount(), visibleRows());
     const float detailW = detailWidth(ctx);
     const float noteX = noteColumn(ctx);
@@ -602,6 +606,8 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
             m.scrollNote = m.focused && (ctx.popupTextWake != nullptr || noteStep_ > 0);
         }
         ListRow::draw(dl, m.focused ? focusedCtx : ctx, rr, m);
+        if (entry.item == 0 && req_.previewPlaying)
+            deckTransport(dl, ctx, {rr.right() - 98, rr.y + 2, 86, rr.h - 4}, true, drawnPreview_);
         if (cover)
             dl.image({rr.x + 12, rr.y, rr.h, rr.h}, song->cover);
         if (entry.item >= 0 && hasChip(entry.item)) // UID-842: the track's chip before the name

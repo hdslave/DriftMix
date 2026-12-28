@@ -1,9 +1,6 @@
-// The BROWSE preview's feed (LIB-011, UID-677; ported from v1 services/library/PreviewService without the engine):
-// when the focus settles on a file (120 ms debounce, so fast scrolling stays silent) the first 30 s are decoded — or
-// the pool's buffer is used when the file is resident at the engine rate — and handed to `onPlay`, which the
-// composition root wires to the engine's preview slot (engine/voice/PreviewVoice; installing it starts one playback).
-// A new focus cancels an in-flight decode; stop() and PREVIEW off call onPlay(nullptr). Switching PREVIEW on plays the
-// focused file once, at once.
+// DriftMix BROWSE and FILES call transport() explicitly. Play starts the preview or resumes its
+// current buffer. Pause holds the reader, and stop() discards the position. The legacy debounced
+// focus API remains available to library clients. DriftMix only passes it an empty path to clear focus.
 //
 // References: onPlay's receiver takes its own reference (as EngineBridge::installSample does) and returns false when
 // it could not take the buffer. Preview buffers that are not pooled belong to this service, which frees one once its
@@ -44,9 +41,11 @@ public:
     // A deliberate action in DriftMix. Selection alone never calls this or arms the focus debounce.
     bool playFile(const std::filesystem::path&, bool memoryOnly = false, int position = -1);
     bool previewing(const std::filesystem::path&) const;
+    bool paused(const std::filesystem::path&) const;
+    bool transport(const std::filesystem::path&, bool play, bool memoryOnly = false);
     // Explicit LINK SEND seek in thousandths of the focused song. No deck is opened or modified.
     bool section(int position);
-    void setEnabled(bool);                         // browse.preview (default ON)
+    void setEnabled(bool); // controls the legacy focus API only
     bool enabled() const noexcept { return enabled_; }
     void playClip(const std::filesystem::path&, SampleBufferPtr); // explicit audition of an edited file region
     // Frames [from, to) of a sample in memory, once or looped; restart = false moves the edges of the one sounding now.
@@ -61,6 +60,8 @@ public:
     std::size_t ownedBuffers() const noexcept { return owned_.size(); }
     bool loadingFrom(std::string_view root) const noexcept;
 
+    std::function<bool(bool)> onPause; // true holds the existing reader, false resumes it
+    std::function<bool()> onActive;    // includes a held preview and an install awaiting its first block
     std::function<bool(const dsp::SampleBuffer*)> onPlay; // nullptr = stop the preview
     std::function<bool(const dsp::SampleBuffer*, std::int64_t from, std::int64_t to, bool loop, bool restart)> onAudition;
     std::function<void(const base::Error&)> onError;      // a file that cannot be previewed
@@ -78,7 +79,7 @@ private:
     bool enabled_ = true, memoryOnly_ = false;
     std::filesystem::path focused_, playing_;
     double focusAt_ = 0, playingUntil_ = 0;
-    bool pending_ = false;
+    bool pending_ = false, paused_ = false;
     struct Read;
     std::vector<std::shared_ptr<Read>> reads_; // cancelled reads stay busy until the worker returns
     std::vector<const dsp::SampleBuffer*> owned_;

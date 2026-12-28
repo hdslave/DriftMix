@@ -307,9 +307,34 @@ void SampleHost::attach(EngineHost& engine)
         const auto target = linkAudition_.lock();
         if (! b && target && target->generation())
             target->stop();
+        linkedPreview_ = 0;
         if (b && engine_ && engine_->engine().cueSelection().input == base::CueInput::LinkSend)
-            return target && target->submit({b, 0, b->frames, false, true});
-        return engine_ != nullptr && engine_->bridge().installPreview(b);
+        {
+            if (! target || ! target->submit({b, 0, b->frames, false, true}))
+                return false;
+            linkedPreview_ = target->generation();
+            return linkedPreview_ != 0;
+        }
+        if (! engine_ || ! engine_->bridge().installPreview(b))
+            return false;
+        previewBlock_ = engine_->bridge().engineBlock();
+        return true;
+    };
+    preview_->onActive = [this] {
+        if (linkedPreview_)
+        {
+            const auto target = linkAudition_.lock();
+            return target && target->generation() == linkedPreview_;
+        }
+        return engine_ && (engine_->bridge().drainedBlock() <= previewBlock_ || engine_->engine().preview().live());
+    };
+    preview_->onPause = [this](bool hold) {
+        if (linkedPreview_)
+        {
+            const auto target = linkAudition_.lock();
+            return target && target->pause(linkedPreview_, hold);
+        }
+        return engine_ && engine_->bridge().control(engine::bridge::ControlId::PreviewPause, 0, hold);
     };
     preview_->onAudition =
         [this](const dsp::SampleBuffer* b, std::int64_t from, std::int64_t to, bool loop, bool restart)
@@ -396,6 +421,8 @@ void SampleHost::detach()
     {
         preview_->stop();
         preview_->onPlay = {};
+        preview_->onActive = {};
+        preview_->onPause = {};
         preview_->onAudition = {};
     }
     engine_ = nullptr;

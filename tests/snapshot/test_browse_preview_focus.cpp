@@ -1,6 +1,6 @@
-// BROWSE asks for a preview of the focused file whenever the focus lands on another file (UI-313), also when the list
-// changed under the same row index: a TEXT search, a SORT change or ASSIGNED SAMPLE can put another file where the
-// previewed one was. The screen used to compare row indices only, so that file stayed silent.
+// Browsing is silent. Only a transport press may audition the highlighted file, including
+// after a search or a sort replaces the file at the same row index.
+#include "base/FileOrder.h"
 #include "gui/screens/browse/BrowseView.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
@@ -31,9 +31,10 @@ struct BrowseRig
     gui::screens::BrowseView view;
     std::vector<gui::TreeRowModel> rows;
     std::vector<gui::screens::BrowseRowInfo> info;
-    int loads = 0, order = -1;
+    int loads = 0, order = -1, loadedRow = -1;
     std::function<void(const gui::UiCommand&)> onCommand;
-    std::vector<int> previews; // the rows of every "browse.preview" sent
+    std::vector<int> previews; // explicit starts only
+    int pauses = 0;
     std::vector<int> toggles;  // the rows of every "browse.toggle" sent
 
     void tapBackButton()
@@ -59,11 +60,16 @@ struct BrowseRig
             if (onCommand)
                 onCommand(c);
             if (c.id == "browse.load")
+            {
                 ++loads;
+                loadedRow = c.b;
+            }
             if (c.id == "browse.setting")
                 order = c.b;
-            if (c.id == "browse.preview")
+            if ((c.id == "browse.preview" && c.a >= 0) || (c.id == "browse.transport" && c.b))
                 previews.push_back(c.a);
+            if (c.id == "browse.transport" && ! c.b)
+                ++pauses;
             if (c.id == "browse.toggle")
                 toggles.push_back(c.a);
             return true;
@@ -106,30 +112,32 @@ struct BrowseRig
 };
 } // namespace
 
-TEST_CASE("browse: the focus landing on another file at the previewed row's index previews it", "[browse][preview]")
+TEST_CASE("browse: replacing the focused file stays silent until preview is pressed", "[browse][preview]")
 {
     BrowseRig rig;
     rig.list({"kick.wav", "snare.wav", "hat.wav"}, 1);
     REQUIRE(rig.shell->open("track.browse"));
     rig.settle();
-    REQUIRE_FALSE(rig.previews.empty());
-    CHECK(rig.previews.back() == 1); // kick, on entry
-
     rig.turn(1);
     rig.settle();
-    CHECK(rig.previews.back() == 2); // snare, by the selector
-    const auto sent = rig.previews.size();
-
-    // A TEXT search (or SORT, or ASSIGNED SAMPLE) lists other files and asks for the focus on the same index.
     rig.list({"clap.wav", "rim.wav"}, 2);
     rig.settle();
-    REQUIRE(rig.previews.size() == sent + 1);
-    CHECK(rig.previews.back() == 2); // rim plays
+    REQUIRE(rig.previews.empty());
 
-    // The same file again at the same row (nothing changed under the focus): no second request.
-    rig.list({"clap.wav", "rim.wav"}, 2);
+    const auto tap = [&] {
+        for (const auto phase : {gui::touch::kDown, gui::touch::kUp})
+            rig.shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0, 70, 179}, ++rig.now);
+        rig.settle();
+    };
+    tap();
+    REQUIRE(rig.previews.size() == 1);
+    CHECK(rig.previews.back() == 2);
+    rig.view.previewing = true;
     rig.settle();
-    CHECK(rig.previews.size() == sent + 1);
+    tap();
+    CHECK(rig.pauses == 1);
+    CHECK(rig.previews.size() == 1);
+    CHECK(rig.loads == 0);
 }
 
 TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files between them",
@@ -156,7 +164,7 @@ TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files betwee
         REQUIRE(rig.shell->open("track.browse"));
         rig.settle();
     };
-    // A push on a folder says which row holds the focus; a file's row is the one previewed.
+    // The selector push identifies the focused row without starting a preview.
     const auto row = [&]
     {
         rig.settle();
@@ -167,7 +175,7 @@ TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files betwee
         rig.settle();
         rig.shell->state().shift = shift;
         if (rig.loads != loads)
-            return rig.previews.empty() ? -1 : rig.previews.back();
+            return rig.loadedRow;
         return rig.toggles.size() > toggled ? rig.toggles.back() : -1;
     };
     const auto fast = [&](int by)
@@ -191,9 +199,9 @@ TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files betwee
         REQUIRE(row() == 0);
         CHECK(fast(1) == 3); // the folder right above the files
         CHECK(fast(1) == 1004);
-        CHECK(fast(1) == 1014); // nine folders on; the "Empty" row is none
+        CHECK(fast(1) == 1011); // six folders on, skipping the "Empty" row
         CHECK(fast(3) == 1016); // the end, no wrap
-        CHECK(fast(-1) == 1006);
+        CHECK(fast(-1) == 1010);
         CHECK(fast(-1) == 1004);
         CHECK(fast(-1) == 3);
         CHECK(fast(-9) == 0);
@@ -221,8 +229,8 @@ TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files betwee
         add(RowKind::File, 30);     // 2-31
         open();
         CHECK(fast(1) == 1);
-        CHECK(fast(1) == 10);
-        CHECK(fast(1) == 19);
+        CHECK(fast(1) == 7);
+        CHECK(fast(1) == 13);
         CHECK(fast(9) == 31);
         CHECK(fast(-1) == 1);
         CHECK(fast(-1) == 0);
@@ -231,9 +239,9 @@ TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files betwee
     {
         add(RowKind::File, 30);
         open();
-        CHECK(fast(1) == 9);
+        CHECK(fast(1) == 6);
         CHECK(fast(9) == 29);
-        CHECK(fast(-1) == 20);
+        CHECK(fast(-1) == 23);
         CHECK(fast(-9) == 0);
     }
 }
@@ -312,7 +320,7 @@ TEST_CASE("browse: a take opened from a plug-in's file choice, BACK returns to t
     CHECK(r.shell->state().selectedTrack == 2);
 }
 
-TEST_CASE("Browse touch scrolling cannot load the focused sample, and SORT offers Size and Time", "[file-workflows]")
+TEST_CASE("Browse touch scrolling stays silent and SORT includes key", "[file-workflows]")
 {
     BrowseRig r;
     r.list({"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}, 4);
@@ -326,12 +334,13 @@ TEST_CASE("Browse touch scrolling cannot load the focused sample, and SORT offer
     touch(gui::touch::kDrag, 330, 141);
     touch(gui::touch::kUp, 330, 141);
     CHECK(r.loads == 0);
+    CHECK(r.previews.empty());
     touch(gui::touch::kDown, 730, 110);
     touch(gui::touch::kUp, 730, 110);
     REQUIRE(r.shell->topPopup());
     REQUIRE(r.shell->textKey(gui::TextKey::End));
     REQUIRE(r.shell->textKey(gui::TextKey::Return));
-    CHECK(r.order == 4);
+    CHECK(r.order == static_cast<int>(base::FileOrder::KeyDown));
 }
 
 TEST_CASE("browse: the context bar's BACK leaves to the TRACK MENU while the BACK key goes up a folder", "[browse][nav]")

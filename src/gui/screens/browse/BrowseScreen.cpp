@@ -85,7 +85,7 @@ constexpr std::array<std::string_view, kSettings> kSettingKeys = {
 constexpr std::array<float, kSettings> kSettingDefaults = {{0, 0, 0, 50, 0, 0}};
 
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
-constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
+constexpr std::string_view kPreviewLabels[] = {"PAUSED", "PLAYING"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
 
 template <std::size_t N> int formatLabel(const std::string_view (&labels)[N], float v, char* buf, int n) noexcept
@@ -102,9 +102,9 @@ int formatSort(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(base::kFileOrderLabels, v, buf, n);
 }
-int formatOffOn(const void*, float v, char* buf, int n) noexcept
+int formatPreview(const void*, float v, char* buf, int n) noexcept
 {
-    return formatLabel(kOffOnLabels, v, buf, n);
+    return formatLabel(kPreviewLabels, v, buf, n);
 }
 int formatLoadTo(const void*, float v, char* buf, int n) noexcept
 {
@@ -140,7 +140,7 @@ ColumnSpec column(std::string_view label, ColumnSpec::Kind kind, float maxValue,
 const std::array<ColumnSpec, kSettings> kColumns = {{
     column("FILTER TYPE", ColumnSpec::Kind::Enum, 1, &formatFilter),
     column("SORT", ColumnSpec::Kind::Enum, static_cast<float>(base::kLastFileOrder), &formatSort),
-    column("PREVIEW", ColumnSpec::Kind::Enum, 1, &formatOffOn),
+    column("PREVIEW", ColumnSpec::Kind::Enum, 1, &formatPreview),
     column("PREVIEW VOLUME", ColumnSpec::Kind::Integer, 127, &formatInteger),
     column("LOAD TO", ColumnSpec::Kind::Enum, 2, &formatLoadTo),
     column("LENGTH", ColumnSpec::Kind::Continuous, 86400, &formatLength),
@@ -188,7 +188,7 @@ public:
             {
                 destination.format("LOAD DECK %d", host_->state().selectedTrack);
                 m.title = destination.view();
-                m.monitor = v->headphones ? "PHONES" : "MASTER + PHONES";
+                m.monitor = "PHONES";
             }
         }
         const auto sort = base::fileOrder(static_cast<int>(std::lround(setting(kSort))));
@@ -200,6 +200,7 @@ public:
         m.first = first_;
         m.rowOffset = touch_.offset();
         m.focused = focus_;
+        drawnPaused_ = v && v->paused;
         drawnPreview_ = m.previewing = v != nullptr && v->previewing;
         m.loading = v != nullptr ? v->loading : -1.0f;
         m.loadingRow = v != nullptr ? v->loadingRow : -1;
@@ -218,7 +219,7 @@ public:
         if (sending)
         {
             m.title = "LINK SEND";
-            m.freeSpace = linkLabel(drawnLink_);
+            m.freeSpace = drawnPaused_ && drawnLink_ == base::LinkState::Preview ? "PAUSED" : linkLabel(drawnLink_);
         }
         ListTable::draw(dl, ctx, m);
         if (sending)
@@ -240,8 +241,10 @@ public:
     bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (touch_.animating() || v->previewing != drawnPreview_ || v->linkState != drawnLink_ || v->locked != drawnLocked_ || v->focusSerial != focusSerial_ ||
-                                v->loading != drawnProgress_ || (v->loading >= 0 && wave_.dirty(nowMs)));
+        return v != nullptr && (touch_.animating() || v->previewing != drawnPreview_ ||
+                                v->paused != drawnPaused_ || v->linkState != drawnLink_ || v->locked != drawnLocked_ ||
+                                v->focusSerial != focusSerial_ || v->loading != drawnProgress_ ||
+                                (v->loading >= 0 && wave_.dirty(nowMs)));
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -303,7 +306,7 @@ public:
                     setFocus(row);
             }))
         {
-            if (! moving && touch_.moving() && view() && view()->previewing)
+            if (! moving && touch_.moving() && view() && (view()->previewing || view()->paused))
                 host_->command({"browse.preview", -1});
             return true;
         }
@@ -334,6 +337,7 @@ public:
             break;
         case kRailPreview:
             st.disabled = ! selectionVisible() || ! loadable(focus_);
+            st.transport = true;
             st.on = v && v->previewing;
             break;
         case kRailAssigned:
@@ -374,7 +378,8 @@ public:
         {
             const auto* v = view();
             c.value = v && v->previewing ? 1.0f : 0.0f;
-            c.valueText = c.value ? "PLAYING" : selectionVisible() && loadable(focus_) ? "READY" : "SELECT";
+            c.valueText = c.value ? "PLAYING" : v && v->paused ? "PAUSED" :
+                          selectionVisible() && loadable(focus_) ? "READY" : "SELECT";
             return;
         }
         c.readOnly = column0 == kInfo;
@@ -396,7 +401,7 @@ public:
         if (column0 == kPreview)
         {
             if (detents && selectionVisible() && loadable(focus_))
-                host_->command({"browse.preview", detents > 0 ? focus_ : -1});
+                host_->command({"browse.transport", focus_, detents > 0 ? 1 : 0});
             return true;
         }
         if (column0 != kInfo) // INFO: the focused file's length, never stored (no detents)
@@ -607,11 +612,12 @@ private:
         case kRailPreview:
             if (selectionVisible() && loadable(focus_))
             {
-                host_->command({"browse.preview", v && v->previewing ? -1 : focus_});
-                seek_ = 0;
+                if (! v || (! v->previewing && ! v->paused))
+                    seek_ = 0;
+                host_->command({"browse.transport", focus_, v && v->previewing ? 0 : 1});
             }
             break;
-        case kRailSetting: // PREVIEW MONITOR, PREVIEW VOLUME
+        case kRailSetting: // PREVIEW VOLUME
             host_->open("browse.setting");
             break;
         case kRailAssigned: // ASSIGNED SAMPLE: collapse to the roots, then open down to it (LIB-018)
@@ -655,7 +661,7 @@ private:
     ScreenHost* host_;
     const bool forPlugin_;
     LoadingWave wave_ {52, 24};
-    mutable bool drawnPreview_ = false;
+    mutable bool drawnPreview_ = false, drawnPaused_ = false;
     mutable bool drawnLocked_ = false;
     mutable base::LinkState drawnLink_ = base::LinkState::Off;
     int seek_ = 0;
@@ -674,8 +680,8 @@ std::unique_ptr<Widget> makeListTable(const ScreenSpec& spec, const BodyArgs& a)
 }
 
 constexpr RailItemSpec kBrowseRail[] = {{RailItemSpec::Kind::Option, "FILTER TYPE"},
-                                        {RailItemSpec::Kind::Toggle, "PREVIEW"},
-                                        {RailItemSpec::Kind::Button, "PREVIEW SETUP"},
+                                        {RailItemSpec::Kind::Button, "PREVIEW"},
+                                        {RailItemSpec::Kind::Button, "PREVIEW LEVEL"},
                                         {RailItemSpec::Kind::Button, "LOADED FILE"},
                                         {RailItemSpec::Kind::Button, "FILE ACTIONS"}};
 } // namespace

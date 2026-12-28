@@ -1,5 +1,5 @@
 // The BROWSE preview path (LIB-011): EngineBridge::installPreview hands a retained buffer to the engine's preview
-// voice, which plays it once into aux (added after the master fader, so it reaches MAIN); null fades it out; the
+// voice, which plays it once in the headphones. A null buffer fades it out. The
 // gain control scales it; every reference is given back.
 #include "base/rt/RealtimeContract.h"
 #include "dsp/SampleBuffer.h"
@@ -21,7 +21,7 @@ using engine::Engine;
 
 namespace
 {
-// Peak of MAIN L over `blocks` blocks.
+// Peak of PHONES L over `blocks` blocks.
 float run(Engine& e, int blocks)
 {
     std::vector<std::vector<float>> bufs(Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
@@ -39,7 +39,7 @@ float run(Engine& e, int blocks)
             base::rt::ScopedRealtimeThread rt;
             e.process(io);
         }
-        for (float v : bufs[0])
+        for (float v : bufs[2 * static_cast<int>(engine::OutPort::Phones)])
             peak = std::max(peak, std::abs(v));
     }
     return peak;
@@ -49,8 +49,9 @@ float run(Engine& e, int blocks)
 TEST_CASE("engine: an audition loops a stretch of a loaded sample, its ends move while it sounds", "[engine][preview][audition]")
 {
     auto e = std::make_unique<Engine>();
-    e->prepare(engine::EngineConfig {});
-    e->setPreviewPhonesOnly(false); // explicit MASTER + HEADPHONES
+    engine::EngineConfig config;
+    config.topology.outputs = engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Phones);
+    e->prepare(config);
     auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
     auto* buf = dsp::allocateSampleBuffer(44100, 1, 44100.0);
     REQUIRE(buf != nullptr);
@@ -134,12 +135,13 @@ TEST_CASE("engine: an audition loops a stretch of a loaded sample, its ends move
     dsp::freeSampleBuffer(buf);
 }
 
-TEST_CASE("engine: a preview buffer plays through the bridge into MAIN, stops on null, gives its reference back",
+TEST_CASE("engine: a preview buffer plays through the bridge into PHONES, stops on null, gives its reference back",
           "[engine][preview]")
 {
     auto e = std::make_unique<Engine>();
-    e->prepare(engine::EngineConfig {});
-    e->setPreviewPhonesOnly(false); // explicit MASTER + HEADPHONES
+    engine::EngineConfig config;
+    config.topology.outputs = engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Phones);
+    e->prepare(config);
     auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
     auto* buf = dsp::allocateSampleBuffer(44100, 1, 44100.0);
     REQUIRE(buf != nullptr);
@@ -169,8 +171,9 @@ TEST_CASE("engine: a preview buffer plays through the bridge into MAIN, stops on
 TEST_CASE("engine: every preview request plays, also one whose buffer is the one that played last", "[engine][preview]")
 {
     auto e = std::make_unique<Engine>();
-    e->prepare(engine::EngineConfig {});
-    e->setPreviewPhonesOnly(false); // explicit MASTER + HEADPHONES
+    engine::EngineConfig config;
+    config.topology.outputs = engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Phones);
+    e->prepare(config);
     auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
     auto* buf = dsp::allocateSampleBuffer(4410, 1, 44100.0); // 0.1 s: a one-shot that ends before the next selection
     REQUIRE(buf != nullptr);
@@ -239,7 +242,7 @@ std::pair<float, float> mainAndPhones(Engine& e, int blocks)
 }
 } // namespace
 
-TEST_CASE("engine: PREVIEW MONITOR HEADPHONES plays the preview in the headphones only, MAIN never hears it",
+TEST_CASE("engine: headphone preview pauses without advancing and never reaches MAIN",
           "[engine][preview]")
 {
     auto e = std::make_unique<Engine>();
@@ -250,24 +253,27 @@ TEST_CASE("engine: PREVIEW MONITOR HEADPHONES plays the preview in the headphone
     auto* buf = dsp::allocateSampleBuffer(44100, 1, 44100.0);
     REQUIRE(buf != nullptr);
     float* ch = dsp::writableChannel(buf, 0);
+    // Only the first 8 blocks are loud. A restart on resume would repeat this part.
     for (int i = 0; i < 44100; ++i)
-        ch[i] = 0.25f * static_cast<float>(std::sin(i * 0.05));
+        ch[i] = (i < 8 * engine::kBlockFrames ? 0.7f : 0.12f) * static_cast<float>(std::sin(i * 0.05));
     using engine::bridge::ControlId;
     REQUIRE(bridge->installPreview(buf));
-    REQUIRE(bridge->control(ControlId::PreviewPhones, 0.0f, false));
-    const auto both = mainAndPhones(*e, 8);
-    CHECK(both.first > 0.05f);
-    CHECK(both.second > 0.02f);
-    REQUIRE(bridge->control(ControlId::PreviewPhones, 0.0f, true));
-    mainAndPhones(*e, 1);
-    CHECK(e->previewPhonesOnly());
     const auto phones = mainAndPhones(*e, 8);
-    CHECK(phones.first < 1e-6f); // nothing on MAIN
+    CHECK(phones.first < 1e-6f);
     CHECK(phones.second > 0.02f);
-    CHECK(std::abs(phones.second - both.second) < both.second * 0.25f); // about the same level in the headphones
-    REQUIRE(bridge->control(ControlId::PreviewPhones, 0.0f, false));
-    mainAndPhones(*e, 1);
-    CHECK(mainAndPhones(*e, 8).first > 0.05f);
+    REQUIRE(bridge->control(ControlId::PreviewPause, 0.0f, true));
+    mainAndPhones(*e, 2);
+    const auto paused = mainAndPhones(*e, 710); // more than the whole sample
+    CHECK(paused.first < 1e-6f);
+    CHECK(paused.second < 1e-6f);
+    CHECK(e->preview().live());
+    REQUIRE(bridge->control(ControlId::PreviewPause, 0.0f, false));
+    const auto resumed = mainAndPhones(*e, 8);
+    CHECK(resumed.first < 1e-6f);
+    CHECK(resumed.second > 0.01f);
+    CHECK(resumed.second < phones.second * 0.5f);
+    REQUIRE(bridge->control(ControlId::PreviewPause, 0.0f, true));
+    mainAndPhones(*e, 2);
     REQUIRE(bridge->installPreview(nullptr));
     mainAndPhones(*e, 4);
     bridge->collect();
@@ -333,8 +339,8 @@ TEST_CASE("engine: METRONOME MONITOR sends the click to the master, the headphon
     dsp::freeSampleBuffer(buf);
 }
 
-TEST_CASE("engine: PREVIEW MONITOR HEADPHONES: the headphones go silent when the preview stops; with no headphone "
-          "port the default preview stays silent",
+TEST_CASE("engine: the headphones go silent when the preview stops and with no headphone "
+          "port the preview stays silent",
           "[engine][preview]")
 {
     const bool phonesPort = GENERATE(true, false);
@@ -353,7 +359,6 @@ TEST_CASE("engine: PREVIEW MONITOR HEADPHONES: the headphones go silent when the
     float* ch = dsp::writableChannel(buf, 0);
     for (int i = 0; i < 44100; ++i)
         ch[i] = 0.25f * static_cast<float>(std::sin(i * 0.05));
-    CHECK(e->previewPhonesOnly());
     mainAndPhones(*e, 1);
     REQUIRE(bridge->installPreview(buf));
     const auto playing = mainAndPhones(*e, 8);

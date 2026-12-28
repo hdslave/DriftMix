@@ -328,11 +328,6 @@ public:
     mix::OutputRouterStage& outputs() noexcept { return outputs_; }
     taps::SamplingStage& sampling() noexcept { return sampling_; }
     voice::PreviewVoice& preview() noexcept { return preview_; }
-    // PREVIEW MONITOR (BROWSE / FILES SETTING): false = MASTER + HEADPHONES (into aux, after the master fader), true =
-    // HEADPHONES only (BlockBuffers::phonesAux; silent where the device has no headphone port). Audio thread
-    // (ControlId::PreviewPhones), from the next block.
-    void setPreviewPhonesOnly(bool on) noexcept { previewPhonesOnly_ = on; }
-    bool previewPhonesOnly() const noexcept { return previewPhonesOnly_; }
     // METRONOME MONITOR (ControlId::MetronomeMonitor), from the next block. As Both where its choice would be silent:
     // Phones without a headphone port, Master in 8CH (no output plays the master).
     void setClickMonitor(mix::ClickMonitor m) noexcept { clickMonitor_ = m; }
@@ -620,8 +615,7 @@ private:
     bool measureDsp_ = false;
     mix::OutputRouterStage outputs_;
     taps::SamplingStage sampling_;
-    voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
-    bool previewPhonesOnly_ = true;
+    voice::PreviewVoice preview_; // BROWSE and editor auditions feed only phonesAux
     mix::ClickMonitor clickMonitor_ = mix::ClickMonitor::Both;
     bool stopCutsLoops_ = true, stopCutsRepeat_ = true;
     EventQueue events_;

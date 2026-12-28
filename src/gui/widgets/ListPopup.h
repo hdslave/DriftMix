@@ -81,6 +81,7 @@ private:
 
     struct Search;
     ListRequest req_;
+    mutable bool drawnPreview_ = false;
     std::unique_ptr<Search> search_;
     std::vector<Row> rows_;
     int browseFocus_ = -1, focus_ = -1, first_ = 0;

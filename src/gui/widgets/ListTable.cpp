@@ -18,6 +18,10 @@ constexpr float kX = 224, kW = 1040;
 // Leave the focus stripe visible. File titles stay aligned while artwork arrives.
 constexpr float kCoverX = kX + 4, kLabelX = kCoverX + ListTable::kRowH + 12;
 
+// One physical pixel at the panel scale. Keep a full gap before the first music field.
+constexpr float kDivider = 712.0f, kTitleEnd = kDivider - 20;
+constexpr float kBpmCentre = 814, kKeyCentre = 988;
+
 float textW(const UiContext& ctx, TextStyleId s, std::string_view t)
 {
     return ctx.measure ? ctx.measure(s, t) : 8.6f * static_cast<float>(t.size());
@@ -113,7 +117,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         const bool artist = song && ! song->info.artist.empty();
         const bool tagged = r.music != nullptr;
         const bool timed = r.seconds > 0 && r.seconds < 360000;
-        const float right = (tagged ? 922.0f : timed || playing || r.usb ? 1110.0f : 1232.0f) - (r.assigned ? 32 : 0);
+        const float right = (tagged ? kTitleEnd : timed || playing || r.usb ? 1110.0f : 1232.0f) - (r.assigned ? 32 : 0);
         const bool detail = artist || titled || ! r.value.empty();
         label(titled ? std::string_view(song->info.title) : r.name, x, cy - (detail ? 14 : 0), right - x,
               style, ink);
@@ -130,17 +134,22 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
             glyph::draw(dl, glyph::Kind::Check, right + 6, cy - 8, tk::sizeIconS, p.accent);
         if (tagged)
         {
+            dl.fill({kDivider, ry, 1.6f, kRowH}, theme::withOpacity(p.text2, focused ? 0.52f : 0.28f));
             const auto& music = *r.music;
-            const auto bpm = music.bpmLabel();
             const auto missing = music.complete() ? "—" : "...";
-            label(music.tempo ? bpm.data() : music.complete() ? "— BPM" : "... BPM",
-                  936, cy - 14, 176, TextStyleId::ValueS, music.tempo ? p.accent : p.text3);
+            const auto field = [&](float centre, std::string_view name, std::string_view value, std::uint32_t colour) {
+                dl.text(centre, CapMid{cy - 17}, Align::Centre, TextStyleId::Label, p.text2, name);
+                dl.text(centre, CapMid{cy + 12}, Align::Centre, TextStyleId::Value,
+                        value.empty() ? p.text3 : colour, value.empty() ? missing : value);
+            };
+            const auto bpm = music.bpmLabel();
+            const std::string_view tempo(bpm.data());
+            field(kBpmCentre, "BPM", tempo.substr(0, tempo.find(' ')), p.accent);
             const auto key = music.keyName();
-            label("KEY", 936, cy + 16, 58, TextStyleId::Label, p.text2);
             FixedText<12> value;
             if (! key.empty())
                 value.format("%s%.*s", music.estimatedKey ? "~" : "", static_cast<int>(key.size()), key.data());
-            label(music.key ? value.view() : missing, 1000, cy + 16, 108, TextStyleId::ValueS, music.key ? p.text1 : p.text3);
+            field(kKeyCentre, "KEY", value.view(), p.text1);
         }
         if (timed)
         {
@@ -201,8 +210,9 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
         drawRow(dl, ctx, ry, k, row, k == m.focused, m.previewing, song.get());
         if (k == m.loadingRow && m.loading >= 0) // inline load progress, never blocking (UID-686)
         {
-            dl.fill({kLabelX, ry + kRowH - 8, 400, 4}, p.surface3, 2);
-            dl.fill({kLabelX, ry + kRowH - 8, std::max(4.0f, 400 * std::min(1.0f, m.loading)), 4}, p.accent, 2);
+            constexpr float width = kTitleEnd - kLabelX;
+            dl.fill({kLabelX, ry + kRowH - 8, width, 4}, p.surface3, 2);
+            dl.fill({kLabelX, ry + kRowH - 8, std::max(4.0f, width * std::min(1.0f, m.loading)), 4}, p.accent, 2);
         }
     }
     // The fixed header and knob strip mask the two partial rows. The maximum overhang

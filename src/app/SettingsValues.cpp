@@ -209,6 +209,11 @@ void SettingsValues::load()
             key = "driftnet." + key.substr(7);
             unsaved_ = true;
         }
+        if (key == "browse.preview")
+        {
+            unsaved_ = true; // Retire autoplay only. Preserve the saved monitor route and level.
+            continue;
+        }
         if (key.empty() || ! (fields >> scope >> value) || ! std::isfinite(value) ||
             utility::findSetting(key) == nullptr || scope > 0xffffu)
         {
