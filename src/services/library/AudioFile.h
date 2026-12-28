@@ -105,6 +105,9 @@ inline constexpr int kMaxFileChannels = 64; // more is refused as damaged
 class CompressedAudio;
 // A sequential preview can take the open MP3 reader instead of scanning to EOF. Its frame count is then unknown.
 base::Result<AudioFileInfo> probeAudio(ByteSource& source, std::unique_ptr<CompressedAudio>* previewMp3 = nullptr);
+// Excerpt analysis must never count an entire compressed file. A zero frame
+// count for MP3 or FLAC means to decode up to the excerpt limit or EOF.
+base::Result<AudioFileInfo> probeAnalysisAudio(ByteSource& source);
 base::Result<AudioFileInfo> probeAudioFile(const std::filesystem::path& file);
 
 // The library's audio file names, in any case. Hidden files are ignored.

@@ -430,6 +430,7 @@ private:
     {
         libfiles::Protection guard;
         std::vector<FileRow> files;
+        bool deferred = false;
     };
 
     void folder(const fs::path& path, const fs::path& root, bool readOnly)
@@ -475,7 +476,10 @@ private:
                             auto& tags = *key.music;
                             tags = index->read(file, false, stop);
                             if (! tags.complete() && (base::tempoOrder(order) ? ! tags.tempo : ! tags.key))
+                            {
                                 tags = index->read(file, true, stop);
+                                listing.deferred |= ! tags.complete();
+                            }
                         }
                         progress.fraction.store(static_cast<float>(++done) / static_cast<float>(listing.files.size()),
                                                 std::memory_order_relaxed);
@@ -516,6 +520,8 @@ private:
                 sort.onBack = [this, path, root, readOnly] { folder(path, root, readOnly); };
                 ctx_.host->showList(std::move(sort));
             }});
+        if (listing.deferred)
+            actions.push_back({"FINISH SONG SORT", [this, path, root, readOnly] { folder(path, root, readOnly); }});
         const auto guard = listing.guard;
         addProtection(actions, guard, readOnly);
         if (ctx_.samples != nullptr)

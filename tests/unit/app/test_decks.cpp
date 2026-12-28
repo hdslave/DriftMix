@@ -2747,6 +2747,77 @@ TEST_CASE("DriftMix prioritises highlighted music and drops stale scans", "[drif
     CHECK_FALSE(cards.loadingFrom(dir.string()));
 }
 
+TEST_CASE("DriftMix browser analysis yields to four playing decks and retries after recovery", "[driftmix][music]")
+{
+    Rig rig("driftmix-analysis-safety");
+    const auto file = rig.lib / "Samples" / "test.wav";
+    writeSignal(file, 44100 * 15, [](int i) {
+        const double t = 6.283185307 * i / 44100;
+        return (i % 22050 < 10000 ? 7000 : 0) *
+               (std::sin(t * 261.63) + std::sin(t * 329.63) + std::sin(t * 392.0));
+    });
+    rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}});
+    for (int t = 0; t < base::kDecks; ++t)
+        REQUIRE(rig.ready(t));
+    for (int t = 0; t < base::kDecks; ++t)
+        rig.decks->setPlaying(0, t, true);
+    REQUIRE(rig.run(8) > 0.01f);
+
+    auto& cards = rig.samples.songCards();
+    auto& scheduler = rig.samples.scheduler();
+    const auto index = cards.index();
+    REQUIRE(rig.wait([&] { return ! index->held(); }));
+    // Apply pressure during decode. No interrupted result may become a cached miss.
+    int chunks = 0;
+    const auto partial = index->read(file, true, [&] {
+        if (++chunks == 15)
+            scheduler.observeAudioStats(0.85f, 0);
+        return false;
+    });
+    CHECK_FALSE(partial.complete());
+    CHECK(chunks >= 15);
+    CHECK(chunks < 20);
+    CHECK(index->held());
+
+    auto tags = std::make_shared<base::SongTags>();
+    int published = 0;
+    cards.measure(file, tags, app::SongCards::Priority::Focus, [&] { ++published; });
+    scheduler.observeAudioStats(0.1f, 1);
+    for (int i = 0; i < 20; ++i)
+    {
+        scheduler.observeAudioStats(0.1f, 1);
+        CHECK(rig.run(1) > 0.001f);
+        CHECK_FALSE(cards.loadingFrom(rig.lib.string()));
+    }
+    CHECK_FALSE(tags->complete());
+    CHECK(published == 0);
+    for (int i = 0; i < 120; ++i)
+        scheduler.observeAudioStats(0.1f, 1);
+    CHECK_FALSE(index->held());
+    CHECK_FALSE(index->read(file, false).complete());
+    scheduler.analysisLoad()->preview.store(true);
+    cards.frame(rig.samples.workers(), 0);
+    CHECK_FALSE(cards.loadingFrom(rig.lib.string()));
+    scheduler.analysisLoad()->preview.store(false);
+    // Run at playback speed while the background worker finishes the song.
+    for (int i = 0; i < 360 && ! published; ++i)
+    {
+        CHECK(rig.run(1) > 0.001f);
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            const auto status = rig.status(t);
+            REQUIRE(status.playing);
+            REQUIRE_FALSE(status.waiting);
+            REQUIRE(status.error.empty());
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(5805));
+    }
+    CHECK(published == 1);
+    CHECK(tags->keyName() == "8B");
+    CHECK(std::abs(int(tags->tempo) - 12000) < 50);
+    CHECK(index->read(file, false).checked);
+}
+
 TEST_CASE("DriftMix FILES auditions only a manual file action", "[driftmix][music][preview]")
 {
     Rig rig("driftmix-manual-files");
@@ -2849,7 +2920,7 @@ TEST_CASE("DriftMix corrects half tempo and triplet errors on separated pulses",
     const auto dir = folder("music-pulses");
     services::library::SongIndex index;
     constexpr int rate = 22050;
-    for (int bpm : {112, 170, 175})
+    for (int bpm : {71, 112, 126, 130, 170, 175})
     {
         CAPTURE(bpm);
         const auto path = dir / (std::to_string(bpm) + ".wav");
@@ -2869,11 +2940,16 @@ TEST_CASE("DriftMix corrects half tempo and triplet errors on separated pulses",
             for (int i = 0; i < period * 0.56; ++i)
             {
                 const double t = 6.283185307 * root * i / rate;
-                chord[i] = static_cast<std::int16_t>(6000 * (std::sin(t) + std::sin(t * (minor ? 1.189207 : 1.259921))
+                const int level = bpm == 130 ? 7 : 6000;
+                chord[i] = static_cast<std::int16_t>(level * (std::sin(t) + std::sin(t * (minor ? 1.189207 : 1.259921))
                                                                + std::sin(t * 1.498307)));
             }
+            const std::vector<std::int16_t> rest(static_cast<std::size_t>(period));
             for (int i = 0; i < count; ++i)
-                f.write(reinterpret_cast<const char*>(chord.data()), period * 2);
+            {
+                const auto& hit = bpm == 126 && i % 13 == 4 ? rest : chord;
+                f.write(reinterpret_cast<const char*>(hit.data()), period * 2);
+            }
         }
         const auto result = index.read(path, true);
         CHECK(std::abs(int(result.tempo) - bpm * 100) <= 50);

@@ -352,6 +352,10 @@ bool DeckStreamer::servePrewarm(std::int64_t nowMs) noexcept
 bool DeckStreamer::serveBackground(std::int64_t nowMs) noexcept
 {
     (void) nowMs;
+    // A late period latches the load above one until the audio thread recovers.
+    // Keep serving playback and cue data, but leave the whole-song reader parked.
+    if (scheduler_->audioLoad() >= 1.0f)
+        return false;
     return pictureChunk(false);
 }
 

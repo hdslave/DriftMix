@@ -642,6 +642,8 @@ The deck browser has six controls in order. Knob 1 picks the destination deck, 2
 
 Use **HARMONIC FILTER** to match a selected song, the loaded song when its key is available in this list, or any of the 24 keys. Choose **SHOW ALL SONGS** to remove the filter. **KEY** uses Camelot numbers. A song tagged A minor, 8A or 1m displays as **8A**. A tilde marks an estimate from the opening of a song. A dash means no key is available. Try the same number with either letter or a neighbouring number with the same letter, including 12 and 1. Use headphone preview to decide what fits.
 
+Song analysis slows down while streaming. **SCAN PAUSED** in BROWSE means playback or a preview needs the available time. BROWSE resumes automatically. In FILES you can still open songs while results are missing. Choose **FINISH SONG SORT** to retry when the load drops.
+
 ### Library locations
 
 Browse Samples, Recordings, RenderedAudio and other mounted locations. Preview or load WAV, AIFF, FLAC and MP3. Hidden files stay hidden. You can browse during loading.

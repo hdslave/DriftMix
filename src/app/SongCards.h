@@ -15,8 +15,11 @@ namespace app
 class SongCards
 {
 public:
+    explicit SongCards(std::shared_ptr<const services::library::AnalysisLoad> load = {})
+        : index_(std::make_shared<services::library::SongIndex>(std::move(load))) {}
     gui::SongCardPtr find(const std::filesystem::path&, bool priority, std::function<void()> redraw);
     std::shared_ptr<services::library::SongIndex> index() const { return index_; }
+    bool analysisHeld() const noexcept { return index_->held(); }
     // Priorities are off-screen sort, visible row, selected song. The UI owns the row and its sort key.
     enum class Priority { Sort, Visible, Focus };
     void measure(const std::filesystem::path&, const std::shared_ptr<base::SongTags>&, Priority,
@@ -44,7 +47,7 @@ private:
         std::function<void()> redraw;
     };
     Measurement next_;
-    std::shared_ptr<services::library::SongIndex> index_ = std::make_shared<services::library::SongIndex>();
+    std::shared_ptr<services::library::SongIndex> index_;
     std::stop_source cancel_;
     std::list<Entry> recent_;
     std::vector<Request> pending_;

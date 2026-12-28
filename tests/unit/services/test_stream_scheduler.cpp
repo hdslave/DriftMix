@@ -21,6 +21,8 @@ struct MockClient final : StreamScheduler::Client
     std::string tag;
     std::vector<std::string>* log = nullptr;
     int urgent = 0, ahead = 0, prewarm = 0, background = 0;
+    const services::library::AnalysisLoad* analysis = nullptr;
+    bool heldDuringRefill = false;
     bool triggerUrgentOnAhead = false;
     MockClient* otherToTrigger = nullptr;
 
@@ -29,6 +31,7 @@ struct MockClient final : StreamScheduler::Client
     {
         if (urgent <= 0)
             return false;
+        heldDuringRefill = analysis && analysis->hold();
         --urgent;
         if (log)
             log->push_back(tag + ":urgent");
@@ -79,6 +82,9 @@ TEST_CASE("StreamScheduler: strict priority ordering and urgent preemption", "[s
     std::vector<std::string> log;
     MockClient samples {"samples", &log};
     MockClient deck {"deck", &log};
+    const auto& load = sched.analysisLoad();
+    CHECK_FALSE(load->active());
+    samples.analysis = deck.analysis = load.get();
     samples.urgent = 1;
     samples.ahead = 1;
     samples.prewarm = 1;
@@ -96,12 +102,17 @@ TEST_CASE("StreamScheduler: strict priority ordering and urgent preemption", "[s
     REQUIRE(log.size() == 2);
     CHECK(log[0] == "samples:urgent");
     CHECK(log[1] == "samples:ahead");
+    CHECK(samples.heldDuringRefill);
+    CHECK(load->hold()); // a second client asked during read-ahead
 
     // Round 2: deck:urgent runs before prewarm/bg.
     log.clear();
     CHECK(sched.cycle(110));
     REQUIRE(! log.empty());
     CHECK(log[0] == "deck:urgent");
+    CHECK(deck.heldDuringRefill);
+    CHECK_FALSE(load->hold());
+    CHECK(load->active());
 
     // Drain remaining prewarm.
     while (samples.prewarm > 0 || deck.prewarm > 0)
@@ -115,6 +126,8 @@ TEST_CASE("StreamScheduler: strict priority ordering and urgent preemption", "[s
 
     sched.removeClient(&samples);
     sched.removeClient(&deck);
+    CHECK_FALSE(sched.cycle(140));
+    CHECK_FALSE(load->active());
 }
 
 TEST_CASE("StreamScheduler: audio load feedback and clean client removal on live thread", "[services][stream]")

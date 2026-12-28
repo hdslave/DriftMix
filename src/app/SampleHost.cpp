@@ -28,7 +28,8 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
                        std::vector<std::filesystem::path> olderLibraries, std::shared_ptr<const SavePlace> place)
     : library_(std::move(library)), bootUsbRoot_(std::move(bootUsbRoot)),
       place_(place ? std::move(place) : std::make_shared<const SavePlace>(bootUsbRoot_)), bundle_(std::move(bundle)),
-      threadMap_(threads),
+      threadMap_(threads), scheduler_(std::make_unique<lib::StreamScheduler>(threads)),
+      songCards_(scheduler_->analysisLoad()),
       sliceSettings_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesSent_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesValid_(static_cast<std::size_t>(base::kScenes * base::kTracks), false)
@@ -40,7 +41,6 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     constexpr std::size_t projectStackBytes = 8U * 1024U * 1024U;
     worker.stackBytes = std::max(worker.stackBytes, projectStackBytes);
     workers_ = std::make_unique<lib::Workers>(libraryThreads);
-    scheduler_ = std::make_unique<lib::StreamScheduler>(threads);
     streamer_ = std::make_unique<lib::SampleStreamer>(*scheduler_);
     lib::LongSamples::Config longSamples;
     if (! library_.empty())
@@ -462,6 +462,7 @@ void SampleHost::frame()
         edits_->pump();
     workers_->pump();
     preview_->tick();
+    scheduler_->analysisLoad()->preview.store(preview_->loading(), std::memory_order_relaxed);
     songCards_.frame(*workers_, static_cast<double>(base::os::monotonicNs()) / 1.0e6);
     pool_->collect();
 }

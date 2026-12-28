@@ -93,13 +93,15 @@ struct Squares
 };
 } // namespace
 
-SongBeats::SongBeats(dsp::SongGrid& grid, std::int64_t columns, std::int64_t framesPerColumn, double sampleRate)
-    : grid_(grid), framesPerColumn_(framesPerColumn), perSecond_(sampleRate / static_cast<double>(framesPerColumn))
+SongBeats::SongBeats(dsp::SongGrid& grid, std::int64_t columns, std::int64_t framesPerColumn, double sampleRate,
+                     Mode mode)
+    : grid_(grid), mode_(mode), framesPerColumn_(framesPerColumn), perSecond_(sampleRate / static_cast<double>(framesPerColumn))
 {
     most_ = static_cast<std::size_t>(
         std::clamp(static_cast<double>(columns), 0.0, std::ceil(kMostSeconds * perSecond_)));
     columns_.reserve(most_);
-    beats_.reserve(static_cast<std::size_t>(static_cast<double>(most_) / perSecond_ * kMaxBpm / 60.0) + 8);
+    if (mode_ == Mode::Grid)
+        beats_.reserve(static_cast<std::size_t>(static_cast<double>(most_) / perSecond_ * kMaxBpm / 60.0) + 8);
     next_ = static_cast<std::size_t>(kFirstSeconds * perSecond_);
     firstLag_ = std::clamp(static_cast<int>(60.0 * perSecond_ / kMaxBpm) - 2, 0, kLags) & ~3;
     lastLag_ = std::min(kLags, (static_cast<int>(4 * 60.0 * perSecond_ / kMinBpm) + 4 + 3) & ~3);
@@ -163,6 +165,66 @@ void SongBeats::release() noexcept
     std::vector<Beat>().swap(beats_);
 }
 
+double SongBeats::isolatedBpm() const noexcept
+{
+    // RMS codes retain quiet attacks that the decaying 8-bit waveform peaks lose.
+    // Use the same columns, without reading audio or constructing a second envelope.
+    std::array<int, 96> attacks; // at most 72 beats in a 24-second browser excerpt
+    int quiet = 3, n = 0, shortest = kLags;
+    for (std::size_t i = 0; i < columns_.size(); ++i)
+    {
+        const auto& v = columns_[i].level.v;
+        if (std::max({v[0], v[1], v[2]}) <= 1)
+        {
+            ++quiet;
+            continue;
+        }
+        if (std::exchange(quiet, 0) < 3)
+            continue;
+        if (n == static_cast<int>(attacks.size()))
+            return 0;
+        const int at = static_cast<int>(i);
+        if (n)
+            shortest = std::min(shortest, at - attacks[index(n - 1)]);
+        attacks[index(n++)] = at;
+    }
+    if (n < 12 || shortest < 60 * perSecond_ / kMaxBpm - 2)
+        return 0;
+
+    // Fit position against beat number. Accept an occasional missing hit only
+    // when the surrounding intervals agree and the whole train stays in phase.
+    double x = 0, y = 0, xx = 0, xy = 0;
+    int beat = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        const int at = attacks[index(i)];
+        if (i)
+        {
+            const int gap = at - attacks[index(i - 1)];
+            const int step = gap <= shortest + 2 ? 1 : 2;
+            if (std::abs(gap - step * shortest) > 2 * step)
+                return 0;
+            beat += step;
+        }
+        x += beat;
+        y += at;
+        xx += beat * beat;
+        xy += beat * at;
+    }
+    if (beat + 1 - n > n / 7)
+        return 0;
+    const double period = (n * xy - x * y) / (n * xx - x * x);
+    const double first = (y - period * x) / n;
+    for (int i = 0; i < n; ++i)
+    {
+        const double offset = attacks[index(i)] - first;
+        if (std::abs(offset - period * std::round(offset / period)) > 1.5)
+            return 0;
+    }
+    const double bpm = 60 * perSecond_ / period;
+    return bpm >= kMinBpm && bpm <= kMaxBpm ? bpm : 0;
+}
+
 void SongBeats::answer() noexcept
 {
     dsp::BeatGrid grid;
@@ -184,7 +246,7 @@ void SongBeats::answer() noexcept
             const auto bar = barOf(tempo.beat);
             const double frames = static_cast<double>(framesPerColumn_);
             // The song's first one, or the one that a song cut right at it begins just after.
-            double first = bar.first + partsBegin(bar);
+            double first = mode_ == Mode::Grid ? bar.first + partsBegin(bar) : 0;
             first -= first >= dsp::BeatGrid::kBar - 0.1 ? dsp::BeatGrid::kBar : 0;
             latest_ = bar.beat;
             lastFirst_ = first;
@@ -488,6 +550,8 @@ SongBeats::Found SongBeats::barOf(double beat) noexcept
             most = best, which = k, bin = at;
     }
     const auto& bar = bars_[index(which)];
+    if (mode_ == Mode::TempoOnly)
+        return Found {.beat = bar.beat};
     if (which + 1 < tried_)
         judge(bar, most, bin); // looks_ is the last one's
     Found out;

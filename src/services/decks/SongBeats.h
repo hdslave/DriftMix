@@ -41,7 +41,11 @@ public:
         float low = 0, mid = 0, high = 0;
     };
 
-    SongBeats(dsp::SongGrid& grid, std::int64_t columns, std::int64_t framesPerColumn, double sampleRate);
+    enum class Mode { Grid, TempoOnly };
+    SongBeats(dsp::SongGrid& grid, std::int64_t columns, std::int64_t framesPerColumn, double sampleRate,
+              Mode mode = Mode::Grid);
+    // Browser excerpt only. Zero unless there is a regular train of isolated attacks.
+    double isolatedBpm() const noexcept;
 
     void add(const Levels& column) noexcept; // the song's columns in order, from its first one
     void finish() noexcept;                  // no more come
@@ -98,6 +102,7 @@ private:
     int partsBegin(const Found& bar) noexcept; // beats from there to where bars begin by all that was heard, −3 … 3
 
     dsp::SongGrid& grid_;
+    const Mode mode_;
     const std::int64_t framesPerColumn_;
     const double perSecond_; // columns
     std::vector<Column> columns_;

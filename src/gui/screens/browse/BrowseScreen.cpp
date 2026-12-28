@@ -200,8 +200,10 @@ public:
         drawnProgress_ = m.loading;
         if (v != nullptr)
             m.folderCount = v->folderCount;
-        if (v && v->analysing)
-            m.freeSpace = "ANALYSING";
+        drawnAnalysis_ = v && v->analysing;
+        drawnHeld_ = v && v->analysisHeld;
+        if (drawnAnalysis_)
+            m.freeSpace = drawnHeld_ ? "SCAN PAUSED" : "ANALYSING";
         if (m.loading >= 0)
             m.freeSpace = "LOADING";
         drawnLink_ = v ? v->linkState : base::LinkState::Off;
@@ -236,6 +238,7 @@ public:
         const auto* v = view();
         return v != nullptr && (touch_.animating() || v->previewing != drawnPreview_ ||
                                 v->paused != drawnPaused_ || v->linkState != drawnLink_ || v->locked != drawnLocked_ ||
+                                v->analysing != drawnAnalysis_ || v->analysisHeld != drawnHeld_ ||
                                 v->focusSerial != focusSerial_ || v->loading != drawnProgress_ ||
                                 (v->loading >= 0 && wave_.dirty(nowMs)));
     }
@@ -746,6 +749,7 @@ private:
     const bool forPlugin_;
     LoadingWave wave_ {52, 24};
     mutable bool drawnPreview_ = false, drawnPaused_ = false;
+    mutable bool drawnAnalysis_ = false, drawnHeld_ = false;
     mutable bool drawnLocked_ = false;
     mutable base::LinkState drawnLink_ = base::LinkState::Off;
     int seek_ = 0;

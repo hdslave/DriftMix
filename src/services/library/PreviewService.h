@@ -60,6 +60,7 @@ public:
     const std::filesystem::path& focused() const noexcept { return focused_; }
     const std::filesystem::path& playing() const noexcept { return playing_; } // last file handed to onPlay
     std::size_t ownedBuffers() const noexcept { return owned_.size(); }
+    bool loading() const noexcept { return ! reads_.empty() || pending_ || pendingSection_ >= 0; }
     bool loadingFrom(std::string_view root) const noexcept;
 
     std::function<bool(bool)> onPause; // true holds the existing reader, false resumes it

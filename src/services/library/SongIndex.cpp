@@ -5,7 +5,7 @@
 #include "services/decks/SongCodec.h"
 #include "services/decks/SongReader.h"
 #include "services/decks/SongScan.h"
-#include "services/library/CompressedAudio.h"
+#include "services/library/AudioFile.h"
 #include "services/library/SongArtwork.h"
 #include "services/store/Pace.h"
 
@@ -138,23 +138,47 @@ public:
     void add(std::int64_t count, Sample sample)
     {
         std::int64_t i = 0;
-        while (i < count)
-        {
-            const auto end = std::min(count, i + step_ - samples_);
-            samples_ += static_cast<int>(end - i);
-            while (i < end)
-                sum_ += sample(i++);
-            if (samples_ < step_)
-                break;
-            input_[at_++] = sum_ * scale_;
-            samples_ = 0;
-            sum_ = 0;
+        const auto push = [&](float sum) {
+            input_[at_++] = sum * scale_;
             if (at_ == kSize)
             {
                 analyse();
                 at_ = 0;
             }
+        };
+        if (samples_)
+        {
+            while (i < count && samples_ < step_)
+            {
+                sum_ += sample(i++);
+                ++samples_;
+            }
+            if (samples_ < step_)
+                return;
+            push(sum_);
+            samples_ = 0;
+            sum_ = 0;
         }
+        // The common 22.05 kHz MP3 path has five samples per group. Let the
+        // compiler unroll whole groups and handle partial ones only at the ends.
+        const auto groups = [&](int step) {
+            for (; i + step <= count; i += step)
+            {
+                float sum = 0;
+                for (int k = 0; k < step; ++k)
+                    sum += sample(i + k);
+                push(sum);
+            }
+        };
+        if (step_ == 5)
+            groups(5);
+        else if (step_ == 11)
+            groups(11);
+        else
+            groups(step_);
+        samples_ = static_cast<int>(count - i);
+        while (i < count)
+            sum_ += sample(i++);
     }
 
     std::uint8_t result() const
@@ -244,13 +268,14 @@ private:
                 upperEnergy -= input_[k];
         // A sharp kick can dominate an otherwise noisy spectrum. Require a tonal
         // peak above 100 Hz as well, even if it is quiet compared with the bass.
-        if (peak < 0.25f || peak < 0.018f * energy ||
+        if (peak < 0.001f || peak < 0.018f * energy ||
             upperPeak < 0.015f * upperEnergy || upperPeak < 0.0002f * peak)
             return;
         const float fundamental = frequency(strongest);
         // Allow for the power in the neighbouring bins of a single Hann-windowed tone.
         // Raise the floor in noisy spectra while retaining soft voices under a loud bass.
-        const float floor = std::max(0.04f, 0.0002f * peak + 0.00025f * std::max(0.0f, energy - 1.8f * peak));
+        const float quietFloor = std::min(0.04f, 0.01f * peak);
+        const float floor = std::max(quietFloor, 0.0002f * peak + 0.00025f * std::max(0.0f, energy - 1.8f * peak));
         std::array<float, 12> tones {};
         float harmonic = 0, independent = 0;
         std::size_t dominant = 0;
@@ -312,55 +337,53 @@ private:
     std::array<double, 12> chroma_ {};
 };
 
-// Sparse, evenly gated intros can make a drum-pattern score prefer a triplet subdivision.
-// Check the existing peak columns for isolated attacks. Require every gap to agree.
-double isolatedPulse(const dsp::SongPeaks& peaks, double rate)
+// One worker owns the decode cursor. Keep the existing decoder and FFT state
+// during a short refill. A longer interruption returns the worker to the pool.
+class AnalysisPace
 {
-    int quiet = 3, first = -1, last = 0, gaps = 0, shortest = 1000, longest = 0;
-    double sum = 0, weighted = 0;
-    for (int i = 0; i < peaks.count(); ++i)
-    {
-        const auto word = peaks.columns()[i].load(std::memory_order_relaxed);
-        const auto volume = std::max({word & 255u, (word >> 8) & 255u, (word >> 16) & 255u});
-        if (volume <= 12) // peaks retain a decaying tail between isolated hits
-        {
-            ++quiet;
-            continue;
-        }
-        if (quiet >= 3)
-        {
-            if (first < 0)
-                first = i;
-            else
-            {
-                ++gaps;
-                shortest = std::min(shortest, i - last);
-                longest = std::max(longest, i - last);
-                if (longest - shortest > 2)
-                    return 0;
-            }
-            sum += i;
-            weighted += static_cast<double>(gaps) * i;
-            last = i;
-        }
-        quiet = 0;
-    }
-    if (gaps < 12)
-        return 0;
-    // Fit attack position versus beat number to average away column rounding.
-    const double period = 12 * (weighted - 0.5 * gaps * sum) / (double(gaps) * (gaps + 1) * (gaps + 2));
-    const double pulse = 60 * rate / (static_cast<double>(peaks.framesPerColumn()) * period);
-    return pulse >= decks::SongBeats::kMinBpm && pulse <= decks::SongBeats::kMaxBpm ? pulse : 0;
-}
+public:
+    AnalysisPace(const AnalysisLoad* load, const SongIndex::Cancel& stop) : load_(load), stop_(stop) {}
 
-void estimate(const std::filesystem::path& path, base::SongTags& tags, const SongIndex::Cancel& stop)
+    bool proceed()
+    {
+        if (stop_ && stop_())
+            return false;
+        const bool active = load_ && load_->active();
+        if (! scope_ || active != active_)
+        {
+            scope_.reset();
+            active_ = active;
+            pace_.emplace(active ? store::Pace::Rate {250'000, 3'000'000, 64 * 1024}
+                                 : store::Pace::Rate {450'000, 800'000, 384 * 1024});
+            scope_.emplace(*pace_);
+        }
+        if (load_ && load_->hold())
+        {
+            for (int i = 0; i < 3 && load_->hold(); ++i)
+                store::Pace::rest();
+            if (load_->hold() || (stop_ && stop_()))
+                return false;
+        }
+        return true;
+    }
+
+private:
+    const AnalysisLoad* load_;
+    const SongIndex::Cancel& stop_;
+    bool active_ = false;
+    std::optional<store::Pace> pace_;
+    std::optional<store::Pace::Scope> scope_;
+};
+
+void estimate(const std::filesystem::path& path, base::SongTags& tags, AnalysisPace& pace)
 {
+    if (! pace.proceed())
+        return;
+    tags.checked = true; // unreadable or unpitched songs should not be retried forever
     auto source = FileSource::open(path);
     if (! source)
         return;
-    // Request a sequential probe so VBR/CBR MP3s do not require a duration scan or a seek table.
-    std::unique_ptr<CompressedAudio> mp3;
-    auto probe = probeAudio(*source.value(), &mp3);
+    auto probe = probeAnalysisAudio(*source.value());
     if (! probe)
         return;
     auto info = probe.value();
@@ -368,9 +391,8 @@ void estimate(const std::filesystem::path& path, base::SongTags& tags, const Son
     if (! std::isfinite(rate) || rate < 4000 || rate > decks::SongReader::kMaxRate)
         return;
     const auto limit = static_cast<std::int64_t>(rate * 24);
-    if (mp3)
+    if (! info.frames && (info.container == AudioContainer::Mp3 || info.container == AudioContainer::Flac))
         info.frames = limit;
-    mp3.reset();
     const auto frames = std::min(info.frames, limit);
     if (frames < static_cast<std::int64_t>(rate))
         return;
@@ -385,45 +407,43 @@ void estimate(const std::filesystem::path& path, base::SongTags& tags, const Son
             return;
         reader = std::move(opened.value());
     }
-    // A tagged tempo needs no peak storage or beat analysis.
+    // A tagged tempo needs no beat analysis. The browser never builds a waveform.
     dsp::SongGrid grid;
-    std::optional<dsp::SongPeaks> peaks;
     std::unique_ptr<decks::SongBeats> beats;
     std::optional<decks::SongScan> scan;
     if (! tags.tempo)
     {
         const auto width = decks::SongScan::framesPerColumn(frames, rate);
-        peaks.emplace(frames, width);
-        beats = std::make_unique<decks::SongBeats>(grid, peaks->count(), width, rate);
-        scan.emplace(*peaks, rate, beats.get());
+        const auto columns = (frames + width - 1) / width;
+        beats = std::make_unique<decks::SongBeats>(grid, columns, width, rate, decks::SongBeats::Mode::TempoOnly);
+        scan.emplace(*beats, rate, width);
     }
     auto key = tags.key ? nullptr : std::make_unique<Tonality>(mono ? rate / 2 : rate);
     std::array<std::int16_t, 4096> stereo;
     std::array<float, 1024> samples;
-    store::Pace pace({450'000, 1'150'000, 128 * 1024});
-    const store::Pace::Scope scope(pace);
     dsp::BeatGrid found;
     std::uint32_t serial = 0;
     const auto finishTempo = [&] {
         scan->finish();
         grid.read(found, serial);
         double bpm = found.bpm(rate);
-        const double pulse = isolatedPulse(*peaks, rate);
-        if (pulse && (! bpm || std::abs(bpm - 1.5 * pulse) < 0.5 || std::abs(bpm * 2 - pulse) < 0.5))
+        if (const double pulse = beats->isolatedBpm(); pulse > 0)
             bpm = pulse;
         tags.tempo = base::SongTags::bpm(std::round(bpm * 10) / 10);
         tags.estimatedTempo = tags.tempo != 0;
         scan.reset();
         beats.reset();
-        peaks.reset();
     };
     double lastTempo = 0;
     std::uint8_t lastKey = 0;
     auto check = static_cast<std::int64_t>(rate * 9);
     for (std::int64_t pos = 0; pos < frames;)
     {
-        if (stop && stop())
+        if (! pace.proceed())
+        {
+            tags.checked = false;
             return;
+        }
         const auto want = std::min<std::int64_t>(2048, frames - pos);
         if (mono)
         {
@@ -510,15 +530,16 @@ void SongIndex::clear()
 
 base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, const Cancel& stop)
 {
-    if (file.empty() || (stop && stop()))
+    if (file.empty() || (stop && stop()) || held())
         return {};
+    const base::SongTags unavailable {.checked = analyse};
     std::error_code ec;
     const auto stamp = std::filesystem::last_write_time(file, ec);
     if (ec)
-        return {};
+        return unavailable;
     const auto bytes = std::filesystem::file_size(file, ec);
     if (ec)
-        return {};
+        return unavailable;
     std::uint64_t generation;
     base::SongTags tags;
     bool cached = false;
@@ -542,8 +563,15 @@ base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, 
     }
     if (analyse && ! tags.complete())
     {
-        estimate(file, tags, stop);
-        tags.checked = true;
+        // FILES and BROWSE share one decoder budget. Never queue a second
+        // scan behind an active one or cache a deferral as a negative result.
+        std::unique_lock slot(analysisMutex_, std::try_to_lock);
+        if (! slot)
+            return tags;
+        AnalysisPace pace(load_.get(), stop);
+        estimate(file, tags, pace);
+        if (! tags.checked)
+            return {};
     }
     if (stop && stop())
         return {};

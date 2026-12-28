@@ -237,6 +237,10 @@ TEST_CASE("deck song: a FLAC or MP3 that does not say how long it is, or says fa
     const auto all = readAll(*good, 0, 500);
     for (const auto& bytes : {flacOf(0, 0), flacOf(15, 0xff)})
     {
+        Bytes excerpt(bytes);
+        const auto header = library::probeAnalysisAudio(excerpt);
+        REQUIRE(header);
+        CHECK(header.value().frames == 0);
         auto song = reader(bytes);
         CHECK(song->frames() == good->frames());
         for (const std::int64_t from : {std::int64_t {4000}, std::int64_t {1152}, std::int64_t {0}})
@@ -840,6 +844,9 @@ TEST_CASE("DriftMix preloads four hot cues while filling long windows and shares
         CHECK(f->sharedCueCache()->availableFrom(290000) > 0);
         CHECK_FALSE(f->peaks().knows(0));
     }
+    scheduler.observeAudioStats(0.2f, 1);
+    CHECK_FALSE(stream.serveBackground(0));
+    CHECK(stream.serveAhead(0));
     stream.setAudioLoad(0.9f);
     for (int n = 0; n < base::kDecks * 34; ++n)
         REQUIRE(stream.serveAhead(0));

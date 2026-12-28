@@ -429,7 +429,8 @@ int bytesPerSample(PcmEncoding e) noexcept
     return 0;
 }
 
-base::Result<AudioFileInfo> probeAudio(ByteSource& s, std::unique_ptr<CompressedAudio>* previewMp3)
+static base::Result<AudioFileInfo> probeHeader(ByteSource& s, std::unique_ptr<CompressedAudio>* previewMp3,
+                                                bool excerpt)
 {
     const std::int64_t fileSize = s.size();
     unsigned char h[12];
@@ -458,7 +459,7 @@ base::Result<AudioFileInfo> probeAudio(ByteSource& s, std::unique_ptr<Compressed
     {
         const auto type = tagIs(h, "fLaC") ? AudioContainer::Flac : AudioContainer::Mp3;
         const bool sequential = previewMp3 && type == AudioContainer::Mp3;
-        auto reader = CompressedAudio::open(s, type, ! sequential, start);
+        auto reader = CompressedAudio::open(s, type, ! excerpt && ! sequential, start);
         if (! reader)
             return reader.error();
         auto info = reader.value()->info();
@@ -471,6 +472,16 @@ base::Result<AudioFileInfo> probeAudio(ByteSource& s, std::unique_ptr<Compressed
     if (tagIs(h, "RIFX") || tagIs(h, "RF64"))
         return unsupported("RIFX/RF64");
     return unsupported("expected WAV, AIFF, FLAC, or MP3");
+}
+
+base::Result<AudioFileInfo> probeAudio(ByteSource& source, std::unique_ptr<CompressedAudio>* previewMp3)
+{
+    return probeHeader(source, previewMp3, false);
+}
+
+base::Result<AudioFileInfo> probeAnalysisAudio(ByteSource& source)
+{
+    return probeHeader(source, nullptr, true);
 }
 
 base::Result<AudioFileInfo> probeAudioFile(const std::filesystem::path& file)

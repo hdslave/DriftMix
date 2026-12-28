@@ -30,7 +30,7 @@ struct BrowseView
     std::function<std::string_view(int)> folderCount {};
     SongRow song {};
     bool paused = false;
-    bool analysing = false;
+    bool analysing = false, analysisHeld = false;
     std::uint8_t harmonicKey = 0; // Camelot reference, zero shows every song
     const base::SongTags* assignedMusic = nullptr;
     bool canTrash = false;

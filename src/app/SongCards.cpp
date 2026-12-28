@@ -42,7 +42,7 @@ void SongCards::measure(const std::filesystem::path& file, const std::shared_ptr
 void SongCards::frame(services::library::Workers& workers, double nowMs)
 {
     fresh_ = true;
-    if (! workers.threads())
+    if (! workers.threads() || index_->held())
         return;
     if (pending_.empty())
     {
@@ -52,7 +52,10 @@ void SongCards::frame(services::library::Workers& workers, double nowMs)
         reading_ = task.file;
         auto result = std::make_shared<base::SongTags>();
         std::weak_ptr<bool> alive = alive_;
-        workers.run([file = reading_, row = task.tags, index = index_, token = cancel_.get_token(), result] {
+        // The completion moves task. Capture the row before constructing either
+        // argument to run(), regardless of which lambda the compiler builds first.
+        const auto pendingRow = task.tags;
+        workers.run([file = reading_, row = pendingRow, index = index_, token = cancel_.get_token(), result] {
             *result = index->read(file, true, [&] { return token.stop_requested() || row.expired(); });
         }, [this, alive, result, task = std::move(task)] {
             if (alive.expired())
@@ -61,6 +64,13 @@ void SongCards::frame(services::library::Workers& workers, double nowMs)
             const bool valid = ! std::exchange(discard_, false);
             if (auto row = task.tags.lock(); valid && row)
             {
+                if (! result->complete())
+                {
+                    // Playback interrupted the scan. A newer focused row wins the retry.
+                    if (next_.tags.expired() || task.priority > next_.priority)
+                        next_ = std::move(task);
+                    return;
+                }
                 if (! row->tempo)
                 {
                     row->tempo = result->tempo;

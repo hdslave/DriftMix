@@ -1136,6 +1136,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     void followSort()
     {
         view.analysing = false;
+        view.analysisHeld = false;
         const bool needed = base::musicOrder(sort) || view.harmonicKey;
         if (rowsDirty || ! needed || picking)
         {
@@ -1152,6 +1153,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 ((byTempo && ! n.music->tempo) || ((! byTempo || view.harmonicKey) && ! n.music->key)))
             {
                 view.analysing = waitingForSort = true;
+                view.analysisHeld = host()->songCards().analysisHeld();
                 host()->songCards().measure(n.file, n.music, SongCards::Priority::Sort, [weak = weak_from_this()] {
                     if (auto part = weak.lock(); part && part->sh.ctx.host)
                         part->sh.ctx.host->requestRedraw();
