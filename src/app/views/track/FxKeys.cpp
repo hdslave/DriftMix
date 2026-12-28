@@ -88,6 +88,10 @@ model::LockSlot lockSlotOf(int slot, int k) noexcept
 
 std::string_view FxKeys::knobLabel(const fx::EffectParamDef& d, bool sync) noexcept
 {
+    if (d.key == "attackCurve")
+        return "ATK CURVE";
+    if (d.key == "releaseCurve")
+        return "REL CURVE";
     const bool ducker = d.family == fx::Family::DuckerAttack || d.family == fx::Family::DuckerRelease;
     return sync && fx::hasSync(d.family) && ! ducker ? std::string_view("DIV") : d.label;
 }
@@ -118,7 +122,7 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
                     e.div = div != 0;
                     const float def = fx::defaultFor(d, bit);
                     e.defaultValue = e.div ? fx::convertSync(def, d.family, true, 120.0) : def;
-                    e.spec.label = knobLabel(d, e.div);
+                    e.spec.label = set->effect == "eq2" && d.label.size() > 10 ? d.shortLabel : knobLabel(d, e.div);
                     e.spec.kind = gui::ColumnSpec::Kind::Continuous;
                     e.spec.minValue = 0;
                     e.spec.maxValue = 1;
