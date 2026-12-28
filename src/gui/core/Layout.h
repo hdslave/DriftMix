@@ -130,8 +130,11 @@ constexpr RectF railItem(int i, bool compact = false, float w = railW) noexcept
 inline constexpr float tabW = 248, tabTopW = 224, tabH = 24;
 inline constexpr float columnX0 = pad, columnW = 208;
 inline constexpr float columnTop = stripY + tabH, columnH = stripH - tabH;
-inline constexpr float columnCaptionY = columnTop + 12, columnValueY = columnTop + 44;
-inline constexpr float columnTrackY = columnTop + 73, columnTrackTightY = columnTop + 66, columnSubY = columnTop + 84;
+// Give the readouts two more panel pixels above the captions. Keep the touch slots and bottom line fixed.
+inline constexpr float columnContentY = columnTop + 2 * touch::kToCanvas;
+inline constexpr float columnCaptionY = columnContentY + 12, columnValueY = columnContentY + 44;
+inline constexpr float columnTrackY = columnContentY + 73, columnTrackTightY = columnContentY + 66;
+inline constexpr float columnSubY = columnTop + 84;
 inline constexpr float columnUnderlineY = columnValueY + 16, separatorY0 = columnTop + 4, separatorY1 = canvasH - 4;
 constexpr float columnX(int n0) noexcept
 {
