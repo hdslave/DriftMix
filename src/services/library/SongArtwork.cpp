@@ -298,6 +298,13 @@ void tags(ByteSource& source, base::SongInfo& song, bool pictures)
 }
 } // namespace
 
+base::SongInfo readSongTags(ByteSource& source)
+{
+    base::SongInfo song;
+    tags(source, song, false);
+    return song;
+}
+
 base::SongInfo readSongInfo(const std::filesystem::path& file, bool pictures)
 {
     base::SongInfo song;

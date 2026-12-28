@@ -23,6 +23,13 @@
 
 namespace services::decks
 {
+// Just offsets. A browser preview never has to keep the decoder or the file open.
+class Mp3Index
+{
+public:
+    std::vector<drmp3_seek_point> places;
+};
+
 namespace
 {
 namespace lib = services::library;
@@ -106,6 +113,21 @@ public:
         if (! from || ! from->indexed_ || from->places_.size() > places_.capacity())
             return false;
         places_ = from->places_; // bounded by kMostPlaces, independent of the primary decoder's lifetime
+        return bindIndex();
+    }
+    std::shared_ptr<const Mp3Index> mp3Index() const override
+    {
+        if (! indexed_ || cursor_.broken)
+            return {};
+        auto result = std::make_shared<Mp3Index>();
+        result->places = places_;
+        return result;
+    }
+    bool restoreMp3Index(const Mp3Index& saved) override
+    {
+        if (indexed_ || saved.places.size() > places_.capacity())
+            return false;
+        places_ = saved.places;
         return bindIndex();
     }
     std::int64_t read(std::int64_t n, std::int16_t* stereo) noexcept override

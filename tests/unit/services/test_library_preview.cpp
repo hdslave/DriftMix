@@ -3,7 +3,9 @@
 // file once, preview buffers are freed once the engine lets go, a resident file previews from the pool.
 #include "LibraryTestAudio.h"
 #include "CompressedFixtures.h"
+#include "base/os/Memory.h"
 #include "services/library/AudioFile.h"
+#include "services/library/BrowserRead.h"
 
 #include "services/library/PreviewService.h"
 
@@ -281,4 +283,83 @@ TEST_CASE("DriftMix preview transport cancels a late read and resumes without a 
     f.preview.stop();
     f.preview.tick();
     CHECK(f.preview.ownedBuffers() == 0);
+}
+
+TEST_CASE("DriftMix caps browser reads and checks cancellation between requests", "[driftmix][preview][music]")
+{
+    struct Input final : ByteSource
+    {
+        std::size_t largest = 0;
+        int reads = 0;
+        std::int64_t size() const noexcept override { return 100000; }
+        std::size_t read(std::int64_t at, void* dst, std::size_t n) noexcept override
+        {
+            largest = std::max(largest, n);
+            ++reads;
+            n = std::min(n, static_cast<std::size_t>(size() - at));
+            std::fill_n(static_cast<unsigned char*>(dst), n, static_cast<unsigned char>(at % 251));
+            return n;
+        }
+    } source;
+    std::vector<unsigned char> dst(105000);
+    CHECK(browserRead(source, 21, dst.data(), dst.size(), [&] { return source.reads < 1; }) == 32768);
+    CHECK(source.reads == 1);
+    CHECK(dst[32768] == 0);
+    CHECK(browserRead(source, 21, dst.data(), dst.size(), [] { return true; }) == 99979);
+    CHECK(source.largest == 32768);
+    CHECK(dst[32768] == (32768 + 21) % 251);
+    CHECK(dst[99979] == 0);
+}
+
+TEST_CASE("DriftMix preview yields to deck pressure and cannot leak across a manual scan", "[driftmix][preview]")
+{
+    Fixture f;
+    auto load = std::make_shared<AnalysisLoad>();
+    f.preview.setPlaybackLoad(load);
+    const auto song = writeSample(f.tmp / "preview.wav", 88200, 220);
+    const auto stamp = fs::last_write_time(song);
+    std::string error;
+    f.preview.onError = [&](const base::Error& e) { error = e.message; };
+    load->stream = AnalysisLoad::Stream::Urgent;
+    REQUIRE(f.preview.playFile(song, false, 500));
+    auto file = std::make_shared<const fs::path>(song);
+    REQUIRE(f.preview.suspendForAnalysis(file));
+    f.workers.drain();
+    CHECK_FALSE(f.engine.installed);
+    CHECK(error.empty());
+    CHECK(f.preview.loadingFrom(f.tmp.dir().string()));
+    f.preview.focus(song);
+    f.preview.setEnabled(false);
+    f.preview.setEnabled(true);
+    f.now += 1000;
+    f.preview.tick();
+    CHECK_FALSE(f.preview.loading());
+    CHECK_FALSE(f.preview.playFile(song));
+    file.reset();
+    CHECK_FALSE(f.preview.loadingFrom(f.tmp.dir().string()));
+    load->stream = AnalysisLoad::Stream::Active;
+    load->audio = 0.95f;
+    REQUIRE(f.preview.playFile(song));
+    f.workers.drain();
+    CHECK_FALSE(f.engine.installed);
+    CHECK(error.find("Playback busy") != std::string::npos);
+    load->audio = 0;
+    load->preview = true; // the preview must never wait on its own pending read
+    error.clear();
+    base::os::assumeAvailableMemory(SamplePool::kUnitReserve);
+    const bool started = f.preview.playFile(song);
+    f.workers.drain();
+    base::os::assumeAvailableMemory(0);
+    CHECK(started);
+    CHECK_FALSE(f.engine.installed);
+    CHECK(error.find("memory") != std::string::npos);
+    REQUIRE(f.preview.playFile(song, false, 500));
+    f.workers.drain();
+    REQUIRE(f.engine.installed);
+    CHECK(f.engine.installed->frames == 44100);
+    CHECK((fs::last_write_time(song) == stamp));
+    f.preview.onPlay = [](const dsp::SampleBuffer*) { return false; };
+    CHECK_FALSE(f.preview.suspendForAnalysis(std::make_shared<const fs::path>(song)));
+    CHECK_FALSE(f.preview.suspended());
+    CHECK(f.preview.playing() == song);
 }

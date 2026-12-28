@@ -166,6 +166,7 @@ public:
     int stripPlace() const override;
 
     services::decks::SongStore* songs() const noexcept { return songs_.get(); } // null: nothing is kept
+    std::shared_ptr<services::decks::SongStore> songStore() const noexcept { return songs_; }
     // The songs something is kept of, read on a worker.
     struct KnownSong
     {

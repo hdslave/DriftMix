@@ -14,6 +14,7 @@ struct SongTags
     std::uint16_t tempo = 0; // hundredths of a BPM
     std::uint8_t key = 0; // 1A = 1, 1B = 2, ... 12B = 24
     bool estimatedTempo = false, estimatedKey = false, checked = false;
+    friend bool operator== (const SongTags&, const SongTags&) = default;
     bool complete() const noexcept { return checked || (tempo && key); }
 
     static std::uint16_t bpm(double v) noexcept

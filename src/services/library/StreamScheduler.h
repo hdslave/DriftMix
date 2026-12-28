@@ -89,6 +89,7 @@ private:
     std::mutex clientsMutex_;
     std::mutex passMutex_; // held while a cycle iterates client pointers, so removeClient synchronizes cleanly
     std::vector<Client*> clients_;
+    std::vector<Client*> passClients_; // reused under passMutex_, even on the 10 ms idle poll
     std::size_t roundStart_ = 0;
 
     base::os::Thread thread_;

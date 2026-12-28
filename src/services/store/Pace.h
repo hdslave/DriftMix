@@ -36,6 +36,9 @@ public:
     explicit Pace(Rate rate) noexcept : rate_(rate) {}
     // Called after each rest, itself unpaced: for what cannot wait until the work is done. True: rest once more.
     Pace(Rate rate, std::function<bool()> between) : rate_(rate), between_(std::move(between)) {}
+    // Stream workers can interrupt a rest for a pending seek. Saves and other
+    // workers still wait for the entire interval.
+    void setWait(std::function<void(std::int64_t)> wait) { wait_ = std::move(wait); }
     Pace(const Pace&) = delete;
     Pace& operator= (const Pace&) = delete;
 
@@ -83,6 +86,7 @@ private:
     static inline thread_local Pace* current_ = nullptr;
     Rate rate_ {};
     std::function<bool()> between_;
+    std::function<void(std::int64_t)> wait_;
     std::int64_t since_ = 0; // when the current piece of work began
     std::size_t bytes_ = 0;  // what it went through so far
     std::uint32_t steps_ = 0;

@@ -24,6 +24,7 @@ class CompressedAudio;
 namespace services::decks
 {
 class SongCodec;
+class Mp3Index;
 
 class SongReader
 {
@@ -39,6 +40,9 @@ public:
     // A separate cursor on the same random-access source, driven serially with this one.
     // Cue preparation must never probe or re-index an entire file on the shared refill thread.
     std::unique_ptr<SongReader> cueReader() const;
+    // Worker only. Restore only after the caller has verified the song identity.
+    std::shared_ptr<const Mp3Index> mp3Index() const;
+    bool restoreMp3Index(const Mp3Index& index);
     ~SongReader();
     SongReader(const SongReader&) = delete;
     SongReader& operator= (const SongReader&) = delete;

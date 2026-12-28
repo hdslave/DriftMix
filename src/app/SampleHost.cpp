@@ -83,6 +83,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
     pool_->onReplaced = [t = tracks_.get()](const dsp::SampleBuffer* o, const dsp::SampleBuffer* n)
     { t->replace(o, n); };
     preview_ = std::make_unique<lib::PreviewService>(*pool_, *workers_, base::kEngineRate);
+    preview_->setPlaybackLoad(scheduler_->analysisLoad());
 }
 
 // An alias keeps its folder for good, so the references of every earlier version still resolve: $Lib is the data
@@ -462,8 +463,10 @@ void SampleHost::frame()
         edits_->pump();
     workers_->pump();
     preview_->tick();
-    scheduler_->analysisLoad()->preview.store(preview_->loading(), std::memory_order_relaxed);
-    songCards_.frame(*workers_, static_cast<double>(base::os::monotonicNs()) / 1.0e6);
+    const bool offline = preview_->suspended();
+    scheduler_->analysisLoad()->preview.store(! offline && preview_->loading(), std::memory_order_relaxed);
+    if (! offline)
+        songCards_.frame(*workers_, static_cast<double>(base::os::monotonicNs()) / 1.0e6);
     pool_->collect();
 }
 } // namespace app

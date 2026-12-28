@@ -13,6 +13,7 @@
 
 #include "base/Limits.h"
 #include "base/Result.h"
+#include "base/SongTags.h"
 #include "dsp/SongGrid.h"
 #include "dsp/SongPeaks.h"
 
@@ -45,6 +46,7 @@ struct SongData
         none.fill(kNoCue);
         return none;
     }();
+    base::SongTags music {}; // full manual analysis, independent of the DJ’s cues
     bool hasCues() const noexcept;
     friend bool operator== (const SongData&, const SongData&) = default;
 };
@@ -62,8 +64,9 @@ public:
     std::uint64_t turn() noexcept { return ++turns_; }
     // `peaks`: written once, with the first data that is `analysed`. Data that is not leaves what is known of the song's
     // picture and beats as it is: the song may be in two decks.
+    enum class Save { Deck, Analysis };
     base::Result<void> write(std::string_view song, const SongData& data, const dsp::SongPeaks* peaks,
-                             std::uint64_t turn);
+                             std::uint64_t turn, Save save = Save::Deck);
 
     struct Entry
     {

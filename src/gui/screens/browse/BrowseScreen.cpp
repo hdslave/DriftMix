@@ -31,6 +31,7 @@
 #include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/ParamColumn.h"
 #include "gui/widgets/RailItem.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 #include <array>
@@ -139,8 +140,9 @@ const std::array<ColumnSpec, kSettings> kColumns = {{
     column("PREVIEW SEEK", ColumnSpec::Kind::Continuous, 999, &formatSeek),
 }};
 
+const auto kHarmonic = column("HARMONIC FILTER", ColumnSpec::Kind::Enum, 24, &formatInteger);
 const auto kDeckTarget = column("LOAD DECK", ColumnSpec::Kind::Enum, base::kDecks - 1, &formatInteger);
-constexpr int kRailFilter = 0, kRailPreview = 1, kRailHarmonic = 2, kRailAssigned = 3, kRailUnload = 4;
+constexpr int kRailFilter = 0, kRailPreview = 1, kRailAnalyze = 2, kRailAssigned = 3, kRailUnload = 4;
 
 constexpr std::string_view kPluginBrowse = "plugin.browse";
 
@@ -193,6 +195,8 @@ public:
         m.first = first_;
         m.rowOffset = touch_.offset();
         m.focused = focus_;
+        drawnOffline_ = v && v->offline;
+        drawnPercent_ = v ? v->analysisPercent : -1;
         drawnPaused_ = v && v->paused;
         drawnPreview_ = m.previewing = v != nullptr && v->previewing;
         m.loading = v != nullptr ? v->loading : -1.0f;
@@ -202,7 +206,9 @@ public:
             m.folderCount = v->folderCount;
         drawnAnalysis_ = v && v->analysing;
         drawnHeld_ = v && v->analysisHeld;
-        if (drawnAnalysis_)
+        if (drawnPaused_)
+            m.freeSpace = "PAUSED";
+        else if (drawnAnalysis_)
             m.freeSpace = drawnHeld_ ? "SCAN PAUSED" : "ANALYSING";
         if (m.loading >= 0)
             m.freeSpace = "LOADING";
@@ -215,6 +221,17 @@ public:
         {
             m.title = "LINK SEND";
             m.freeSpace = drawnPaused_ && drawnLink_ == base::LinkState::Preview ? "PAUSED" : linkLabel(drawnLink_);
+        }
+        FixedText<256> running;
+        if (v && drawnOffline_ && ! forPlugin_ && ! sending && m.loading < 0)
+        {
+            m.monitor = "PREVIEW OFF";
+            char songName[160];
+            const auto shortName = TrackTile::middleTruncate(v->analysisName, 166, TextStyleId::Label,
+                                                             ctx.measure, songName, sizeof songName);
+            running.format("%s   %.*s", drawnHeld_ ? "SCAN PAUSED" : "ANALYZING",
+                           static_cast<int>(shortName.size()), shortName.data());
+            m.freeSpace = running.view();
         }
         ListTable::draw(dl, ctx, m);
         if (sending)
@@ -237,7 +254,9 @@ public:
     {
         const auto* v = view();
         return v != nullptr && (touch_.animating() || v->previewing != drawnPreview_ ||
-                                v->paused != drawnPaused_ || v->linkState != drawnLink_ || v->locked != drawnLocked_ ||
+                                v->paused != drawnPaused_ || v->offline != drawnOffline_ ||
+                                v->analysisPercent != drawnPercent_ ||
+                                v->linkState != drawnLink_ || v->locked != drawnLocked_ ||
                                 v->analysing != drawnAnalysis_ || v->analysisHeld != drawnHeld_ ||
                                 v->focusSerial != focusSerial_ || v->loading != drawnProgress_ ||
                                 (v->loading >= 0 && wave_.dirty(nowMs)));
@@ -335,13 +354,14 @@ public:
             st.value = kFilterLabels[filterText() ? 1 : 0];
             break;
         case kRailPreview:
-            st.disabled = ! selectionVisible() || ! loadable(focus_);
+            st.disabled = ! selectionVisible() || ! loadable(focus_) || (v && v->offline);
             st.transport = true;
             st.on = v && v->previewing;
             break;
-        case kRailHarmonic:
-            st.disabled = forPlugin_ || ! v;
-            st.value = v && v->harmonicKey ? base::SongTags{0, v->harmonicKey}.keyName() : "OFF";
+        case kRailAnalyze:
+            st.cancelProgress = v && ! forPlugin_ ? v->analysisPercent : -1;
+            st.disabled = st.cancelProgress < 0 &&
+                          (forPlugin_ || ! v || v->offline || ! selectionVisible() || ! loadable(focus_));
             break;
         case kRailAssigned:
             st.disabled = empty || filterText();
@@ -355,8 +375,49 @@ public:
     }
 
     // --- StripOwner: the browse.* columns ---
+    void stripTap(std::string_view id) override
+    {
+        if (id != "browse.harmonic" || forPlugin_ || ! host_)
+            return;
+        const auto* v = view();
+        if (! v)
+            return;
+        ListRequest request;
+        request.title = "HARMONIC FILTER";
+        request.touchScroll = true;
+        request.items.push_back({"SHOW ALL SONGS", {}, {}, 0, true, "OFF"});
+        const auto* selected = selectionVisible() && loadable(focus_) ?
+            v->rows[static_cast<std::size_t>(focus_)].music : nullptr;
+        const auto addMatch = [&](std::string_view label, const base::SongTags* tags) {
+            if (tags && tags->key)
+                request.items.push_back({label, {}, {}, tags->key, true, tags->keyName()});
+        };
+        addMatch("MATCH SELECTED SONG", selected);
+        if (v->deck && ! v->line)
+            addMatch("MATCH LOADED DECK", v->assignedMusic);
+        // Pitch names are ordered like the wheel, starting with 1A and 1B.
+        constexpr std::string_view names[] = {"Ab minor", "B major", "Eb minor", "F# major",
+            "Bb minor", "Db major", "F minor", "Ab major", "C minor", "Eb major", "G minor", "Bb major",
+            "D minor", "F major", "A minor", "C major", "E minor", "G major", "B minor", "D major",
+            "F# minor", "A major", "C# minor", "E major"};
+        request.current = 0;
+        request.focus = 0;
+        for (std::uint8_t key = 1; key <= std::size(names); ++key)
+        {
+            if (key == v->harmonicKey)
+                request.current = static_cast<int>(request.items.size());
+            request.items.push_back({base::SongTags{0, key}.keyName(), {}, {}, key, true, names[key - 1]});
+        }
+        request.onChoose = [host = host_](int, const ListItem& item) {
+            host->command({"browse.harmonic", item.value});
+        };
+        host_->showList(std::move(request));
+    }
+
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (key == "browse.harmonic" && ! forPlugin_)
+            return &kHarmonic;
         for (int k = 0; k < kSettings; ++k)
             if (key == kSettingKeys[static_cast<std::size_t>(k)])
                 return &kColumns[static_cast<std::size_t>(k)];
@@ -371,6 +432,13 @@ public:
 
     void stripColumn(int knob, ParamColumnModel& c) const override
     {
+        if (c.spec == &kHarmonic)
+        {
+            const auto* v = view();
+            c.value = v ? static_cast<float>(v->harmonicKey) : 0;
+            c.valueText = v && v->harmonicKey ? base::SongTags{0, v->harmonicKey}.keyName() : "OFF";
+            return;
+        }
         const int column0 = stripSetting(knob);
         if (column0 < 0 || column0 >= kSettings || c.spec != &kColumns[static_cast<std::size_t>(column0)])
             return;
@@ -423,6 +491,12 @@ public:
     }
     bool stripTurn(int knob, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (&spec == &kHarmonic && host_)
+        {
+            if (const auto* v = view())
+                host_->command({"browse.harmonic", std::clamp(v->harmonicKey + detents, 0, 24)});
+            return true;
+        }
         const int column0 = stripSetting(knob);
         if (column0 == kLoadTo && host_)
             if (const auto* v = view(); v && v->deck)
@@ -671,42 +745,12 @@ private:
         case kRailPreview:
             transport(! v || ! v->previewing);
             break;
-        case kRailHarmonic:
-        {
-            if (! v || forPlugin_)
-                break;
-            ListRequest request;
-            request.title = "HARMONIC FILTER";
-            request.touchScroll = true;
-            request.items.push_back({"SHOW ALL SONGS", {}, {}, 0, true, "OFF"});
-            const auto* selected = selectionVisible() && loadable(focus_) ?
-                v->rows[static_cast<std::size_t>(focus_)].music : nullptr;
-            const auto addMatch = [&](std::string_view label, const base::SongTags* tags) {
-                if (tags && tags->key)
-                    request.items.push_back({label, {}, {}, tags->key, true, tags->keyName()});
-            };
-            addMatch("MATCH SELECTED SONG", selected);
-            if (v->deck && ! v->line)
-                addMatch("MATCH LOADED DECK", v->assignedMusic);
-            // Pitch names are ordered like the wheel, starting with 1A and 1B.
-            constexpr std::string_view names[] = {"Ab minor", "B major", "Eb minor", "F# major",
-                "Bb minor", "Db major", "F minor", "Ab major", "C minor", "Eb major", "G minor", "Bb major",
-                "D minor", "F major", "A minor", "C major", "E minor", "G major", "B minor", "D major",
-                "F# minor", "A major", "C# minor", "E major"};
-            request.current = 0;
-            request.focus = 0;
-            for (std::uint8_t key = 1; key <= std::size(names); ++key)
-            {
-                if (key == v->harmonicKey)
-                    request.current = static_cast<int>(request.items.size());
-                request.items.push_back({base::SongTags{0, key}.keyName(), {}, {}, key, true, names[key - 1]});
-            }
-            request.onChoose = [host = host_](int, const ListItem& item) {
-                host->command({"browse.harmonic", item.value});
-            };
-            host_->showList(std::move(request));
+        case kRailAnalyze:
+            if (! forPlugin_ && v && v->analysisPercent >= 0)
+                host_->command({"browse.cancelAnalysis"});
+            else if (! forPlugin_ && v && ! v->offline && selectionVisible() && loadable(focus_))
+                host_->command({"browse.analyze", focus_});
             break;
-        }
         case kRailAssigned: // ASSIGNED SAMPLE: collapse to the roots, then open down to it (LIB-018)
             if (v != nullptr && ! v->assignedEmpty && ! filterText())
                 host_->command({"browse.open", t0, 0, 0});
@@ -748,12 +792,13 @@ private:
     ScreenHost* host_;
     const bool forPlugin_;
     LoadingWave wave_ {52, 24};
-    mutable bool drawnPreview_ = false, drawnPaused_ = false;
+    mutable bool drawnPreview_ = false, drawnPaused_ = false, drawnOffline_ = false;
     mutable bool drawnAnalysis_ = false, drawnHeld_ = false;
     mutable bool drawnLocked_ = false;
     mutable base::LinkState drawnLink_ = base::LinkState::Off;
     int seek_ = 0;
     bool moved_ = false; // staged while silent or paused
+    mutable int drawnPercent_ = -1;
     mutable float drawnProgress_ = -1;
     int focus_ = 0, previewRow_ = -1;
     mutable int first_ = 0;
@@ -770,7 +815,7 @@ std::unique_ptr<Widget> makeListTable(const ScreenSpec& spec, const BodyArgs& a)
 
 constexpr RailItemSpec kBrowseRail[] = {{RailItemSpec::Kind::Option, "FILTER TYPE"},
                                         {RailItemSpec::Kind::Button, "PREVIEW"},
-                                        {RailItemSpec::Kind::Option, "HARMONIC FILTER"},
+                                        {RailItemSpec::Kind::Button, "ANALYZE"},
                                         {RailItemSpec::Kind::Button, "LOADED FILE"},
                                         {RailItemSpec::Kind::Button, "FILE ACTIONS"}};
 } // namespace
@@ -786,7 +831,7 @@ void registerBrowse(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = kBrowseRail,
                             .bodyComponent = "ListTable",
                             .strip = {"BROWSE",
-                                      {"browse.loadTo", "browse.filterType", "browse.sort", "browse.preview",
+                                      {"browse.loadTo", "browse.filterType", "browse.sort", "browse.harmonic",
                                        "browse.previewVolume", "browse.seek"}}});
     screens.add(ScreenSpec {.id = kPluginBrowse,
                             .title = "BROWSE",

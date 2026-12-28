@@ -1570,6 +1570,68 @@ TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", 
     CHECK(index.read(samples / "broken.wav", true).complete());
 }
 
+TEST_CASE("DriftMix manual song analysis hears past the intro and preserves DJ edits", "[driftmix][music]")
+{
+    const auto root = folder("driftmix-offline-analysis");
+    const auto song = root / "Samples" / "late.wav";
+    writeSignal(song, 44100 * 43, [](int i) {
+        const double t = 6.283185307 * i / 44100;
+        return (i >= 44100 * 25 && i % 22050 < 16000 ? 7000 : 0) *
+               (std::sin(t * 261.63) + std::sin(t * 329.63) + std::sin(t * 392.0));
+    });
+    services::library::SongIndex index;
+    services::decks::SongStore store(root / "Songs");
+    const auto bytes = fs::file_size(song);
+    const auto stamp = fs::last_write_time(song);
+    CHECK_FALSE(index.read(song, true).key);
+    std::atomic<float> progress {0};
+    const std::string alias = "$Lib/Samples/late.wav";
+    CHECK_FALSE(index.analyze(song, alias, &store, progress, [&] { return progress.load() > 0.1f; }));
+    CHECK(store.list().empty());
+    CHECK_FALSE(index.read(song, false).key);
+    const auto full = index.analyze(song, alias, &store, progress, {});
+    REQUIRE(full);
+    CHECK(progress.load() == 1.0f);
+    CHECK(full->keyName() == "8B");
+    CHECK(index.read(song, false) == full.value());
+    const auto records = store.list();
+    REQUIRE(records.size() == 1);
+    const auto id = records.front().song;
+    auto data = records.front().data;
+    CHECK(data.analysed);
+    CHECK(data.music == full.value());
+    CHECK(data.frames == 44100 * 43);
+    dsp::SongPeaks peaks(data.frames, data.framesPerColumn);
+    REQUIRE(store.readWave(id, peaks));
+    CHECK(peaks.knows(0));
+    CHECK(peaks.knows(peaks.count() - 2));
+    data.cue = 8333;
+    data.hotCues[2] = 112233;
+    data.beatOne = 13648;
+    REQUIRE(store.write(id, data, nullptr, store.turn()));
+    // Mark both sidecars with an old timestamp to catch redundant rewrites even on FAT.
+    const auto songFile = root / "Songs" / (id.substr(5) + ".song");
+    const auto waveFile = root / "Songs" / (id.substr(5) + ".wave");
+    fs::last_write_time(songFile, stamp - std::chrono::hours(1));
+    fs::last_write_time(waveFile, stamp - std::chrono::hours(1));
+    const auto beforeSong = fs::last_write_time(songFile);
+    const auto beforeWave = fs::last_write_time(waveFile);
+    REQUIRE(index.analyze(song, alias, &store, progress, {}));
+    CHECK((fs::last_write_time(songFile) == beforeSong));
+    CHECK((fs::last_write_time(waveFile) == beforeWave));
+    const auto again = store.read(id);
+    REQUIRE(again);
+    CHECK(again->cue == data.cue);
+    CHECK(again->hotCues == data.hotCues);
+    CHECK(again->beatOne == data.beatOne);
+    CHECK(fs::file_size(song) == bytes);
+    CHECK((fs::last_write_time(song) == stamp));
+    std::ofstream(songFile, std::ios::trunc) << "unreadable";
+    CHECK_FALSE(index.analyze(song, alias, &store, progress, {}));
+    CHECK(fs::file_size(songFile) == 10);
+    CHECK((fs::last_write_time(waveFile) == beforeWave));
+}
+
 TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]")
 {
     Rig rig("driftmix-dj");
@@ -1736,6 +1798,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     REQUIRE(drew("LOAD DECK"));
     CHECK(drew("PREVIEW SEEK"));
     CHECK(drew("HARMONIC FILTER"));
+    CHECK(drew("ANALYZE"));
     CHECK_FALSE(drew("LENGTH"));
     turn(hal::Control::Knob1, 1);
     CHECK(shell.state().selectedTrack == 2);
@@ -1759,7 +1822,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     // the focus and seek marker on the same song even when its row changes.
     turn(hal::Control::Knob6, 10);
     CHECK(drew("2.50 s"));
-    tap(100, 372);
+    tap(748, 713);
     REQUIRE(drew("MATCH SELECTED SONG"));
     host.frame(screen, now += 50);
     REQUIRE(host.writeScreenshot(APP_ARTIFACT_DIR "/driftmix-harmonic-picker.ppm"));
@@ -1775,7 +1838,8 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(row("broken.wav") == -1);
     CHECK(drew("2.50 s"));
     CHECK_FALSE(shell.command({"browse.harmonic", 25}));
-    REQUIRE(shell.command({"browse.harmonic", 18})); // 9B hides both 8A files
+    turn(hal::Control::Knob4, 1); // 9B hides both 8A files without starting preview
+    REQUIRE(shell.viewAs<gui::screens::BrowseView>("browse")->harmonicKey == 18);
     draw();
     CHECK(row("one.wav") == -1);
     CHECK(row("three.wav") == -1);
@@ -1825,10 +1889,73 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(savedRouting.get("audio.out.main", 27) == 3);
     CHECK(savedRouting.get("audio.out.phones", 27) == 5);
     CHECK(savedRouting.get("driftnet.master", 0) == 1);
-    turn(hal::Control::Knob4, 1);
+    tap(100, 280);
     REQUIRE(rig.wait([&] { return preview.playing() == paused && preview.previewing(paused); }));
     turn(hal::Control::Knob6, 1);
     CHECK(drew("5.25 s"));
+    // A manual scan takes the preview reader away and must not auto-resume it.
+    rig.samples.scheduler().setAudioLoad(0.9f);
+    tap(100, 372);
+    CHECK(preview.suspended());
+    CHECK(preview.loadingFrom(rig.lib.string()));
+    CHECK(preview.playing().empty());
+    CHECK_FALSE(preview.playFile(paused));
+    CHECK_FALSE(preview.transport(paused, true));
+    CHECK_FALSE(preview.section(500));
+    CHECK_FALSE(preview.seekPlaying(paused, 420));
+    CHECK_FALSE(shell.command({"browse.analyze", row("two.wav")}));
+    CHECK_FALSE(shell.popupOpen());
+    CHECK(drew("PREVIEW OFF"));
+    CHECK(std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+        if (cmd.op != gui::DrawCmd::Op::Text || dl.textOf(cmd) != "PREVIEW")
+            return false;
+        const auto gray = cmd.argb & 255u;
+        return gray > 0 && (cmd.argb & 0xffffffu) == gray * 0x010101u;
+    }));
+    CHECK(drew("SCAN PAUSED   two"));
+    tap(100, 280); // the grayed-out preview button ignores touches during analysis
+    CHECK(preview.playing().empty());
+    CHECK(preview.suspended());
+    turn(hal::Control::Selector, 1);
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->focusRow != row("two.wav"));
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->analysisName == "two");
+    CHECK(preview.suspended());
+    // Knobs and navigation remain live while analysis yields to playback.
+    turn(hal::Control::Knob3, 1);
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->analysisName == "two");
+    turn(hal::Control::Knob3, -1);
+    REQUIRE(shell.open("mixer"));
+    draw();
+    CHECK(shell.current().id == "mixer");
+    CHECK(preview.suspended());
+    REQUIRE(shell.open("track.browse"));
+    draw();
+    CHECK_FALSE(shell.popupOpen());
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->analysisName == "two");
+    tap(100, 372); // Cancel targets the original song even from another row.
+    rig.samples.scheduler().setAudioLoad(0);
+    REQUIRE(rig.wait([&] { return ! preview.suspended(); }));
+    draw();
+    CHECK_FALSE(preview.loadingFrom(rig.lib.string()));
+    CHECK(preview.playing().empty());
+    CHECK(rig.decks->songs()->list().empty());
+    turn(hal::Control::Selector, -100);
+    turn(hal::Control::Selector, row("two.wav"));
+    tap(100, 280);
+    REQUIRE(rig.wait([&] { return preview.previewing(paused); }));
+    tap(100, 372);
+    REQUIRE(rig.wait([&] { return ! preview.suspended(); }));
+    draw();
+    CHECK(preview.playing().empty());
+    CHECK(rig.status(0).load == Load::Empty);
+    const auto offline = rig.decks->songs()->list();
+    REQUIRE(offline.size() == 1);
+    CHECK(offline.front().data.analysed);
+    CHECK(offline.front().data.frames == 441000);
+    CHECK(offline.front().data.music.checked);
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->focusRow == row("two.wav"));
+    tap(100, 280);
+    REQUIRE(rig.wait([&] { return preview.previewing(paused); }));
     turn(hal::Control::Selector, 1);
     CHECK(preview.playing().empty());
     turn(hal::Control::Selector, -1);

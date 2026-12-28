@@ -14,8 +14,18 @@ inline void deckTransport(DrawList& dl, const UiContext& ctx, RectF r, bool read
 {
     const auto& p = ctx.palette;
     const bool running = ready && playing;
-    const auto face = ! ready ? p.surface1 : running ? p.play : p.surface2;
-    const auto ink = ! ready ? p.text3 : running ? p.bg : p.play;
+    auto face = ! ready ? p.surface1 : running ? p.play : p.surface2;
+    auto ink = ! ready ? p.text3 : running ? p.bg : p.play;
+    if (! ready && ! label.empty())
+    {
+        // The preview rail stays visible but loses all playback colour while unavailable.
+        const auto gray = [](std::uint32_t argb) {
+            const auto value = (54 * ((argb >> 16) & 255u) + 183 * ((argb >> 8) & 255u) + 19 * (argb & 255u)) >> 8;
+            return (argb & 0xff000000u) | (value * 0x010101u);
+        };
+        face = gray(p.surface3);
+        ink = gray(p.text3);
+    }
     draw::controlFace(dl, p, r, face, tokens::radiusS, focused);
     const float cx = r.x + r.w / 2, cy = r.y + r.h / 2 - (label.empty() ? 0.0f : 12.0f);
     const float size = std::min({52.0f, r.h * (label.empty() ? 0.65f : 0.39f), r.w * 0.55f});

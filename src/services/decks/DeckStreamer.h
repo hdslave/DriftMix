@@ -51,7 +51,8 @@ public:
     // `whole`: reads the same song once more, for its picture and beats (null: only what the window decodes).
     SongFeed(std::unique_ptr<SongReader> reader, std::shared_ptr<dsp::SongWindow> window,
              std::unique_ptr<SongListener> whole = {})
-        : reader_(std::move(reader)), window_(std::move(window)), whole_(std::move(whole)),
+        : reader_(std::move(reader)), window_(std::move(window)), safeFrames_(reserveFrames()),
+          whole_(std::move(whole)),
           peaks_(reader_->frames(), SongScan::framesPerColumn(reader_->frames(), reader_->sampleRate())),
           grid_(std::make_shared<dsp::SongGrid>()),
           beats_(*grid_, peaks_.count(), peaks_.framesPerColumn(), reader_->sampleRate()),
@@ -77,7 +78,10 @@ public:
     bool picture() noexcept;
     // Scheduler thread only. Keep the first grid estimate bounded even for music without a steady beat.
     bool needsIntro() const noexcept { return whole_ && scanned_ < static_cast<std::int64_t>(12 * sampleRate()); }
-    bool buffered() const noexcept { return over_ || window_->playableAhead() >= 3 * safe(); }
+    bool buffered() const noexcept
+    {
+        return over_ || window_->playableAhead() >= 3 * safeFrames_ || window_->ahead() >= window_->capacity() / 4 * 3;
+    }
     // Message thread: updates the desired main CUE (slot 0) and hot cues (slots 1..16) to pre-warm into CueCache.
     void setCues(std::int64_t mainCue, const std::array<std::int64_t, base::kPads>& hotCues) noexcept;
     // StreamScheduler thread only (single writer to CueCache): decodes one chunk toward the next uncached cue slot.
@@ -110,27 +114,28 @@ public:
 private:
     std::unique_ptr<SongReader> reader_; // the streamer's thread, once added
     std::shared_ptr<dsp::SongWindow> window_;
+    const std::int64_t safeFrames_;
     std::unique_ptr<SongListener> whole_; // null once it is through
     std::shared_ptr<dsp::CueCache> cueCache_ = std::make_shared<dsp::CueCache>();
     std::mutex cueMutex_;
     std::array<std::int64_t, dsp::CueCache::kMaxSlots> desiredCues_ {};
-    std::uint32_t cueGen_ = 0;
+    std::atomic<std::uint32_t> cueGen_ {0};
     // StreamScheduler thread only:
     std::array<std::int64_t, dsp::CueCache::kMaxSlots> cachedCues_ {};
     std::uint32_t cueSeenGen_ = 0;
+    std::uint32_t cueDoneGen_ = 0;
     std::unique_ptr<SongReader> cueReader_;
     std::vector<std::int16_t> cueBuf_;
     int cueSlot_ = -1;
     std::int64_t cueStart_ = 0;
     int cueTarget_ = 0;
     int cueFilled_ = 0;
-    bool cueOpenFailed_ = false;
     dsp::SongPeaks peaks_;
     const std::shared_ptr<dsp::SongGrid> grid_;
     SongBeats beats_;
     SongScan windowScan_, wholeScan_;
     // The least audio ahead of the playhead before a feed is served without a pause.
-    std::int64_t safe() const noexcept;
+    std::int64_t reserveFrames() const noexcept;
 
     std::vector<std::int16_t> chunk_;
     std::int64_t scanned_ = 0; // frames heard in order by the background reader
@@ -144,7 +149,7 @@ class DeckStreamer final : public services::library::StreamScheduler::Client
 {
 public:
     static constexpr std::int64_t kLookNs = 10'000'000; // between looks for a request while there is nothing to do
-    static constexpr double kSafeSeconds = 1.0; // of audio ahead of a playhead (SongFeed::safe)
+    static constexpr double kSafeSeconds = 1.0; // of audio ahead of a playhead (SongFeed::reserveFrames)
     static constexpr float kBusyLoad = 0.7f;    // of the audio thread's time: longer rests from there on
 
     // Shares an existing StreamScheduler (no extra thread spawned).

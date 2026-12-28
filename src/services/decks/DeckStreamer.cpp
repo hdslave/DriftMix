@@ -49,10 +49,10 @@ SongFeed::Need SongFeed::serve() noexcept
         window_->finish();
         return Need::Nothing;
     }
-    return window_->playableAhead() < safe() ? Need::Now : Need::More;
+    return window_->playableAhead() < safeFrames_ ? Need::Now : Need::More;
 }
 
-std::int64_t SongFeed::safe() const noexcept
+std::int64_t SongFeed::reserveFrames() const noexcept
 {
     return std::min(static_cast<std::int64_t>(DeckStreamer::kSafeSeconds * reader_->sampleRate()),
                     window_->capacity() / 8 * 3);
@@ -62,7 +62,7 @@ bool SongFeed::urgent() const noexcept
 {
     std::int64_t frame = 0;
     std::uint32_t serial = 0;
-    return window_->asked(frame, serial) || (! over_ && window_->playableAhead() < safe() &&
+    return window_->asked(frame, serial) || (! over_ && window_->playableAhead() < safeFrames_ &&
                                                window_->ahead() < window_->capacity() / 4 * 3);
 }
 
@@ -91,24 +91,27 @@ void SongFeed::setCues(std::int64_t mainCue, const std::array<std::int64_t, base
     for (int i = 0; i < base::kPads; ++i)
         desiredCues_[static_cast<std::size_t>(i + 1)] =
             hotCues[static_cast<std::size_t>(i)] >= 0 ? hotCues[static_cast<std::size_t>(i)] : -1;
-    ++cueGen_; // only the stream thread touches cueOpenFailed_, when it observes this generation
+    cueGen_.fetch_add(1, std::memory_order_release);
 }
 
 bool SongFeed::prewarmCue() noexcept
 {
+    // Once synchronized, avoid the cue lock and all 17 comparisons per
+    // deck on every read-ahead pass. Only the stream thread marks work done.
+    if (cueGen_.load(std::memory_order_acquire) == cueDoneGen_)
+        return false;
     std::array<std::int64_t, dsp::CueCache::kMaxSlots> desired;
     std::uint32_t gen = 0;
     {
         std::lock_guard lock(cueMutex_);
         desired = desiredCues_;
-        gen = cueGen_;
+        gen = cueGen_.load(std::memory_order_relaxed);
     }
     if (gen != cueSeenGen_)
     {
         cueSeenGen_ = gen;
         cueSlot_ = -1;
         cueFilled_ = 0;
-        cueOpenFailed_ = false;
     }
 
     int slot = -1;
@@ -139,11 +142,9 @@ bool SongFeed::prewarmCue() noexcept
         cueBuf_.shrink_to_fit();
         cueSlot_ = -1;
         cueFilled_ = 0;
+        cueDoneGen_ = gen;
         return false;
     }
-
-    if (cueOpenFailed_)
-        return false;
 
     if (cueReader_ == nullptr)
     {
@@ -157,7 +158,7 @@ bool SongFeed::prewarmCue() noexcept
         }
         if (! cueReader_)
         {
-            cueOpenFailed_ = true;
+            cueDoneGen_ = gen; // retry when the cue list changes
             return false;
         }
     }
@@ -185,7 +186,7 @@ bool SongFeed::prewarmCue() noexcept
         }
         catch (const std::bad_alloc&)
         {
-            cueOpenFailed_ = true;
+            cueDoneGen_ = gen; // retry when the cue list changes
             cueSlot_ = -1;
             cueFilled_ = 0;
             return false;
@@ -318,16 +319,22 @@ bool DeckStreamer::serveAhead(std::int64_t nowMs) noexcept
         }
     }
     const auto start = aheadCursor_ % n;
-    for (std::size_t k = 0; k < n; ++k)
+    // Recover a recently sought deck's three-second reserve before adding
+    // surplus to the other windows. A pinned loop may have no writable room,
+    // so fall through to the other decks if no short window can make progress.
+    for (bool surplus : {false, true})
     {
-        const auto idx = (start + k) % n;
-        auto& feed = *active_[idx];
-        if (feed.serve() == SongFeed::Need::Nothing)
-            continue;
-        aheadCursor_ = (idx + 1) % n;
-        ++aheadChunks_;
-        store::Pace::point(static_cast<std::size_t>(SongFeed::kChunkFrames) * 2 * sizeof(std::int16_t));
-        return true;
+        for (std::size_t k = 0; k < n; ++k)
+        {
+            const auto idx = (start + k) % n;
+            auto& feed = *active_[idx];
+            if ((! surplus && feed.buffered()) || feed.serve() == SongFeed::Need::Nothing)
+                continue;
+            aheadCursor_ = (idx + 1) % n;
+            ++aheadChunks_;
+            store::Pace::point(static_cast<std::size_t>(SongFeed::kChunkFrames) * 2 * sizeof(std::int16_t));
+            return true;
+        }
     }
     return false;
 }

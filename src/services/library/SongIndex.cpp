@@ -1,11 +1,16 @@
 #include "services/library/SongIndex.h"
 
+#include "base/os/Memory.h"
+#include "base/os/Time.h"
 #include "dsp/stretch/StretchFft.h"
+#include "services/decks/SongStore.h"
 #include "services/decks/SongBeats.h"
 #include "services/decks/SongCodec.h"
 #include "services/decks/SongReader.h"
 #include "services/decks/SongScan.h"
 #include "services/library/AudioFile.h"
+#include "services/library/BrowserRead.h"
+#include "services/library/SamplePool.h"
 #include "services/library/SongArtwork.h"
 #include "services/store/Pace.h"
 
@@ -342,17 +347,24 @@ class AnalysisPace
 {
 public:
     AnalysisPace(const AnalysisLoad* load, const SongIndex::Cancel& stop,
-                 const std::atomic<std::uint32_t>& generation, std::uint32_t expected)
-        : load_(load), stop_(stop), generation_(generation), expected_(expected) {}
+                 const std::atomic<std::uint32_t>& generation, std::uint32_t expected, bool offline = false)
+        : load_(load), stop_(stop), generation_(generation), expected_(expected), offline_(offline) {}
 
     bool proceed()
     {
         if ((stop_ && stop_()) || generation_.load(std::memory_order_relaxed) != expected_)
             return false;
-        if (load_ && load_->hold())
+        while (load_ && load_->hold())
         {
-            interrupted = true;
-            return false;
+            if (! offline_)
+            {
+                interrupted = true;
+                return false;
+            }
+            // A manual job keeps its cursor and does no I/O while a deck refills.
+            base::os::sleepForNs(10'000'000);
+            if ((stop_ && stop_()) || generation_.load(std::memory_order_relaxed) != expected_)
+                return false;
         }
         const bool active = load_ && load_->active();
         if (! scope_ || active != active_)
@@ -373,6 +385,7 @@ private:
     const SongIndex::Cancel& stop_;
     const std::atomic<std::uint32_t>& generation_;
     const std::uint32_t expected_;
+    const bool offline_;
     bool active_ = false;
     std::optional<store::Pace> pace_;
     std::optional<store::Pace::Scope> scope_;
@@ -384,14 +397,20 @@ class ExcerptSource final : public ByteSource
 {
 public:
     explicit ExcerptSource(const std::unique_ptr<FileSource>& file) : file_(file) {}
+    void offline(AnalysisPace& pace) noexcept { pace_ = &pace; }
     std::int64_t size() const noexcept override { return file_ ? file_->size() : 0; }
     std::size_t read(std::int64_t offset, void* dst, std::size_t bytes) noexcept override
     {
-        return file_ ? file_->read(offset, dst, bytes) : 0;
+        if (! file_)
+            return 0;
+        if (pace_)
+            return browserRead(*file_, offset, dst, bytes, [this] { return pace_->proceed(); });
+        return file_->read(offset, dst, bytes);
     }
 
 private:
     const std::unique_ptr<FileSource>& file_;
+    AnalysisPace* pace_ = nullptr; // only for a full pass that stays on this worker
 };
 } // namespace
 
@@ -407,6 +426,7 @@ struct SongIndex::Analysis
     ExcerptSource input {file};
     std::unique_ptr<decks::Mp3Listener> mono;
     std::unique_ptr<decks::SongReader> reader;
+    std::unique_ptr<dsp::SongPeaks> peaks;
     dsp::SongGrid grid;
     std::unique_ptr<decks::SongBeats> beats;
     std::optional<decks::SongScan> scan;
@@ -417,9 +437,9 @@ struct SongIndex::Analysis
     std::uint8_t lastKey = 0;
     std::int64_t frames = 0, pos = 0, check = 0;
 
-    bool begin()
+    bool begin(bool full = false)
     {
-        auto probe = probeAnalysisAudio(input);
+        auto probe = full ? probeAudio(input) : probeAnalysisAudio(input);
         if (! probe)
             return false;
         auto info = probe.value();
@@ -427,21 +447,29 @@ struct SongIndex::Analysis
         if (! std::isfinite(rate) || rate < 4000 || rate > decks::SongReader::kMaxRate)
             return false;
         const auto limit = static_cast<std::int64_t>(rate * 24);
-        if (! info.frames && (info.container == AudioContainer::Mp3 || info.container == AudioContainer::Flac))
+        if (! full && ! info.frames && (info.container == AudioContainer::Mp3 || info.container == AudioContainer::Flac))
             info.frames = limit;
-        frames = std::min(info.frames, limit);
-        if (frames < static_cast<std::int64_t>(rate))
+        frames = full ? info.frames : std::min(info.frames, limit);
+        if (info.channels < 1 || frames <= 0 || (! full && frames < static_cast<std::int64_t>(rate)) ||
+            (full && info.truncated))
             return false;
         if (decks::SongScan::framesPerSample(rate) == 2)
             mono = decks::Mp3Listener::open(input, info);
         if (! mono)
         {
-            auto opened = decks::SongReader::openAgain(std::make_unique<ExcerptSource>(file), info);
+            auto opened = decks::SongReader::openAgain(std::make_unique<ExcerptSource>(input), info);
             if (! opened)
                 return false;
             reader = std::move(opened.value());
         }
-        if (! tags.tempo)
+        if (full)
+        {
+            const auto width = decks::SongScan::framesPerColumn(frames, rate);
+            peaks = std::make_unique<dsp::SongPeaks>(frames, width);
+            beats = std::make_unique<decks::SongBeats>(grid, peaks->count(), width, rate);
+            scan.emplace(*peaks, rate, beats.get());
+        }
+        else if (! tags.tempo)
         {
             const auto width = decks::SongScan::framesPerColumn(frames, rate);
             const auto columns = (frames + width - 1) / width;
@@ -454,7 +482,7 @@ struct SongIndex::Analysis
         return true;
     }
 
-    bool advance(AnalysisPace& pace)
+    bool advance(AnalysisPace& pace, std::atomic<float>* progress = nullptr)
     {
         if (! pace.proceed())
             return false;
@@ -466,7 +494,7 @@ struct SongIndex::Analysis
             scan->finish();
             grid.read(found, serial);
             double bpm = found.bpm(rate);
-            if (const double pulse = beats->isolatedBpm(); pulse > 0)
+            if (const double pulse = beats->isolatedBpm(); ! peaks && pulse > 0)
                 bpm = pulse;
             tags.tempo = base::SongTags::bpm(std::round(bpm * 10) / 10);
             tags.estimatedTempo = tags.tempo != 0;
@@ -501,6 +529,11 @@ struct SongIndex::Analysis
                 if (key)
                     key->add(n, [&](auto i) { return (stereo[i * 2] + stereo[i * 2 + 1]) / 65536.0f; });
                 pos += n;
+            }
+            if (progress)
+            {
+                progress->store(0.98f * static_cast<float>(pos) / static_cast<float>(frames), std::memory_order_relaxed);
+                continue; // the manual job always finishes the waveform, even with a confident intro
             }
             // Settle each field independently. A tagged or uncertain key must not change
             // which tempo we report. Wait for two fresh readings at least six seconds apart.
@@ -659,6 +692,101 @@ base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, 
     std::lock_guard lock(mutex_);
     if (generation != generation_)
         return {};
+    return remember(file, stamp, bytes, tags, false);
+}
+
+base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& file, const std::string& alias,
+                                               decks::SongStore* store, std::atomic<float>& progress,
+                                               const Cancel& stop)
+{
+    using Result = base::Result<base::SongTags>;
+    progress.store(0, std::memory_order_relaxed);
+    const auto generation = generation_.load(std::memory_order_relaxed);
+    AnalysisPace pace(load_.get(), stop, generation_, generation, true);
+    std::unique_lock slot(analysisMutex_, std::defer_lock);
+    while (! slot.try_lock())
+    {
+        if (! pace.proceed())
+            return Result::failure("Analysis canceled");
+        base::os::sleepForNs(5'000'000);
+    }
+    {
+        std::lock_guard lock(mutex_);
+        paused_.reset();
+    }
+    if (! pace.proceed())
+        return Result::failure("Analysis canceled");
+    constexpr auto reserve = SamplePool::kUnitReserve + (16ull << 20);
+    if (const auto free = base::os::availableMemory(); free && free < reserve)
+        return Result::failure("Not enough memory for analysis");
+    std::error_code ec;
+    const auto stamp = std::filesystem::last_write_time(file, ec);
+    if (ec)
+        return Result::failure("Song not found");
+    auto opened = FileSource::open(file);
+    if (! opened)
+        return opened.error();
+    Analysis work;
+    work.file = std::move(opened.value());
+    work.input.offline(pace);
+    auto id = decks::songIdOf(work.input);
+    if (! id)
+        return id.error();
+    if (! pace.proceed())
+        return Result::failure("Analysis canceled");
+    const auto info = readSongTags(work.input);
+    const auto embedded = parse(info.bpm, info.key);
+    if (! work.begin(true))
+        return Result::failure("Cannot analyze this song");
+    if (! work.advance(pace, &progress) || ! pace.proceed())
+        return Result::failure("Analysis canceled");
+    if ((work.mono ? work.mono->broken() : work.reader->broken()) ||
+        work.frames - work.pos > static_cast<std::int64_t>(work.rate))
+        return Result::failure("Could not read the entire song");
+    const auto bytes = static_cast<std::uintmax_t>(work.input.size());
+    if (std::filesystem::last_write_time(file, ec) != stamp || ec ||
+        std::filesystem::file_size(file, ec) != bytes || ec)
+        return Result::failure("Song changed during analysis");
+
+    auto tags = work.tags;
+    tags.checked = true;
+    if (store)
+    {
+        decks::SongData data;
+        data.name = file.stem().string();
+        data.path = alias;
+        data.frames = work.frames;
+        data.sampleRate = work.rate;
+        data.framesPerColumn = work.peaks->framesPerColumn();
+        data.grid = work.found;
+        data.music = tags;
+        data.analysed = true;
+        if (! pace.proceed())
+            return Result::failure("Analysis canceled");
+        if (auto saved = store->write(id.value(), data, work.peaks.get(), store->turn(),
+                                      decks::SongStore::Save::Analysis); ! saved)
+            return saved.error();
+    }
+    if (embedded.tempo)
+    {
+        tags.tempo = embedded.tempo;
+        tags.estimatedTempo = false;
+    }
+    if (embedded.key)
+    {
+        tags.key = embedded.key;
+        tags.estimatedKey = false;
+    }
+    std::lock_guard lock(mutex_);
+    if (generation_ != generation)
+        return Result::failure("Library changed during analysis");
+    progress.store(1, std::memory_order_relaxed);
+    return remember(file, stamp, bytes, tags, true);
+}
+
+base::SongTags SongIndex::remember(const std::filesystem::path& file, std::filesystem::file_time_type stamp,
+                                   std::uintmax_t bytes, base::SongTags tags, bool full)
+{
     // Updating the recency list also bounds the cost of eviction in large libraries.
     auto [it, inserted] = cache_.try_emplace(file);
     auto& entry = it->second;
@@ -670,7 +798,7 @@ base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, 
     else
     {
         // A tag-only lookup must not erase an estimate from a concurrent visible-row request.
-        if (entry.modified == stamp && entry.bytes == bytes && entry.tags.complete())
+        if (! full && entry.modified == stamp && entry.bytes == bytes && entry.tags.complete())
             return entry.tags;
         recent_.splice(recent_.begin(), recent_, entry.use);
     }

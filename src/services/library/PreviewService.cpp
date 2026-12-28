@@ -1,8 +1,10 @@
 // The BROWSE preview feed (PreviewService.h).
 #include "services/library/PreviewService.h"
 
+#include "base/os/Memory.h"
 #include "base/os/Time.h"
 #include "services/decks/SongReader.h"
+#include "services/library/BrowserRead.h"
 #include "services/library/CompressedAudio.h"
 #include "services/library/Decoder.h"
 #include "services/library/Locations.h"
@@ -16,40 +18,126 @@ namespace services::library
 {
 namespace fs = std::filesystem;
 
+struct PreviewSeek
+{
+    fs::path path;
+    fs::file_time_type stamp;
+    std::string song;
+    AudioFileInfo info;
+    std::shared_ptr<const decks::Mp3Index> index;
+};
+
 namespace
 {
+// Worker only. Follow the decks even during a long seek. A sustained overload
+// rejects a preview rather than starting it unexpectedly much later.
+class PreviewPace
+{
+public:
+    PreviewPace(const AnalysisLoad* load, const std::atomic<bool>& stop) : load_(load), stop_(stop) {}
+
+    bool proceed()
+    {
+        if (stop_.load(std::memory_order_relaxed) || busy)
+            return false;
+        while (load_ && load_->playbackBusy())
+        {
+            if (++waits_ > 150)
+            {
+                busy = true;
+                return false;
+            }
+            base::os::sleepForNs(5'000'000);
+            if (stop_.load(std::memory_order_relaxed))
+                return false;
+        }
+        const bool active = load_ && load_->active();
+        if (! scope_ || active_ != active)
+        {
+            scope_.reset();
+            active_ = active;
+            pace_.emplace(active ? store::Pace::Rate {500'000, 1'000'000, 64 * 1024}
+                                 : store::Pace::Rate {1'000'000, 250'000, 192 * 1024});
+            scope_.emplace(*pace_);
+        }
+        return true;
+    }
+
+    bool busy = false;
+
+private:
+    const AnalysisLoad* load_;
+    const std::atomic<bool>& stop_;
+    int waits_ = 0;
+    bool active_ = false;
+    std::optional<store::Pace> pace_;
+    std::optional<store::Pace::Scope> scope_;
+};
+
 // A later touch can cancel even a compressed file's seek-index scan. The handle lives only
 // on the library worker. No extra decoder, disk request or lock is added to the deck callback.
 class SectionSource final : public ByteSource
 {
 public:
-    SectionSource(std::unique_ptr<FileSource> file, const std::atomic<bool>& cancel)
-        : file_(std::move(file)), cancel_(cancel)
+    SectionSource(std::unique_ptr<FileSource> file, PreviewPace& pace)
+        : file_(std::move(file)), pace_(pace)
     {
     }
     std::int64_t size() const noexcept override { return file_->size(); }
     std::size_t read(std::int64_t at, void* dst, std::size_t n) noexcept override
     {
-        return cancel_.load(std::memory_order_relaxed) ? 0 : file_->read(at, dst, n);
+        return browserRead(*file_, at, dst, n, [this] { return pace_.proceed(); });
     }
 
 private:
     std::unique_ptr<FileSource> file_;
-    const std::atomic<bool>& cancel_;
+    PreviewPace& pace_;
 };
 
-base::Result<DecodedAudio> readSection(const fs::path& path, int position, const std::atomic<bool>& cancel)
+bool mp3File(const fs::path& path)
+{
+    auto ext = path.extension().string();
+    for (auto& c : ext)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".mp3";
+}
+
+base::Result<DecodedAudio> readSection(const fs::path& path, int position, PreviewPace& pace,
+                                      std::shared_ptr<const PreviewSeek>& cached)
 {
     using Result = base::Result<DecodedAudio>;
     auto source = FileSource::open(path);
     if (! source)
         return source.error();
-    auto reader = decks::SongReader::open(std::make_unique<SectionSource>(std::move(source.value()), cancel));
+    auto input = std::make_unique<SectionSource>(std::move(source.value()), pace);
+    // FAT timestamps alone cannot identify a replacement. Use the same bounded
+    // fingerprint as a deck. It costs at most 192 KiB even for a long recording.
+    std::error_code ec;
+    const auto stamp = fs::last_write_time(path, ec);
+    std::string id;
+    if (! ec && mp3File(path))
+    {
+        auto songId = decks::songIdOf(*input);
+        if (! songId)
+            return songId.error();
+        id = std::move(songId).value();
+    }
+    const bool reuse = cached && ! id.empty() && cached->path == path && cached->stamp == stamp && cached->song == id;
+    auto reader = reuse ? decks::SongReader::openAgain(std::move(input), cached->info) :
+                          decks::SongReader::open(std::move(input));
     if (! reader)
         return reader.error();
     auto& song = *reader.value();
+    if (! reuse || ! song.restoreMp3Index(*cached->index))
+    {
+        cached.reset();
+        if (! id.empty())
+            if (auto table = song.mp3Index())
+                cached = std::make_shared<PreviewSeek>(PreviewSeek {path, stamp, std::move(id), song.info(),
+                                                                  std::move(table)});
+    }
     const auto start = (song.frames() / 1000) * position + (song.frames() % 1000) * position / 1000;
-    if (cancel.load() || ! song.seek(start))
+    if (! pace.proceed() || ! song.seek(start))
         return Result::failure("Cannot seek to the preview section");
     // At most 5.5 MiB even on high-rate files. The preview voice resamples on the mixer clock.
     const auto frames =
@@ -63,7 +151,7 @@ base::Result<DecodedAudio> readSection(const fs::path& path, int position, const
     std::array<std::int16_t, chunk * 2> stereo{};
     for (std::int64_t i = 0; i < frames;)
     {
-        if (cancel.load())
+        if (! pace.proceed())
             return Result::failure("Preview cancelled");
         const auto n = song.read(std::min(chunk, frames - i), stereo.data());
         if (n <= 0)
@@ -83,17 +171,15 @@ base::Result<DecodedAudio> readSection(const fs::path& path, int position, const
 
 // A CBR song without a duration tag would normally need a whole-song scan before the first sample.
 // Read its opening just once, at native rate. The cue voice already resamples on the mixer clock.
-base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const std::atomic<bool>& cancel)
+base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const std::atomic<bool>& cancel,
+                                    PreviewPace& pace, std::int64_t limit)
 {
     using Result = base::Result<DecodedAudio>;
     auto file = FileSource::open(path);
     if (! file)
         return file.error();
-    SectionSource source(std::move(file.value()), cancel);
-    auto ext = path.extension().string();
-    for (auto& c : ext)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (ext == ".mp3")
+    SectionSource source(std::move(file.value()), pace);
+    if (mp3File(path))
     {
         std::unique_ptr<CompressedAudio> reader;
         auto probed = probeAudio(source, &reader);
@@ -112,7 +198,7 @@ base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const st
             constexpr std::int64_t chunk = 1024;
             std::array<float, chunk * 2> samples {};
             std::int64_t written = 0;
-            while (written < capacity && ! cancel.load(std::memory_order_relaxed))
+            while (written < capacity && pace.proceed())
             {
                 const auto n = reader->read(std::min(chunk, capacity - written), samples.data());
                 if (n <= 0)
@@ -127,6 +213,7 @@ base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const st
                     }
                 }
                 written += n;
+                store::Pace::point();
             }
             if (! written || cancel.load())
                 return Result::failure("Cannot read MP3 preview");
@@ -138,7 +225,7 @@ base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const st
     DecodeOptions options;
     options.maxSeconds = PreviewService::kMaxSeconds;
     options.cancel = &cancel;
-    options.limitBytes = PreviewService::kLimitBytes;
+    options.limitBytes = limit;
     return Decoder::decode(source, rate, report, options);
 }
 } // namespace
@@ -167,11 +254,23 @@ struct PreviewService::Read
 {
     std::string path;
     std::atomic<bool> cancel {false};
+    std::shared_ptr<const PreviewSeek> seek;
     std::optional<base::Result<DecodedAudio>> decoded;
 };
 
+bool PreviewService::suspendForAnalysis(const std::shared_ptr<const fs::path>& file)
+{
+    if (! file || suspended() || ! stop())
+        return false;
+    offline_ = file;
+    focused_.clear();
+    return true;
+}
+
 bool PreviewService::loadingFrom(std::string_view root) const noexcept
 {
+    if (auto file = offline_.lock(); file && sampleUnderRoot(file->native(), root))
+        return true;
     for (const auto& read : reads_)
         if (sampleUnderRoot(read->path, root))
             return true;
@@ -194,7 +293,7 @@ void PreviewService::focus(const fs::path& file, bool memoryOnly)
         stop(); // fade out the previous song immediately, even during fast scrolling
     focused_ = file;
     supersede();
-    pending_ = enabled_ && ! file.empty();
+    pending_ = enabled_ && ! suspended() && ! file.empty();
     focusAt_ = now();
     if (! pending_ && ! playing_.empty())
         stop(); // focus on a folder or a missing file: moving away stops the old preview
@@ -210,21 +309,22 @@ void PreviewService::setEnabled(bool on)
         stop();
         return;
     }
-    if (! focused_.empty())
+    if (! suspended() && ! focused_.empty())
     {
         pending_ = false;
         start(focused_); // LIB-011: switching on plays the focused file once, at once
     }
 }
 
-void PreviewService::stop()
+bool PreviewService::stop()
 {
     supersede();
     pending_ = false;
+    if (onPlay && ! onPlay(nullptr))
+        return false;
     playing_.clear();
     paused_ = false;
-    if (onPlay)
-        onPlay(nullptr);
+    return true;
 }
 
 void PreviewService::tick()
@@ -250,7 +350,7 @@ void PreviewService::tick()
 
 void PreviewService::publish(const fs::path& file, const dsp::SampleBuffer* buffer)
 {
-    if (onPlay && onPlay(buffer))
+    if (! suspended() && onPlay && onPlay(buffer))
     {
         playing_ = file;
         paused_ = false;
@@ -261,7 +361,7 @@ void PreviewService::publish(const fs::path& file, const dsp::SampleBuffer* buff
 
 void PreviewService::playClip(const fs::path& file, SampleBufferPtr clip)
 {
-    if (! clip)
+    if (suspended() || ! clip)
         return;
     supersede();
     pending_ = false;
@@ -274,7 +374,7 @@ void PreviewService::playClip(const fs::path& file, SampleBufferPtr clip)
 bool PreviewService::audition(const fs::path& file, const dsp::SampleBuffer* buffer, std::int64_t from, std::int64_t to,
                               bool loop, bool restart)
 {
-    if (buffer == nullptr || ! onAudition)
+    if (suspended() || buffer == nullptr || ! onAudition)
         return false;
     if (restart) // a moved edge leaves a preview on its way alone
     {
@@ -290,7 +390,7 @@ bool PreviewService::audition(const fs::path& file, const dsp::SampleBuffer* buf
 
 bool PreviewService::playFile(const fs::path& file, bool memoryOnly, int position)
 {
-    if (file.empty() || position < -1 || position >= 1000)
+    if (suspended() || file.empty() || position < -1 || position >= 1000)
         return false;
     stop();
     focused_ = file;
@@ -317,7 +417,7 @@ bool PreviewService::paused(const fs::path& file) const
 
 bool PreviewService::transport(const fs::path& file, bool play, bool memoryOnly)
 {
-    if (file.empty())
+    if (suspended() || file.empty())
         return false;
     if (play && ! paused(file))
         return previewing(file) || playFile(file, memoryOnly);
@@ -341,7 +441,7 @@ bool PreviewService::transport(const fs::path& file, bool play, bool memoryOnly)
 
 bool PreviewService::seekPlaying(const fs::path& file, int position)
 {
-    if (position < 0 || position >= 1000 || ! previewing(file))
+    if (suspended() || position < 0 || position >= 1000 || ! previewing(file))
         return false;
     if (pendingSection_ < 0)
         stop();
@@ -352,7 +452,7 @@ bool PreviewService::seekPlaying(const fs::path& file, int position)
 
 bool PreviewService::section(int position)
 {
-    if (! enabled_ || focused_.empty() || position < 0 || position >= 1000)
+    if (suspended() || ! enabled_ || focused_.empty() || position < 0 || position >= 1000)
         return false;
     stop();
     start(focused_, position);
@@ -370,19 +470,32 @@ void PreviewService::start(const fs::path& file, int position)
         }
     auto read = std::make_shared<Read>();
     read->path = file.lexically_normal().string();
+    if (position >= 0 && lastSeek_ && lastSeek_->path == file)
+        read->seek = lastSeek_;
     reads_.push_back(read);
     std::weak_ptr<bool> alive = alive_;
     workers_.run(
-        [file, rate = rate_, read, position]
+        [file, rate = rate_, read, position, load = load_]
         {
-            if (read->cancel.load())
-                return;
-            if (position >= 0)
+            using Result = base::Result<DecodedAudio>;
+            PreviewPace pace(load.get(), read->cancel);
+            if (pace.proceed())
             {
-                read->decoded.emplace(readSection(file, position, read->cancel));
-                return;
+                constexpr auto reserve = SamplePool::kUnitReserve + (16ull << 20);
+                const auto free = base::os::availableMemory();
+                if (free && free < reserve)
+                    read->decoded.emplace(Result::failure("Not enough memory for preview"));
+                else if (position >= 0)
+                    read->decoded.emplace(readSection(file, position, pace, read->seek));
+                else
+                {
+                    const auto limit = free ? std::min<std::uint64_t>(kLimitBytes, free - SamplePool::kUnitReserve)
+                                            : static_cast<std::uint64_t>(kLimitBytes);
+                    read->decoded.emplace(readStart(file, rate, read->cancel, pace, static_cast<std::int64_t>(limit)));
+                }
             }
-            read->decoded.emplace(readStart(file, rate, read->cancel));
+            if (pace.busy)
+                read->decoded.emplace(Result::failure("Playback busy. Try preview again."));
         },
         [this, alive, file, read]
         {
@@ -398,6 +511,8 @@ void PreviewService::start(const fs::path& file, int position)
                     onError(r.error());
                 return;
             }
+            if (read->seek)
+                lastSeek_ = read->seek;
             playClip(file, std::move(r.value().buffer));
         });
 }

@@ -1,5 +1,6 @@
 #include "services/decks/SongStore.h"
 
+#include "base/os/File.h"
 #include "services/decks/SongReader.h"
 #include "services/store/AtomicWriter.h"
 
@@ -117,6 +118,10 @@ std::optional<SongData> SongStore::read(std::string_view song) const
             d.analysed = one[0] != 0;
         else if (key == "beats" && numbers(value, reals))
             d.grid = {reals[0], reals[1]};
+        else if (key == "music" && numbers(value, two) && two[0] >= 0 && two[0] <= 50000 &&
+                 two[1] >= 0 && two[1] <= 24)
+            d.music = {static_cast<std::uint16_t>(two[0]), static_cast<std::uint8_t>(two[1]),
+                       two[0] != 0, two[1] != 0, true};
         else if (key == "column" && numbers(value, one))
             d.framesPerColumn = one[0];
         else if (key == "beat-one" && numbers(value, one))
@@ -166,7 +171,7 @@ bool SongStore::readWave(std::string_view song, dsp::SongPeaks& peaks) const
 }
 
 base::Result<void> SongStore::write(std::string_view song, const SongData& given, const dsp::SongPeaks* peaks,
-                                    std::uint64_t turn)
+                                    std::uint64_t turn, Save save)
 {
     const auto path = file(song, ".song"), wave = file(song, ".wave");
     if (path.empty())
@@ -174,8 +179,14 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
     std::lock_guard lock(mutex_);
     auto& last = written_[path.stem().string()];
     if (turn < last)
+    {
+        if (save == Save::Analysis)
+            return base::Result<void>::failure("Song edits changed. Try analysis again.");
         return {};
-    last = turn;
+    }
+    // An in-flight deck save still owns its cues even if analysis finishes first.
+    if (save == Save::Deck)
+        last = turn;
     std::error_code ec;
     fs::create_directories(folder_, ec);
     if (! std::exchange(tidied_, true))
@@ -188,6 +199,20 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         }
     const auto now = read(song);
     auto data = given;
+    if (save == Save::Analysis)
+    {
+        // Merge under the write lock. An unreadable existing record may still contain cues.
+        if (now)
+        {
+            data.cue = now->cue;
+            data.hotCues = now->hotCues;
+            data.beatOne = now->beatOne;
+        }
+        else if (fs::exists(path, ec) || ec)
+            return base::Result<void>::failure("Cannot read saved cues. Song data left unchanged.");
+    }
+    if (! data.music.checked && now && now->frames == data.frames)
+        data.music = now->music;
     if (! data.analysed && now && now->analysed && now->frames == data.frames)
     {
         data.analysed = true;
@@ -198,6 +223,18 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
     const auto size = kWave.size() + static_cast<std::size_t>(peaks != nullptr ? 3 * peaks->count() : 0);
     const bool same = now && now->analysed && now->framesPerColumn == data.framesPerColumn &&
                       fs::file_size(wave, ec) == size && ! ec;
+    if (save == Save::Analysis)
+    {
+        if (same && *now == data)
+            return {}; // no flash write for an unchanged analysis
+        const auto free = base::os::freeBytes(folder_.string());
+        if (! free)
+            return free.error();
+        // Keep room for the atomic replacement and leave space for project and cue saves.
+        constexpr std::uint64_t reserve = (1ull << 20) + kMostText;
+        if (free.value() < reserve + (same ? 0 : size))
+            return base::Result<void>::failure("Not enough free space to save analysis");
+    }
     if (data.analysed && peaks != nullptr && ! same) // before the text that says it is there
     {
         std::string bytes(kWave);
@@ -218,6 +255,8 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
                   data.grid.downbeat, static_cast<long long>(data.framesPerColumn), static_cast<long long>(data.cue));
     std::string text = std::string(kFirstLine) + "\nname " + oneLine(data.name) + "\npath " + oneLine(data.path) +
                        "\n" + numbers;
+    if (data.music.checked)
+        text += "music " + std::to_string(data.music.tempo) + " " + std::to_string(data.music.key) + "\n";
     if (data.beatOne >= 0)
         text += "beat-one " + std::to_string(data.beatOne) + "\n";
     for (std::size_t i = 0; i < data.hotCues.size(); ++i)

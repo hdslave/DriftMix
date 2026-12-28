@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/Result.h"
 #include "base/SongTags.h"
 #include "services/library/AnalysisLoad.h"
 
@@ -11,6 +12,8 @@
 #include <memory>
 #include <mutex>
 #include <utility>
+
+namespace services::decks { class SongStore; }
 
 namespace services::library
 {
@@ -24,10 +27,15 @@ public:
 
     using Cancel = std::function<bool()>;
     base::SongTags read(const std::filesystem::path&, bool analyse, const Cancel& cancelled = {});
+    // Explicit full-song pass. Only the job worker may call this, never the audio thread.
+    base::Result<base::SongTags> analyze(const std::filesystem::path&, const std::string& alias,
+                                        decks::SongStore*, std::atomic<float>& progress, const Cancel&);
     static base::SongTags parse(std::string_view bpm, std::string_view key);
     void clear();
 
 private:
+    base::SongTags remember(const std::filesystem::path&, std::filesystem::file_time_type, std::uintmax_t,
+                            base::SongTags, bool full);
     std::shared_ptr<const AnalysisLoad> load_;
     std::mutex analysisMutex_;
     struct Analysis;

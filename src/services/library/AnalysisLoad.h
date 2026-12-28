@@ -14,10 +14,14 @@ struct AnalysisLoad
     std::atomic<float> audio {0};
     std::atomic<bool> preview {false};
 
-    bool hold() const noexcept
+    bool playbackBusy() const noexcept
     {
         return stream.load(std::memory_order_relaxed) == Stream::Urgent ||
-               audio.load(std::memory_order_relaxed) >= kBusy || preview.load(std::memory_order_relaxed);
+               audio.load(std::memory_order_relaxed) >= kBusy;
+    }
+    bool hold() const noexcept
+    {
+        return playbackBusy() || preview.load(std::memory_order_relaxed);
     }
     bool active() const noexcept
     {

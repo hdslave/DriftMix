@@ -14,6 +14,7 @@
 
 namespace services::decks
 {
+class Mp3Index;
 class SongCodec
 {
 public:
@@ -27,6 +28,8 @@ public:
     virtual bool seek(std::int64_t frame) noexcept = 0;
     // A second decoder on the very same source. Never build a new index on the streaming thread.
     virtual bool copyMp3Index(const SongCodec&) { return false; }
+    virtual std::shared_ptr<const Mp3Index> mp3Index() const { return {}; }
+    virtual bool restoreMp3Index(const Mp3Index&) { return false; }
     // Up to n frames; fewer: the end, or it cannot be read on.
     virtual std::int64_t read(std::int64_t n, std::int16_t* stereo) noexcept = 0;
     virtual bool broken() const noexcept = 0; // the file gave less than it holds: a pulled stick

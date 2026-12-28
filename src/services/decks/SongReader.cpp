@@ -60,6 +60,16 @@ Result<std::unique_ptr<SongReader>> SongReader::openAgain(std::unique_ptr<lib::B
     return make(std::move(source), info, false);
 }
 
+std::shared_ptr<const Mp3Index> SongReader::mp3Index() const
+{
+    return codec_ ? codec_->mp3Index() : nullptr;
+}
+
+bool SongReader::restoreMp3Index(const Mp3Index& index)
+{
+    return codec_ && codec_->restoreMp3Index(index);
+}
+
 std::unique_ptr<SongReader> SongReader::cueReader() const
 {
     auto opened = make(source_, info_, false);

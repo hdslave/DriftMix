@@ -29,7 +29,9 @@ struct BrowseView
     std::string_view freeSpace {};          // "1.0 GB FREE" of the focused row's location (LIB-004)
     std::function<std::string_view(int)> folderCount {};
     SongRow song {};
-    bool paused = false;
+    bool paused = false, offline = false;
+    int analysisPercent = -1;
+    std::string_view analysisName {};
     bool analysing = false, analysisHeld = false;
     std::uint8_t harmonicKey = 0; // Camelot reference, zero shows every song
     const base::SongTags* assignedMusic = nullptr;

@@ -26,6 +26,7 @@
 #include "model/Project.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -33,6 +34,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -124,7 +126,7 @@ gui::ColumnSpec column(std::string_view label, gui::ColumnSpec::Kind kind, float
 const std::array<gui::ColumnSpec, kSettings> kColumns = {
     {column("FILTER TYPE", gui::ColumnSpec::Kind::Enum, 1, &formatFilter),
      column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::kLastFileOrder), &formatSort),
-     gui::ColumnSpec {}, // Knob 3 controls transport directly.
+     gui::ColumnSpec {}, // The DJ strip owns its harmonic filter.
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
      column("LOAD TO", gui::ColumnSpec::Kind::Enum, 2, &formatLoadTo),
      gui::ColumnSpec {}}}; // Knob 6 selects the preview start.
@@ -183,6 +185,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         };
         if (sh.ctx.settings != nullptr && host() != nullptr)
             setting(kPreviewVolume, static_cast<int>(std::lround(sh.ctx.settings->get(kKeys[kPreviewVolume], 0))));
+    }
+    ~BrowsePart()
+    {
+        if (active)
+            active->stop.request_stop();
+        cancelAnalysis();
     }
     Shared& sh;
     FolderCounts counts;
@@ -425,6 +433,92 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         host()->workers().run(std::move(work), std::move(complete));
     }
 
+    // Independent of directory scans and screen navigation. Only the worker
+    // opens the song, and it never keeps a pointer into the live browser rows.
+    struct AnalysisJob
+    {
+        fs::path file;
+        std::string title;
+        std::stop_source stop;
+        std::atomic<float> fraction {0};
+        std::optional<base::Result<base::SongTags>> result;
+    };
+    std::shared_ptr<AnalysisJob> manual;
+
+    bool cancelAnalysis()
+    {
+        return manual && manual->stop.request_stop();
+    }
+
+    void finishAnalysis(const std::shared_ptr<AnalysisJob>& job, bool saved)
+    {
+        if (manual != job)
+            return;
+        manual.reset();
+        auto* ui = sh.ctx.host;
+        if (ui)
+            ui->requestRedraw();
+        if (job->stop.stop_requested())
+            return;
+        if (! job->result || ! *job->result)
+        {
+            if (ui)
+                ui->showToast(job->result ? job->result->error().message : "Analysis failed");
+            return;
+        }
+        // The user may have moved, sorted or opened another folder in the meantime.
+        bool found = false;
+        for (auto& row : nodes)
+            if (row.music && row.file == job->file)
+            {
+                *row.music = job->result->value();
+                found = true;
+            }
+        if (found)
+        {
+            rowsDirty = true;
+            if (base::musicOrder(sort))
+                reorder();
+        }
+        if (ui && ui->current().id == "track.browse")
+            ui->showToast(saved ? "Analysis saved" : "Analysis complete");
+    }
+
+    bool analyze(int i)
+    {
+        if (picking || ! sh.ctx.host || manual || ! validRow(i) || i != focus ||
+            host()->preview().suspended() || ! host()->workers().threads())
+            return false;
+        const auto& node = nodes[static_cast<std::size_t>(i)];
+        if (node.folder || node.message || ! node.readable || ! takes(node) || ! node.music)
+            return false;
+        auto job = std::make_shared<AnalysisJob>();
+        job->file = node.file;
+        job->title = node.file.stem().string();
+        if (! host()->preview().suspendForAnalysis(std::shared_ptr<const fs::path>(job, &job->file)))
+        {
+            sh.ctx.host->showToast("Preview busy. Try analysis again.");
+            return false;
+        }
+        manual = job;
+        auto store = sh.ctx.decks ? sh.ctx.decks->songStore() : nullptr;
+        host()->workers().run([job, alias = node.alias, store, index = host()->songCards().index()] {
+            try
+            {
+                job->result = index->analyze(job->file, alias, store.get(), job->fraction,
+                                             [&job] { return job->stop.stop_requested(); });
+            }
+            catch (...)
+            {
+                // No result. The completion releases preview and reports the failure.
+            }
+        }, [weak = weak_from_this(), job, saved = static_cast<bool>(store)] {
+            if (const auto self = weak.lock())
+                self->finishAnalysis(job, saved);
+        });
+        return true;
+    }
+
     void search(std::string text, std::string selected = {})
     {
         scan("SEARCHING", text, [text](Scan& task) { task.read(text, true); },
@@ -576,6 +670,13 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     // except when choosing for a plug-in: that starts at the plug-in's file.
     void resume(int track)
     {
+        // Returning from the mixer should not rescan the directory or move the selection.
+        if (manual && ! picking && ! nodes.empty())
+        {
+            view.focusRow = std::max(0, displayed(focus));
+            ++view.focusSerial;
+            return;
+        }
         if (picking && ! query.empty())
             return restore(folderTree, 0, assignedRow(sh.scene(), track & (base::kTracks - 1)));
         if (! query.empty())
@@ -957,7 +1058,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (! validRow(row) || pendingLoads != 0 || ! sh.ctx.nameSample)
             return false;
         const auto& node = nodes[static_cast<std::size_t>(row)];
-        if (node.folder || node.message)
+        if (node.folder || node.message || (manual && node.file == manual->file))
             return false;
         host()->preview().stop();
         return sh.ctx.nameSample({node.file, false, {}, {}});
@@ -994,7 +1095,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (! validRow(row) || pendingLoads != 0 || ! sh.ctx.trashSample)
             return false;
         const auto& node = nodes[static_cast<std::size_t>(row)];
-        if (node.folder || node.message)
+        if (node.folder || node.message || (manual && node.file == manual->file))
             return false;
         const auto file = node.file;
         host()->preview().stop();
@@ -1194,6 +1295,17 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.canRename = static_cast<bool>(sh.ctx.nameSample) && pendingLoads == 0;
         view.canTrash = static_cast<bool>(sh.ctx.trashSample) && pendingLoads == 0;
         const auto& pv = host()->preview();
+        view.offline = pv.suspended();
+        view.analysisPercent = manual ? std::clamp(static_cast<int>(manual->fraction.load(std::memory_order_relaxed) * 100),
+                                                   0, 99) : -1;
+        view.analysisName = manual ? std::string_view(manual->title) : std::string_view {};
+        if (manual)
+        {
+            view.analysisHeld = host()->songCards().analysisHeld();
+            const bool scanning = validRow(focus) && nodes[static_cast<std::size_t>(focus)].file == manual->file;
+            if (scanning)
+                view.canRename = view.canTrash = false;
+        }
         view.linkSend = linkSend();
         view.linkState = view.linkSend ? sh.ctx.midi->proDjLink().linkState() : base::LinkState::Off;
         view.paused = validRow(focus) && pv.paused(nodes[static_cast<std::size_t>(focus)].file);
@@ -1297,7 +1409,11 @@ void registerBrowse(UiRouter& r, Shared& sh)
         p.focusRow(c.a);
         return true;
     });
+    on("browse.cancelAnalysis", [](BrowsePart& p, const gui::UiCommand&) { return p.cancelAnalysis(); });
+    onRow("browse.analyze", [](BrowsePart& p, const gui::UiCommand& c) { return p.analyze(c.a); });
     onRow("browse.preview", [](BrowsePart& p, const gui::UiCommand& c) {
+        if (c.a >= 0 && p.host()->preview().suspended())
+            return false;
         p.preview(c.a);
         return true;
     });

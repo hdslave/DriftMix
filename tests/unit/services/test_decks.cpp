@@ -760,6 +760,20 @@ TEST_CASE("DriftMix cue decoding leaves MP3 playback and its cursor independent"
     auto unindexed = SongReader::openAgain(std::make_unique<Bytes>(bytes), live->info());
     REQUIRE(unindexed);
     CHECK_FALSE(unindexed.value()->cueReader());
+
+    // Reopen the same song after the first decoder and its file have gone away.
+    const auto index = live->mp3Index();
+    REQUIRE(index);
+    cue.reset();
+    live.reset();
+    REQUIRE(unindexed.value()->restoreMp3Index(*index));
+    REQUIRE(unindexed.value()->cueReader());
+    const auto at = reference->frames() * 3 / 5;
+    REQUIRE(unindexed.value()->seek(at));
+    REQUIRE(reference->seek(at));
+    REQUIRE(unindexed.value()->read(128, a.data()) == 128);
+    REQUIRE(reference->read(128, b.data()) == 128);
+    CHECK(a == b);
 }
 
 TEST_CASE("DriftMix shares refill work across four rings and rotates the first cue before any second cue", "[driftmix][deck]")
@@ -860,4 +874,42 @@ TEST_CASE("DriftMix preloads four hot cues while filling long windows and shares
         REQUIRE(stream.serveAhead(0));
     for (const auto& f : feeds)
         CHECK(f->peaks().knows(0));
+}
+
+TEST_CASE("DriftMix restores a sought deck's reserve before surplus read-ahead", "[driftmix][deck]")
+{
+    library::StreamScheduler::Config cfg;
+    cfg.thread = false;
+    library::StreamScheduler scheduler(base::threads::ThreadMap {}, cfg);
+    decks::DeckStreamer stream(scheduler);
+    std::array<std::shared_ptr<SongFeed>, base::kDecks> feeds;
+    for (auto& feed : feeds)
+    {
+        feed = std::make_shared<SongFeed>(reader(wav(400000)), std::make_shared<dsp::SongWindow>(18));
+        feed->window().want(0);
+        stream.add(feed);
+    }
+    stream.adopt(0);
+    for (int i = 0; i < 512 && ! feeds.back()->buffered(); ++i)
+        REQUIRE((stream.hasUrgent() ? stream.serveUrgent(0) : stream.serveAhead(0)));
+    for (const auto& feed : feeds)
+        REQUIRE(feed->buffered());
+
+    auto& target = *feeds.back();
+    target.window().want(200000);
+    for (int i = 0; i < 64 && stream.hasUrgent(); ++i)
+        REQUIRE(stream.serveUrgent(0));
+    REQUIRE_FALSE(stream.hasUrgent());
+    REQUIRE_FALSE(target.buffered());
+    const auto before = target.window().end();
+    for (int i = 0; i < 8; ++i)
+        REQUIRE(stream.serveAhead(0));
+    CHECK(target.window().end() == before + 8 * SongFeed::kChunkFrames);
+    for (int i = 0; i < 64 && ! target.buffered(); ++i)
+        REQUIRE(stream.serveAhead(0));
+    REQUIRE(target.buffered());
+    const auto first = feeds.front()->window().end();
+    for (int i = 0; i < base::kDecks; ++i)
+        REQUIRE(stream.serveAhead(0));
+    CHECK(feeds.front()->window().end() > first);
 }

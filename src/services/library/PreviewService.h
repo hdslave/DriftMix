@@ -10,6 +10,7 @@
 
 #include "base/Result.h"
 #include "dsp/SampleBuffer.h"
+#include "services/library/AnalysisLoad.h"
 #include "services/library/SamplePool.h"
 #include "services/library/Decoder.h"
 #include "services/library/Workers.h"
@@ -23,6 +24,7 @@
 
 namespace services::library
 {
+struct PreviewSeek;
 class PreviewService
 {
 public:
@@ -36,9 +38,13 @@ public:
     PreviewService(const PreviewService&) = delete;
     PreviewService& operator= (const PreviewService&) = delete;
 
+    void setPlaybackLoad(std::shared_ptr<const AnalysisLoad> load) { load_ = std::move(load); }
     void setEngineRate(double rate) noexcept { rate_ = rate; }
     void focus(const std::filesystem::path& file, bool memoryOnly = false); // the browser's focus moved to this file (a folder / none: {})
     // A deliberate action in DriftMix. Selection alone never calls this or arms the focus debounce.
+    // The worker's token keeps preview disabled until even a cancelled scan has stopped.
+    bool suspendForAnalysis(const std::shared_ptr<const std::filesystem::path>& file);
+    bool suspended() const noexcept { return ! offline_.expired(); }
     bool playFile(const std::filesystem::path&, bool memoryOnly = false, int position = -1);
     bool previewing(const std::filesystem::path&) const;
     bool paused(const std::filesystem::path&) const;
@@ -54,7 +60,7 @@ public:
     // No copy: `onAudition`'s receiver holds the buffer. False: it could not be taken.
     bool audition(const std::filesystem::path&, const dsp::SampleBuffer*, std::int64_t from, std::int64_t to, bool loop,
                   bool restart = true);
-    void stop(); // silence now (leaving BROWSE, loading the file)
+    bool stop(); // silence now (leaving BROWSE, loading the file)
     void tick(); // frame loop: debounce, frees spent buffers
 
     const std::filesystem::path& focused() const noexcept { return focused_; }
@@ -80,10 +86,13 @@ private:
     double rate_;
     Clock clock_;
     bool enabled_ = true, memoryOnly_ = false;
+    std::weak_ptr<const std::filesystem::path> offline_;
+    std::shared_ptr<const AnalysisLoad> load_;
     std::filesystem::path focused_, playing_;
     double focusAt_ = 0, playingUntil_ = 0;
     bool pending_ = false, paused_ = false;
     int pendingSection_ = -1; // thousandths, set only by seekPlaying
+    std::shared_ptr<const PreviewSeek> lastSeek_;
     struct Read;
     std::vector<std::shared_ptr<Read>> reads_; // cancelled reads stay busy until the worker returns
     std::vector<const dsp::SampleBuffer*> owned_;

@@ -17,6 +17,7 @@ struct RailItemState
     std::string_view value{};   // Option: current value text
     std::uint32_t onColour = 0; // Toggle: semantic LED colour (0 = accent)
     bool transport = false; // Button: show play or pause according to on
+    int cancelProgress = -1; // Button: running operation the user can cancel, 0–100 percent
 };
 
 class RailItem final : public Widget
