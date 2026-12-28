@@ -445,6 +445,60 @@ TEST_CASE("DriftMix browser covers fill their rows and reuse textures during a d
     render(0, count - 1, 1);
 }
 
+TEST_CASE("DriftMix browser marks the scan by file through scrolling and sorting", "[driftmix][music]")
+{
+    Frame f;
+    f.measure = [](gui::TextStyleId, std::string_view s) { return static_cast<float>(s.size()) * 10; };
+    const base::SongTags tags {.tempo = 12345, .key = 20};
+    std::array<gui::TreeRowModel, 2> rows {};
+    for (auto& row : rows)
+    {
+        row.name = "Same title.mp3";
+        row.music = &tags;
+        row.seconds = 245;
+        row.usb = true;
+    }
+    rows[0].alias = "$USB/A/Same title.mp3";
+    rows[1].alias = "$USB/B/Same title.mp3";
+    gui::ListTableModel model;
+    model.rows = rows;
+    model.focused = 0;
+    model.scan.alias = rows[1].alias;
+    const auto check = [&](int index, std::string_view status) {
+        gui::DrawList dl;
+        gui::ListTable::draw(dl, f.ctx, model);
+        int badges = 0, usb = 0;
+        for (const auto& c : dl.commands())
+        {
+            if (c.op != gui::DrawCmd::Op::Text)
+                continue;
+            const auto text = dl.textOf(c);
+            if (text == "USB")
+                ++usb;
+            if (text != "ANALYZING" && text != "SCAN PAUSED")
+                continue;
+            ++badges;
+            CHECK(text == status);
+            const auto top = gui::ListTable::kRowY0 + index * gui::ListTable::kRowH - model.rowOffset;
+            CHECK(c.rect.y > top);
+            CHECK(c.rect.y < top + gui::ListTable::kRowH);
+        }
+        CHECK(badges == (index < 0 ? 0 : 1));
+        CHECK(usb == static_cast<int>(model.rows.size()));
+    };
+    check(1, "ANALYZING");
+    model.rowOffset = 12.5f;
+    std::swap(rows[0], rows[1]);
+    model.focused = 1;
+    model.scan.held = true;
+    check(0, "SCAN PAUSED");
+    model.rows = model.rows.last(1); // the active song was filtered out
+    check(-1, {});
+    model.rows = rows;
+    model.scan = {};
+    check(-1, {});
+}
+
 TEST_CASE("DriftMix browser keeps titles, tempo, key and time in distinct columns", "[driftmix][music]")
 {
     Frame f;

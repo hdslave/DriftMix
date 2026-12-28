@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <exception>
 #include <string_view>
 
 namespace services::library
@@ -306,6 +307,7 @@ base::SongInfo readSongTags(ByteSource& source)
 }
 
 base::SongInfo readSongInfo(const std::filesystem::path& file, bool pictures)
+try
 {
     base::SongInfo song;
     auto source = FileSource::open(file);
@@ -329,5 +331,9 @@ base::SongInfo readSongInfo(const std::filesystem::path& file, bool pictures)
         }
     }
     return song;
+}
+catch (const std::exception&)
+{
+    return {}; // A failed optional cover or tag leaves the filename visible.
 }
 } // namespace services::library

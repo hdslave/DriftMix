@@ -443,10 +443,11 @@ static base::Result<AudioFileInfo> probeHeader(ByteSource& s, std::unique_ptr<Co
     // ID3 can precede FLAC or MP3. The MP3 reader skips only one tag and needs its first frame
     // for gapless playback. Give both probe and playback the same start, including after footers.
     std::int64_t start = 0;
+    constexpr int kMaxTags = 16; // stacked tags are rare, avoid thousands of tiny USB reads
     for (int tags = 0; std::memcmp(h, "ID3", 3) == 0; ++tags)
     {
         const auto* size = h + 6; // ID3v2 stores the length in four seven-bit bytes.
-        if (tags >= kMaxChunks || (be32(size) & 0x80808080u) != 0)
+        if (tags >= kMaxTags || (be32(size) & 0x80808080u) != 0)
             return damaged("invalid ID3 tags");
         const auto body = (size[0] << 21) | (size[1] << 14) | (size[2] << 7) | size[3];
         const auto bytes = 10 + body + ((h[5] & 0x10) ? 10 : 0);

@@ -179,6 +179,7 @@ public:
         if (v && ! forPlugin_)
         {
             m.song = v->song;
+            m.scan = {v->analysisAlias, v->analysisHeld};
             if (v->title.empty() && ! v->linkSend)
             {
                 destination.format("LOAD DECK %d", host_->state().selectedTrack);

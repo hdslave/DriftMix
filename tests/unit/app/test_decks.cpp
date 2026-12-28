@@ -4,6 +4,7 @@
 #include "app/DeckHost.h"
 #include "app/Document.h"
 #include "SongArtworkFixture.h"
+#include "unit/services/CompressedFixtures.h"
 #include "services/library/SongArtwork.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
@@ -320,6 +321,26 @@ TEST_CASE("app: a song is loaded onto a DECK track in one undo step, and plays",
     CHECK_FALSE(why.empty());
     CHECK(rig.track(0, 2).deck.song == id);
     CHECK(rig.run(20) > 0.05f);
+
+    // Never publish a replacement just because its header was readable.
+    const auto sampleDir = rig.lib / "Samples";
+    writeTone(sampleDir / "partial.wav", 44100, 220);
+    fs::resize_file(sampleDir / "partial.wav", 4096);
+    std::ofstream(sampleDir / "partial.flac", std::ios::binary)
+        .write(reinterpret_cast<const char*>(compressed_test::flac), sizeof(compressed_test::flac) / 2);
+    std::ofstream(sampleDir / "empty.mp3", std::ios::binary).write("ID3\4\0\0\0\0\0\0", 10);
+    for (const auto* bad : {"partial.wav", "partial.flac", "empty.mp3"})
+    {
+        CAPTURE(bad);
+        why.clear();
+        const auto before = rig.status(2).position;
+        load(bad);
+        REQUIRE_FALSE(why.empty());
+        CHECK(rig.track(0, 2).deck.song == id);
+        CHECK(rig.run(20) > 0.05f);
+        CHECK(rig.status(2).position > before);
+        CHECK(rig.status(2).playing);
+    }
 
     // The next song takes its place, stopped at its start; undo brings the first back, and once more an empty deck.
     load("two.wav");
@@ -1913,6 +1934,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
         return gray > 0 && (cmd.argb & 0xffffffu) == gray * 0x010101u;
     }));
     CHECK(drew("SCAN PAUSED   two"));
+    CHECK(drew("SCAN PAUSED"));
     tap(100, 280); // the grayed-out preview button ignores touches during analysis
     CHECK(preview.playing().empty());
     CHECK(preview.suspended());
@@ -1923,6 +1945,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     // Knobs and navigation remain live while analysis yields to playback.
     turn(hal::Control::Knob3, 1);
     CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->analysisName == "two");
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->analysisAlias == "$Lib/Samples/two.wav");
     turn(hal::Control::Knob3, -1);
     REQUIRE(shell.open("mixer"));
     draw();
@@ -1937,6 +1960,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     REQUIRE(rig.wait([&] { return ! preview.suspended(); }));
     draw();
     CHECK_FALSE(preview.loadingFrom(rig.lib.string()));
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->analysisAlias.empty());
     CHECK(preview.playing().empty());
     CHECK(rig.decks->songs()->list().empty());
     turn(hal::Control::Selector, -100);
@@ -1948,6 +1972,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     draw();
     CHECK(preview.playing().empty());
     CHECK(rig.status(0).load == Load::Empty);
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->analysisAlias.empty());
     const auto offline = rig.decks->songs()->list();
     REQUIRE(offline.size() == 1);
     CHECK(offline.front().data.analysed);

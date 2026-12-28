@@ -438,7 +438,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     struct AnalysisJob
     {
         fs::path file;
-        std::string title;
+        std::string title, alias;
         std::stop_source stop;
         std::atomic<float> fraction {0};
         std::optional<base::Result<base::SongTags>> result;
@@ -494,6 +494,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return false;
         auto job = std::make_shared<AnalysisJob>();
         job->file = node.file;
+        job->alias = node.alias;
         job->title = node.file.stem().string();
         if (! host()->preview().suspendForAnalysis(std::shared_ptr<const fs::path>(job, &job->file)))
         {
@@ -502,10 +503,10 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         }
         manual = job;
         auto store = sh.ctx.decks ? sh.ctx.decks->songStore() : nullptr;
-        host()->workers().run([job, alias = node.alias, store, index = host()->songCards().index()] {
+        host()->workers().run([job, store, index = host()->songCards().index()] {
             try
             {
-                job->result = index->analyze(job->file, alias, store.get(), job->fraction,
+                job->result = index->analyze(job->file, job->alias, store.get(), job->fraction,
                                              [&job] { return job->stop.stop_requested(); });
             }
             catch (...)
@@ -1299,6 +1300,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.analysisPercent = manual ? std::clamp(static_cast<int>(manual->fraction.load(std::memory_order_relaxed) * 100),
                                                    0, 99) : -1;
         view.analysisName = manual ? std::string_view(manual->title) : std::string_view {};
+        view.analysisAlias = manual ? std::string_view(manual->alias) : std::string_view {};
         if (manual)
         {
             view.analysisHeld = host()->songCards().analysisHeld();

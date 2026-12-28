@@ -30,6 +30,12 @@ struct TreeRowModel
     std::string_view alias {}; // stable across a sort, unique even for duplicate names
 };
 
+struct SongScan
+{
+    std::string_view alias {}; // selected when the scan started, independent of focus and row order
+    bool held = false;
+};
+
 struct ListTableModel
 {
     std::string_view title = "FOLDER", freeSpace{}, sort{};
@@ -41,6 +47,7 @@ struct ListTableModel
     int loadingRow = -1;
     bool sortable = false;
     SongRow song {};
+    SongScan scan {};
     std::string_view monitor {};
     std::function<std::string_view(int)> folderCount {}; // visible folder rows only
 };
@@ -54,7 +61,7 @@ public:
     static constexpr int kVisible = 6;
     static void draw(DrawList&, const UiContext&, const ListTableModel&);
     static void drawRow(DrawList&, const UiContext&, float y, int zebra, const TreeRowModel&, bool focused,
-                        bool previewing, const SongCard* song = nullptr);
+                        bool previewing, const SongCard* song = nullptr, SongScan scan = {});
     // The first visible row that keeps one row of context around `focused` (UID-170).
     static int scrollFor(int focused, int first, int count) noexcept;
 };

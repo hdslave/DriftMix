@@ -38,13 +38,13 @@ SongFeed::Need SongFeed::serve() noexcept
     read_ = false;
     if (! analysed()) // (then its picture is there)
         windowScan_.take(reader_->position() - held_, chunk_.data(), held_);
-    if (held_ < chunk)
+    if (held_ < chunk || reader_->broken())
     {
         if (! analysed())
             windowScan_.finish();
         // An MP3 may hold a little less than its header says; more than that missing is a file that broke off.
         const auto missing = static_cast<double>(reader_->frames() - reader_->position());
-        failed_.store(missing > reader_->sampleRate(), std::memory_order_relaxed);
+        failed_.store(reader_->broken() || missing > reader_->sampleRate(), std::memory_order_relaxed);
         over_ = true;
         window_->finish();
         return Need::Nothing;

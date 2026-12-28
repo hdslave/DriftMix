@@ -32,6 +32,8 @@ base::Result<PcmReader> PcmReader::open(ByteSource& source, const AudioFileInfo&
         auto reader = CompressedAudio::open(source, info.container, false, info.dataOffset);
         if (! reader)
             return reader.error();
+        if (reader.value()->info().channels != info.channels || reader.value()->info().sampleRate != info.sampleRate)
+            return base::Error {"Song format changed"};
         r.compressed_ = std::move(reader.value());
     }
     try

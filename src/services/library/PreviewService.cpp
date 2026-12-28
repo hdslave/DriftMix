@@ -13,6 +13,8 @@
 #include <array>
 #include <optional>
 #include <cctype>
+#include <exception>
+#include <new>
 
 namespace services::library
 {
@@ -154,7 +156,7 @@ base::Result<DecodedAudio> readSection(const fs::path& path, int position, Previ
         if (! pace.proceed())
             return Result::failure("Preview cancelled");
         const auto n = song.read(std::min(chunk, frames - i), stereo.data());
-        if (n <= 0)
+        if (n <= 0 || song.broken())
             return Result::failure("Cannot read the preview section");
         for (std::int64_t j = 0; j < n; ++j)
         {
@@ -215,7 +217,9 @@ base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const st
                 written += n;
                 store::Pace::point();
             }
-            if (! written || cancel.load())
+            const auto expected = std::min(capacity, info.frames);
+            if (! written || reader->broken() || cancel.load() ||
+                expected - written > static_cast<std::int64_t>(info.sampleRate))
                 return Result::failure("Cannot read MP3 preview");
             clip.buffer->frames = written;
             return clip;
@@ -226,7 +230,10 @@ base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const st
     options.maxSeconds = PreviewService::kMaxSeconds;
     options.cancel = &cancel;
     options.limitBytes = limit;
-    return Decoder::decode(source, rate, report, options);
+    auto clip = Decoder::decode(source, rate, report, options);
+    if (clip && report.truncated)
+        return Result::failure("Incomplete audio file");
+    return clip;
 }
 } // namespace
 
@@ -468,6 +475,14 @@ void PreviewService::start(const fs::path& file, int position)
             publish(file, resident);
             return;
         }
+    // Workers::run falls back to the caller if no worker could start. Never
+    // open or decode a preview synchronously on the control thread.
+    if (! workers_.threads())
+    {
+        if (onError)
+            onError({"Preview reader unavailable"});
+        return;
+    }
     auto read = std::make_shared<Read>();
     read->path = file.lexically_normal().string();
     if (position >= 0 && lastSeek_ && lastSeek_->path == file)
@@ -478,24 +493,35 @@ void PreviewService::start(const fs::path& file, int position)
         [file, rate = rate_, read, position, load = load_]
         {
             using Result = base::Result<DecodedAudio>;
-            PreviewPace pace(load.get(), read->cancel);
-            if (pace.proceed())
+            try
             {
-                constexpr auto reserve = SamplePool::kUnitReserve + (16ull << 20);
-                const auto free = base::os::availableMemory();
-                if (free && free < reserve)
-                    read->decoded.emplace(Result::failure("Not enough memory for preview"));
-                else if (position >= 0)
-                    read->decoded.emplace(readSection(file, position, pace, read->seek));
-                else
+                PreviewPace pace(load.get(), read->cancel);
+                if (pace.proceed())
                 {
-                    const auto limit = free ? std::min<std::uint64_t>(kLimitBytes, free - SamplePool::kUnitReserve)
-                                            : static_cast<std::uint64_t>(kLimitBytes);
-                    read->decoded.emplace(readStart(file, rate, read->cancel, pace, static_cast<std::int64_t>(limit)));
+                    constexpr auto reserve = SamplePool::kUnitReserve + (16ull << 20);
+                    const auto free = base::os::availableMemory();
+                    if (free && free < reserve)
+                        read->decoded.emplace(Result::failure("Not enough memory for preview"));
+                    else if (position >= 0)
+                        read->decoded.emplace(readSection(file, position, pace, read->seek));
+                    else
+                    {
+                        const auto limit = free ? std::min<std::uint64_t>(kLimitBytes, free - SamplePool::kUnitReserve)
+                                                : static_cast<std::uint64_t>(kLimitBytes);
+                        read->decoded.emplace(readStart(file, rate, read->cancel, pace, static_cast<std::int64_t>(limit)));
+                    }
                 }
+                if (pace.busy)
+                    read->decoded.emplace(Result::failure("Playback busy. Try preview again."));
             }
-            if (pace.busy)
-                read->decoded.emplace(Result::failure("Playback busy. Try preview again."));
+            catch (const std::bad_alloc&)
+            {
+                read->decoded.emplace(Result::failure("Not enough memory for preview"));
+            }
+            catch (const std::exception&)
+            {
+                read->decoded.emplace(Result::failure("Cannot preview this song"));
+            }
         },
         [this, alive, file, read]
         {

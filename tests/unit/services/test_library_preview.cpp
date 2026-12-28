@@ -11,6 +11,9 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <string_view>
+
 using namespace services::library;
 namespace fs = std::filesystem;
 
@@ -60,6 +63,37 @@ struct Fixture
     }
 };
 } // namespace
+
+TEST_CASE("DriftMix refuses incomplete previews and can play the next file", "[driftmix][library][preview]")
+{
+    Fixture f;
+    int errors = 0;
+    f.preview.onError = [&](const base::Error&) { ++errors; };
+    const auto partial = writeSample(f.tmp / "partial.wav", 44100, 100);
+    fs::resize_file(partial, 512);
+    const auto empty = f.tmp / "empty.mp3";
+    REQUIRE(libtest::writeFile(empty, {'I', 'D', '3', 4, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+    const auto shortMp3 = f.tmp / "short.mp3";
+    std::vector<unsigned char> bytes(std::begin(compressed_test::mp3), std::end(compressed_test::mp3));
+    const auto at = std::ranges::search(bytes, std::string_view("Info")).begin();
+    REQUIRE(bytes.end() - at >= 12);
+    at[11] = 60; // A readable first frame, but the rest of the tagged duration is missing.
+    bytes.resize(4096);
+    REQUIRE(libtest::writeFile(shortMp3, bytes));
+    for (const auto& file : {partial, empty, shortMp3})
+    {
+        REQUIRE(f.preview.playFile(file));
+        f.workers.drain();
+        CHECK_FALSE(f.engine.installed);
+        CHECK_FALSE(f.preview.loadingFrom(f.tmp.dir().string()));
+    }
+    CHECK(errors == 3);
+    const auto good = writeSample(f.tmp / "good.wav", 44100, 100);
+    REQUIRE(f.preview.playFile(good));
+    f.workers.drain();
+    CHECK(f.preview.previewing(good));
+    CHECK(f.engine.installed);
+}
 
 TEST_CASE("DriftMix preview seek coalesces turns and cancels on exit", "[driftmix][library][preview]")
 {

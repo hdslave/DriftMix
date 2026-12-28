@@ -43,14 +43,14 @@ Result<std::unique_ptr<SongReader>> SongReader::open(const std::filesystem::path
 Result<std::unique_ptr<SongReader>> SongReader::open(std::unique_ptr<lib::ByteSource> source)
 {
     using R = Result<std::unique_ptr<SongReader>>;
+    if (! source)
+        return R::failure("No audio source");
     auto probed = lib::probeAudio(*source);
     if (! probed)
         return probed.error();
     const auto& info = probed.value();
-    if (info.frames <= 0 || info.channels < 1)
-        return R::failure("The file has no audio");
-    if (! (info.sampleRate >= 1000.0 && info.sampleRate <= kMaxRate))
-        return R::failure("Its sample rate is not supported", "a deck plays files up to 192 kHz");
+    if (info.truncated)
+        return R::failure("Incomplete audio file");
     return make(std::move(source), info, true);
 }
 
@@ -86,11 +86,24 @@ Result<std::unique_ptr<SongReader>> SongReader::make(std::shared_ptr<lib::ByteSo
                                                      const lib::AudioFileInfo& info, bool seeks)
 {
     using R = Result<std::unique_ptr<SongReader>>;
+    // A secondary reader can be opening a changed file. Validate its layout before
+    // sizing scratch or handing an old location to a new decoder.
+    if (! source || info.frames <= 0 || info.channels < 1 || info.channels > lib::kMaxFileChannels)
+        return R::failure("The file has no usable audio");
+    if (! (info.sampleRate >= 1000.0 && info.sampleRate <= kMaxRate))
+        return R::failure("Its sample rate is not supported", "a deck plays files up to 192 kHz");
+    if (info.dataOffset < 0 || info.dataOffset >= source->size() || info.bytesPerFrame <= 0 ||
+        info.bytesPerFrame != info.channels * lib::bytesPerSample(info.encoding) ||
+        (! isCompressed(info.container) && info.frames > (source->size() - info.dataOffset) / info.bytesPerFrame))
+        return R::failure("Incomplete audio data");
     std::unique_ptr<SongReader> song(new SongReader);
     song->info_ = info;
     song->source_ = std::move(source);
-    if (isCompressed(info.container) && (song->codec_ = SongCodec::open(*song->source_, info)) != nullptr)
+    if (isCompressed(info.container) && info.channels <= 2)
     {
+        song->codec_ = SongCodec::open(*song->source_, info);
+        if (! song->codec_)
+            return R::failure("Cannot open compressed audio");
         if (seeks && ! song->codec_->seek(0)) // an MP3's seek table is built here
             return R::failure("Cannot read compressed audio");
         return song;
@@ -104,6 +117,8 @@ Result<std::unique_ptr<SongReader>> SongReader::make(std::shared_ptr<lib::ByteSo
         auto reader = lib::CompressedAudio::open(*song->source_, info.container, false, info.dataOffset);
         if (! reader)
             return reader.error();
+        if (reader.value()->info().channels != info.channels || reader.value()->info().sampleRate != info.sampleRate)
+            return R::failure("Song format changed");
         song->compressed_ = std::move(reader.value());
         if (seeks && ! song->compressed_->seek(0))
             return R::failure("Cannot read compressed audio");
@@ -140,6 +155,8 @@ std::int64_t SongReader::read(std::int64_t n, std::int16_t* stereo) noexcept
         done += got;
         at_ += got;
         store::Pace::point(static_cast<std::size_t>(got) * 2 * sizeof(std::int16_t));
+        if (short_) // A partial PCM block must not tie up the streamer with tiny retries.
+            break;
     }
     return done;
 }
@@ -148,8 +165,7 @@ bool SongReader::broken() const noexcept
 {
     if (codec_ != nullptr)
         return codec_->broken();
-    // (of more than two channels: it may as well be damaged)
-    return compressed_ != nullptr ? static_cast<double>(info_.frames - at_) > info_.sampleRate : short_;
+    return compressed_ != nullptr ? compressed_->broken() : short_;
 }
 
 std::int64_t SongReader::readFrames(std::int64_t n, void* to) noexcept

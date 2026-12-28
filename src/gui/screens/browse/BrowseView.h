@@ -31,7 +31,7 @@ struct BrowseView
     SongRow song {};
     bool paused = false, offline = false;
     int analysisPercent = -1;
-    std::string_view analysisName {};
+    std::string_view analysisName {}, analysisAlias {};
     bool analysing = false, analysisHeld = false;
     std::uint8_t harmonicKey = 0; // Camelot reference, zero shows every song
     const base::SongTags* assignedMusic = nullptr;

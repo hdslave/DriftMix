@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <memory>
 
 namespace
 {
@@ -69,6 +70,7 @@ bool thumbnail(std::span<const unsigned char> bytes, base::SongInfo& info)
     auto* pixels = stbi_load_from_memory(bytes.data(), n, &w, &h, nullptr, 4);
     if (! pixels)
         return false;
+    const std::unique_ptr<unsigned char, decltype(&stbi_image_free)> decoded(pixels, stbi_image_free);
     constexpr int size = base::SongInfo::kSize;
     info.pixels.resize(size * size);
     const int side = std::min(w, h);
@@ -110,7 +112,6 @@ bool thumbnail(std::span<const unsigned char> bytes, base::SongInfo& info)
                 (((a + count / 2) / count) << 24) | (channel(r) << 16) | (channel(g) << 8) | channel(b);
         }
     }
-    stbi_image_free(pixels);
     return true;
 }
 } // namespace services::library

@@ -12,6 +12,7 @@
 #include "base/threads/ThreadMap.h"
 #include "dsp/CueCache.h"
 #include "services/library/Decoder.h"
+#include "services/library/StreamCursor.h"
 #include "services/library/StreamScheduler.h"
 
 #include <catch_amalgamated.hpp>
@@ -261,6 +262,84 @@ TEST_CASE("deck song: a FLAC or MP3 that does not say how long it is, or says fa
     const auto counted = reader(mp3)->frames();
     CHECK(counted >= frames);
     CHECK(counted < frames + 5 * 1152);
+}
+
+TEST_CASE("deck song: an unreadable MP3 stops searching before the end of a long file", "[services][deck]")
+{
+    struct NoAudio final : library::ByteSource
+    {
+        std::int64_t size() const noexcept override { return 64 * 1024 * 1024; }
+        std::size_t read(std::int64_t at, void* dst, std::size_t bytes) noexcept override
+        {
+            if (at < 0 || at >= size())
+                return 0;
+            const auto n = std::min(bytes, static_cast<std::size_t>(size() - at));
+            std::memset(dst, 0, n);
+            if (at == 0 && n >= 10)
+                std::memcpy(dst, "ID3\4\0\0\0\0\0\0", 10);
+            total += n;
+            return n;
+        }
+        std::size_t total = 0;
+    } source;
+    CHECK_FALSE(library::probeAudio(source));
+    CHECK(source.total <= library::StreamCursor::kMp3Block + 24);
+    source.total = 0;
+    CHECK_FALSE(library::probeAnalysisAudio(source));
+    CHECK(source.total <= library::StreamCursor::kMp3Block + 24);
+}
+
+TEST_CASE("deck song: a partial PCM read yields to the other decks immediately", "[services][deck]")
+{
+    struct ShortRead final : library::ByteSource
+    {
+        Bytes file {wav(4000)};
+        int reads = 0;
+        std::int64_t size() const noexcept override { return file.size(); }
+        std::size_t read(std::int64_t offset, void* dst, std::size_t n) noexcept override
+        {
+            ++reads;
+            return file.read(offset, dst, std::min<std::size_t>(n, 4));
+        }
+    };
+    const auto info = reader(wav(4000))->info();
+    auto input = std::make_unique<ShortRead>();
+    const auto* source = input.get();
+    auto song = SongReader::openAgain(std::move(input), info);
+    REQUIRE(song);
+    std::array<std::int16_t, 512> samples {};
+    CHECK(song.value()->read(256, samples.data()) == 1);
+    CHECK(song.value()->broken());
+    CHECK(source->reads == 1);
+}
+
+TEST_CASE("deck song: reopened readers reject changed audio layouts", "[services][deck]")
+{
+    const auto bytes = fixture(compressed_test::mp3);
+    auto info = reader(bytes)->info();
+    info.channels = 1;
+    info.bytesPerFrame = 4;
+    CHECK_FALSE(SongReader::openAgain(std::make_unique<Bytes>(bytes), info));
+    info = reader(wav(200))->info();
+    CHECK_FALSE(SongReader::openAgain(std::make_unique<Bytes>(wav(100)), info));
+    info.bytesPerFrame = 0;
+    CHECK_FALSE(SongReader::openAgain(std::make_unique<Bytes>(wav(200)), info));
+    CHECK(reader(bytes)->frames() > 0);
+}
+
+TEST_CASE("deck song: the MP3 index rejects a short copy before deck handover", "[services][deck]")
+{
+    auto partial = fixture(compressed_test::mp3);
+    // The source is short but the duration tag still describes the longer recording.
+    auto at = std::ranges::search(partial, std::string_view("Info")).begin();
+    REQUIRE(partial.end() - at >= 12);
+    at[11] = 60;
+    partial.resize(4096);
+    library::MemorySource src(partial.data(), partial.size());
+    const auto header = library::probeAudio(src);
+    REQUIRE(header);
+    REQUIRE(header->frames > 44100);
+    CHECK_FALSE(SongReader::open(std::make_unique<Bytes>(std::move(partial))));
 }
 
 TEST_CASE("deck song: damaged files break nothing", "[services][deck]")

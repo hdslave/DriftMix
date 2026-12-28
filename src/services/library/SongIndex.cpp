@@ -18,6 +18,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <exception>
 #include <memory>
 #include <numbers>
 #include <numeric>
@@ -601,6 +602,7 @@ void SongIndex::clear()
 }
 
 base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, const Cancel& stop)
+try
 {
     if (file.empty() || (stop && stop()) || held())
         return {};
@@ -694,6 +696,11 @@ base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, 
         return {};
     return remember(file, stamp, bytes, tags, false);
 }
+catch (const std::exception&)
+{
+    // Finish the row so a bad file cannot keep the sort worker retrying forever.
+    return {.checked = analyse};
+}
 
 base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& file, const std::string& alias,
                                                decks::SongStore* store, std::atomic<float>& progress,
@@ -740,7 +747,7 @@ base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& fil
         return Result::failure("Cannot analyze this song");
     if (! work.advance(pace, &progress) || ! pace.proceed())
         return Result::failure("Analysis canceled");
-    if ((work.mono ? work.mono->broken() : work.reader->broken()) ||
+    if (! work.pos || (work.mono ? work.mono->broken() : work.reader->broken()) ||
         work.frames - work.pos > static_cast<std::int64_t>(work.rate))
         return Result::failure("Could not read the entire song");
     const auto bytes = static_cast<std::uintmax_t>(work.input.size());

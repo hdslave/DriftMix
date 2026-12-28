@@ -77,7 +77,7 @@ int ListTable::scrollFor(int focused, int first, int count) noexcept
 }
 
 void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra, const TreeRowModel& r, bool focused,
-                        bool previewing, const SongCard* song)
+                        bool previewing, const SongCard* song, SongScan scan)
 {
     const auto& p = ctx.palette;
     const float cy = ry + kRowH / 2;
@@ -118,17 +118,27 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         const bool tagged = r.music != nullptr;
         const bool timed = r.seconds > 0 && r.seconds < 360000;
         const float right = (tagged ? kTitleEnd : timed || playing || r.usb ? 1110.0f : 1232.0f) - (r.assigned ? 32 : 0);
-        const bool detail = artist || titled || ! r.value.empty();
+        const bool scanning = ! scan.alias.empty() && scan.alias == r.alias;
+        const bool detail = scanning || artist || titled || ! r.value.empty();
         label(titled ? std::string_view(song->info.title) : r.name, x, cy - (detail ? 14 : 0), right - x,
               style, ink);
         if (detail)
         {
             const auto secondary = artist ? std::string_view(song->info.artist) : titled ? r.name : r.value;
             const bool path = ! r.value.empty() && (artist || titled);
-            const float width = (right - x) * (path ? 0.48f : 1.0f);
+            float room = right - x;
+            if (scanning)
+            {
+                const std::string_view status = scan.held ? "SCAN PAUSED" : "ANALYZING";
+                const float w = textW(ctx, TextStyleId::Label, status) + 20;
+                dl.fill({right - w, cy + 3, w, 26}, scan.held ? p.warn : p.accent, tk::radiusXs);
+                dl.text(right - w / 2, CapMid{cy + 16}, Align::Centre, TextStyleId::Label, p.onAccent, status);
+                room -= w + 12;
+            }
+            const float width = room * (path ? 0.48f : 1.0f);
             label(secondary, x, cy + 16, width, TextStyleId::Body, p.text2);
             if (path)
-                label(r.value, x + width + 12, cy + 16, right - x - width - 12, TextStyleId::Caption, p.text2);
+                label(r.value, x + width + 12, cy + 16, room - width - 12, TextStyleId::Caption, p.text2);
         }
         if (r.assigned)
             glyph::draw(dl, glyph::Kind::Check, right + 6, cy - 8, tk::sizeIconS, p.accent);
@@ -207,7 +217,7 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
             row.value = m.folderCount(k);
         const auto song = m.song && row.kind == TreeRowModel::Kind::File && ! row.disabled
                               ? m.song(k, k == m.focused) : nullptr;
-        drawRow(dl, ctx, ry, k, row, k == m.focused, m.previewing, song.get());
+        drawRow(dl, ctx, ry, k, row, k == m.focused, m.previewing, song.get(), m.scan);
         if (k == m.loadingRow && m.loading >= 0) // inline load progress, never blocking (UID-686)
         {
             constexpr float width = kTitleEnd - kLabelX;

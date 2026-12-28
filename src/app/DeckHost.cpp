@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <mutex>
 #include <new>
 #include <optional>
@@ -142,6 +143,16 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
                 songs->readWave(out.id, feed.peaksToRestore()))
                 feed.restore(out.data.grid);
         }
+        // Decode into the new deck's own ring before publishing it. A plausible header
+        // alone must never displace the playing song. No second read or rewind is needed.
+        feed.serve();
+        if (feed.failed() || feed.window().ahead() < std::min(feed.frames(), decks::SongFeed::kChunkFrames))
+        {
+            out.player.reset();
+            out.feed.reset();
+            out.error = {"Cannot decode the start of this song"};
+            return;
+        }
         out.data.frames = feed.frames();
         out.data.sampleRate = feed.sampleRate();
         out.data.framesPerColumn = feed.peaks().framesPerColumn();
@@ -152,6 +163,12 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
         out.player.reset();
         out.feed.reset();
         out.error = {"Not enough memory for a deck"};
+    }
+    catch (const std::exception&)
+    {
+        out.player.reset();
+        out.feed.reset();
+        out.error = {"Could not open this song"};
     }
 }
 
@@ -176,6 +193,12 @@ void DeckHost::start(Deck& deck)
     {
         deck.load = DeckStatus::Load::Failed;
         deck.error = "The song's file was not found";
+        return;
+    }
+    if (! workers_.threads())
+    {
+        deck.load = DeckStatus::Load::Failed;
+        deck.error = "Song reader unavailable";
         return;
     }
     deck.file = *file;
@@ -972,6 +995,12 @@ void DeckHost::load(int scene, int track, const std::filesystem::path& file,
 {
     if (! inRange(scene, track))
         return;
+    if (! workers_.threads())
+    {
+        if (failed)
+            failed({"Song reader unavailable"});
+        return;
+    }
     const auto ticket = ++tickets_;
     std::erase_if(loads_, [&](const Loading& l) { return l.scene == scene && l.track == track; });
     loads_.push_back({scene, track, ticket, std::make_shared<Opened>()});
