@@ -337,17 +337,23 @@ private:
     std::array<double, 12> chroma_ {};
 };
 
-// One worker owns the decode cursor. Keep the existing decoder and FFT state
-// during a short refill. A longer interruption returns the worker to the pool.
+// Worker-local pacing. A thread-local Pace::Scope must never survive a yield.
 class AnalysisPace
 {
 public:
-    AnalysisPace(const AnalysisLoad* load, const SongIndex::Cancel& stop) : load_(load), stop_(stop) {}
+    AnalysisPace(const AnalysisLoad* load, const SongIndex::Cancel& stop,
+                 const std::atomic<std::uint32_t>& generation, std::uint32_t expected)
+        : load_(load), stop_(stop), generation_(generation), expected_(expected) {}
 
     bool proceed()
     {
-        if (stop_ && stop_())
+        if ((stop_ && stop_()) || generation_.load(std::memory_order_relaxed) != expected_)
             return false;
+        if (load_ && load_->hold())
+        {
+            interrupted = true;
+            return false;
+        }
         const bool active = load_ && load_->active();
         if (! scope_ || active != active_)
         {
@@ -357,154 +363,185 @@ public:
                                  : store::Pace::Rate {450'000, 800'000, 384 * 1024});
             scope_.emplace(*pace_);
         }
-        if (load_ && load_->hold())
-        {
-            for (int i = 0; i < 3 && load_->hold(); ++i)
-                store::Pace::rest();
-            if (load_->hold() || (stop_ && stop_()))
-                return false;
-        }
         return true;
     }
+
+    bool interrupted = false;
 
 private:
     const AnalysisLoad* load_;
     const SongIndex::Cancel& stop_;
+    const std::atomic<std::uint32_t>& generation_;
+    const std::uint32_t expected_;
     bool active_ = false;
     std::optional<store::Pace> pace_;
     std::optional<store::Pace::Scope> scope_;
 };
 
-void estimate(const std::filesystem::path& path, base::SongTags& tags, AnalysisPace& pace)
+// Decoders keep a cursor into a random-access source. Keep that source stable
+// while closing the underlying file between jobs, including during USB STOP.
+class ExcerptSource final : public ByteSource
 {
-    if (! pace.proceed())
-        return;
-    tags.checked = true; // unreadable or unpitched songs should not be retried forever
-    auto source = FileSource::open(path);
-    if (! source)
-        return;
-    auto probe = probeAnalysisAudio(*source.value());
-    if (! probe)
-        return;
-    auto info = probe.value();
-    const double rate = info.sampleRate;
-    if (! std::isfinite(rate) || rate < 4000 || rate > decks::SongReader::kMaxRate)
-        return;
-    const auto limit = static_cast<std::int64_t>(rate * 24);
-    if (! info.frames && (info.container == AudioContainer::Mp3 || info.container == AudioContainer::Flac))
-        info.frames = limit;
-    const auto frames = std::min(info.frames, limit);
-    if (frames < static_cast<std::int64_t>(rate))
-        return;
-    // The same mono, half-rate pass used to draw a deck. Never build an MP3 seek index.
-    auto mono = decks::SongScan::framesPerSample(rate) == 2
-        ? decks::Mp3Listener::open(*source.value(), info) : nullptr;
-    std::unique_ptr<decks::SongReader> reader;
-    if (! mono)
+public:
+    explicit ExcerptSource(const std::unique_ptr<FileSource>& file) : file_(file) {}
+    std::int64_t size() const noexcept override { return file_ ? file_->size() : 0; }
+    std::size_t read(std::int64_t offset, void* dst, std::size_t bytes) noexcept override
     {
-        auto opened = decks::SongReader::openAgain(std::move(source.value()), info);
-        if (! opened)
-            return;
-        reader = std::move(opened.value());
+        return file_ ? file_->read(offset, dst, bytes) : 0;
     }
-    // A tagged tempo needs no beat analysis. The browser never builds a waveform.
+
+private:
+    const std::unique_ptr<FileSource>& file_;
+};
+} // namespace
+
+// One scanner can move between workers. Its decoder, partial FFT window, beat
+// history and independent confidence checkpoints all advance together.
+struct SongIndex::Analysis
+{
+    std::filesystem::path path;
+    std::filesystem::file_time_type modified;
+    std::uintmax_t bytes = 0;
+    base::SongTags tags;
+    std::unique_ptr<FileSource> file;
+    ExcerptSource input {file};
+    std::unique_ptr<decks::Mp3Listener> mono;
+    std::unique_ptr<decks::SongReader> reader;
     dsp::SongGrid grid;
     std::unique_ptr<decks::SongBeats> beats;
     std::optional<decks::SongScan> scan;
-    if (! tags.tempo)
-    {
-        const auto width = decks::SongScan::framesPerColumn(frames, rate);
-        const auto columns = (frames + width - 1) / width;
-        beats = std::make_unique<decks::SongBeats>(grid, columns, width, rate, decks::SongBeats::Mode::TempoOnly);
-        scan.emplace(*beats, rate, width);
-    }
-    auto key = tags.key ? nullptr : std::make_unique<Tonality>(mono ? rate / 2 : rate);
-    std::array<std::int16_t, 4096> stereo;
-    std::array<float, 1024> samples;
+    std::unique_ptr<Tonality> key;
     dsp::BeatGrid found;
     std::uint32_t serial = 0;
-    const auto finishTempo = [&] {
-        scan->finish();
-        grid.read(found, serial);
-        double bpm = found.bpm(rate);
-        if (const double pulse = beats->isolatedBpm(); pulse > 0)
-            bpm = pulse;
-        tags.tempo = base::SongTags::bpm(std::round(bpm * 10) / 10);
-        tags.estimatedTempo = tags.tempo != 0;
-        scan.reset();
-        beats.reset();
-    };
-    double lastTempo = 0;
+    double rate = 0, lastTempo = 0;
     std::uint8_t lastKey = 0;
-    auto check = static_cast<std::int64_t>(rate * 9);
-    for (std::int64_t pos = 0; pos < frames;)
+    std::int64_t frames = 0, pos = 0, check = 0;
+
+    bool begin()
+    {
+        auto probe = probeAnalysisAudio(input);
+        if (! probe)
+            return false;
+        auto info = probe.value();
+        rate = info.sampleRate;
+        if (! std::isfinite(rate) || rate < 4000 || rate > decks::SongReader::kMaxRate)
+            return false;
+        const auto limit = static_cast<std::int64_t>(rate * 24);
+        if (! info.frames && (info.container == AudioContainer::Mp3 || info.container == AudioContainer::Flac))
+            info.frames = limit;
+        frames = std::min(info.frames, limit);
+        if (frames < static_cast<std::int64_t>(rate))
+            return false;
+        if (decks::SongScan::framesPerSample(rate) == 2)
+            mono = decks::Mp3Listener::open(input, info);
+        if (! mono)
+        {
+            auto opened = decks::SongReader::openAgain(std::make_unique<ExcerptSource>(file), info);
+            if (! opened)
+                return false;
+            reader = std::move(opened.value());
+        }
+        if (! tags.tempo)
+        {
+            const auto width = decks::SongScan::framesPerColumn(frames, rate);
+            const auto columns = (frames + width - 1) / width;
+            beats = std::make_unique<decks::SongBeats>(grid, columns, width, rate, decks::SongBeats::Mode::TempoOnly);
+            scan.emplace(*beats, rate, width);
+        }
+        if (! tags.key)
+            key = std::make_unique<Tonality>(mono ? rate / 2 : rate);
+        check = static_cast<std::int64_t>(rate * 9);
+        return true;
+    }
+
+    bool advance(AnalysisPace& pace)
     {
         if (! pace.proceed())
+            return false;
+        if (! mono && ! reader && ! begin())
+            return true;
+        std::array<std::int16_t, 4096> stereo;
+        std::array<float, 1024> samples;
+        const auto finishTempo = [this] {
+            scan->finish();
+            grid.read(found, serial);
+            double bpm = found.bpm(rate);
+            if (const double pulse = beats->isolatedBpm(); pulse > 0)
+                bpm = pulse;
+            tags.tempo = base::SongTags::bpm(std::round(bpm * 10) / 10);
+            tags.estimatedTempo = tags.tempo != 0;
+            scan.reset();
+            beats.reset();
+        };
+        while (pos < frames)
         {
-            tags.checked = false;
-            return;
-        }
-        const auto want = std::min<std::int64_t>(2048, frames - pos);
-        if (mono)
-        {
-            const auto n = mono->read((want + 1) / 2, samples.data());
-            if (n <= 0)
-                break;
-            if (scan)
-                scan->hear(pos / 2, samples.data(), n);
-            if (key)
-                key->add(n, [&](auto i) { return samples[i]; });
-            pos += n * 2;
-            store::Pace::point(static_cast<std::size_t>(n) * 8);
-        }
-        else
-        {
-            // SongReader already paces its own reads.
-            const auto n = reader->read(want, stereo.data());
-            if (n <= 0)
-                break;
-            if (scan)
-                scan->take(pos, stereo.data(), n);
-            if (key)
-                key->add(n, [&](auto i) { return (stereo[i * 2] + stereo[i * 2 + 1]) / 65536.0f; });
-            pos += n;
-        }
-        // Settle each field independently. A tagged or uncertain key must not change
-        // which tempo we report. Wait for two fresh readings at least six seconds apart.
-        if (pos >= check)
-        {
-            check += static_cast<std::int64_t>(rate * 6);
-            if (scan && grid.read(found, serial))
+            if (! pace.proceed())
+                return false;
+            const auto want = std::min<std::int64_t>(2048, frames - pos);
+            if (mono)
             {
-                const double current = found.bpm(rate);
-                if (current > 0 && std::abs(current - lastTempo) <= 0.12)
-                    finishTempo();
-                lastTempo = current;
+                const auto n = mono->read((want + 1) / 2, samples.data());
+                if (n <= 0)
+                    break;
+                if (scan)
+                    scan->hear(pos / 2, samples.data(), n);
+                if (key)
+                    key->add(n, [&](auto i) { return samples[i]; });
+                pos += n * 2;
+                store::Pace::point(static_cast<std::size_t>(n) * 8);
             }
-            if (key)
+            else
             {
-                const auto tone = key->result();
-                if (tone && tone == lastKey)
+                // SongReader already paces its own reads.
+                const auto n = reader->read(want, stereo.data());
+                if (n <= 0)
+                    break;
+                if (scan)
+                    scan->take(pos, stereo.data(), n);
+                if (key)
+                    key->add(n, [&](auto i) { return (stereo[i * 2] + stereo[i * 2 + 1]) / 65536.0f; });
+                pos += n;
+            }
+            // Settle each field independently. A tagged or uncertain key must not change
+            // which tempo we report. Wait for two fresh readings at least six seconds apart.
+            if (pos >= check)
+            {
+                check += static_cast<std::int64_t>(rate * 6);
+                if (scan && grid.read(found, serial))
                 {
-                    tags.key = tone;
-                    tags.estimatedKey = true;
-                    key.reset();
+                    const double current = found.bpm(rate);
+                    if (current > 0 && std::abs(current - lastTempo) <= 0.12)
+                        finishTempo();
+                    lastTempo = current;
                 }
-                lastKey = tone;
+                if (key)
+                {
+                    const auto tone = key->result();
+                    if (tone && tone == lastKey)
+                    {
+                        tags.key = tone;
+                        tags.estimatedKey = true;
+                        key.reset();
+                    }
+                    lastKey = tone;
+                }
+                if (! scan && ! key)
+                    break;
             }
-            if (! scan && ! key)
-                break;
         }
+        if (scan)
+            finishTempo();
+        if (key)
+        {
+            tags.key = key->result();
+            tags.estimatedKey = tags.key != 0;
+        }
+        return true;
     }
-    if (scan)
-        finishTempo();
-    if (key)
-    {
-        tags.key = key->result();
-        tags.estimatedKey = tags.key != 0;
-    }
-}
-} // namespace
+};
+
+SongIndex::SongIndex(std::shared_ptr<const AnalysisLoad> load) : load_(std::move(load)) {}
+SongIndex::~SongIndex() = default;
 
 base::SongTags SongIndex::parse(std::string_view bpm, std::string_view key)
 {
@@ -524,6 +561,8 @@ base::SongTags SongIndex::parse(std::string_view bpm, std::string_view key)
 void SongIndex::clear()
 {
     std::lock_guard lock(mutex_);
+    paused_.reset();
+    recent_.clear();
     cache_.clear();
     ++generation_;
 }
@@ -533,6 +572,7 @@ base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, 
     if (file.empty() || (stop && stop()) || held())
         return {};
     const base::SongTags unavailable {.checked = analyse};
+    const auto generation = generation_.load(std::memory_order_relaxed);
     std::error_code ec;
     const auto stamp = std::filesystem::last_write_time(file, ec);
     if (ec)
@@ -540,52 +580,107 @@ base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, 
     const auto bytes = std::filesystem::file_size(file, ec);
     if (ec)
         return unavailable;
-    std::uint64_t generation;
     base::SongTags tags;
     bool cached = false;
+    std::unique_ptr<Analysis> scan;
+    std::unique_lock slot(analysisMutex_, std::defer_lock);
+    const bool acquired = analyse && slot.try_lock();
     {
         std::lock_guard lock(mutex_);
-        generation = generation_;
+        if (generation != generation_)
+            return {};
+        if (paused_ && paused_->path == file && (paused_->modified != stamp || paused_->bytes != bytes))
+            paused_.reset();
         if (auto it = cache_.find(file); it != cache_.end() &&
             it->second.modified == stamp && it->second.bytes == bytes)
         {
-            it->second.use = ++use_;
+            recent_.splice(recent_.begin(), recent_, it->second.use);
             tags = it->second.tags;
             if (! analyse || tags.complete())
                 return tags;
             cached = true;
         }
+        if (analyse)
+        {
+            // FILES and BROWSE share one decoder budget. Do not queue workers
+            // behind an active scan, including one that just resumed.
+            if (! acquired)
+                return tags;
+            if (paused_ && paused_->path == file)
+                scan = std::move(paused_);
+            else
+                paused_.reset();
+        }
     }
-    if (! cached)
+    if (! cached && ! scan)
     {
+        if (held() || (stop && stop()))
+            return {};
         const auto info = readSongInfo(file, false);
         tags = parse(info.bpm, info.key);
     }
     if (analyse && ! tags.complete())
     {
-        // FILES and BROWSE share one decoder budget. Never queue a second
-        // scan behind an active one or cache a deferral as a negative result.
-        std::unique_lock slot(analysisMutex_, std::try_to_lock);
-        if (! slot)
-            return tags;
-        AnalysisPace pace(load_.get(), stop);
-        estimate(file, tags, pace);
+        if (! scan)
+        {
+            scan = std::make_unique<Analysis>();
+            scan->path = file;
+            scan->modified = stamp;
+            scan->bytes = bytes;
+            scan->tags = tags;
+        }
+        AnalysisPace pace(load_.get(), stop, generation_, generation);
+        if (pace.proceed())
+        {
+            auto opened = FileSource::open(file);
+            if (! opened)
+                return unavailable;
+            scan->file = std::move(opened.value());
+            if (scan->advance(pace))
+            {
+                tags = scan->tags;
+                tags.checked = true;
+            }
+        }
         if (! tags.checked)
+        {
+            if (pace.interrupted && (! stop || ! stop()))
+            {
+                scan->file.reset();
+                std::lock_guard lock(mutex_);
+                if (generation == generation_)
+                    paused_ = std::move(scan);
+            }
             return {};
+        }
     }
     if (stop && stop())
         return {};
     std::lock_guard lock(mutex_);
     if (generation != generation_)
         return {};
-    // A tag-only lookup must not erase an estimate from a concurrent visible-row request.
-    if (auto it = cache_.find(file); it != cache_.end() && it->second.modified == stamp &&
-        it->second.bytes == bytes && it->second.tags.complete())
-        return it->second.tags;
-    cache_.insert_or_assign(file, Entry{stamp, bytes, tags, ++use_});
+    // Updating the recency list also bounds the cost of eviction in large libraries.
+    auto [it, inserted] = cache_.try_emplace(file);
+    auto& entry = it->second;
+    if (inserted)
+    {
+        recent_.push_front(&it->first);
+        entry.use = recent_.begin();
+    }
+    else
+    {
+        // A tag-only lookup must not erase an estimate from a concurrent visible-row request.
+        if (entry.modified == stamp && entry.bytes == bytes && entry.tags.complete())
+            return entry.tags;
+        recent_.splice(recent_.begin(), recent_, entry.use);
+    }
+    entry.modified = stamp;
+    entry.bytes = bytes;
+    entry.tags = tags;
     if (cache_.size() > 4096)
     {
-        const auto oldest = std::ranges::min_element(cache_, {}, [](const auto& pair) { return pair.second.use; });
+        const auto oldest = cache_.find(*recent_.back());
+        recent_.pop_back();
         cache_.erase(oldest);
     }
     return tags;

@@ -3,8 +3,10 @@
 #include "base/SongTags.h"
 #include "services/library/AnalysisLoad.h"
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -16,7 +18,8 @@ namespace services::library
 class SongIndex
 {
 public:
-    explicit SongIndex(std::shared_ptr<const AnalysisLoad> load = {}) : load_(std::move(load)) {}
+    explicit SongIndex(std::shared_ptr<const AnalysisLoad> load = {});
+    ~SongIndex();
     bool held() const noexcept { return load_ && load_->hold(); }
 
     using Cancel = std::function<bool()>;
@@ -27,15 +30,20 @@ public:
 private:
     std::shared_ptr<const AnalysisLoad> load_;
     std::mutex analysisMutex_;
+    struct Analysis;
+    std::unique_ptr<Analysis> paused_; // at most one interrupted excerpt, no open file
+    // Map keys have stable addresses until their own entry is erased.
+    using Recency = std::list<const std::filesystem::path*>;
+    Recency recent_;
     struct Entry
     {
         std::filesystem::file_time_type modified;
         std::uintmax_t bytes;
         base::SongTags tags;
-        std::uint64_t use;
+        Recency::iterator use;
     };
     std::map<std::filesystem::path, Entry> cache_;
     std::mutex mutex_;
-    std::uint64_t use_ = 0, generation_ = 0;
+    std::atomic<std::uint32_t> generation_ {0};
 };
 } // namespace services::library

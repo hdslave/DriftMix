@@ -2747,6 +2747,112 @@ TEST_CASE("DriftMix prioritises highlighted music and drops stale scans", "[drif
     CHECK_FALSE(cards.loadingFrom(dir.string()));
 }
 
+TEST_CASE("DriftMix resumes the same song across repeated refill and preview holds", "[driftmix][music]")
+{
+    using services::library::AnalysisLoad;
+    using services::library::SongIndex;
+    const auto file = folder("driftmix-scan-resume") / "Samples" / "pulse.wav";
+    writeSignal(file, 44100 * 18, [](int i) {
+        const double t = 6.283185307 * i / 44100;
+        return (i % 22050 < 16000 ? 7000 : 0) *
+               (std::sin(t * 261.63) + std::sin(t * 329.63) + std::sin(t * 392.0));
+    });
+    int baseline = 0;
+    const auto expected = SongIndex().read(file, true, [&] { ++baseline; return false; });
+    REQUIRE(expected.estimatedTempo);
+    REQUIRE(expected.estimatedKey);
+
+    auto load = std::make_shared<AnalysisLoad>();
+    SongIndex index(load);
+    int total = 0;
+    base::SongTags result;
+    for (int attempt = 0; attempt < 10 && ! result.complete(); ++attempt)
+    {
+        int calls = 0;
+        // A different worker can pick up the next job. No old callback or
+        // thread-local pacing scope may be retained across the interruption.
+        std::thread worker([&] {
+            result = index.read(file, true, [&] {
+                if (++calls == 70)
+                {
+                    if (attempt % 2)
+                        load->preview = true;
+                    else
+                        load->stream = AnalysisLoad::Stream::Urgent;
+                }
+                return false;
+            });
+        });
+        worker.join();
+        total += calls;
+        if (index.held())
+        {
+            REQUIRE_FALSE(result.complete());
+            load->stream = AnalysisLoad::Stream::Idle;
+            load->preview = false;
+            CHECK_FALSE(index.read(file, false).complete());
+        }
+    }
+    REQUIRE(result.checked);
+    CHECK(total > 140);
+    CHECK(total < baseline + 60);
+    CHECK(result.tempo == expected.tempo);
+    CHECK(result.key == expected.key);
+    CHECK(index.read(file, false).checked);
+}
+
+TEST_CASE("DriftMix discards interrupted analysis on cancel, media change or file replacement", "[driftmix][music]")
+{
+    using services::library::AnalysisLoad;
+    const auto file = folder("driftmix-scan-reset") / "Samples" / "two.wav";
+    auto load = std::make_shared<AnalysisLoad>();
+    services::library::SongIndex index(load);
+    int calls = 0;
+    const auto pause = [&] {
+        if (++calls == 60)
+            load->audio = 0.9f;
+        return false;
+    };
+    REQUIRE_FALSE(index.read(file, true, pause).complete());
+    REQUIRE(index.held());
+    load->audio = 0;
+
+    SECTION("new tags supersede the paused decoder")
+    {
+        tagTone(file, 1);
+        const auto result = index.read(file, true);
+        CHECK(result.tempo == 12400);
+        CHECK(result.keyName() == "9A");
+        CHECK_FALSE(result.estimatedTempo);
+        CHECK_FALSE(result.estimatedKey);
+        return;
+    }
+    SECTION("cancel during a retry")
+    {
+        calls = 0;
+        CHECK_FALSE(index.read(file, true, [&] { return ++calls == 20; }).complete());
+    }
+    SECTION("remove the media while paused")
+    {
+        index.clear();
+    }
+    SECTION("remove the media during a retry")
+    {
+        calls = 0;
+        CHECK_FALSE(index.read(file, true, [&] {
+            if (++calls == 20)
+                index.clear();
+            return false;
+        }).complete());
+        CHECK(calls <= 21);
+    }
+    CHECK_FALSE(index.read(file, false).complete());
+    // The next job must read all ten seconds, even after an aborted retry.
+    calls = 0;
+    CHECK(index.read(file, true, [&] { ++calls; return false; }).checked);
+    CHECK(calls >= 441000 / 2048);
+}
+
 TEST_CASE("DriftMix browser analysis yields to four playing decks and retries after recovery", "[driftmix][music]")
 {
     Rig rig("driftmix-analysis-safety");
