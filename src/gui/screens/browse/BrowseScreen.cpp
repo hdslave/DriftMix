@@ -310,6 +310,9 @@ public:
         return contains(bounds(), x, y);
     }
 
+    // Return the selector to the song list immediately after an action such as PREVIEW.
+    bool railActivationKeepsFocus() const override { return false; }
+
     // --- RailOwner: every item is this screen's action ---
     bool railActivate(int index, const RailItemSpec&, float, float) override
     {
