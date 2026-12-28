@@ -14,7 +14,7 @@
 // to the PLUGIN page.
 // v1 drove the library itself (m1::BrowseSource, async lists); here the domain's library adapter keeps the tree in the
 // "browse" view (BrowseView.h) and the screen asks with UiCommands (browse/Commands.md).
-// The browse.* preferences (FILTER TYPE, SORT, PREVIEW, PREVIEW VOLUME, LOAD TO; INFO read-only) have no catalogue
+// The browse.* preferences (FILTER TYPE, SORT, PREVIEW, PREVIEW VOLUME, LOAD TO, PREVIEW SEEK) have no catalogue
 // row: screen-local columns, read through the ParamSource when it knows the key, else kept here with v1's defaults.
 #include "gui/screens/browse/BrowseView.h"
 #include "base/Limits.h"
@@ -77,11 +77,11 @@ enum Setting : int
     kPreview,
     kPreviewVolume,
     kLoadTo,
-    kInfo,
+    kSeek,
     kSettings
 };
 constexpr std::array<std::string_view, kSettings> kSettingKeys = {
-    {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume", "browse.loadTo", "browse.info"}};
+    {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume", "browse.loadTo", "browse.seek"}};
 constexpr std::array<float, kSettings> kSettingDefaults = {{0, 0, 0, 50, 0, 0}};
 
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
@@ -114,16 +114,9 @@ int formatInteger(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%ld", std::lround(v));
 }
-// INFO: the focused file's length in seconds (v1 formatLength).
-int formatLength(const void*, float seconds, char* buf, int n) noexcept
+int formatSeek(const void*, float position, char* buf, int n) noexcept
 {
-    const auto size = static_cast<std::size_t>(n > 0 ? n : 0);
-    if (seconds <= 0)
-        return std::snprintf(buf, size, "-");
-    if (seconds < 60)
-        return std::snprintf(buf, size, "%.2f s", static_cast<double>(seconds));
-    const int whole = static_cast<int>(seconds);
-    return std::snprintf(buf, size, "%d:%02d", whole / 60, whole % 60);
+    return std::snprintf(buf, static_cast<std::size_t>(std::max(0, n)), "%.1f%%", static_cast<double>(position) / 10);
 }
 
 ColumnSpec column(std::string_view label, ColumnSpec::Kind kind, float maxValue,
@@ -143,11 +136,11 @@ const std::array<ColumnSpec, kSettings> kColumns = {{
     column("PREVIEW", ColumnSpec::Kind::Enum, 1, &formatPreview),
     column("PREVIEW VOLUME", ColumnSpec::Kind::Integer, 127, &formatInteger),
     column("LOAD TO", ColumnSpec::Kind::Enum, 2, &formatLoadTo),
-    column("LENGTH", ColumnSpec::Kind::Continuous, 86400, &formatLength),
+    column("PREVIEW SEEK", ColumnSpec::Kind::Continuous, 999, &formatSeek),
 }};
 
 const auto kDeckTarget = column("LOAD DECK", ColumnSpec::Kind::Enum, base::kDecks - 1, &formatInteger);
-constexpr int kRailFilter = 0, kRailPreview = 1, kRailSetting = 2, kRailAssigned = 3, kRailUnload = 4;
+constexpr int kRailFilter = 0, kRailPreview = 1, kRailHarmonic = 2, kRailAssigned = 3, kRailUnload = 4;
 
 constexpr std::string_view kPluginBrowse = "plugin.browse";
 
@@ -279,7 +272,10 @@ public:
                 touch_.cancel();
                 const int pos = std::clamp(static_cast<int>(1000 * (x - kLinkSeek.x) / kLinkSeek.w), 0, 999);
                 if (host_->command({"browse.linkSection", previewRow_, pos}))
+                {
                     seek_ = pos;
+                    moved_ = false;
+                }
                 return true;
             }
         }
@@ -340,6 +336,10 @@ public:
             st.transport = true;
             st.on = v && v->previewing;
             break;
+        case kRailHarmonic:
+            st.disabled = forPlugin_ || ! v;
+            st.value = v && v->harmonicKey ? base::SongTags{0, v->harmonicKey}.keyName() : "OFF";
+            break;
         case kRailAssigned:
             st.disabled = empty || filterText();
             break;
@@ -359,8 +359,16 @@ public:
                 return &kColumns[static_cast<std::size_t>(k)];
         return nullptr;
     }
-    void stripColumn(int column0, ParamColumnModel& c) const override
+    // Column order is independent of the persisted browse setting IDs.
+    int stripSetting(int knob) const noexcept
     {
+        constexpr int order[] = {kLoadTo, kFilterType, kSort, kPreview, kPreviewVolume, kSeek};
+        return forPlugin_ || knob < 0 || knob >= kSettings ? knob : order[knob];
+    }
+
+    void stripColumn(int knob, ParamColumnModel& c) const override
+    {
+        const int column0 = stripSetting(knob);
         if (column0 < 0 || column0 >= kSettings || c.spec != &kColumns[static_cast<std::size_t>(column0)])
             return;
         if (column0 == kLoadTo && host_)
@@ -382,14 +390,37 @@ public:
                           selectionVisible() && loadable(focus_) ? "READY" : "SELECT";
             return;
         }
-        c.readOnly = column0 == kInfo;
-        c.value = column0 == kInfo ? info() : setting(column0);
         auto& text = columnText_[static_cast<std::size_t>(column0)];
+        if (column0 == kSeek)
+        {
+            c.readOnly = ! selectionVisible() || ! loadable(focus_);
+            c.value = static_cast<float>(seek_);
+            if (c.readOnly)
+            {
+                c.valueText = "SELECT";
+                return;
+            }
+            const auto seconds = duration();
+            if (seconds > 0)
+            {
+                const double offset = static_cast<double>(seconds) * seek_ / 1000;
+                const int whole = static_cast<int>(offset);
+                if (seconds < 60)
+                    std::snprintf(text.data(), text.size(), "%.2f s", offset);
+                else
+                    std::snprintf(text.data(), text.size(), "%d:%02d", whole / 60, whole % 60);
+                c.valueText = text.data();
+                return;
+            }
+        }
+        else
+            c.value = setting(column0);
         const int len = c.spec->formatValue(c.value, text.data(), static_cast<int>(text.size()));
         c.valueText = {text.data(), static_cast<std::size_t>(std::max(0, len))};
     }
-    bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
+    bool stripTurn(int knob, const ColumnSpec& spec, int detents, bool fine) override
     {
+        const int column0 = stripSetting(knob);
         if (column0 == kLoadTo && host_)
             if (const auto* v = view(); v && v->deck)
             {
@@ -400,12 +431,25 @@ public:
             return false;
         if (column0 == kPreview)
         {
-            if (detents && selectionVisible() && loadable(focus_))
-                host_->command({"browse.transport", focus_, detents > 0 ? 1 : 0});
+            if (detents)
+                transport(detents > 0);
             return true;
         }
-        if (column0 != kInfo) // INFO: the focused file's length, never stored (no detents)
-            setSetting(column0, spec.step(setting(column0), detents, fine));
+        if (column0 == kSeek)
+        {
+            if (! selectionVisible() || ! loadable(focus_))
+                return true;
+            // A full turn covers the same share of a short clip or a long song.
+            const int target = std::clamp(seek_ + detents * (fine ? 2 : 25), 0, 999);
+            if (target != seek_)
+            {
+                seek_ = target;
+                const auto* v = view();
+                moved_ = ! v || ! v->previewing || ! host_->command({"browse.seek", focus_, seek_});
+            }
+            return true;
+        }
+        setSetting(column0, spec.step(setting(column0), detents, fine));
         return true;
     }
 
@@ -509,7 +553,7 @@ private:
         return v != nullptr && i >= 0 && i < static_cast<int>(v->info.size()) &&
                v->info[static_cast<std::size_t>(i)].loadable;
     }
-    float info() const noexcept
+    float duration() const noexcept
     {
         const auto* v = view();
         return v != nullptr && focus_ >= 0 && focus_ < static_cast<int>(v->info.size())
@@ -566,7 +610,18 @@ private:
         {
             previewKey_ = alias;
             seek_ = 0;
+            moved_ = false;
         }
+    }
+
+    void transport(bool play)
+    {
+        if (! selectionVisible() || ! loadable(focus_))
+            return;
+        const auto* v = view();
+        const bool start = play && (moved_ || (seek_ && v && ! v->paused && ! v->previewing));
+        if (host_->command({"browse.transport", focus_, play ? 1 : 0, start ? seek_ + 1 : 0}) && play)
+            moved_ = false;
     }
 
     void activate(int i)
@@ -592,6 +647,7 @@ private:
             // An audition must never replace a playing deck on a second tap or selector press.
             host_->command({"browse.preview", i});
             seek_ = 0;
+            moved_ = false;
             host_->showToast("LINK SEND preview. Hold SHIFT and tap to load");
             return;
         }
@@ -610,16 +666,44 @@ private:
             host_->open("browse.filterType");
             break;
         case kRailPreview:
-            if (selectionVisible() && loadable(focus_))
+            transport(! v || ! v->previewing);
+            break;
+        case kRailHarmonic:
+        {
+            if (! v || forPlugin_)
+                break;
+            ListRequest request;
+            request.title = "HARMONIC FILTER";
+            request.touchScroll = true;
+            request.items.push_back({"SHOW ALL SONGS", {}, {}, 0, true, "OFF"});
+            const auto* selected = selectionVisible() && loadable(focus_) ?
+                v->rows[static_cast<std::size_t>(focus_)].music : nullptr;
+            const auto addMatch = [&](std::string_view label, const base::SongTags* tags) {
+                if (tags && tags->key)
+                    request.items.push_back({label, {}, {}, tags->key, true, tags->keyName()});
+            };
+            addMatch("MATCH SELECTED SONG", selected);
+            if (v->deck && ! v->line)
+                addMatch("MATCH LOADED DECK", v->assignedMusic);
+            // Pitch names are ordered like the wheel, starting with 1A and 1B.
+            constexpr std::string_view names[] = {"Ab minor", "B major", "Eb minor", "F# major",
+                "Bb minor", "Db major", "F minor", "Ab major", "C minor", "Eb major", "G minor", "Bb major",
+                "D minor", "F major", "A minor", "C major", "E minor", "G major", "B minor", "D major",
+                "F# minor", "A major", "C# minor", "E major"};
+            request.current = 0;
+            request.focus = 0;
+            for (std::uint8_t key = 1; key <= std::size(names); ++key)
             {
-                if (! v || (! v->previewing && ! v->paused))
-                    seek_ = 0;
-                host_->command({"browse.transport", focus_, v && v->previewing ? 0 : 1});
+                if (key == v->harmonicKey)
+                    request.current = static_cast<int>(request.items.size());
+                request.items.push_back({base::SongTags{0, key}.keyName(), {}, {}, key, true, names[key - 1]});
             }
+            request.onChoose = [host = host_](int, const ListItem& item) {
+                host->command({"browse.harmonic", item.value});
+            };
+            host_->showList(std::move(request));
             break;
-        case kRailSetting: // PREVIEW VOLUME
-            host_->open("browse.setting");
-            break;
+        }
         case kRailAssigned: // ASSIGNED SAMPLE: collapse to the roots, then open down to it (LIB-018)
             if (v != nullptr && ! v->assignedEmpty && ! filterText())
                 host_->command({"browse.open", t0, 0, 0});
@@ -665,6 +749,7 @@ private:
     mutable bool drawnLocked_ = false;
     mutable base::LinkState drawnLink_ = base::LinkState::Off;
     int seek_ = 0;
+    bool moved_ = false; // staged while silent or paused
     mutable float drawnProgress_ = -1;
     int focus_ = 0, previewRow_ = -1;
     mutable int first_ = 0;
@@ -681,7 +766,7 @@ std::unique_ptr<Widget> makeListTable(const ScreenSpec& spec, const BodyArgs& a)
 
 constexpr RailItemSpec kBrowseRail[] = {{RailItemSpec::Kind::Option, "FILTER TYPE"},
                                         {RailItemSpec::Kind::Button, "PREVIEW"},
-                                        {RailItemSpec::Kind::Button, "PREVIEW LEVEL"},
+                                        {RailItemSpec::Kind::Option, "HARMONIC FILTER"},
                                         {RailItemSpec::Kind::Button, "LOADED FILE"},
                                         {RailItemSpec::Kind::Button, "FILE ACTIONS"}};
 } // namespace
@@ -697,8 +782,8 @@ void registerBrowse(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = kBrowseRail,
                             .bodyComponent = "ListTable",
                             .strip = {"BROWSE",
-                                      {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume",
-                                       "browse.loadTo", "browse.info"}}});
+                                      {"browse.loadTo", "browse.filterType", "browse.sort", "browse.preview",
+                                       "browse.previewVolume", "browse.seek"}}});
     screens.add(ScreenSpec {.id = kPluginBrowse,
                             .title = "BROWSE",
                             .parent = "track.plugin",
@@ -708,7 +793,7 @@ void registerBrowse(ScreenRegistry& screens, BodyRegistry& bodies)
                             .bodyComponent = "ListTable",
                             .strip = {"BROWSE",
                                       {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume",
-                                       "", "browse.info"}},
+                                       "", "browse.seek"}},
                             .transient = true});
 }
 } // namespace gui::screens

@@ -43,6 +43,8 @@ public:
     bool previewing(const std::filesystem::path&) const;
     bool paused(const std::filesystem::path&) const;
     bool transport(const std::filesystem::path&, bool play, bool memoryOnly = false);
+    // Coalesce knob turns on an active preview. Never start one on a selection.
+    bool seekPlaying(const std::filesystem::path&, int position);
     // Explicit LINK SEND seek in thousandths of the focused song. No deck is opened or modified.
     bool section(int position);
     void setEnabled(bool); // controls the legacy focus API only
@@ -80,6 +82,7 @@ private:
     std::filesystem::path focused_, playing_;
     double focusAt_ = 0, playingUntil_ = 0;
     bool pending_ = false, paused_ = false;
+    int pendingSection_ = -1; // thousandths, set only by seekPlaying
     struct Read;
     std::vector<std::shared_ptr<Read>> reads_; // cancelled reads stay busy until the worker returns
     std::vector<const dsp::SampleBuffer*> owned_;

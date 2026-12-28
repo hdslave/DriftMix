@@ -52,11 +52,11 @@ enum Setting : int
     kPreview,
     kPreviewVolume,
     kLoadTo,
-    kInfo // read-only
+    kSeek // owned by the screen
 };
 constexpr int kSettings = 6;
 constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType", "browse.sort", {},
-                                                            "browse.previewVolume", "browse.loadTo", "browse.info"}};
+                                                            "browse.previewVolume", "browse.loadTo", {}}};
 constexpr std::array<float, kSettings> kDefaults = {{0, 0, 0, 50, 0, 0}};
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
@@ -127,7 +127,7 @@ const std::array<gui::ColumnSpec, kSettings> kColumns = {
      gui::ColumnSpec {}, // Knob 3 controls transport directly.
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
      column("LOAD TO", gui::ColumnSpec::Kind::Enum, 2, &formatLoadTo),
-     column("INFO", gui::ColumnSpec::Kind::Integer, 0, &formatInt)}};
+     gui::ColumnSpec {}}}; // Knob 6 selects the preview start.
 
 enum LoadTo : int
 {
@@ -154,6 +154,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     explicit BrowsePart(Shared& s) : sh(s)
     {
         view.song = [this](int i, bool focused) -> gui::SongCardPtr {
+            i = nodeAt(i);
             if (! host() || picking || ! validRow(i))
                 return {};
             const auto& n = nodes[static_cast<std::size_t>(i)];
@@ -166,6 +167,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return cards.find(n.file, focused, redraw);
         };
         view.folderCount = [this](int i) -> std::string_view {
+            i = nodeAt(i);
             if (! validRow(i) || host() == nullptr)
                 return {};
             auto& node = nodes[static_cast<std::size_t>(i)];
@@ -185,6 +187,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     Shared& sh;
     FolderCounts counts;
     std::vector<Node> nodes;
+    // Keep the complete tree for folder actions, sorting and background analysis.
+    // Only filtered rows need a map to the original nodes.
+    std::vector<int> visible;
     std::vector<Row> rows;
     std::vector<gui::screens::BrowseRowInfo> info;
     gui::screens::BrowseView view;
@@ -707,7 +712,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     void setting(int k, int v)
     {
-        if (k >= 0 && k < kSettings && k != kPreview)
+        if (k >= 0 && k < kSettings && k != kPreview && k != kSeek)
             values[static_cast<std::size_t>(k)] = static_cast<float>(v);
         switch (k)
         {
@@ -1029,15 +1034,60 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return sh.ctx.openChop(node.file);
     }
 
+    int nodeAt(int row) const noexcept
+    {
+        if (! view.harmonicKey)
+            return row;
+        return row >= 0 && row < static_cast<int>(visible.size()) ? visible[static_cast<std::size_t>(row)] : -1;
+    }
+
+    int displayed(int node) const noexcept
+    {
+        if (! view.harmonicKey || node < 0)
+            return node;
+        const auto it = std::lower_bound(visible.begin(), visible.end(), node);
+        return it == visible.end() || *it != node ? -1 : static_cast<int>(it - visible.begin());
+    }
+
+    bool harmonic(int key)
+    {
+        if (key < 0 || key > 24 || (key && picking))
+            return false;
+        if (view.harmonicKey != key)
+        {
+            view.harmonicKey = static_cast<std::uint8_t>(key);
+            rowsDirty = true;
+            ++view.focusSerial;
+        }
+        return true;
+    }
+
     void rebuildRows(const std::string& assigned)
     {
-        rows.resize(nodes.size());
-        info.resize(nodes.size());
+        view.assignedMusic = nullptr;
+        visible.clear();
+        rows.clear();
+        info.clear();
+        rows.reserve(nodes.size());
+        info.reserve(nodes.size());
+        int firstMatch = -1;
         for (std::size_t i = 0; i < nodes.size(); ++i)
         {
             const auto& n = nodes[i];
-            auto& r = rows[i];
-            r = {};
+            if (! assigned.empty() && n.alias == assigned)
+                view.assignedMusic = n.music.get();
+            if (view.harmonicKey)
+            {
+                if (! n.folder && ! n.message)
+                {
+                    if (! n.music || ! n.music->compatibleWith(view.harmonicKey))
+                        continue;
+                    if (firstMatch < 0)
+                        firstMatch = static_cast<int>(i);
+                }
+                visible.push_back(static_cast<int>(i));
+            }
+            auto& r = rows.emplace_back();
             r.level = n.level;
             r.kind = n.message ? Row::Kind::Message
                      : n.folder ? (n.open ? Row::Kind::OpenFolder : Row::Kind::ClosedFolder)
@@ -1058,7 +1108,20 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             const bool file = ! n.folder && ! n.message;
             const bool otherType = file && ! takes(n);
             r.disabled = ! n.readable || otherType;
-            info[i] = {file && ! r.disabled, n.seconds, otherType};
+            info.push_back({file && ! r.disabled, n.seconds, otherType});
+        }
+        if (view.harmonicKey)
+        {
+            if (firstMatch < 0)
+            {
+                auto& message = rows.emplace_back();
+                message.kind = Row::Kind::Message;
+                message.name = view.analysing ? "Checking keys..." : "No compatible songs";
+                info.emplace_back();
+            }
+            if (displayed(focus) < 0)
+                focusRow(firstMatch >= 0 ? firstMatch : nodeAt(0));
+            ++view.focusSerial;
         }
         view.rows = rows;
         view.info = info;
@@ -1073,18 +1136,20 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     void followSort()
     {
         view.analysing = false;
-        if (rowsDirty || ! base::musicOrder(sort) || picking)
+        const bool needed = base::musicOrder(sort) || view.harmonicKey;
+        if (rowsDirty || ! needed || picking)
         {
             cursor = 0;
             waitingForSort = false;
         }
-        if (! base::musicOrder(sort) || picking || ! host()->workers().threads())
+        if (! needed || picking || ! host()->workers().threads())
             return;
         const bool byTempo = base::tempoOrder(sort);
         while (cursor < nodes.size())
         {
             const auto& n = nodes[cursor];
-            if (n.music && ! n.music->complete() && (byTempo ? ! n.music->tempo : ! n.music->key))
+            if (n.music && ! n.music->complete() &&
+                ((byTempo && ! n.music->tempo) || ((! byTempo || view.harmonicKey) && ! n.music->key)))
             {
                 view.analysing = waitingForSort = true;
                 host()->songCards().measure(n.file, n.music, SongCards::Priority::Sort, [weak = weak_from_this()] {
@@ -1096,7 +1161,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             ++cursor;
         }
         if (std::exchange(waitingForSort, false))
-            reorder();
+        {
+            if (base::musicOrder(sort))
+                reorder();
+            else
+                rowsDirty = true;
+        }
     }
 
     const gui::screens::BrowseView* fill()
@@ -1105,10 +1175,13 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return nullptr;
         if (nodes.empty())
             roots();
+        if (picking)
+            harmonic(0);
         followSort();
         const auto assigned = assignedPath(sh.scene(), sh.track());
         if (rowsDirty || assigned != rowAssignment)
             rebuildRows(assigned);
+        view.focusRow = displayed(focus);
         view.title = picking && title.empty() ? pickTitle : title;
         view.onlyTypes = pickOnly;
         view.freeSpace = freeSpace;
@@ -1128,7 +1201,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (loadingTrack >= 0)
         {
             view.loading = host()->tracks().progress(base::SceneIndex {loadingScene}, base::TrackIndex {loadingTrack});
-            view.loadingRow = loadingRow;
+            view.loadingRow = displayed(loadingRow);
         }
         return &view;
     }
@@ -1155,7 +1228,7 @@ public:
     void set(std::string_view key, std::uint16_t, float value) override
     {
         const int k = index(key);
-        if (k >= 0 && k != kInfo && part_.host() != nullptr)
+        if (k >= 0 && part_.host() != nullptr)
             part_.setting(k, static_cast<int>(std::lround(kColumns[static_cast<std::size_t>(k)].clamp(value))));
     }
 
@@ -1163,7 +1236,7 @@ private:
     static int index(std::string_view key) noexcept
     {
         for (int k = 0; k < kSettings; ++k)
-            if (k != kPreview && kKeys[static_cast<std::size_t>(k)] == key)
+            if (k != kPreview && k != kSeek && kKeys[static_cast<std::size_t>(k)] == key)
                 return k;
         return -1;
     }
@@ -1207,32 +1280,51 @@ void registerBrowse(UiRouter& r, Shared& sh)
            return true;
        });
     on("browse.open", [](BrowsePart& p, const gui::UiCommand& c) {
+        p.harmonic(0); // LOADED FILE must be able to reveal an incompatible song.
         p.open(c.a);
         return true;
     });
-    on("browse.focus", [](BrowsePart& p, const gui::UiCommand& c) {
+    on("browse.harmonic", [](BrowsePart& p, const gui::UiCommand& c) { return p.harmonic(c.a); });
+    auto onRow = [&on](std::string_view id, auto fn) {
+        on(id, [fn](BrowsePart& p, gui::UiCommand c) {
+            c.a = p.nodeAt(c.a);
+            return fn(p, c);
+        });
+    };
+    onRow("browse.focus", [](BrowsePart& p, const gui::UiCommand& c) {
         p.focusRow(c.a);
         return true;
     });
-    on("browse.preview", [](BrowsePart& p, const gui::UiCommand& c) {
+    onRow("browse.preview", [](BrowsePart& p, const gui::UiCommand& c) {
         p.preview(c.a);
         return true;
     });
-    on("browse.transport", [](BrowsePart& p, const gui::UiCommand& c) {
-        if (c.a != p.focus || ! p.validRow(c.a))
+    onRow("browse.transport", [](BrowsePart& p, const gui::UiCommand& c) {
+        if (c.a != p.focus || ! p.validRow(c.a) || ! p.host())
+            return false;
+        const auto& row = p.nodes[static_cast<std::size_t>(c.a)];
+        if (! row.readable || row.folder || row.message || ! p.takes(row))
+            return false;
+        auto& preview = p.host()->preview();
+        if (c.b && c.c > 0) // an explicit start, including a move back to the beginning
+            return preview.playFile(row.file, p.linkSend(), c.c == 1 ? -1 : c.c - 1);
+        return preview.transport(row.file, c.b != 0, p.linkSend());
+    });
+    onRow("browse.seek", [](BrowsePart& p, const gui::UiCommand& c) {
+        if (c.a != p.focus || ! p.validRow(c.a) || ! p.host())
             return false;
         const auto& row = p.nodes[static_cast<std::size_t>(c.a)];
         return row.readable && ! row.folder && ! row.message && p.takes(row) &&
-               p.host()->preview().transport(row.file, c.b != 0, p.linkSend());
+               p.host()->preview().seekPlaying(row.file, c.b);
     });
-    on("browse.linkSection", [](BrowsePart& p, const gui::UiCommand& c) {
+    onRow("browse.linkSection", [](BrowsePart& p, const gui::UiCommand& c) {
         if (! p.linkSend() || ! p.validRow(c.a) || ! p.host())
             return false;
         const auto& row = p.nodes[static_cast<std::size_t>(c.a)];
         return c.a == p.focus && c.b >= 0 && ! row.folder && ! row.message && row.readable &&
                p.host()->preview().playFile(row.file, true, c.b);
     });
-    on("browse.toggle", [](BrowsePart& p, const gui::UiCommand& c) {
+    onRow("browse.toggle", [](BrowsePart& p, const gui::UiCommand& c) {
         if (! p.validRow(c.a))
             return false;
         if (p.nodes[static_cast<std::size_t>(c.a)].open)
@@ -1241,15 +1333,15 @@ void registerBrowse(UiRouter& r, Shared& sh)
             p.expand(c.a);
         return true;
     });
-    on("browse.load", [](BrowsePart& p, const gui::UiCommand& c) { return p.load(c.a, c.b, c.c); });
+    on("browse.load", [](BrowsePart& p, const gui::UiCommand& c) { return p.load(c.a, p.nodeAt(c.b), c.c); });
     on("browse.pick", [](BrowsePart& p, const gui::UiCommand& c) {
         p.showPick(c.a != 0);
         return true;
     });
-    on("browse.loadPick", [](BrowsePart& p, const gui::UiCommand& c) { return p.loadPick(c.a); });
-    on("browse.rename", [](BrowsePart& p, const gui::UiCommand& c) { return p.rename(c.a); });
-    on("browse.trash", [](BrowsePart& p, const gui::UiCommand& c) { return p.trash(c.a); });
-    on("browse.chop", [](BrowsePart& p, const gui::UiCommand& c) { return p.chop(c.a); });
+    onRow("browse.loadPick", [](BrowsePart& p, const gui::UiCommand& c) { return p.loadPick(c.a); });
+    onRow("browse.rename", [](BrowsePart& p, const gui::UiCommand& c) { return p.rename(c.a); });
+    onRow("browse.trash", [](BrowsePart& p, const gui::UiCommand& c) { return p.trash(c.a); });
+    onRow("browse.chop", [](BrowsePart& p, const gui::UiCommand& c) { return p.chop(c.a); });
     on("browse.unload", [](BrowsePart& p, const gui::UiCommand& c) {
         if (p.sh.ctx.decks && ! base::deckIndex(c.a))
             return false;
@@ -1259,7 +1351,7 @@ void registerBrowse(UiRouter& r, Shared& sh)
         return domain::unloadSample(p.sh.bus(), scene, track);
     });
     on("browse.setting", [](BrowsePart& p, const gui::UiCommand& c) {
-        if (c.a == kPreview)
+        if (c.a == kPreview || c.a == kSeek)
             return false;
         p.setting(c.a, c.b);
         return true;

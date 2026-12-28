@@ -64,8 +64,9 @@ namespace
 void put32(std::ofstream& f, std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); }
 void put16(std::ofstream& f, std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); }
 
-// A mono 16-bit 44.1 kHz WAV: a sine at half scale (little-endian host).
-void writeTone(const fs::path& file, int frames, double hz)
+// Mono 16-bit 44.1 kHz WAV (little-endian host).
+template<typename Sample>
+void writeSignal(const fs::path& file, int frames, Sample sample)
 {
     std::ofstream f(file, std::ios::binary);
     f.write("RIFF", 4);
@@ -81,13 +82,17 @@ void writeTone(const fs::path& file, int frames, double hz)
     f.write("data", 4);
     put32(f, static_cast<std::uint32_t>(frames * 2));
     for (int i = 0; i < frames; ++i)
-        put16(f, static_cast<std::uint16_t>(
-                     static_cast<std::int16_t>(16000.0 * std::sin(2.0 * 3.14159265358979 * hz * i / 44100.0))));
+        put16(f, static_cast<std::uint16_t>(static_cast<std::int16_t>(sample(i))));
 }
 
-void tagTone(const fs::path& path, int i)
+void writeTone(const fs::path& file, int frames, double hz)
 {
-    const auto tag = testart::id3(i, i % 2 == 1);
+    writeSignal(file, frames, [hz](int i) { return 16000.0 * std::sin(2.0 * 3.14159265358979 * hz * i / 44100.0); });
+}
+
+void tagTone(const fs::path& path, int i, bool withKey = true)
+{
+    const auto tag = testart::id3(i, i % 2 == 1, withKey);
     std::ofstream file(path, std::ios::binary | std::ios::in | std::ios::out);
     REQUIRE(file);
     file.seekp(0, std::ios::end);
@@ -1437,6 +1442,19 @@ TEST_CASE("DriftMix music sort uses numeric tempo and Camelot order", "[driftmix
     CHECK(SongIndex::parse("", "D minor").keyName() == "7A");
     CHECK(SongIndex::parse("", "F# min").keyName() == "11A");
     CHECK(SongIndex::parse("", "G♭m").keyName() == "11A");
+    CHECK(SongIndex::parse("", "1d").keyName() == "8B");
+    CHECK(SongIndex::parse("", "1m").keyName() == "8A");
+    CHECK(SongIndex::parse("", "6m").keyName() == "1A");
+    CHECK(SongIndex::parse("", "12d").keyName() == "7B");
+    CHECK(SongIndex::parse("", "0m").key == 0);
+    CHECK(SongIndex::parse("", "13d").key == 0);
+    CHECK(SongIndex::parse("", "1mix").key == 0);
+    const auto wheel = SongIndex::parse("", "1A");
+    for (const auto* match : {"1A", "1B", "2A", "12A"})
+        CHECK(wheel.compatibleWith(SongIndex::parse("", match).key));
+    for (const auto* other : {"", "2B", "3A", "12B"})
+        CHECK_FALSE(wheel.compatibleWith(SongIndex::parse("", other).key));
+    CHECK_FALSE(base::SongTags{}.compatibleWith(1));
     CHECK(SongIndex::parse("100x", "13A").tempo == 0);
     CHECK(SongIndex::parse("0", "13A").key == 0);
     CHECK(SongIndex::parse("nan", "unknown").tempo == 0);
@@ -1463,6 +1481,46 @@ TEST_CASE("DriftMix music sort uses numeric tempo and Camelot order", "[driftmix
     }
 }
 
+TEST_CASE("DriftMix estimates all 24 keys under a loud bass and rejects ambiguous audio", "[driftmix][music]")
+{
+    const auto file = folder("dj-pitch") / "Samples" / "test.wav";
+    services::library::SongIndex index;
+    constexpr double step = 6.283185307179586 / 44100;
+    constexpr std::string_view major[] = {"8B", "3B", "10B", "5B", "12B", "7B", "2B", "9B", "4B", "11B", "6B", "1B"};
+    constexpr std::string_view minor[] = {"5A", "12A", "7A", "2A", "9A", "4A", "11A", "6A", "1A", "8A", "3A", "10A"};
+    for (int root = 0; root < 12; ++root)
+        for (bool isMinor : {false, true})
+        {
+            CAPTURE(root, isMinor);
+            // Detune the whole chord and place a much louder octave below it.
+            const double pitch = step * 440 * std::exp2((root - 21 + (isMinor ? 0.3 : -0.3)) / 12);
+            const double third = std::exp2((isMinor ? 3.0 : 4.0) / 12);
+            const double fifth = std::exp2(7.0 / 12);
+            writeSignal(file, 2 * 44100, [=](int i) {
+                const double a = pitch * i;
+                return 12000 * std::sin(a / 2) + 350 * (std::sin(a) + std::sin(a * third) + std::sin(a * fifth));
+            });
+            index.clear();
+            const auto tags = index.read(file, true);
+            CHECK(tags.estimatedKey);
+            CHECK(tags.keyName() == (isMinor ? minor[root] : major[root]));
+        }
+
+    // The third and fifth harmonics of one note can resemble a major chord.
+    writeSignal(file, 3 * 44100, [=](int i) {
+        const double a = step * 220 * i;
+        return 10000 * std::sin(a) + 5000 * std::sin(2 * a) + 3000 * std::sin(3 * a) + 2000 * std::sin(5 * a);
+    });
+    index.clear();
+    CHECK(index.read(file, true).key == 0);
+    writeSignal(file, 6 * 44100, [](int i) {
+        const double t = (i % 22050) / 44100.0;
+        return 16000 * std::exp(-15 * t) * std::sin(6.283185307 * (69 * t - 2 * std::exp(-38 * t)));
+    });
+    index.clear();
+    CHECK(index.read(file, true).key == 0);
+}
+
 TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", "[driftmix][music]")
 {
     const auto samples = folder("dj-index") / "Samples";
@@ -1480,18 +1538,11 @@ TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", 
     CHECK_FALSE(tagged.estimatedKey);
     // A single C major chord gated twice a second.
     constexpr int frames = 44100 * 16;
-    writeTone(song, frames, 0);
-    {
-        std::ofstream f(song, std::ios::binary | std::ios::in | std::ios::out);
-        f.seekp(44);
-        for (int i = 0; i < frames; ++i)
-        {
-            const double t = 6.283185307 * i / 44100;
-            const double signal = std::sin(t * 261.63) + std::sin(t * 329.63) + std::sin(t * 392.0);
-            const auto sample = static_cast<std::int16_t>((i % 22050 < 16000 ? 7000 : 0) * signal);
-            put16(f, static_cast<std::uint16_t>(sample));
-        }
-    }
+    writeSignal(song, frames, [](int i) {
+        const double t = 6.283185307 * i / 44100;
+        const double signal = std::sin(t * 261.63) + std::sin(t * 329.63) + std::sin(t * 392.0);
+        return (i % 22050 < 16000 ? 7000 : 0) * signal;
+    });
     CHECK_FALSE(index.read(song, false).complete());
     int calls = 0;
     CHECK_FALSE(index.read(song, true, [&calls] { return ++calls >= 5; }).complete());
@@ -1505,6 +1556,12 @@ TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", 
     CHECK(index.read(song, false).checked);
     index.clear();
     CHECK_FALSE(index.read(song, false).complete());
+    tagTone(song, 1, false);
+    const auto tempoOnly = index.read(song, true);
+    CHECK(tempoOnly.tempo == 12400);
+    CHECK_FALSE(tempoOnly.estimatedTempo);
+    CHECK(tempoOnly.estimatedKey);
+    CHECK(tempoOnly.keyName() == "8B");
     writeTone(song, 44100 * 4, 0);
     const auto silent = index.read(song, true);
     CHECK(silent.complete());
@@ -1677,9 +1734,12 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     REQUIRE(shell.current().id == "track.browse");
     CHECK(shell.state().selectedTrack == 1);
     REQUIRE(drew("LOAD DECK"));
-    turn(hal::Control::Knob5, 1);
+    CHECK(drew("PREVIEW SEEK"));
+    CHECK(drew("HARMONIC FILTER"));
+    CHECK_FALSE(drew("LENGTH"));
+    turn(hal::Control::Knob1, 1);
     CHECK(shell.state().selectedTrack == 2);
-    turn(hal::Control::Knob5, -1);
+    turn(hal::Control::Knob1, -1);
     CHECK(shell.state().selectedTrack == 1);
     const auto row = [&](std::string_view name)
     {
@@ -1695,6 +1755,32 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     REQUIRE(rig.wait([&] { return row("one.wav") >= 0; }));
     turn(hal::Control::Selector, -100);
     turn(hal::Control::Selector, row("two.wav"));
+    // A stopped seek stages the start without opening a file. The filter keeps
+    // the focus and seek marker on the same song even when its row changes.
+    turn(hal::Control::Knob6, 10);
+    CHECK(drew("2.50 s"));
+    tap(100, 372);
+    REQUIRE(drew("MATCH SELECTED SONG"));
+    host.frame(screen, now += 50);
+    REQUIRE(host.writeScreenshot(APP_ARTIFACT_DIR "/driftmix-harmonic-picker.ppm"));
+    turn(hal::Control::Selector, 1);
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++now);
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::SelectorPush, 0}, ++now);
+    draw();
+    REQUIRE(shell.viewAs<gui::screens::BrowseView>("browse")->harmonicKey == 17); // 9A
+    CHECK(row("Samples") >= 0);
+    CHECK(row("one.wav") >= 0); // 8A
+    CHECK(row("three.wav") >= 0);
+    CHECK(row("four.wav") == -1); // 8B
+    CHECK(row("broken.wav") == -1);
+    CHECK(drew("2.50 s"));
+    CHECK_FALSE(shell.command({"browse.harmonic", 25}));
+    REQUIRE(shell.command({"browse.harmonic", 18})); // 9B hides both 8A files
+    draw();
+    CHECK(row("one.wav") == -1);
+    CHECK(row("three.wav") == -1);
+    CHECK(row("four.wav") >= 0);
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->focusRow == row("two.wav"));
     // Scrolling and settling must remain silent until PREVIEW is pressed.
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     draw();
@@ -1704,13 +1790,21 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(preview.playing().empty());
     tap(100, 280);
     REQUIRE(rig.wait([&] { return preview.playing().filename() == "two.wav"; }));
+    for (int i = 0; i < 7; ++i)
+        host.frame(screen, now += 50);
+    REQUIRE(host.writeScreenshot(APP_ARTIFACT_DIR "/driftmix-harmonic-filter.ppm"));
     CHECK(rig.status(0).load == Load::Empty);
-    turn(hal::Control::Knob2, 5);
+    REQUIRE(shell.command({"browse.harmonic", 0}));
+    draw();
+    CHECK(preview.playing().filename() == "two.wav");
+    CHECK(row("four.wav") >= 0);
+    CHECK(drew("2.50 s"));
+    turn(hal::Control::Knob3, 5);
     CHECK(row("one.wav") < row("two.wav"));
     CHECK(row("two.wav") < row("three.wav"));
     CHECK(row("three.wav") < row("four.wav"));
     CHECK(row("four.wav") < row("broken.wav"));
-    turn(hal::Control::Knob2, 1);
+    turn(hal::Control::Knob3, 1);
     CHECK(row("four.wav") < row("one.wav"));
     CHECK(row("one.wav") < row("broken.wav"));
     CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->focusRow == row("two.wav"));
@@ -1720,7 +1814,10 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(preview.paused(paused));
     CHECK_FALSE(preview.previewing(paused));
     CHECK(drew("PAUSED"));
-    turn(hal::Control::Knob4, 1);
+    turn(hal::Control::Knob6, 10);
+    CHECK(drew("5.00 s"));
+    CHECK(preview.paused(paused));
+    turn(hal::Control::Knob5, 1);
     REQUIRE(settings.save());
     const app::SettingsValues savedRouting(prefs);
     CHECK(savedRouting.get("browse.previewVolume", 0) == 59);
@@ -1728,21 +1825,23 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(savedRouting.get("audio.out.main", 27) == 3);
     CHECK(savedRouting.get("audio.out.phones", 27) == 5);
     CHECK(savedRouting.get("driftnet.master", 0) == 1);
-    turn(hal::Control::Knob3, 1);
-    REQUIRE(rig.wait([&] { return preview.previewing(paused); }));
+    turn(hal::Control::Knob4, 1);
+    REQUIRE(rig.wait([&] { return preview.playing() == paused && preview.previewing(paused); }));
+    turn(hal::Control::Knob6, 1);
+    CHECK(drew("5.25 s"));
     turn(hal::Control::Selector, 1);
     CHECK(preview.playing().empty());
     turn(hal::Control::Selector, -1);
     CHECK(preview.focused().empty());
-    turn(hal::Control::Knob2, 1);
+    turn(hal::Control::Knob3, 1);
     CHECK(row("one.wav") < row("three.wav"));
     CHECK(row("three.wav") < row("four.wav"));
     CHECK(row("four.wav") < row("two.wav"));
-    turn(hal::Control::Knob2, 1);
+    turn(hal::Control::Knob3, 1);
     CHECK(row("two.wav") < row("four.wav"));
     CHECK(row("four.wav") < row("one.wav"));
     CHECK(row("three.wav") < row("broken.wav"));
-    turn(hal::Control::Knob2, -8);
+    turn(hal::Control::Knob3, -8);
     REQUIRE(shell.command({"browse.load", 0, row("one.wav"), 0}));
     REQUIRE(rig.ready(0));
     const auto before = rig.track(0, 0).deck.song;

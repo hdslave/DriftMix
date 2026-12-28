@@ -180,6 +180,7 @@ bool PreviewService::loadingFrom(std::string_view root) const noexcept
 
 void PreviewService::supersede() noexcept
 {
+    pendingSection_ = -1;
     if (! reads_.empty()) // only the newest request can still play
         reads_.back()->cancel.store(true);
 }
@@ -228,6 +229,12 @@ void PreviewService::stop()
 
 void PreviewService::tick()
 {
+    if (pendingSection_ >= 0 && now() - focusAt_ >= kDebounceMs)
+    {
+        const int position = pendingSection_;
+        pendingSection_ = -1;
+        start(focused_, position == 0 ? -1 : position);
+    }
     if (pending_ && now() - focusAt_ >= kDebounceMs)
     {
         pending_ = false;
@@ -296,6 +303,8 @@ bool PreviewService::previewing(const fs::path& file) const
 {
     if (file.empty() || file != focused_)
         return false;
+    if (pendingSection_ >= 0)
+        return true;
     if (file == playing_)
         return ! paused_ && (onActive ? onActive() : now() < playingUntil_);
     return std::any_of(reads_.begin(), reads_.end(), [](const auto& read) { return ! read->cancel.load(); });
@@ -327,6 +336,17 @@ bool PreviewService::transport(const fs::path& file, bool play, bool memoryOnly)
     paused_ = ! play;
     // Standalone clients without a voice status callback use the remaining duration.
     playingUntil_ = play ? now() + playingUntil_ : std::max(0.0, playingUntil_ - now());
+    return true;
+}
+
+bool PreviewService::seekPlaying(const fs::path& file, int position)
+{
+    if (position < 0 || position >= 1000 || ! previewing(file))
+        return false;
+    if (pendingSection_ < 0)
+        stop();
+    pendingSection_ = position;
+    focusAt_ = now();
     return true;
 }
 

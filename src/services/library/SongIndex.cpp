@@ -16,6 +16,7 @@
 #include <memory>
 #include <numbers>
 #include <numeric>
+#include <optional>
 
 namespace services::library
 {
@@ -42,6 +43,9 @@ std::uint8_t parseKey(std::string_view key)
         const char letter = key.back();
         if (letter == 'A' || letter == 'a' || letter == 'B' || letter == 'b')
             return static_cast<std::uint8_t>(index * 2 - (letter == 'A' || letter == 'a'));
+        // Open Key starts with C major / A minor at 1d / 1m.
+        if (letter == 'd' || letter == 'D' || letter == 'm' || letter == 'M')
+            return static_cast<std::uint8_t>(1 + 2 * ((index + 6) % 12) + (letter == 'd' || letter == 'D'));
         return 0;
     }
     constexpr int notes[] = {9, 11, 0, 2, 4, 5, 7};
@@ -73,64 +77,102 @@ std::uint8_t parseKey(std::string_view key)
     return 0;
 }
 
-// A few short spectra per second. Fold tonal peaks into pitch classes and weigh each
-// window separately so one loud hit cannot determine the key of the whole excerpt.
+// Hann-windowed, real-valued spectra. Share the immutable plan across worker jobs.
+// Pack pairs of real samples into one complex input of half the length.
+class KeySpectrum
+{
+public:
+    static constexpr int kSize = 2048, kHalf = kSize / 2;
+    KeySpectrum()
+    {
+        fft_.prepare(kHalf);
+        for (int i = 0; i < kHalf; ++i)
+        {
+            const double angle = 2 * std::numbers::pi * i / kSize;
+            cosine_[i] = static_cast<float>(std::cos(angle));
+            sine_[i] = static_cast<float>(std::sin(angle));
+            window_[i] = 0.5f - 0.5f * cosine_[i];
+            window_[i + kHalf] = 0.5f + 0.5f * cosine_[i];
+        }
+    }
+
+    // Replace the input with squared magnitudes for just the bins used by the detector.
+    void power(float* samples, float* real, float* imag, int first, int last) const
+    {
+        for (int i = 0; i < kHalf; ++i)
+        {
+            real[i] = samples[2 * i] * window_[2 * i];
+            imag[i] = samples[2 * i + 1] * window_[2 * i + 1];
+        }
+        fft_.forward(real, imag);
+        for (int i = first; i <= last; ++i)
+        {
+            const int j = kHalf - i;
+            const float evenRe = real[i] + real[j], evenIm = imag[i] - imag[j];
+            const float oddRe = imag[i] + imag[j], oddIm = real[j] - real[i];
+            const float re = evenRe + cosine_[i] * oddRe + sine_[i] * oddIm;
+            const float im = evenIm + cosine_[i] * oddIm - sine_[i] * oddRe;
+            samples[i] = 0.25f * (re * re + im * im);
+        }
+    }
+
+private:
+    dsp::stretch::StretchFft fft_;
+    std::array<float, kSize> window_ {};
+    std::array<float, kHalf> cosine_ {}, sine_ {};
+};
+
+// Weigh each window separately so a single loud hit cannot set the key.
 class Tonality
 {
 public:
     explicit Tonality(double rate)
-        : step_(std::max(1, static_cast<int>(rate / 5000.0))), hz_(rate / (step_ * kSize))
+        : step_(std::max(1, static_cast<int>(rate / 4000.0))), scale_(1.0f / static_cast<float>(step_)),
+          hz_(static_cast<float>(rate / (step_ * kSize))), first_(std::max(3, static_cast<int>(std::ceil(58 / hz_)))),
+          mid_(static_cast<int>(100 / hz_) + 1), last_(std::min(kSize / 2 - 3, static_cast<int>(1700 / hz_)))
     {
-        fft_.prepare(kSize);
-        for (int i = 0; i < kSize; ++i)
-            window_[i] = static_cast<float>(0.5 - 0.5 * std::cos(2 * std::numbers::pi * i / kSize));
     }
 
-    // Sum groups of adjacent samples, skipping the gap between windows in one step.
+    // Cover the entire excerpt at about 4 kHz, carrying partial groups across reads.
     template<typename Sample>
     void add(std::int64_t count, Sample sample)
     {
         std::int64_t i = 0;
         while (i < count)
         {
-            if (skip_ > 0)
-            {
-                const auto n = std::min<std::int64_t>(skip_, count - i);
-                skip_ -= static_cast<int>(n);
-                i += n;
-                continue;
-            }
             const auto end = std::min(count, i + step_ - samples_);
             samples_ += static_cast<int>(end - i);
             while (i < end)
                 sum_ += sample(i++);
             if (samples_ < step_)
                 break;
-            real_[at_] = sum_ * window_[at_] / static_cast<float>(step_);
+            input_[at_++] = sum_ * scale_;
             samples_ = 0;
             sum_ = 0;
-            if (++at_ == kSize)
+            if (at_ == kSize)
             {
                 analyse();
                 at_ = 0;
-                skip_ = step_ * kSize / 2;
             }
         }
     }
 
     std::uint8_t result() const
     {
-        if (windows_ < 3)
+        // Require musical evidence in at least a fifth of the excerpt.
+        if (windows_ < 3 || windows_ * 5 < analysed_)
             return 0;
-        const auto mean = static_cast<double>(windows_) / 12;
-        double energy = 0;
+        const auto mean = std::accumulate(chroma_.begin(), chroma_.end(), 0.0) / 12;
+        double energy = 0, strongest = 0;
         int distinct = 0;
         for (double v : chroma_)
         {
             energy += (v - mean) * (v - mean);
+            strongest = std::max(strongest, v);
             distinct += v > 0.85 * mean;
         }
-        if (distinct < 3 || energy < 0.05 * mean * mean)
+        // Avoid assigning a key to one or two notes or a nearly flat pitch distribution.
+        if (distinct < 3 || strongest < 1.4 * mean)
             return 0;
         // Tonic, third and fifth carry most weight. Penalise pitches outside the scale.
         constexpr double major[] = {5,-2,1,-2,3,1,-2,4,-2,1,-2,1};
@@ -162,43 +204,111 @@ public:
     }
 
 private:
-    void analyse()
+    // Estimate the fractional bin from the two sides of a Hann peak.
+    float frequency(int k) const
     {
-        imag_.fill(0);
-        fft_.forward(real_.data(), imag_.data());
-        float peak = 0;
-        for (int k = 0; k < kSize / 2; ++k)
-        {
-            real_[k] = real_[k] * real_[k] + imag_[k] * imag_[k];
-            peak = std::max(peak, real_[k]);
-        }
-        if (peak < 0.25f)
-            return;
-        std::array<double, 12> tones {};
-        for (int k = 2; k < kSize / 2 - 1 && k * hz_ < 1700; ++k)
-        {
-            const float a = real_[k - 1], b = real_[k], c = real_[k + 1];
-            if (k * hz_ < 65 || b < peak * 0.006f || b <= a || b <= c)
-                continue;
-            const double bin = k + 0.5 * static_cast<double>(c - a) / static_cast<double>(2 * b - a - c);
-            const auto note = std::lround(69 + 12 * std::log2(bin * hz_ / 440));
-            const auto pc = static_cast<std::size_t>(note % 12);
-            tones[pc] = std::max(tones[pc], std::sqrt(static_cast<double>(b)));
-        }
-        const auto total = std::accumulate(tones.begin(), tones.end(), 0.0);
-        if (total <= 0)
-            return;
-        ++windows_;
-        for (std::size_t i = 0; i < tones.size(); ++i)
-            chroma_[i] += tones[i] / total;
+        const float left = std::sqrt(input_[k - 1]), right = std::sqrt(input_[k + 1]);
+        return static_cast<float>(k) + 2 * (right - left) / (left + 2 * std::sqrt(input_[k]) + right);
     }
 
-    static constexpr int kSize = 2048;
-    int step_, at_ = 0, skip_ = 0, samples_ = 0, windows_ = 0;
+    void analyse()
+    {
+        static const KeySpectrum spectrum;
+        ++analysed_;
+        spectrum.power(input_.data(), real_.data(), imag_.data(), first_ - 2, last_ + 2);
+        float energy = 0, peak = 0, upperEnergy = 0, upperPeak = 0;
+        int strongest = 0;
+        for (int k = first_; k <= last_; ++k)
+        {
+            const float b = input_[k];
+            energy += b;
+            if (k >= mid_)
+            {
+                upperEnergy += b;
+                if (b <= upperPeak || ! narrow(k))
+                    continue;
+                upperPeak = b;
+            }
+            else if (b <= peak || ! narrow(k))
+                continue;
+            if (b > peak)
+            {
+                peak = b;
+                strongest = k;
+            }
+        }
+        // If the bass peak straddles 100 Hz, its Hann main lobe is not noise in
+        // the upper band. Otherwise a quiet chord just above it can be masked.
+        if (strongest < mid_)
+            for (int k = mid_; k <= strongest + 2; ++k)
+                upperEnergy -= input_[k];
+        // A sharp kick can dominate an otherwise noisy spectrum. Require a tonal
+        // peak above 100 Hz as well, even if it is quiet compared with the bass.
+        if (peak < 0.25f || peak < 0.018f * energy ||
+            upperPeak < 0.015f * upperEnergy || upperPeak < 0.0002f * peak)
+            return;
+        const float fundamental = frequency(strongest);
+        // Allow for the power in the neighbouring bins of a single Hann-windowed tone.
+        // Raise the floor in noisy spectra while retaining soft voices under a loud bass.
+        const float floor = std::max(0.04f, 0.0002f * peak + 0.00025f * std::max(0.0f, energy - 1.8f * peak));
+        std::array<float, 12> tones {};
+        float harmonic = 0, independent = 0;
+        std::size_t dominant = 0;
+        int lower = 0;
+        for (int k = first_; k <= last_; ++k)
+        {
+            const float b = input_[k];
+            if (b < floor || ! narrow(k))
+                continue;
+            const auto bin = k == strongest ? fundamental : frequency(k);
+            if (k < strongest)
+                ++lower;
+            else if (k > strongest)
+            {
+                const auto multiple = std::round(bin / fundamental);
+                if (std::abs(bin - multiple * fundamental) > bin * 0.014f)
+                    independent = std::max(independent, b);
+                else
+                    harmonic = std::max(harmonic, b);
+            }
+            const auto note = std::lround(69.0f + 12.0f * std::log2(bin * hz_ / 440.0f));
+            const auto pc = static_cast<std::size_t>(note % 12);
+            if (k == strongest)
+                dominant = pc;
+            tones[pc] = std::max(tones[pc], std::sqrt(b));
+        }
+        ++windows_;
+        const float others = std::accumulate(tones.begin(), tones.end(), 0.0f) - tones[dominant];
+        // A note and its overtones, even with one lower kick, give little evidence of a chord.
+        const bool overtones = harmonic > 0 && independent <= 0.02f * harmonic && lower <= 1;
+        if (others <= 0 || overtones)
+        {
+            chroma_[dominant] += 0.12;
+            return;
+        }
+        // Limit one pitch class to two thirds of a window's vote.
+        tones[dominant] = std::min(tones[dominant], 2 * others);
+        const double scale = 1.0 / static_cast<double>(tones[dominant] + others);
+        for (std::size_t i = 0; i < tones.size(); ++i)
+            chroma_[i] += static_cast<double>(tones[i]) * scale;
+    }
+
+    bool narrow(int k) const
+    {
+        const float b = input_[k];
+        // Be stricter in the bass, where a kick can span several adjacent bins.
+        return b > input_[k - 1] && b > input_[k + 1] &&
+               input_[k - 2] + input_[k + 2] < (k < mid_ ? 0.5f : 1.8f) * b;
+    }
+
+    static constexpr int kSize = KeySpectrum::kSize;
+    const int step_;
+    const float scale_, hz_;
+    const int first_, mid_, last_;
+    int at_ = 0, samples_ = 0, windows_ = 0, analysed_ = 0;
     float sum_ = 0;
-    double hz_;
-    dsp::stretch::StretchFft fft_;
-    std::array<float, kSize> window_ {}, real_ {}, imag_ {};
+    std::array<float, kSize> input_ {};
+    std::array<float, kSize / 2> real_ {}, imag_ {};
     std::array<double, 12> chroma_ {};
 };
 
@@ -275,11 +385,18 @@ void estimate(const std::filesystem::path& path, base::SongTags& tags, const Son
             return;
         reader = std::move(opened.value());
     }
-    const auto width = decks::SongScan::framesPerColumn(frames, rate);
-    dsp::SongPeaks peaks(frames, width);
+    // A tagged tempo needs no peak storage or beat analysis.
     dsp::SongGrid grid;
-    auto beats = tags.tempo ? nullptr : std::make_unique<decks::SongBeats>(grid, peaks.count(), width, rate);
-    decks::SongScan scan(peaks, rate, beats.get());
+    std::optional<dsp::SongPeaks> peaks;
+    std::unique_ptr<decks::SongBeats> beats;
+    std::optional<decks::SongScan> scan;
+    if (! tags.tempo)
+    {
+        const auto width = decks::SongScan::framesPerColumn(frames, rate);
+        peaks.emplace(frames, width);
+        beats = std::make_unique<decks::SongBeats>(grid, peaks->count(), width, rate);
+        scan.emplace(*peaks, rate, beats.get());
+    }
     auto key = tags.key ? nullptr : std::make_unique<Tonality>(mono ? rate / 2 : rate);
     std::array<std::int16_t, 4096> stereo;
     std::array<float, 1024> samples;
@@ -287,6 +404,19 @@ void estimate(const std::filesystem::path& path, base::SongTags& tags, const Son
     const store::Pace::Scope scope(pace);
     dsp::BeatGrid found;
     std::uint32_t serial = 0;
+    const auto finishTempo = [&] {
+        scan->finish();
+        grid.read(found, serial);
+        double bpm = found.bpm(rate);
+        const double pulse = isolatedPulse(*peaks, rate);
+        if (pulse && (! bpm || std::abs(bpm - 1.5 * pulse) < 0.5 || std::abs(bpm * 2 - pulse) < 0.5))
+            bpm = pulse;
+        tags.tempo = base::SongTags::bpm(std::round(bpm * 10) / 10);
+        tags.estimatedTempo = tags.tempo != 0;
+        scan.reset();
+        beats.reset();
+        peaks.reset();
+    };
     double lastTempo = 0;
     std::uint8_t lastKey = 0;
     auto check = static_cast<std::int64_t>(rate * 9);
@@ -300,8 +430,8 @@ void estimate(const std::filesystem::path& path, base::SongTags& tags, const Son
             const auto n = mono->read((want + 1) / 2, samples.data());
             if (n <= 0)
                 break;
-            if (beats)
-                scan.hear(pos / 2, samples.data(), n);
+            if (scan)
+                scan->hear(pos / 2, samples.data(), n);
             if (key)
                 key->add(n, [&](auto i) { return samples[i]; });
             pos += n * 2;
@@ -313,38 +443,41 @@ void estimate(const std::filesystem::path& path, base::SongTags& tags, const Son
             const auto n = reader->read(want, stereo.data());
             if (n <= 0)
                 break;
-            if (beats)
-                scan.take(pos, stereo.data(), n);
+            if (scan)
+                scan->take(pos, stereo.data(), n);
             if (key)
                 key->add(n, [&](auto i) { return (stereo[i * 2] + stereo[i * 2 + 1]) / 65536.0f; });
             pos += n;
         }
-        // Independent checkpoints. Keep listening to an uncertain intro instead of filling it
-        // with a guess. Never stop on a single tempo report or a single key window.
+        // Settle each field independently. A tagged or uncertain key must not change
+        // which tempo we report. Wait for two fresh readings at least six seconds apart.
         if (pos >= check)
         {
             check += static_cast<std::int64_t>(rate * 6);
-            const bool fresh = beats && grid.read(found, serial);
-            const double current = found.bpm(rate);
-            const auto tone = key ? key->result() : tags.key;
-            if ((! beats || (fresh && current > 0 && std::abs(current - lastTempo) <= 0.12)) &&
-                (! key || (tone && tone == lastKey)))
+            if (scan && grid.read(found, serial))
+            {
+                const double current = found.bpm(rate);
+                if (current > 0 && std::abs(current - lastTempo) <= 0.12)
+                    finishTempo();
+                lastTempo = current;
+            }
+            if (key)
+            {
+                const auto tone = key->result();
+                if (tone && tone == lastKey)
+                {
+                    tags.key = tone;
+                    tags.estimatedKey = true;
+                    key.reset();
+                }
+                lastKey = tone;
+            }
+            if (! scan && ! key)
                 break;
-            lastTempo = current;
-            lastKey = tone;
         }
     }
-    if (beats)
-    {
-        scan.finish();
-        grid.read(found, serial);
-        double bpm = found.bpm(rate);
-        const double pulse = isolatedPulse(peaks, rate);
-        if (pulse && (! bpm || std::abs(bpm - 1.5 * pulse) < 0.5 || std::abs(bpm * 2 - pulse) < 0.5))
-            bpm = pulse;
-        tags.tempo = base::SongTags::bpm(std::round(bpm * 10) / 10);
-        tags.estimatedTempo = tags.tempo != 0;
-    }
+    if (scan)
+        finishTempo();
     if (key)
     {
         tags.key = key->result();

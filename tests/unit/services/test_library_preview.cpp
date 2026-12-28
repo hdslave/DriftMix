@@ -59,6 +59,38 @@ struct Fixture
 };
 } // namespace
 
+TEST_CASE("DriftMix preview seek coalesces turns and cancels on exit", "[driftmix][library][preview]")
+{
+    Fixture f;
+    const auto song = writeSample(f.tmp / "test.wav", 88200, 220);
+    CHECK_FALSE(f.preview.seekPlaying(song, 200));
+    REQUIRE(f.preview.playFile(song));
+    f.workers.drain();
+    REQUIRE(f.preview.previewing(song));
+    CHECK_FALSE(f.preview.seekPlaying(song, 1000));
+    CHECK_FALSE(f.preview.seekPlaying(f.tmp / "other.wav", 200));
+    REQUIRE(f.preview.seekPlaying(song, 250));
+    f.now += 100;
+    REQUIRE(f.preview.seekPlaying(song, 750));
+    f.now += 100;
+    f.preview.tick();
+    f.workers.drain();
+    CHECK_FALSE(f.engine.installed);
+    CHECK(f.preview.previewing(song));
+    f.now += 30;
+    f.preview.tick();
+    f.workers.drain();
+    REQUIRE(f.engine.installed);
+    CHECK(f.engine.installed->frames == 22050);
+    REQUIRE(f.preview.seekPlaying(song, 0));
+    f.preview.stop();
+    f.now += 200;
+    f.preview.tick();
+    f.workers.drain();
+    CHECK_FALSE(f.engine.installed);
+    CHECK_FALSE(f.preview.previewing(song));
+}
+
 TEST_CASE("lib.preview: USB reads stay busy through cancellation until worker completion", "[library][preview]")
 {
     Fixture f;

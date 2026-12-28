@@ -16,7 +16,7 @@ namespace gui::screens
 struct BrowseRowInfo // per row, beside the drawn TreeRowModel
 {
     bool loadable = false;  // a file that can be loaded (not a folder, not "Empty" / a message)
-    float seconds = 0;      // the file's length (INFO), 0 = none
+    float seconds = 0;      // duration for the seek readout, 0 = none
     bool otherType = false; // choosing for a plug-in: a file of a type it does not read
 };
 
@@ -31,6 +31,8 @@ struct BrowseView
     SongRow song {};
     bool paused = false;
     bool analysing = false;
+    std::uint8_t harmonicKey = 0; // Camelot reference, zero shows every song
+    const base::SongTags* assignedMusic = nullptr;
     bool canTrash = false;
     bool canRename = false;
     bool assignedEmpty = true;              // the selected track has no sample (ASSIGNED SAMPLE, UNLOAD disabled)

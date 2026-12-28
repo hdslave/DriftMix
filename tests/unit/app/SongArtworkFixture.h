@@ -55,7 +55,7 @@ inline std::string png(int index)
     return pngRows(64, 64, rows);
 }
 
-inline std::string id3(int index, bool modern)
+inline std::string id3(int index, bool modern, bool withKey = true)
 {
     auto frame = [modern](const std::string& name, const std::string& data) {
         return name + word(static_cast<std::uint32_t>(data.size()), modern ? 7 : 8) + std::string(2, 0) + data;
@@ -66,7 +66,7 @@ inline std::string id3(int index, bool modern)
     const auto body = frame("TIT2", std::string(1, 3) + titles[index]) +
                       frame("TPE1", std::string(1, 3) + artists[index]) +
                       frame("TBPM", std::string(1, 0) + std::to_string(122 + 2 * index)) +
-                      frame("TKEY", std::string(1, 0) + keys[index]) +
+                      (withKey ? frame("TKEY", std::string(1, 0) + keys[index]) : std::string{}) +
                       frame("APIC", std::string("\0image/png\0\3\0", 13) + png(index));
     return "ID3" + std::string(1, modern ? 4 : 3) + std::string(2, 0) +
            word(static_cast<std::uint32_t>(body.size()), 7) + body;

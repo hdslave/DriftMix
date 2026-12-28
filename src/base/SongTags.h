@@ -32,6 +32,14 @@ struct SongTags
             "5A", "5B", "6A", "6B", "7A", "7B", "8A", "8B", "9A", "9B", "10A", "10B", "11A", "11B", "12A", "12B"};
         return key < std::size(names) ? names[key] : names[0];
     }
+    // Same or relative key, or one step around the wheel in the same mode.
+    bool compatibleWith(std::uint8_t reference) const noexcept
+    {
+        if (! key || key > 24 || ! reference || reference > 24)
+            return false;
+        const int distance = std::abs((key - 1) / 2 - (reference - 1) / 2);
+        return distance == 0 || ((distance == 1 || distance == 11) && (key % 2 == reference % 2));
+    }
     using Label = std::array<char, 24>;
     Label bpmLabel() const noexcept
     {

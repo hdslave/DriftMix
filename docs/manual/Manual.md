@@ -635,8 +635,12 @@ Choose sounds in **BROWSE** and manage files in **FILES**. Both use the same pre
 
 1. Select a Sample track on HOME. Hold SHIFT and push the selector. BROWSE opens at the linked file or the last view for an empty track. Use **ASSIGNED SAMPLE** to find the file again.
 2. For a search across locations, set **FILTER TYPE** to TEXT, enter part of a name and tap GO. Results can persist when you leave. Choose FOLDER to return to the tree.
-3. **SORT** by name, size, time, BPM or key. Drag to scroll and select a song. Tap **PREVIEW** to play, pause or resume in headphones. Change the level with knob 4. Without headphone output, local previews stay silent.
+3. **SORT** by name, size, time, BPM or key. Drag to scroll and select a song. Tap **PREVIEW** to play, pause or resume in headphones. Change the level with knob 5. Without headphone output, local previews stay silent.
 4. Set **LOAD TO**. TRACK loads one file. SLICES resets the slice layout. FOLDER TO TRACKS fills tracks from this one onwards. In a search, only matching files in the chosen folder load.
+
+The deck browser has six controls in order. Knob 1 picks the destination deck, 2 changes filter type, 3 sorts, 4 plays or pauses the preview, 5 adjusts preview volume and 6 seeks in the preview. Song duration stays on each row. Turn knob 6 to choose a section silently, then tap **PREVIEW**. During playback it jumps after you stop turning. Hold **SHIFT** for smaller steps.
+
+Use **HARMONIC FILTER** to match a selected song, the loaded song when its key is available in this list, or any of the 24 keys. Choose **SHOW ALL SONGS** to remove the filter. **KEY** uses Camelot numbers. A song tagged A minor, 8A or 1m displays as **8A**. A tilde marks an estimate from the opening of a song. A dash means no key is available. Try the same number with either letter or a neighbouring number with the same letter, including 12 and 1. Use headphone preview to decide what fits.
 
 ### Library locations
 
