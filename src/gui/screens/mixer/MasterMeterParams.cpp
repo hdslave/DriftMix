@@ -79,11 +79,9 @@ int formatMeasure(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(kMeasure, v, buf, n);
 }
-constexpr int kMeterTracks = base::kTracks, kExtIn = 2 + kMeterTracks; // METER: MAIN OUT, DRIFTNET, the tracks, EXT IN
-constexpr std::string_view kTrackNames[] = {"TRACK 1",  "TRACK 2",  "TRACK 3",  "TRACK 4",  "TRACK 5",  "TRACK 6",
-                                            "TRACK 7",  "TRACK 8",  "TRACK 9",  "TRACK 10", "TRACK 11", "TRACK 12",
-                                            "TRACK 13", "TRACK 14", "TRACK 15", "TRACK 16"};
-static_assert(std::size(kTrackNames) == base::kTracks);
+constexpr int kMeterTracks = base::kDecks, kExtIn = 2 + kMeterTracks;
+constexpr std::string_view kTrackNames[] = {"DECK 1", "DECK 2", "DECK 3", "DECK 4"};
+static_assert(std::size(kTrackNames) == base::kDecks);
 int formatOutput(const void*, float v, char* buf, int n) noexcept
 {
     const auto o = meterOutput(v);
@@ -215,7 +213,7 @@ const MeterParam kParams[] = {
     {"meter.range", enumColumn("RANGE", std::size(kRanges), &formatRange), 0},
     {"meter.hold", enumColumn("PEAK HOLD", std::size(kHolds), &formatHold), 1},
     {"meter.measure", enumColumn("MEASURE", std::size(kMeasure), &formatMeasure), 0},
-    {"meter.output", enumColumn("METER", kExtIn + 1, &formatOutput), 0, true},
+    {"meter.output", enumColumn("SOURCE", kExtIn + 1, &formatOutput), 0, true},
     {"meter.source", enumColumn("SOURCE", std::size(kSources), &formatSource), 0},
     {"meter.field", enumColumn("RANGE", std::size(kRanges), &formatRange), 2},
     {"meter.zoom", enumColumn("ZOOM", std::size(kZooms), &formatZoom), 0},

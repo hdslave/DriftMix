@@ -220,6 +220,10 @@ void SettingsValues::load()
             skipped += line.empty() ? 0 : 1;
             continue;
         }
+        // SHIFT + pad now selects silently in both TRACK modes. Preserve
+        // the old SHIFT+PAD gesture without enabling HOLD TO PICK.
+        if (key == "pads.trackMode" && value == 2)
+            value = 0;
         const auto* s = utility::findSetting(key);
         values_[{key, static_cast<std::uint16_t>(scope)}] = s->column.clamp(value);
     }

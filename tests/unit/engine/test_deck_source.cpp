@@ -1906,6 +1906,46 @@ TEST_CASE("deck: STOP clears a slipping loop and PLAY resumes at the marked cue"
     CHECK(d.state().position == 22050);
 }
 
+TEST_CASE("deck: an auto loop after a cold seek never needs a second seek", "[driftmix][loop-start]")
+{
+    Song song(1000000, 44100, [](std::int64_t) { return 0.25; }, 17);
+    song.grid->publish({22050, 0});
+    Player player(song);
+    auto& d = *song.deck;
+    d.setPlaying(true);
+    player.run(24);
+    d.seek(180000); // just past a beat, earlier than the start of the new decode window
+    player.run(40);
+    REQUIRE(d.state().playing);
+    REQUIRE_FALSE(d.state().waiting);
+    REQUIRE(d.state().position > 176400);
+    REQUIRE(d.state().position < 187425);
+    const auto seeks = song.restarts;
+    d.loop(base::LoopAction::Auto, 8);
+    const auto audio = player.run(1300, false); // already buffered, no decoder assistance
+    REQUIRE(d.state().loop.active);
+    CHECK(d.state().loop.in == 198450);
+    CHECK_FALSE(d.state().waiting);
+    CHECK(*std::min_element(audio.begin(), audio.end()) > 0.24f);
+    song.serve();
+    CHECK(song.restarts == seeks);
+}
+
+TEST_CASE("deck: a fully buffered loop keeps sounding during a read stall at its end", "[driftmix][loop-start]")
+{
+    Song song(1000000, 44100, [](std::int64_t) { return 0.25; }, 17);
+    song.grid->publish({22050, 0});
+    Player player(song);
+    song.serve(22050 + 32); // enough interpolation taps, less than the ordinary fade reserve
+    song.deck->setPlaying(true);
+    player.run(60, false);
+    song.deck->loop(base::LoopAction::Auto, 8);
+    const auto audio = player.run(1120, false);
+    CHECK(song.deck->state().loop.active);
+    CHECK_FALSE(song.deck->state().waiting);
+    CHECK(*std::min_element(audio.begin(), audio.end()) > 0.24f);
+}
+
 TEST_CASE("deck: beat loops preserve fractional time through resizing and slip", "[engine][deck][driftmix]")
 {
     Song song(1000000, 44100, tone(301), 19);

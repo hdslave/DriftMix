@@ -102,8 +102,8 @@ constexpr float kRackDeviceY = kRackKeyY + kRackRowH + 6;
 constexpr float kRackBodyY = kRackDeviceY + kRackRowH + layout::gap;
 constexpr float kStockControlsH = 56; // match the device row's 35 display pixels
 constexpr float kStockFooterH = 40;   // 24 for the two direction markers and clearance above the strip
-constexpr RectF kRackSendAmount{kRackLeft + 4 * kDevicePitch, kRackDeviceY, 400, kRackRowH};
-constexpr RectF kSendRail{kRackSendAmount.x + 156, kRackSendAmount.y + kRackSendAmount.h / 2 - 3, 180, 6};
+constexpr RectF kRackBusControl{kRackLeft + 4 * kDevicePitch, kRackDeviceY, 400, kRackRowH};
+constexpr RectF kSendRail{kRackBusControl.x + 156, kRackBusControl.y + kRackBusControl.h / 2 - 3, 180, 6};
 
 constexpr RectF kBanner {24, 240, 1216, 80};
 constexpr RectF kBannerButton {1032, 252, 192, 56};
@@ -452,6 +452,8 @@ public:
             const auto slots = deviceChain(v, base::effectScope(slot_));
             if (rackFocus_ >= Device)
             {
+                if (base::effectScope(slot_) == base::FxScope::Master && rackFocus_ == Device + rackShown(slots))
+                    return true;
                 const int ring = std::min(rackFocus_, Device + rackShown(slots) - 1);
                 if (vacant(v, slots, ring - Device))
                     return true;
@@ -1103,7 +1105,7 @@ private:
     static constexpr RectF rackKeyRect(int key) noexcept
     {
         if (key == SendAmount)
-            return kRackSendAmount;
+            return kRackBusControl;
         if (key >= Device)
             return {kRackLeft + kDevicePitch * static_cast<float>(key - Device), kRackDeviceY, kDeviceW, kRackRowH};
         return {kRackLeft + 154.0f * static_cast<float>(key), kRackKeyY, 146, kRackRowH};
@@ -1126,6 +1128,8 @@ private:
     // device instead, or the place to add one.
     void keepRackSlotShown() const
     {
+        if (rack_ && base::inactiveMaster(slot_))
+            host_->state().rackSlot = slot_ = FxSlot::Master;
         if (! rack_ || ! fxIsInsert(slot_))
             return;
         const auto slots = deviceChain(view(), base::FxScope::Track);
@@ -1198,7 +1202,8 @@ private:
         const auto& selected = fxSlotOf(v, slot_);
         const auto shown = static_cast<std::size_t>(rackShown(slots));
         // A focus past a row that got shorter (another track) shows where the selector resumes (rackInput).
-        const int focus = rackFocus_ >= 0 ? std::min(rackFocus_, Device + static_cast<int>(shown) - 1) : -1;
+        const int end = Device + static_cast<int>(shown);
+        const int focus = std::min(rackFocus_, scope == base::FxScope::Master ? end : end - 1);
         for (int key = Track; key < SendAmount; ++key)
         {
             const bool enabled = rackKeyEnabled(key, slots, selected);
@@ -1209,6 +1214,8 @@ private:
         }
         if (base::isFxSend(slot_))
             paintSendAmount(dl, ctx);
+        else if (scope == base::FxScope::Master)
+            Button::draw(dl, ctx, kRackBusControl, {"MASTER METER", ButtonStyle::Plain, false, false, focus == end});
         for (std::size_t i = 0; i < shown; ++i)
         {
             const auto slot = slots[i];
@@ -1279,7 +1286,7 @@ private:
         FixedText<24> label, amount;
         label.format("D%d SEND %c", track(), sendKey() == "track.sendB" ? 'B' : 'A');
         amount.format("%d", static_cast<int>(paintedSend_));
-        const auto r = kRackSendAmount;
+        const auto r = kRackBusControl;
         const float cy = r.y + r.h / 2;
         draw::controlFace(dl, p, r, p.surface2, tk::radiusS, false);
         dl.text(r.x + 12, cy, Align::Left, TextStyleId::Label, p.text1, label.view());
@@ -1299,7 +1306,7 @@ private:
         if (e.value == touch::kDown)
         {
             sendDragScope_ = -1;
-            if (! base::isFxSend(slot_) || ! contains(kRackSendAmount, x, touch::y(e)) ||
+            if (! base::isFxSend(slot_) || ! contains(kRackBusControl, x, touch::y(e)) ||
                 x < kSendRail.x - 8 || x > kSendRail.right() + 8)
                 return false;
             rackFocus_ = SendAmount;
@@ -1363,6 +1370,11 @@ private:
     }
     void activateRack(int key, std::span<const FxSlot> slots, bool toggle)
     {
+        if (base::effectScope(slot_) == base::FxScope::Master && key == Device + rackShown(slots))
+        {
+            host_->open("mixer.meter");
+            return;
+        }
         if (! rackKeyEnabled(key, slots, slot()))
             return;
         if (key == SendAmount)
@@ -1386,7 +1398,7 @@ private:
         host_->state().rackSlot = slot_;
         focus_ = -1;
         if (key == Earlier || key == Later)
-            host_->command({"fx.moveDevice", static_cast<int>(slot_), key == Earlier ? -1 : 1});
+            moveTo(slots, placeAfter(slots, key == Earlier ? -1 : 1));
         else if (key == Remove)
             host_->command({"fx.removeDevice", static_cast<int>(slot_)});
         else if (key == Choose || (key >= Device && fxIsNone(slot().effect)))
@@ -1403,11 +1415,19 @@ private:
             return false;
         const auto* v = view();
         const auto slots = deviceChain(v, base::effectScope(slot_));
-        const int keys = Device + rackShown(slots);
+        const int end = Device + rackShown(slots);
+        const bool master = base::effectScope(slot_) == base::FxScope::Master;
+        const int keys = end + (master ? 1 : 0);
         if (down)
         {
             const float x = touch::x(e), y = touch::y(e);
-            for (int key = 0; key < keys; ++key)
+            if (master && contains(kRackBusControl, x, y))
+            {
+                rackFocus_ = end;
+                activateRack(end, slots, false);
+                return true;
+            }
+            for (int key = 0; key < end; ++key)
                 if (const auto r = rackKeyRect(key); (key != SendAmount || base::isFxSend(slot_)) && contains(r, x, y))
                 {
                     if (! rackKeyEnabled(key, slots, slot()))
@@ -2928,7 +2948,7 @@ void registerEffects(ScreenRegistry& screens, BodyRegistry& bodies)
     for (int address = 0; address < base::kFxSlotCount; ++address)
     {
         const auto slot = static_cast<FxSlot>(address);
-        if (slot == FxSlot::Send || slot == FxSlot::Master)
+        if (slot == FxSlot::Send || slot == FxSlot::Master || base::inactiveMaster(slot))
             continue;
         screens.add(ScreenSpec {.id = base::effectSlotPage(slot),
                                 .title = base::effectSlotTab(slot),

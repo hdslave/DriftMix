@@ -133,10 +133,10 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         trace("SURFACE chord pattern+pad%d -> clear triggers of track %d", pad + 1, track + 1);
         return true;
     }
-    case ChordAction::Solo:
+    case ChordAction::MuteChannel:
         if (padsCaptured)
             return false;
-        pads_.solo(pad, nowMs);
+        pads_.muteChannel(pad, nowMs);
         trace("SURFACE chord mute+pad%d", pad + 1);
         return true;
     case ChordAction::MuteOthers:
@@ -148,9 +148,9 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
     case ChordAction::PauseTrack:
         if (padsCaptured)
             return false;
-        if (options_.shiftPick && pads_.mode() == domain::PadMode::Track)
+        if (pads_.mode() == domain::PadMode::Track)
         {
-            pads_.selectSilent(pad); // TRACK MODE SHIFT+PAD: SHIFT + pad picks the track and stays on the screen
+            pads_.selectSilent(pad);
             trace("SURFACE chord shift+pad%d -> select", pad + 1);
             return true;
         }
@@ -198,12 +198,9 @@ void InputRouter::setDirectPads(bool on) noexcept
 
 void InputRouter::updateSilence()
 {
-    // SILENT TRACK mode: the pads only select, but SHIFT + pad still pauses its track in the engine (A p.89).
-    // SHIFT+PAD mode: in TRACK mode SHIFT + pad only picks its track, so the fast path's press must not reach the
-    // engine either — there it would be a SHIFT + pad Choke and stop the track that was just picked.
-    const bool shiftPickPad = options_.shiftPick && shift_ && pads_.mode() == domain::PadMode::Track;
-    perf_.setPadsSilent(direct_ && (steps_.patternHeld() || pads_.trackHeld() || (pads_.padsSelectOnly() && ! shift_) ||
-                                    shiftPickPad || (shell_.captures() & kCapturePads) != 0));
+    // The direct panel path must never play or choke a pad during selection.
+    perf_.setPadsSilent(direct_ && (steps_.patternHeld() || pads_.trackHeld() || pads_.padsSelectOnly() ||
+                                    (shell_.captures() & kCapturePads) != 0));
     const auto mode = perf_.padMode();
     perf_.setPadsToStep((mode == domain::PadMode::Slice && shell_.stepTakesSlices()) ||
                         (mode == domain::PadMode::Scale && shell_.stepTakesPitch()));
@@ -283,7 +280,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         return;
     }
     const std::uint32_t cap = shell_.captures();
-    if (press && ! (hal::isPad(c) && pads_.latching())) // the mute latch picks pads: no MUTE + pad solo chord
+    if (press && ! (hal::isPad(c) && pads_.latching())) // the mute latch picks pads: no MUTE + pad chord
     {
         ChordContext ctx;
         ctx.held = static_cast<std::uint8_t>((shift_ ? kHeldShift : 0) | (steps_.patternHeld() ? kHeldPattern : 0) |

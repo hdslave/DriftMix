@@ -298,6 +298,9 @@ void Shell::enterScreen(double nowMs)
 
 bool Shell::open(std::string_view id)
 {
+    // Existing shortcuts and saved navigation targets lead to the same performance surface.
+    if (id == "mixer")
+        id = Navigator::kRoot;
     if (blocksNavigation())
         return true;
     // A guarded body is asked before a screen change; popups and the current screen pass.
@@ -305,9 +308,7 @@ bool Shell::open(std::string_view id)
         ! leaveGuard_->mayLeave(id))
         return true;
     nav_.rememberFocus(focus_.focused);
-    const bool fromTrack = id == "mixer" && nav_.current().id == "track.menu";
-    const int returnTrack = fromTrack ? state_.selectedTrack : 0;
-    if (! nav_.open(id, returnTrack))
+    if (! nav_.open(id))
     {
         log("NAV %.*s not registered", static_cast<int>(id.size()), id.data());
         return false;
@@ -980,7 +981,8 @@ void Shell::updateFrameModels(double nowMs)
                      viewAs<screens::QuickRoutes>("mod.quick") != nullptr;
     cb.performance = s.id == Navigator::kRoot || s.id == "mixer" || s.id == "xfader" ||
                      s.id == "waves.four" || s.id == "waves.two" || s.id == "mixer.line" || s.id == "mixer.cue" ||
-                     s.id == "mixer.sync" || s.id == "xyfx" || s.id == screens::kDeckScreen ||
+                     s.id == "mixer.sync" || s.id == "mixer.meter" || s.id == "mixer.image" ||
+                     s.id == "mixer.tuner" || s.id == "mixer.spectrum" || s.id == "xyfx" || s.id == screens::kDeckScreen ||
                      s.id == screens::kDeckXyScreen || s.id == "track.menu" || s.id == "track.sequence" ||
                      s.id == "track.browse" || s.id == "utility" || s.id.starts_with("utility.") ||
                      s.id == "project" || s.id == "project.open" || s.id == "project.delete" ||
@@ -1458,6 +1460,9 @@ void Shell::contextAction(ContextBar::Item item)
                 const auto* mixer = viewAs<screens::MixerView>("mixer");
                 if (mixer && mixer->line.route == t)
                     open("mixer.line");
+                else if (const auto* channel = viewAs<screens::DeckView>(screens::kDeckView);
+                         channel && (channel->sample || channel->plugin))
+                    open("track.menu");
                 else if (! cb.decks[static_cast<std::size_t>(index)].loaded)
                     open("track.browse");
                 else if (current != screens::kDeckScreen)

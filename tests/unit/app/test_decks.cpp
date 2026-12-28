@@ -476,9 +476,14 @@ TEST_CASE("app: a deck follows a move, ignores sampler conversion and leaves on 
     };
     REQUIRE(type(model::TrackType::Sample));
     rig.run(20);
-    CHECK(rig.track(0, 3).type == model::TrackType::Deck);
-    CHECK(rig.status(3).playing);
-    CHECK(rig.run(10) > 0.05f);
+    CHECK(rig.track(0, 3).type == model::TrackType::Sample);
+    CHECK(rig.status(3).load == Load::Empty);
+    CHECK(rig.run(10) < 1e-6f);
+    REQUIRE(type(model::TrackType::Plugin));
+    rig.run(20);
+    CHECK(rig.track(0, 3).type == model::TrackType::Plugin);
+    REQUIRE(type(model::TrackType::Deck));
+    REQUIRE(rig.ready(3));
     REQUIRE(rig.decks->unload(0, 3));
     rig.run(20);
     CHECK(rig.run(10) < 1e-6f);
@@ -1295,6 +1300,8 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
     {
         tap(hal::pad(i));
         CHECK(shell.state().selectedTrack == i);
+        CHECK_FALSE(rig.status(i - 1).playing);
+        tap(C::Play);
         CHECK(rig.status(i - 1).playing);
     }
     const auto played = rig.engine.triggers().hits();
@@ -1302,6 +1309,14 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
     tap(C::Pad16);
     CHECK(rig.engine.triggers().hits() == played);
     CHECK(shell.state().selectedTrack == 4);
+    down(C::Shift);
+    tap(C::Pad3);
+    up(C::Shift);
+    CHECK(shell.state().selectedTrack == 3);
+    CHECK(rig.status(2).playing);
+    tap(C::Pad2);
+    CHECK(rig.status(1).playing);
+    tap(C::PadModeTrack); // back to PLAY
     tap(C::Pad2);
     CHECK_FALSE(rig.status(1).playing);
     CHECK(rig.status(0).playing);
@@ -1392,6 +1407,9 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
     REQUIRE(shell.command({"afs.toggleActive"}));
     REQUIRE(shell.command({"mixer.setCue", 2, 0}));
     capture("mixer", APP_ARTIFACT_DIR "/driftmix-mixer.ppm");
+    shell.state().rackSlot = base::FxSlot::Master;
+    capture("mixer.busFx", APP_ARTIFACT_DIR "/driftmix-masterfx.ppm");
+    capture("mixer.meter", APP_ARTIFACT_DIR "/driftmix-meter.ppm");
     capture("xyfx", APP_ARTIFACT_DIR "/driftmix-xy.ppm");
     REQUIRE(shell.command({"mixer.filter", 0}));
     engine::AudioTopology topology;
@@ -1653,6 +1671,158 @@ TEST_CASE("DriftMix manual song analysis hears past the intro and preserves DJ e
     CHECK((fs::last_write_time(waveFile) == beforeWave));
 }
 
+TEST_CASE("DriftMix can park a song, play a sample and switch the channel back", "[driftmix][channel-source]")
+{
+    Rig rig("driftmix-source");
+    rig.project({{0, "one"}, {1, "two"}});
+    REQUIRE(rig.ready(0));
+    REQUIRE(rig.ready(1));
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = host->shell();
+    const auto scope = shell.state().trackScope(1);
+    const auto source = [&](model::TrackType type) {
+        shell.values().set("track.type", scope, static_cast<float>(type));
+        rig.run(8);
+        CHECK(rig.track(0, 0).type == type);
+        CHECK(rig.engine.engine().router().settings(0, 0).type == type);
+    };
+    double now = 1000;
+    const auto mute = [&] {
+        using C = hal::Control;
+        using K = hal::ControlEvent::Kind;
+        host->control({K::Press, C::PadModeMute, 1}, ++now);
+        host->control({K::Press, C::Pad1, 100}, ++now);
+        host->control({K::Release, C::Pad1, 0}, ++now);
+        host->control({K::Release, C::PadModeMute, 0}, ++now);
+        rig.run(2);
+    };
+    source(model::TrackType::Sample);
+    mute();
+    CHECK(shell.values().get("track.mute", scope) == 1);
+    CHECK(shell.values().get("track.solo", scope) == 0);
+    mute();
+    REQUIRE(shell.open("track.browse"));
+    REQUIRE(shell.command({"browse.resume", 0}));
+    const auto row = [&](std::string_view name) {
+        const auto* view = shell.viewAs<gui::screens::BrowseView>("browse");
+        for (std::size_t i = 0; i < view->rows.size(); ++i)
+            if (view->rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    REQUIRE(shell.command({"browse.toggle", row("Library")}));
+    REQUIRE(rig.wait([&] { return row("Samples") >= 0; }));
+    REQUIRE(shell.command({"browse.toggle", row("Samples")}));
+    REQUIRE(rig.wait([&] { return row("three.wav") >= 0; }));
+    REQUIRE(shell.command({"browse.load", 0, row("three.wav"), 0}));
+    REQUIRE(rig.wait([&] { return ! rig.track(0, 0).playback.sample.empty(); }));
+    const auto sample = rig.track(0, 0).playback.sample;
+    CHECK(rig.run(8) < 0.0001f);
+    engine::notes::LiveNote note;
+    note.pad = 0;
+    note.velocity = 127;
+    REQUIRE(rig.engine.bridge().postNote(note));
+    CHECK(rig.run(12) > 0.05f);
+    source(model::TrackType::Plugin);
+    mute();
+    CHECK(shell.values().get("track.mute", scope) == 1);
+    CHECK(shell.values().get("track.solo", scope) == 0);
+    mute();
+    CHECK_FALSE(shell.command({"browse.unload", 0}));
+    CHECK(rig.track(0, 0).playback.sample == sample);
+    CHECK_FALSE(shell.command({"browse.load", 0, row("one.wav"), 0}));
+    CHECK_FALSE(shell.command({"browse.load", 4, row("one.wav"), 0}));
+    source(model::TrackType::Deck);
+    REQUIRE(rig.ready(0));
+    CHECK(rig.track(0, 0).playback.sample == sample);
+    CHECK(rig.track(0, 0).deck.song == "song:one");
+    CHECK(rig.track(0, 1).deck.song == "song:two");
+    CHECK(rig.run(12) < 0.0001f);
+}
+
+TEST_CASE("DriftMix publishes names before headers, retains recent folders and drops stale listings", "[driftmix][browse-index]")
+{
+    Rig rig("driftmix-index");
+    const auto songs = rig.lib / "Samples";
+    for (int i = 0; i < 64; ++i)
+        std::ofstream(songs / ("bad" + std::to_string(i) + ".mp3")) << "bad";
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto gui = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = gui->shell();
+    auto& workers = rig.samples.workers();
+    const auto view = [&] { return shell.viewAs<gui::screens::BrowseView>("browse"); };
+    const auto row = [&](std::string_view name) {
+        const auto* list = view();
+        for (int i = 0; i < static_cast<int>(list->rows.size()); ++i)
+            if (list->rows[static_cast<std::size_t>(i)].name == name)
+                return i;
+        return -1;
+    };
+    REQUIRE(shell.open("track.browse"));
+    REQUIRE(shell.command({"browse.resume", 0}));
+    REQUIRE(shell.command({"browse.toggle", row("Library")}));
+    workers.drain();
+    const int folder = row("Samples");
+    REQUIRE(folder >= 0);
+    REQUIRE(shell.command({"browse.toggle", folder}));
+    CHECK_FALSE(shell.popupOpen());
+    CHECK(view()->freeSpace == "READING FOLDER");
+    CHECK(row("Library") >= 0);
+    REQUIRE(shell.command({"browse.focus", 0}));
+    workers.drain();
+    const int song = row("one.wav");
+    REQUIRE(song > folder);
+    REQUIRE(row("bad63.mp3") >= 0);
+    CHECK(view()->focusRow == 0);
+    const int broken = row("broken.wav");
+    REQUIRE(broken >= 0);
+    REQUIRE(shell.command({"browse.focus", broken}));
+    view();
+    workers.drain();
+    REQUIRE(view()->rows[static_cast<std::size_t>(broken)].disabled);
+    CHECK_FALSE(view()->info[static_cast<std::size_t>(broken)].loadable);
+    CHECK_FALSE(view()->song(broken, true));
+    CHECK_FALSE(shell.command({"browse.transport", broken, 1}));
+    CHECK(workers.idle());
+    CHECK(view()->rows[static_cast<std::size_t>(song)].seconds == 0);
+    REQUIRE(shell.command({"browse.focus", song}));
+    view();
+    workers.drain();
+    const auto seconds = view()->rows[static_cast<std::size_t>(song)].seconds;
+    REQUIRE(seconds > 0);
+    const auto* tags = view()->rows[static_cast<std::size_t>(song)].music;
+    REQUIRE(tags);
+    REQUIRE(shell.command({"browse.resume", 0}));
+    CHECK(view()->freeSpace != "UPDATING FOLDERS");
+    const auto reopen = [&] {
+        REQUIRE(shell.command({"browse.toggle", folder}));
+        REQUIRE(row("one.wav") < 0);
+        REQUIRE(shell.command({"browse.toggle", folder}));
+        workers.drain();
+    };
+    reopen();
+    REQUIRE(row("one.wav") == song);
+    CHECK(view()->rows[static_cast<std::size_t>(song)].music == tags);
+    CHECK(view()->rows[static_cast<std::size_t>(song)].seconds == seconds);
+    std::ofstream(songs / "added.wav") << "unreadable";
+    fs::last_write_time(songs, fs::last_write_time(songs) + std::chrono::seconds(4));
+    reopen();
+    CHECK(row("added.wav") > folder);
+    REQUIRE(shell.command({"browse.toggle", folder}));
+    REQUIRE(shell.command({"browse.toggle", folder}));
+    REQUIRE(shell.command({"browse.toggle", folder})); // cancel before the worker completes
+    workers.drain();
+    CHECK(row("one.wav") < 0);
+    auto& library = rig.samples.library();
+    library.removeLocation("$Lib");
+    CHECK(row("Library") < 0);
+}
+
 TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]")
 {
     Rig rig("driftmix-dj");
@@ -1662,7 +1832,9 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     const auto prefs = rig.lib / "settings.conf";
     std::ofstream(prefs) << "browse.preview 0 1\nbrowse.previewMonitor 0 0\nbrowse.previewVolume 0 58\n"
                          << "audio.out.main 27 3\naudio.out.phones 27 5\ndriftnet.master 0 1\n";
+    std::ofstream(prefs, std::ios::app) << "pads.trackMode 0 2\n";
     app::SettingsValues settings(prefs);
+    CHECK(settings.get("pads.trackMode", 0) == 0);
     CHECK_FALSE(settings.spec("browse.preview"));
     CHECK(settings.get("browse.previewMonitor", 0) == 0);
     CHECK(settings.get("browse.previewVolume", 0) == 58);
@@ -1738,6 +1910,11 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
         const auto id = "utility." + std::string(pages[i]);
         REQUIRE(shell.current().id == id);
         capture(id, ("settings-" + std::string(pages[i])).c_str());
+        if (pages[i] == "pads")
+        {
+            CHECK(drew("SELECT ONLY"));
+            CHECK_FALSE(drew("PLAY / TRACK"));
+        }
         CHECK(drew("CLOCK"));
         CHECK_FALSE(drew("PATTERN"));
         CHECK(drew("HEADPHONES"));
@@ -1825,6 +2002,30 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(shell.state().selectedTrack == 2);
     turn(hal::Control::Knob1, -1);
     CHECK(shell.state().selectedTrack == 1);
+
+    // A sample or plug-in between two decks must not change the job of LOAD DECK.
+    const auto second = shell.state().trackScope(2);
+    const auto third = shell.state().trackScope(3);
+    shell.values().set("track.type", second, static_cast<float>(model::TrackType::Sample));
+    shell.values().set("track.type", third, static_cast<float>(model::TrackType::Plugin));
+    draw();
+    turn(hal::Control::Knob1, 1);
+    CHECK(shell.state().selectedTrack == 4);
+    turn(hal::Control::Knob1, -1);
+    CHECK(shell.state().selectedTrack == 1);
+    shell.selectTrack(2);
+    draw();
+    CHECK(drew("LOAD SAMPLE 2"));
+    CHECK(drew("LOAD TO"));
+    shell.selectTrack(3);
+    draw();
+    CHECK(drew("PREVIEW ONLY"));
+    turn(hal::Control::Knob1, 1);
+    CHECK(shell.state().selectedTrack == 4);
+    shell.values().set("track.type", second, static_cast<float>(model::TrackType::Deck));
+    shell.values().set("track.type", third, static_cast<float>(model::TrackType::Deck));
+    shell.selectTrack(1);
+    draw();
     const auto row = [&](std::string_view name)
     {
         const auto* view = shell.viewAs<gui::screens::BrowseView>("browse");
@@ -1837,6 +2038,28 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     REQUIRE(rig.wait([&] { return row("Samples") >= 0; }));
     REQUIRE(shell.command({"browse.toggle", row("Samples")}));
     REQUIRE(rig.wait([&] { return row("one.wav") >= 0; }));
+    turn(hal::Control::Selector, -100);
+    // An open FILE ACTIONS popup must survive a background reorder. Record
+    // the request without performing a filesystem operation.
+    const auto previousTrash = host.context().trashSample;
+    fs::path requested;
+    host.context().trashSample = [&](const fs::path& file, std::function<void()>) {
+        requested = file;
+        return true;
+    };
+    const int initial = row("one.wav");
+    turn(hal::Control::Selector, initial);
+    tap(108, 560);
+    REQUIRE(shell.popupOpen());
+    REQUIRE(shell.command({"browse.setting", 1, 1}));
+    REQUIRE(row("one.wav") != initial);
+    turn(hal::Control::Selector, 20);
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++now);
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::SelectorPush, 0}, ++now);
+    CHECK(requested.filename() == "one.wav");
+    host.context().trashSample = previousTrash;
+    REQUIRE(shell.command({"browse.setting", 1, 0}));
+    draw();
     turn(hal::Control::Selector, -100);
     turn(hal::Control::Selector, row("two.wav"));
     // A stopped seek stages the start without opening a file. The filter keeps
@@ -1949,7 +2172,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     turn(hal::Control::Knob3, -1);
     REQUIRE(shell.open("mixer"));
     draw();
-    CHECK(shell.current().id == "mixer");
+    CHECK(shell.current().id == "home");
     CHECK(preview.suspended());
     REQUIRE(shell.open("track.browse"));
     draw();
@@ -2105,9 +2328,9 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     for (int i = 0; i < base::kDecks; ++i)
         REQUIRE(rig.ready(i));
     draw();
-    tap(265, 356);
+    tap(165, 356);
     CHECK(rig.engine.engine().cueSelection().pads == 1);
-    tap(265, 356);
+    tap(165, 356);
     CHECK(rig.engine.engine().cueSelection().pads == 0);
     const auto bars = [&] {
         return std::ranges::count_if(dl.commands(), [](const auto& c) {
@@ -2124,7 +2347,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     draw();
     CHECK_FALSE(rig.status(0).playing);
     CHECK(bars() == 0);
-    CHECK(drew("MUTE"));
+    CHECK_FALSE(drew("MUTE"));
     CHECK(drew("FILTER"));
     CHECK(drew("FX"));
     CHECK(drew("MASTER XY"));
@@ -2135,13 +2358,14 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
         finger(hal::TouchEvent::Kind::Up, x, b);
         draw();
     };
-    const auto original = volume(1);
-    drag(56, 300, 305);
-    CHECK(volume(1) == original);
+    tap(56, 525);
+    CHECK(volume(1) == 0);
+    tap(56, 239);
+    CHECK(volume(1) == 127);
     drag(56, 300, 452);
-    CHECK(volume(1) == original - 64);
-    drag(375, 300, 452); // unarmed deck selects without changing gain
-    CHECK(volume(2) == 100);
+    CHECK(volume(1) == Catch::Approx(32).margin(1));
+    tap(375, 382); // select and set the next fader in one press
+    CHECK(volume(2) == Catch::Approx(64).margin(1));
     CHECK(shell.state().selectedTrack == 2);
     tap(455, 300);
     REQUIRE(shell.current().id == gui::screens::kDeckScreen);
@@ -2173,32 +2397,56 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(shell.state().selectedTrack == 1);
     REQUIRE(shell.open("home"));
     draw();
+    CHECK_FALSE(drew("MIXER"));
+    CHECK_FALSE(drew("DECKS"));
+    CHECK(drew("SOURCE"));
+    const auto scope = shell.state().trackScope(1);
+    const auto songId = rig.track(0, 0).deck.song;
+    shell.values().set("track.type", scope, 0);
+    draw();
+    CHECK(rig.track(0, 0).type == model::TrackType::Sample);
+    CHECK(drew("SMPL 1"));
+    shell.values().set("track.type", scope, 4);
+    draw();
+    CHECK(rig.track(0, 0).type == model::TrackType::Plugin);
+    CHECK(drew("PLUG 1"));
+    shell.values().set("track.type", scope, 5);
+    REQUIRE(rig.ready(0));
+    CHECK(rig.track(0, 0).deck.song == songId);
+    draw();
     tap(80, 600);
-    REQUIRE(shell.current().id == "mixer");
-    CHECK(volume(1) == original - 64);
+    REQUIRE(shell.popupOpen());
+    shell.back();
+    draw();
+    REQUIRE(shell.current().id == "home");
+    CHECK(volume(1) == Catch::Approx(32).margin(1));
     tap(375, 300);
     drag(375, 300, 452);
-    CHECK(volume(2) == 36);
+    CHECK(volume(2) == Catch::Approx(32).margin(1));
     drag(375, 461, 169);
     CHECK(volume(2) == 127);
-    tap(1206, 356);
+    tap(1106, 356);
     CHECK(shell.state().selectedTrack == 4);
     CHECK(rig.engine.engine().cueSelection().pads == 8);
     CHECK_FALSE(rig.track(0, 3).solo);
     tap(1105, 355);
-    CHECK(shell.values().get("track.mute", shell.state().trackScope(4)) == 1);
-    CHECK(rig.engine.engine().cueSelection().pads == 8);
+    CHECK(shell.values().get("track.mute", shell.state().trackScope(4)) == 0);
+    CHECK(rig.engine.engine().cueSelection().pads == 0);
     tap(1105, 355);
     const auto& afs = rig.engine.engine().analogFilter();
     CHECK_FALSE(shell.command({"mixer.filter", 16}));
-    tap(164, 420);
+    tap(215, 356); // gap between HP CUE and FILTER on channel 1
+    CHECK(afs.route() == engine::afs::Route::Master);
+    CHECK(rig.engine.engine().cueSelection().pads == 8);
+    tap(265, 356);
+    CHECK(rig.engine.engine().cueSelection().pads == 8);
     rig.run(6);
     CHECK(afs.track() == 0);
     CHECK_FALSE(afs.active());
     REQUIRE(shell.command({"afs.toggleActive"}));
     rig.run(8);
     REQUIRE(afs.active());
-    tap(794, 420);
+    tap(893, 356);
     rig.run(8);
     REQUIRE(afs.deckGroup() == 5);
     REQUIRE(rig.bus.undo());
@@ -2212,15 +2460,15 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(shell.values().get("routing.assign", 0) == 0);
     REQUIRE(shell.open("home"));
     draw();
-    tap(164, 420);
+    tap(265, 356);
     rig.run(8);
     CHECK(afs.track() == 2);
     CHECK(afs.deckGroup() == 0);
-    tap(794, 420);
+    tap(893, 356);
     rig.run(8);
     CHECK_FALSE(afs.active());
     CHECK(afs.route() == engine::afs::Route::Master);
-    tap(894, 420);
+    tap(790, 420); // left half of the full-width FX target
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Track);
     CHECK(shell.state().selectedTrack == 3);
@@ -2233,8 +2481,8 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     shell.values().set("xy.bypass", 0, 1);
     tap(696, 595);
     REQUIRE(shell.current().id == "xyfx");
-    CHECK(shell.values().get("xy.output", 0) == 0);
-    CHECK(shell.values().get("xy.tracks", 0) == -1);
+    CHECK(shell.values().get("xy.output", 0) == 1);
+    CHECK(shell.values().get("xy.tracks", 0) == 3);
     CHECK(shell.values().get("xy.bypass", 0) == 1);
     CHECK(drew("HP / LINK CUE"));
     CHECK_FALSE(drew("PATTERN"));
@@ -2243,19 +2491,22 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     draw();
     tap(696, 595);
     REQUIRE(shell.current().id == "xyfx");
+    CHECK(shell.values().get("xy.output", 0) == 1);
+    CHECK(shell.values().get("xy.tracks", 0) == 3);
+    CHECK(shell.values().get("xy.bypass", 0) == 1);
     REQUIRE(shell.open("mixer"));
     draw();
     tap(1060, 600);
     CHECK(drew("EXTERNAL"));
-    tap(164, 420);
+    tap(265, 356);
     rig.run(6);
     REQUIRE(afs.track() == 0);
-    tap(794, 420); // a group would destroy physical pair isolation
+    tap(893, 356); // a group would destroy physical pair isolation
     rig.run(6);
     CHECK(afs.track() == 0);
     CHECK(afs.deckGroup() == 0);
-    CHECK(drew("LINK CUE"));
-    tap(825, 600);
+    CHECK(drew("HP / LINK CUE"));
+    tap(660, 94);
     REQUIRE(shell.current().id == "mixer.cue");
     tap(384, 470);
     CHECK(rig.engine.engine().cueSelection().blend == 50);
@@ -2263,9 +2514,22 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(rig.engine.engine().cueSelection().blend == base::CueSelection::kSplit);
     REQUIRE(shell.open("home"));
     draw();
-    tap(462, 600);
+    tap(581, 600);
     REQUIRE(shell.current().id == "mixer.busFx");
-    CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::SendB);
+    CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Master);
+    tap(1120, 240);
+    REQUIRE(shell.current().id == "mixer.meter");
+    CHECK(drew("CLOCK"));
+    CHECK_FALSE(drew("SCENE"));
+    shell.back();
+    draw();
+    REQUIRE(shell.current().id == "mixer.busFx");
+    CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Master);
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(328, 600);
+    REQUIRE(shell.current().id == "mixer.busFx");
+    CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Send);
     CHECK(drew("CLOCK"));
     CHECK_FALSE(drew("SCENE"));
     REQUIRE(shell.open("home"));
@@ -2578,7 +2842,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     CHECK_FALSE(rig.status(2).playing);
     CHECK(rig.status(1).playing);
     tap(1090, 500);
-    CHECK(shell.values().get("track.mute", shell.state().trackScope(3)) == 1);
+    CHECK(shell.values().get("track.mute", shell.state().trackScope(3)) == 0);
     CHECK(shell.values().get("track.mute", shell.state().trackScope(1)) == 0);
     tap(1200, 300);
     CHECK(rig.status(0).loop.active);
@@ -2650,7 +2914,7 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     CHECK(rig.left.back() == 0);
     CHECK_FALSE(shell.command({"mixer.line", 6, 100}));
     CHECK_FALSE(shell.command({"mixer.line", 5, 128}));
-    tap(920, 600);
+    tap(445, 600);
     REQUIRE(shell.current().id == "mixer.line");
     tap(1150, 295);
     REQUIRE(engine.lineInput().route == 5);
@@ -2750,8 +3014,8 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     CHECK(engine.lineInput().route == 5);
     tap(115, 295);
     CHECK(engine.lineInput().route == 0);
-    tap(450, 580);
-    REQUIRE(shell.current().id == "mixer");
+    tap(150, 580);
+    REQUIRE(shell.current().id == "home");
     tap(1060, 600);
     CHECK_FALSE(shell.command({"mixer.line", 5, 100}));
     CHECK(shell.command({"mixer.line", 3, 100}));

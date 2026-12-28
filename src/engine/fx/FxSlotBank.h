@@ -41,6 +41,7 @@
 #include "fx/FxMode.h"
 #include "fx/FxProcessor.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <memory>
@@ -182,10 +183,10 @@ public:
                 p->setRestLevel(level);
     }
     bool sendIdle() const noexcept { return busIdle(base::kSendFxSlots); }
-    bool masterIdle() const noexcept { return busIdle(base::kMasterFxSlots); }
+    bool masterIdle() const noexcept { return busIdle(base::kLiveMasterFxSlots); }
     // The MASTER FX's own delay in frames (a look-ahead: COMPRESSOR's LOOK AHEAD, a plug-in's reported latency): every
     // running, unbypassed master slot's, summed. Audio thread (SamplingStage's RESAMPLE latency).
-    int masterLatency() const noexcept { return busLatency(base::kMasterFxSlots); }
+    int masterLatency() const noexcept { return busLatency(base::kLiveMasterFxSlots); }
     // The same of a track's insert FX (SamplingStage's track SOURCE).
     int insertLatency(int track) const noexcept
     {
@@ -228,10 +229,10 @@ public:
     {
         reorder(sendB_, base::inOrder(base::kSendBFxSlots, sendB));
         reorder(send_, base::inOrder(base::kSendFxSlots, send));
-        reorder(master_, base::inOrder(base::kMasterFxSlots, master));
+        reorder(master_, base::liveMasterOrder(master));
     }
     bool processSend(float* l, float* r) noexcept { return processBus(send_, l, r); }
-    void processMaster(float* l, float* r) noexcept { processBus(master_, l, r); }
+    void processMaster(float* l, float* r) noexcept { processBus<true>(master_, l, r); }
     // Only the metered dynamic EQ writes this ring. Readers take a short window on the UI thread.
     const base::capture::CaptureRing& eqInput() const noexcept { return eqInput_; }
     void publish(FxMeterFeed&) noexcept;
@@ -366,7 +367,7 @@ private:
         for (auto& g : bus.gain)
             g *= g * (3.0f - 2.0f * g);
     }
-    template <std::size_t N>
+    template <bool Master = false, std::size_t N>
     bool processBus(BusChain<N>& bus, float* l, float* r) noexcept
     {
         bool active = false;
@@ -386,6 +387,27 @@ private:
             auto& p = slot(s);
             if (! p.idle())
             {
+                // Reorder through dry on the master. Fade each input too
+                // so a delay cannot record a step when its neighbours change.
+                if constexpr (Master)
+                    if (dipping)
+                    {
+                        std::array<float, base::kBlockFrames> dryL, dryR;
+                        std::copy_n(l, base::kBlockFrames, dryL.begin());
+                        std::copy_n(r, base::kBlockFrames, dryR.begin());
+                        fade();
+                        if (s == metered_)
+                            captureEq(p, l, r);
+                        active |= p.process(l, r, ctx_);
+                        for (std::size_t i = 0; i < bus.gain.size(); ++i)
+                        {
+                            const float wet = bus.gain[i];
+                            const float dry = 1.0f - wet * wet; // input already faded
+                            l[i] = wet * l[i] + dry * dryL[i];
+                            r[i] = wet * r[i] + dry * dryR[i];
+                        }
+                        continue;
+                    }
                 if (dipping)
                     fade();
                 if (s == metered_)
@@ -395,7 +417,8 @@ private:
         }
         if (dipping)
         {
-            fade();
+            if constexpr (! Master)
+                fade();
             if (bus.dip.state() == dsp::MuteSmoother::Closed)
             {
                 bus.running = bus.wanted;
@@ -407,7 +430,7 @@ private:
     int dipSamples_ = 1;
     BusChain<base::kSendBFxSlots.size()> sendB_ {base::kSendBFxSlots, base::kSendBFxSlots, {}, {}};
     BusChain<base::kSendFxSlots.size()> send_ {base::kSendFxSlots, base::kSendFxSlots, {}, {}};
-    BusChain<base::kMasterFxSlots.size()> master_ {base::kMasterFxSlots, base::kMasterFxSlots, {}, {}};
+    BusChain<base::kLiveMasterFxSlots.size()> master_ {base::kLiveMasterFxSlots, base::kLiveMasterFxSlots, {}, {}};
     ::fx::ProcessContext ctx_{44100.0, 120.0, false, 0u, {}, 0};
     std::array<SlotParams, kFxSlots> state_{};
     std::array<::fx::HostedEffect*, kFxSlots> plugins_{};

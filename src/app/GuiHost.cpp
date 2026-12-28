@@ -6,6 +6,7 @@
 #include "app/PluginHost.h"
 #include "app/MidiMap.h"
 #include "app/PowerHost.h"
+#include "app/SettingsValues.h"
 #include "app/SurfaceHost.h"
 #include "app/UiSync.h"
 #include "app/WebDisplay.h"
@@ -148,8 +149,24 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
     cfg.views = [this](std::string_view name) { return router_.view(name); };
     shell_ = std::make_unique<gui::Shell>(std::move(cfg));
     context_.host = shell_.get();
-    if (context_.plugins != nullptr)
-        values_.setTrackTypeGuard([this](int scene, int track) {
+    if (context_.plugins || context_.decks)
+        values_.setTrackTypeGuard([this](int scene, int track, bool plugin) {
+            if (context_.engine && context_.engine->engine().lineInput().route == track + 1)
+            {
+                shell_->showToast("Disconnect IN 1-2 from this channel first");
+                return false;
+            }
+            if (context_.decks && (! context_.settings || context_.settings->get("deck.loadLock", 0) >= 0.5f))
+            {
+                const auto player = context_.decks->status(scene, track);
+                if (player.playing || player.waiting || player.cueing)
+                {
+                    shell_->showToast("Pause the deck before changing source");
+                    return false;
+                }
+            }
+            if (! plugin || ! context_.plugins)
+                return true;
             const auto& current =
                 bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
             if (current.plugin.id.empty())

@@ -27,6 +27,9 @@ inline constexpr std::array kSendFxSlots{FxSlot::Send, FxSlot::Send2, FxSlot::Se
 inline constexpr std::array kSendBFxSlots{FxSlot::SendB1, FxSlot::SendB2, FxSlot::SendB3, FxSlot::SendB4};
 inline constexpr std::array kMasterFxSlots{FxSlot::Master, FxSlot::Master2, FxSlot::Master3,
                                          FxSlot::Master4, FxSlot::Master5, FxSlot::Master6};
+// Keep the six saved addresses intact for existing projects. Only four run in DriftMix.
+inline constexpr std::array kLiveMasterFxSlots{FxSlot::Master, FxSlot::Master2, FxSlot::Master3, FxSlot::Master4};
+constexpr bool inactiveMaster(FxSlot slot) noexcept { return slot == FxSlot::Master5 || slot == FxSlot::Master6; }
 enum class FxScope : std::uint8_t { Track, Send, SendB, Master };
 constexpr FxScope effectScope(FxSlot slot) noexcept
 {
@@ -76,6 +79,15 @@ constexpr std::array<FxSlot, N> inOrder(const std::array<FxSlot, N>& slots,
     for (std::size_t i = 0; i < N; ++i)
         out[i] = slots[places[i]];
     return out;
+}
+constexpr auto liveMasterOrder(const MasterOrder& order) noexcept
+{
+    auto live = kLiveMasterFxSlots;
+    std::size_t i = 0;
+    for (const auto slot : inOrder(kMasterFxSlots, order))
+        if (! inactiveMaster(slot))
+            live[i++] = slot;
+    return live;
 }
 constexpr FxSlot insertFxSlot(int unit) noexcept { return kInsertFxSlots[static_cast<std::size_t>(unit)]; }
 constexpr int insertFxUnit(FxSlot slot) noexcept

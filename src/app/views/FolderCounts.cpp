@@ -3,6 +3,10 @@
 #include "domain/Projects.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/library/AudioFile.h"
+#include "services/library/AnalysisLoad.h"
+
+#include <chrono>
+#include <thread>
 #include "services/library/SampleLibrary.h"
 #include "services/library/Workers.h"
 
@@ -45,7 +49,7 @@ std::optional<std::size_t> countFiles(const fs::path& path)
 
 std::string_view FolderCounts::label(Cell& cell, const fs::path& path, View view, lib::Workers& workers,
                                      std::function<void()> redraw, std::string_view prefix,
-                                     std::span<const fs::path> older)
+                                     std::span<const fs::path> older, std::shared_ptr<const lib::AnalysisLoad> load)
 {
     if (cell)
         return *cell;
@@ -55,10 +59,26 @@ std::string_view FolderCounts::label(Cell& cell, const fs::path& path, View view
     cell = std::make_shared<std::string>(prefix);
     auto result = std::make_shared<std::optional<std::size_t>>();
     std::weak_ptr<std::string> row = cell;
-    workers.run([result, path, view, row, older = std::vector(older.begin(), older.end())] {
-        if (! row.expired())
-            *result = view == View::Files ? countFiles(path)
-                                          : lib::SampleLibrary::countChildren(path, view == View::LibraryRoot, older);
+    workers.run([result, path, view, row, load, older = std::vector(older.begin(), older.end())] {
+        if (row.expired())
+            return;
+        if (view == View::Files)
+        {
+            *result = countFiles(path);
+            return;
+        }
+        std::stop_source stop;
+        unsigned batch = 0;
+        const lib::DirectoryRead options {true, [&] {
+            if (++batch % 32 == 0)
+            {
+                if (row.expired() || (load && (load->hold() || load->active())))
+                    stop.request_stop();
+                else
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }};
+        *result = lib::SampleLibrary::countChildren(path, view == View::LibraryRoot, older, stop.get_token(), options);
     }, [result, row, redraw = std::move(redraw), busy = busy_] {
         *busy = false;
         if (const auto value = row.lock(); value && *result)

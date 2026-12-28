@@ -36,7 +36,7 @@ public:
     explicit ModelParamSource(edit::CommandBus& bus, const int* pattern = nullptr) noexcept : bus_(bus), pattern_(pattern)
     {
     }
-    void setTrackTypeGuard(std::function<bool(int, int)> guard) { trackTypeGuard_ = std::move(guard); }
+    void setTrackTypeGuard(std::function<bool(int, int, bool)> guard) { trackTypeGuard_ = std::move(guard); }
     void setFallback(gui::ParamSource* f) noexcept { fallback_ = f; }
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
     // A TRACK TYPE change took this many devices out of the track's chain, which is shorter now.
@@ -86,7 +86,7 @@ private:
     const model::StepLock* lockAt(const params::ParamSpec&, std::uint16_t scope, int step) const;
     edit::CommandBus& bus_;
     const int* pattern_;
-    std::function<bool(int, int)> trackTypeGuard_;
+    std::function<bool(int, int, bool)> trackTypeGuard_;
     gui::ParamSource* fallback_ = nullptr;
 };
 } // namespace app

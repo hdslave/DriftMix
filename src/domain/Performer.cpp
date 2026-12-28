@@ -716,17 +716,19 @@ bool Performer::onEngineEvent(const engine::EngineEvent& e)
 bool Performer::muteOthers(int scene, int track)
 {
     const auto& p = bus_.project();
-    const int me = wrap(track, base::kTracks);
+    if (! base::deckIndex(track))
+        return false;
+    const int me = track;
     const int pattern = currentPattern();
     const auto muted = [&](int t) { return mutes::on(p, mutes::Flag::Mute, scene, pattern, t); };
     bool othersMuted = true;
-    for (int t = 0; t < base::kTracks; ++t)
+    for (int t = 0; t < base::kDecks; ++t)
         if (t != me && ! muted(t))
             othersMuted = false;
-    // The others all muted (and this one playing): the same gesture again unmutes every track (A p.89).
+    // The others all muted (and this one playing): the same gesture again unmutes all four channels (A p.89).
     const bool unmuteAll = othersMuted && ! muted(me);
     std::uint16_t set = 0, clear = 0;
-    for (int t = 0; t < base::kTracks; ++t)
+    for (int t = 0; t < base::kDecks; ++t)
     {
         const bool want = unmuteAll ? false : t != me;
         if (muted(t) != want)

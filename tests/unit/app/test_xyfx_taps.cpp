@@ -137,20 +137,20 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
         REQUIRE(tracks() == -1.0f);
         REQUIRE(bypass() == 0.0f);
         path({{1000, 222}});
-        path({{320, 512}}); // bottom left, track 1
+        path({{320, 320}}); // top left, channel 1
         CHECK(tracks() == 1.0f);
-        path({{760, 296}}); // top right, track 16
-        CHECK(tracks() == 32769.0f);
+        path({{760, 480}}); // bottom right, channel 4
+        CHECK(tracks() == 9.0f);
         path({{784, 222}}); // BYPASS keeps the custom selection
         CHECK(bypass() == 1.0f);
-        CHECK(tracks() == 32769.0f);
+        CHECK(tracks() == 9.0f);
         path({{780, 588}});
         path({{1000, 222}});
         path({{784, 222}});
         CHECK(bypass() == 0.0f);
-        CHECK(tracks() == 32769.0f);
-        path({{320, 512}});
-        CHECK(tracks() == 32768.0f);
+        CHECK(tracks() == 9.0f);
+        path({{320, 320}});
+        CHECK(tracks() == 8.0f);
         path({{492, 222}});
         CHECK(tracks() == -2.0f);
         path({{636, 222}});
@@ -170,7 +170,7 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
         CHECK(host.router().values().get("xy.touch", 0) == 0.0f);
         CHECK(effect() == 0);
         path({{780, 588}}); // DONE restores the live pad
-        path({{320, 512}});
+        path({{320, 320}});
         CHECK(host.router().values().get("xy.x", 0) < 0.2f);
         CHECK(tracks() == -1.0f);
     }

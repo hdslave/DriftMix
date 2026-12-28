@@ -38,7 +38,9 @@ struct BrowseView
     bool canTrash = false;
     bool canRename = false;
     bool assignedEmpty = true;              // the selected track has no sample (ASSIGNED SAMPLE, UNLOAD disabled)
-    bool deck = false;
+    std::uint64_t mediaRevision = 0;
+    unsigned deckTargets = 0; // song players, excluding any live input
+    bool deck = false, sample = false;
     bool locked = false;
     bool line = false;
     bool linkSend = false;

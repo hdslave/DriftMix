@@ -283,6 +283,8 @@ bool placeFxDevice(edit::CommandBus& bus, int scene, int track, base::FxSlot slo
 {
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return false;
+    if (base::inactiveMaster(slot) || base::inactiveMaster(destination))
+        return false;
     return onChain(bus.project(), slot, scene, track, [&](const auto& slots, const auto& stored, const auto& value) {
         const auto before = base::validOrder(stored);
         auto order = before;
@@ -296,6 +298,21 @@ bool placeFxDevice(edit::CommandBus& bus, int scene, int track, base::FxSlot slo
             std::iter_swap(position, position + direction);
         // Empty places (an imported FX1 left OFF) go behind the devices, so a move never leaves a gap in the chain.
         std::stable_partition(order.begin(), order.end(), occupied);
+        if (base::effectScope(slot) == base::FxScope::Master)
+        {
+            // Keep legacy devices in their saved positions. Only visible
+            // devices participate in the move, even for interleaved orders.
+            auto restored = before;
+            auto position = restored.begin();
+            for (auto index : order)
+                if (! base::inactiveMaster(slots[index]))
+                {
+                    while (base::inactiveMaster(slots[*position]))
+                        ++position;
+                    *position++ = index;
+                }
+            order = restored;
+        }
         if (order == before)
             return false;
         return bus.execute(edit::makeSetValue("MOVE DEVICE", value, order, edit::Coalesce::No));
@@ -346,7 +363,8 @@ bool moveFxDevice(edit::CommandBus& bus, int scene, int track, base::FxSlot slot
         const auto size = static_cast<std::ptrdiff_t>(chain.size());
         // The neighbouring device, past any empty place: a device never moves behind the end of the chain.
         for (auto to = std::ranges::find(chain, slot) - chain.begin() + direction; to >= 0 && to < size; to += direction)
-            if (const auto other = chain[static_cast<std::size_t>(to)]; holdsDevice(bus.project(), other, scene, track))
+            if (const auto other = chain[static_cast<std::size_t>(to)];
+                ! base::inactiveMaster(other) && holdsDevice(bus.project(), other, scene, track))
                 return placeFxDevice(bus, scene, track, slot, other);
         return false;
     });

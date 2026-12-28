@@ -11,6 +11,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/screens/plugin/PluginView.h"
 #include "gui/screens/touchstrip/TouchStripView.h"
@@ -289,11 +290,11 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
                     host_->selectTrack(t);
                 return true;
             }
-    // HOME's MASTER meter opens MASTER METER, as MIXER's does; its back arrow comes back here.
+    // Keep the grid shortcut consistent with the performance screen.
     if (home && touch::isTouch(e) && e.value == touch::kDown &&
         contains(L::bodyRects(BodyTemplate::ContentMeter).meter, touch::x(e), touch::y(e)))
     {
-        host_->open("mixer.meter");
+        openBusChain(*host_, base::FxScope::Master);
         return true;
     }
     return false;

@@ -289,7 +289,7 @@ struct EffectsPart
         slots.trackOrder = base::inOrder(base::kInsertFxSlots, current.tracks[static_cast<std::size_t>(track)].insertOrder);
         slots.sendBOrder = base::inOrder(base::kSendBFxSlots, current.sendBOrder);
         slots.sendOrder = base::inOrder(base::kSendFxSlots, current.sendOrder);
-        slots.masterOrder = base::inOrder(base::kMasterFxSlots, current.masterOrder);
+        slots.masterOrder = base::liveMasterOrder(current.masterOrder);
         const auto hashOrder = [&h](const auto& chain) {
             for (const auto slot : chain)
                 h = (h ^ static_cast<std::uint32_t>(slot)) * 16777619u;

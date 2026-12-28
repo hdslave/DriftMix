@@ -1,8 +1,7 @@
-// MASTER METER (screen `mixer.meter`, parent MIXER: a tap on MIXER's MASTER meter opens it). Template Full, context bar
-// menu. Knob strip MASTER METER: TARGET, TP CEILING, HISTORY, RANGE, PEAK HOLD, MEASURE (MasterMeterParams.h); SHIFT
-// page MASTER · METER: MASTER volume, the analog filter's ACTIVE, DRIVE and HP CUTOFF, and METER, the signal everything
-// but the two filter meters is of: MAIN OUT, the master DriftNet sends, a track, the external inputs. Reads view
-// "meter.master" (MasterMeterView.h); while it is open it sends `meter.keepAlive` (the engine measures only then).
+// MASTER METER opens from the master device chain. The selector and knob 1
+// choose MAIN OUT, DriftNet, a mixer channel or the external input.
+// SHIFT + knob 6 adjusts the loudness target.
+// The page keeps the meter engine active only while it is visible.
 //
 // Body (canvas lpx; content y 152–632), the big picture first, every reading to one decimal:
 //   HEADLINE y 152–236   five compact tiles, a bar down each one's edge in its reading's zone: INTEGRATED (the
@@ -150,6 +149,12 @@ public:
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
+        if (host_ && e.control == hal::Control::Selector && e.kind == hal::ControlEvent::Kind::Turn)
+        {
+            auto& values = host_->values();
+            values.set("meter.output", 0, values.get("meter.output", 0) + static_cast<float>(e.value));
+            return true;
+        }
         if (host_ == nullptr || ! touch::isTouch(e) || e.value != touch::kDown)
             return false;
         const float x = touch::x(e), y = touch::y(e);
@@ -788,8 +793,8 @@ std::unique_ptr<Widget> makeMasterMeterPage(const ScreenSpec&, const BodyArgs& a
 
 constexpr StripSpec kMeterStrip {
     .tab = "MASTER METER",
-    .columns = {"meter.target", "meter.ceiling", "meter.time", "meter.range", "meter.hold", "meter.measure"},
-    .shiftColumns = {"project.masterVolume", "afs.active", "afs.drive", "afs.hpCutoff", "meter.output"},
+    .columns = {"meter.output", "meter.ceiling", "meter.time", "meter.range", "meter.hold", "meter.measure"},
+    .shiftColumns = {"project.masterVolume", "afs.active", "afs.drive", "afs.hpCutoff", "meter.output", "meter.target"},
     .shiftTab = "MASTER \xC2\xB7 METER"};
 } // namespace
 

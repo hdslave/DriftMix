@@ -8,8 +8,8 @@
 //   meter.range    RANGE       the level meters' span below 0 dBFS: 60, 48, 36, 24 dB (default 60; less is finer)
 //   meter.hold     PEAK HOLD   how long the held peak and the clip lamp stay: 1 S, 2 S, 5 S, 10 S, HOLD (until RESET)
 //   meter.measure  MEASURE     when INTEGRATED, the range and the maxima grow: ALWAYS or PLAYING (the sequencer runs)
-// On the SHIFT page of both pages:
-//   meter.output   METER       the signal measured: MAIN OUT, DRIFTNET (the master DriftNet sends), TRACK 1 … 16 (after the
+// Also accessible from the selector and first knob on LEVELS:
+//   meter.output   SOURCE      the signal measured: MAIN OUT, DRIFTNET (the master DriftNet sends), DECK 1 … 4 (after the
 //                              fader), EXT IN 1-2 (the unit's inputs). A session value: a start measures MAIN OUT again
 // STEREO IMAGE's own (it shares PEAK HOLD, for the field's outline, and MEASURE):
 //   meter.source   SOURCE      the point of the master it looks at: OUTPUT, POST FILTER, PRE FILTER (default OUTPUT)

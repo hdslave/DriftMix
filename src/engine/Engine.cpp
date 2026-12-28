@@ -233,7 +233,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
     {
         const auto& tr = im.tracks[static_cast<std::size_t>(t)];
         using F = notes::TrackField;
-        router_.setTrackParam(s, t, F::Type, static_cast<float>(model::TrackType::Deck));
+        router_.setTrackParam(s, t, F::Type, static_cast<float>(model::mixerSource(tr.type) ? tr.type : model::TrackType::Deck));
         router_.setTrackParam(s, t, F::TriggerMode, static_cast<float>(tr.triggerMode));
         router_.setTrackParam(s, t, F::ChokeGroup, tr.chokeGroup);
         router_.setTrackParam(s, t, F::Input, tr.input);

@@ -179,8 +179,9 @@ constexpr SectionSpec kMidi[] = {
 };
 
 constexpr RowSpec kPadGuide[] = {
-    {kInfo, "PLAY / TRACK", {}, {}, "=PLAY / PAUSE DECKS 1-4"},
-    {kInfo, "MUTE", {}, {}, "=MUTE DECKS 1-4"},
+    {kInfo, "PLAY", {}, {}, "=PLAY / PAUSE OR TRIGGER"},
+    {kInfo, "TRACK", {}, {}, "=SELECT ONLY"},
+    {kInfo, "MUTE", {}, {}, "=MUTE CHANNELS 1-4"},
     {kInfo, "SLICE", {}, {}, "=HOT CUES 1-4"},
     {kInfo, "SCALE", {}, {}, "=0 TO +3 / SHIFT 0 TO -3"},
     {kValue, "TRACK PAD BEHAVIOR", "pads.trackMode"},

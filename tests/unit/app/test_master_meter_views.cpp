@@ -323,9 +323,9 @@ TEST_CASE("MASTER METER views: METER picks the signal, starts over with it and i
         int track;
         int source;
     } picks[] = {{1, "DRIFTNET", MeterSignal::DriftNet, 0, static_cast<int>(MeterSource::DriftNetPost)},
-                 {2, "TRACK 1", MeterSignal::Track, 1, static_cast<int>(MeterSource::Track1)},
-                 {17, "TRACK 16", MeterSignal::Track, 16, static_cast<int>(MeterSource::Track1) + 15},
-                 {18, "EXT IN 1-2", MeterSignal::ExtIn, 0, static_cast<int>(MeterSource::ExtIn)}};
+                 {2, "DECK 1", MeterSignal::Track, 1, static_cast<int>(MeterSource::Track1)},
+                 {5, "DECK 4", MeterSignal::Track, 4, static_cast<int>(MeterSource::Track1) + 3},
+                 {6, "EXT IN 1-2", MeterSignal::ExtIn, 0, static_cast<int>(MeterSource::ExtIn)}};
     for (const auto& pick : picks)
     {
         CAPTURE(pick.name);
@@ -441,11 +441,11 @@ TEST_CASE("OSCILLOSCOPE views: INPUT 1 is METER's own choice, INPUT 2 its own; t
     CHECK(text(r.router, "meter.scopeTrigger") == "INPUT 1");
     CHECK(text(r.router, "meter.scopeChannel") == "L + R");
     v.set("meter.output", 0, 4.0f);
-    CHECK(text(r.router, "meter.scope1") == "TRACK 3");
+    CHECK(text(r.router, "meter.scope1") == "DECK 3");
     v.set("meter.scope1", 0, 18.0f);
     CHECK(text(r.router, "meter.output") == "EXT IN 1-2");
-    for (const auto& [value, name] : {std::pair {1.0f, "MAIN OUT"}, {2.0f, "DRIFTNET"}, {3.0f, "TRACK 1"},
-                                      {18.0f, "TRACK 16"}, {19.0f, "EXT IN 1-2"}, {99.0f, "EXT IN 1-2"}})
+    for (const auto& [value, name] : {std::pair {1.0f, "MAIN OUT"}, {2.0f, "DRIFTNET"}, {3.0f, "DECK 1"},
+                                      {6.0f, "DECK 4"}, {7.0f, "EXT IN 1-2"}, {99.0f, "EXT IN 1-2"}})
     {
         v.set("meter.scope2", 0, value);
         CHECK(text(r.router, "meter.scope2") == name);
@@ -758,7 +758,7 @@ TEST_CASE("Analysis uses the selected meter in stereo, holds a window and hands 
     CHECK(v->serial == serial);
     CHECK(v->pitchHz == Catch::Approx(439.75).margin(0.005));
 
-    values.set("meter.output", 0, 18);
+    values.set("meter.output", 0, 6);
     r.play(3);
     CHECK_FALSE(v->held);
     CHECK_FALSE(v->ready);

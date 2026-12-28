@@ -1,12 +1,10 @@
-// DriftMix's two performance views share the same deck order and transport targets.
-#include "base/XyTracks.h"
+// One performance surface for the four mixer channels.
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/effects/ChainScreens.h"
-#include "gui/screens/mixer/FaderTouch.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/xfader/XfaderView.h"
@@ -26,7 +24,7 @@ using Kind = hal::ControlEvent::Kind;
 constexpr float kPitch = 314, kWidth = 306, kTop = 239, kBottom = 525;
 constexpr RectF card(int t) { return {16 + kPitch * static_cast<float>(t - 1), layout::contentTop, kWidth, 402}; }
 constexpr RectF action(int i) { return {16 + static_cast<float>(i) * 125, 566, 121, 66}; }
-enum Key { Play, Sync, Mute, Phones, Filter, Fx, Load };
+enum Key { Play, Sync, Phones, Filter, Fx, Load };
 constexpr RectF button(float x, Key key)
 {
     // The transport stays at the bottom, away from both the fader and the load target.
@@ -34,19 +32,20 @@ constexpr RectF button(float x, Key key)
     {
     case Play: return {x + 102, 458, 112, 84};
     case Sync: return {x + 220, 458, 76, 84};
-    case Mute: return {x + 102, 326, 94, 60};
-    case Phones: return {x + 202, 326, 94, 60};
-    case Filter: return {x + 102, 392, 94, 60};
-    case Fx: return {x + 202, 392, 94, 60};
+    case Phones: return {x + 102, 326, 94, 60};
+    case Filter: return {x + 202, 326, 94, 60};
+    case Fx: return {x + 102, 392, 194, 60};
     case Load: return {x + 211, 162, 85, 52};
     }
     return {};
 }
-static_assert(button(0, Play).y > button(0, Filter).y + button(0, Filter).h);
+static_assert(button(0, Filter).x > button(0, Phones).x + button(0, Phones).w);
+static_assert(button(0, Fx).y > button(0, Filter).y + button(0, Filter).h);
+static_assert(button(0, Play).y > button(0, Fx).y + button(0, Fx).h);
 static_assert(button(0, Sync).x > button(0, Play).x + button(0, Play).w);
-constexpr int kCueKey = 6, kInputKey = 7;
-constexpr std::string_view kActions[] = {"MIXER", "MIDI SEQ", "SEND A", "SEND B", "MASTER", "MASTER XY",
-                                         "LINK CUE", "IN 1-2", "INTERNAL", "SYNC I/O"};
+constexpr int kInputKey = 3;
+constexpr std::string_view kActions[] = {"SOURCE", "MIDI SEQ", "FX", "IN 1-2", "MASTER", "MASTER XY",
+                                         "4 WAVES", "2 WAVES", "INTERNAL", "SYNC I/O"};
 constexpr float marker(float volume) { return kBottom - (kBottom - kTop) * volume / 127.0f; }
 
 void meter(DrawList& dl, const UiContext& ctx, const EngineFeeds::Level& level, RectF r)
@@ -69,7 +68,7 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
     dl.fill({x + 102, 222, 194, 97}, p.bg, 5);
     if (! song.ready())
     {
-        const auto text = song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
+        const auto text = song.plugin ? "INSTRUMENT" : song.sample ? "SAMPLE" : song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
                           song.state == DeckView::State::Loading ? "LOADING" : "EMPTY";
         dl.text(x + 199, CapMid {271}, Align::Centre, TextStyleId::Label, p.text2, text);
         return;
@@ -140,7 +139,7 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
 class Console final : public Widget
 {
 public:
-    Console(ScreenHost* host, bool mixer) : host_(host), mixer_(mixer) {}
+    explicit Console(ScreenHost* host) : host_(host) {}
     RectF bounds() const noexcept override { return layout::bodyRects(BodyTemplate::Full).content; }
     bool dirty(double now) const override { return now < painted_ || now - painted_ >= 40; }
 
@@ -169,39 +168,46 @@ public:
                 dl.stroke(r, ink, 3, 8);
             dl.fill({x + 11, 163, 7, 24}, ink, 3);
             FixedText<24> label;
-            label.format("DECK %d", t);
+            label.format("%s %d", d.line ? "IN" : d.plugin ? "PLUG" : d.sample ? "SMPL" : "DECK", t);
             dl.text(x + 25, CapMid {175}, Align::Left, TextStyleId::BodyStrong, p.text1, label.view());
             const auto bit = 1u << (t - 1);
             const bool pfl = (phones.pads & bit) != 0;
             const bool muted = trackFlag(*host_, "track.mute", t);
             const bool assigned = mixer && (mixer->filterDecks & bit);
-            if (external)
+            if (muted)
+                label.set("MUTED");
+            else if (external)
                 label.format("OUT %d-%d", t * 2 - 1, t * 2);
             else if (xf && xf->enabled)
                 label.set((xf->groupB & bit) != 0 ? "SIDE B" : "SIDE A");
             else
                 label.set("THRU");
-            dl.text(x + 201, CapMid {175}, Align::Right, TextStyleId::Caption, p.text2, label.view());
+            dl.text(x + 201, CapMid {175}, Align::Right, TextStyleId::Caption, muted ? p.rec : p.text2, label.view());
             char buf[128];
-            const auto name = TrackTile::middleTruncate(d.name.empty() ? "No song" : d.name, 188,
+            const auto emptyName = d.plugin ? "Select plugin" : d.sample ? "No sample" : "No song";
+            const auto name = TrackTile::middleTruncate(d.name.empty() ? emptyName : d.name, 188,
                                                         TextStyleId::Label, ctx.measure, buf, sizeof buf);
             dl.text(x + 12, CapMid {204}, Align::Left, TextStyleId::Label, p.text1, name);
-            Button::draw(dl, ctx, button(x, Load), {d.line ? "IN 1-2" : "LOAD", ButtonStyle::Plain});
+            Button::draw(dl, ctx, button(x, Load), {d.line ? "IN 1-2" : d.plugin ? "PICK" : "LOAD", ButtonStyle::Plain});
             strip(dl, ctx, t, x, selected, ink);
-            if (! mixer_)
-                timeline(dl, ctx, d, x, ink);
+            timeline(dl, ctx, d, x, ink);
             const auto key = [&](Key which, std::string_view text, bool on, std::uint32_t colour) {
                 const auto b = button(x, which);
                 draw::controlFace(dl, p, b, on ? colour : p.surface2, tokens::radiusS);
                 dl.text(b.x + b.w / 2, CapMid {b.y + b.h / 2}, Align::Centre, TextStyleId::Label,
                         on ? p.bg : p.text1, text);
             };
-            key(Mute, muted ? "MUTED" : "MUTE", muted, p.rec);
             key(Phones, "HP CUE", pfl, p.warn);
             key(Filter, "FILTER", assigned && mixer->filterActive, p.accent);
             if (assigned && ! mixer->filterActive)
                 dl.stroke(button(x, Filter), p.accent, 3, tokens::radiusS);
             key(Fx, "FX", false, p.accent);
+            if (d.plugin || d.sample)
+            {
+                Button::draw(dl, ctx, button(x, Play), {"EDIT", ButtonStyle::Primary});
+                Button::draw(dl, ctx, button(x, Sync), {"SEQ", ButtonStyle::Plain});
+                continue;
+            }
             if (d.line)
                 Button::draw(dl, ctx, button(x, Play), {"LIVE", ButtonStyle::Primary});
             else if (d.state == DeckView::State::Empty || d.state == DeckView::State::Failed)
@@ -215,13 +221,10 @@ public:
         }
         for (int i = 0; i < static_cast<int>(std::size(kActions)); ++i)
         {
-            const bool input = i == kInputKey && mixer_;
+            const bool input = i == kInputKey;
             const bool fifth = input && line == base::LineInput::kThru;
-            const auto text = i == 0 && mixer_ ? "DECKS" : i == kCueKey && ! mixer_ ? "4 WAVES" :
-                              i == kInputKey && ! mixer_ ? "2 WAVES" : fifth ? "5 THRU" :
-                              i == 8 && external ? "EXTERNAL" : kActions[i];
-            const bool lit = (i == 8 && external) || (input && line != 0) || (i == kCueKey && mixer_ &&
-                             (phones.input == base::CueInput::Link || phones.input == base::CueInput::LinkSend));
+            const auto text = fifth ? "5 THRU" : i == 8 && external ? "EXTERNAL" : kActions[i];
+            const bool lit = (i == 8 && external) || (input && line != 0);
             Button::draw(dl, ctx, action(i), {text, lit ? ButtonStyle::Primary : ButtonStyle::Plain});
             if (fifth)
                 meter(dl, ctx, host_->feeds().track(line), {action(i).x + 7, 613, action(i).w - 14, 18});
@@ -247,13 +250,13 @@ public:
         const auto x = touch::x(e), y = touch::y(e);
         if (e.value != touch::kDown)
         {
-            if (e.value == touch::kUp || selected != fader_.track())
-                fader_.end();
-            else if (const auto at = fader_.drag(y, kTop, kBottom))
-                setTrackParam(*host_, "track.volume", selected, std::round(127 * (kBottom - *at) / (kBottom - kTop)));
+            if (e.value == touch::kUp || selected != fader_)
+                fader_ = 0;
+            else
+                setFader(y);
             return true;
         }
-        fader_.end();
+        fader_ = 0;
         for (int i = 0; i < static_cast<int>(std::size(kActions)); ++i)
             if (contains(action(i), x, y))
                 return activate(i);
@@ -266,6 +269,12 @@ public:
             const auto* mixer = host_->viewAs<MixerView>("mixer");
             const bool line = mixer && mixer->line.route == t;
             const auto hit = [&](Key k) { return contains(button(r.x, k), x, y); };
+            const auto* source = host_->viewAs<DeckView>(kDeckView);
+            const bool instrument = source && (source->plugin || source->sample);
+            if (instrument && (hit(Play) || (x >= r.x + 100 && y >= 222 && y < 320) || (y < 218 && ! hit(Load))))
+                return host_->open("track.menu");
+            if (instrument && hit(Sync))
+                return host_->open("track.sequence");
             if (hit(Play))
             {
                 if (line)
@@ -276,8 +285,6 @@ public:
                 if (song && song->ready())
                     host_->command({kDeckPlay});
             }
-            else if (hit(Mute))
-                toggle("track.mute", t);
             else if (hit(Phones))
             {
                 const auto hp = cue();
@@ -299,7 +306,7 @@ public:
             else if (hit(Fx))
                 openBusChain(*host_, base::FxScope::Track);
             else if (hit(Load))
-                host_->open(line ? "mixer.line" : "track.browse");
+                host_->open(line ? "mixer.line" : source && source->plugin ? "plugin.select" : "track.browse");
             else if (hit(Sync) && ! line)
             {
                 const auto* song = host_->viewAs<DeckView>(kDeckView);
@@ -313,10 +320,13 @@ public:
             }
             else if (x < r.x + 100 && y >= 219)
             {
-                if (selected == t)
-                    fader_.begin(t, y, marker(trackParam(*host_, "track.volume", t)));
+                if (host_->state().selectedTrack == t)
+                {
+                    fader_ = t;
+                    setFader(y);
+                }
             }
-            else if ((y < 218 && selected == t) || (! mixer_ && y >= 222 && y < 320))
+            else if ((y < 218 && selected == t) || (y >= 222 && y < 320))
             {
                 const auto* song = host_->viewAs<DeckView>(kDeckView);
                 if (line)
@@ -345,17 +355,14 @@ private:
     {
         switch (i)
         {
-        case 0: return host_->open(mixer_ ? "home" : "mixer");
+        case 0: return host_->open("track.type");
         case 1: return host_->open("track.sequence");
         case 2: return openBusChain(*host_, base::FxScope::Send);
-        case 3: return openBusChain(*host_, base::FxScope::SendB);
+        case kInputKey: return host_->open("mixer.line");
         case 4: return openBusChain(*host_, base::FxScope::Master);
-        case 5:
-            host_->values().set("xy.output", 0, 0);
-            host_->values().set("xy.tracks", 0, static_cast<float>(base::xy::kOutput));
-            return host_->open("xyfx");
-        case kCueKey: return host_->open(mixer_ ? "mixer.cue" : "waves.four");
-        case kInputKey: return host_->open(mixer_ ? "mixer.line" : "waves.two");
+        case 5: return host_->open("xyfx");
+        case 6: return host_->open("waves.four");
+        case 7: return host_->open("waves.two");
         case 8:
         {
             const auto* m = host_->viewAs<MixerView>("mixer");
@@ -408,28 +415,15 @@ private:
         FixedText<12> value;
         value.format("%d", static_cast<int>(volume));
         dl.text(x + 41, CapMid {cap}, Align::Centre, TextStyleId::Label, p.bg, value.view());
-        if (! mixer_)
-            return;
-        dl.fill({x + 102, 222, 194, 97}, p.bg, 5);
-        constexpr std::string_view keys[] = {"track.volume", "send.amount", "track.sendB"};
-        constexpr std::string_view names[] = {"LEVEL", "SEND A", "SEND B"};
-        for (int i = 0; i < 3; ++i)
-        {
-            FixedText<12> number;
-            const auto amount = trackParam(*host_, keys[i], t);
-            number.format("%d", static_cast<int>(amount));
-            const float y = 240 + 31 * static_cast<float>(i);
-            dl.text(x + 110, CapMid {y}, Align::Left, TextStyleId::Caption, p.text2, names[i]);
-            dl.text(x + 287, CapMid {y}, Align::Right, TextStyleId::Label, p.text1, number.view());
-            dl.fill({x + 179, y - 3, 69, 6}, p.surface3, 2);
-            if (amount > 0)
-                dl.fill({x + 179, y - 3, 69 * amount / 127, 6}, i == 1 ? p.accent : i == 2 ? p.warn : ink, 2);
-        }
     }
     ScreenHost* host_;
-    bool mixer_;
     mutable double painted_ = -1e9;
-    FaderTouch fader_;
+    int fader_ = 0;
+    void setFader(float y)
+    {
+        const float position = std::clamp(y, kTop, kBottom);
+        setTrackParam(*host_, "track.volume", fader_, std::round(127 * (kBottom - position) / (kBottom - kTop)));
+    }
 };
 
 // One clock for the four decks. The source, channel and transmit settings use the same
@@ -479,8 +473,8 @@ public:
         for (int i = 0; i < 3; ++i)
             Button::draw(dl, ctx, levelKey(i), {i == 0 ? "LEVEL -" : i == 1 ? "LEVEL +" : "MUTE",
                                                 style(i == 2 && muted), ! line.route});
-        Button::draw(dl, ctx, lower(0), {"DECKS"});
-        Button::draw(dl, ctx, lower(1), {"MIXER"});
+        Button::draw(dl, ctx, lower(0), {"HOME"});
+        Button::draw(dl, ctx, lower(1), {"MASTER"});
         Button::draw(dl, ctx, lower(2), {"CUE IN 1-2", style(m->cue.input == base::CueInput::Stereo)});
         Button::draw(dl, ctx, lower(3), {"DEVICE CHAIN", ButtonStyle::Plain, ! line.route});
     }
@@ -511,7 +505,7 @@ public:
         if (contains(lower(0), x, y))
             host_->home();
         else if (contains(lower(1), x, y))
-            return host_->open("mixer");
+            return openBusChain(*host_, base::FxScope::Master);
         else if (contains(lower(2), x, y))
         {
             const auto source = m->cue.input == base::CueInput::Stereo ? base::CueInput::Off : base::CueInput::Stereo;
@@ -667,9 +661,9 @@ std::unique_ptr<Widget> makeSync(const ScreenSpec&, const BodyArgs& a)
     return std::make_unique<SyncPanel>(a.host);
 }
 
-std::unique_ptr<Widget> makeConsole(const ScreenSpec& s, const BodyArgs& a)
+std::unique_ptr<Widget> makeConsole(const ScreenSpec&, const BodyArgs& a)
 {
-    return std::make_unique<Console>(a.host, s.id == "mixer");
+    return std::make_unique<Console>(a.host);
 }
 } // namespace
 

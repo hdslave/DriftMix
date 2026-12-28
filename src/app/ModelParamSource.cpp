@@ -197,7 +197,7 @@ bool ModelParamSource::reset(std::string_view key, std::uint16_t scope)
 
 void ModelParamSource::set(std::string_view key, std::uint16_t scope, float value)
 {
-    if (key == "track.type" || key == "track.output" || key == "track.directOut")
+    if (key == "track.output" || key == "track.directOut")
         return;
     const auto* p = params::find(key);
     if (p == nullptr)
@@ -276,9 +276,13 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         bus_.execute(generateChange(*p, std::move(change), coalesce));
         return;
     }
-    if (key == "track.type" && v == static_cast<double>(model::TrackType::Plugin) && trackTypeGuard_ &&
-        ! trackTypeGuard_(s.scene.value(), s.track.value()))
-        return;
+    if (p->id == params::ParamId::TrackType)
+    {
+        const auto type = static_cast<model::TrackType>(static_cast<int>(v));
+        if (! s.isTrack() || ! base::deckIndex(s.track.value()) || ! model::mixerSource(type) ||
+            (trackTypeGuard_ && ! trackTypeGuard_(s.scene.value(), s.track.value(), type == model::TrackType::Plugin)))
+            return;
+    }
     if (p->id == params::ParamId::ProjectMasterKey || p->id == params::ParamId::TrackMasterKeyFollow)
     {
         auto edit = p->id == params::ParamId::ProjectMasterKey

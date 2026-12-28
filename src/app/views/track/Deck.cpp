@@ -66,6 +66,24 @@ struct DeckPart : std::enable_shared_from_this<DeckPart>
             out.track = track + 1;
             return &out;
         }
+        if (base::deckIndex(track))
+        {
+            const auto& project = sh.project();
+            const auto& channel = project.scenes[static_cast<std::size_t>(sh.scene())].tracks[static_cast<std::size_t>(track)];
+            if (channel.type != model::TrackType::Deck)
+            {
+                out.track = track + 1;
+                out.sample = channel.type == model::TrackType::Sample;
+                out.plugin = channel.type == model::TrackType::Plugin;
+                out.name = channel.name;
+                if (out.name.empty() && out.plugin)
+                    out.name = channel.plugin.name.empty() ? channel.plugin.id : channel.plugin.name;
+                if (out.name.empty() && out.sample)
+                    if (const auto* ref = project.sample(channel.playback.sample))
+                        out.name = ref->name.empty() ? ref->path : ref->name;
+                return &out;
+            }
+        }
         out.state = s.load == DeckStatus::Load::Empty     ? State::Empty
                      : s.load == DeckStatus::Load::Loading ? State::Loading
                      : s.load == DeckStatus::Load::Ready   ? State::Ready

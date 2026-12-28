@@ -51,6 +51,7 @@ struct DeckView
     State state = State::Empty;
     SongCardPtr song {};
     std::string_view name {}, error {}; // `error` also on a Ready song whose file cannot be read on
+    bool sample = false, plugin = false;
     bool line = false; // the song stays loaded but stereo IN 1–2 occupies this strip
     bool playing = false, waiting = false; // waiting: PLAY is on, the song is not decoded there yet
     bool cueing = false;                   // it plays only as long as CUE is held

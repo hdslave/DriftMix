@@ -86,7 +86,7 @@ public:
     int selectedTrack() const override { return (shell_.state().selectedTrack - 1) & (base::kTracks - 1); }
     bool deckTransport(bool play) override
     {
-        if (! decks_)
+        if (! decks_ || ! perf_.track(perf_.currentScene(), selectedTrack()).deck)
             return false;
         if (base::deckIndex(selectedTrack()))
             shell_.command({gui::screens::kDeckTransport, play ? 1 : 0});
@@ -94,7 +94,7 @@ public:
     }
     std::optional<bool> selectedDeckPlaying() const override
     {
-        if (! decks_)
+        if (! decks_ || ! perf_.track(perf_.currentScene(), selectedTrack()).deck)
             return {};
         const auto* player = shell_.viewAs<gui::screens::DeckView>(gui::screens::kDeckView);
         return player && player->ready() && player->playing && ! player->cueing;
@@ -444,8 +444,7 @@ void SurfaceHost::readSettings()
     o.feel.curve = static_cast<domain::VelocityCurve>(std::clamp(get("pads.velocityCurve"), 0,
                                                                  static_cast<int>(domain::VelocityCurve::Fixed)));
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec
-    o.silentTrack = get("pads.trackMode") == 1;                         // TRACK MODE SILENT
-    o.shiftPick = get("pads.trackMode") == 2;                           // TRACK MODE SHIFT+PAD
+    o.silentTrack = get("pads.trackMode") == 1;                         // HOLD TO PICK
     o.preCountBars = get("transport.preCount");
     o.stopCutsAll = get("transport.stopCutsAll") != 0; // FIRST PRESS CUTS ALL
     o.stripApplyTo = std::clamp(static_cast<int>(std::lround(settings_->get("ribbon.applyTo", model::ribbon::kDefaultApplyTo))), 0, 2);
@@ -560,7 +559,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     const auto& pads = router_.pads();
     const bool deck = pads.selectedIsDeck();
     st.padMuteView = pads.latching()                                ? View::Latch
-                     : pads.muteHeld()                              ? (deck ? View::Mute : View::Solo)
+                     : pads.muteHeld()                              ? View::Mute
                      : perf_.muteArmed()                            ? View::Armed
                      : pads.mode() == domain::PadMode::Mute         ? View::Mute
                      : deck && pads.mode() == domain::PadMode::Slice ? View::HotCues

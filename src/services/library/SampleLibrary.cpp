@@ -87,11 +87,14 @@ struct DirItem
 
 // The visible files and folders of a folder; a linked folder is not followed, a linked file is.
 template<class Visit>
-bool visitFolder(const fs::path& folder, Visit visit, std::stop_token stop = {})
+bool visitFolder(const fs::path& folder, Visit visit, std::stop_token stop = {},
+                 const DirectoryRead& read = {})
 {
     std::error_code ec;
     for (fs::directory_iterator it(folder, ec), end; ! ec && it != end; it.increment(ec))
     {
+        if (read.checkpoint)
+            read.checkpoint();
         if (stop.stop_requested())
             return false;
         std::string name = it->path().filename().string();
@@ -106,39 +109,23 @@ bool visitFolder(const fs::path& folder, Visit visit, std::stop_token stop = {})
     return ! ec;
 }
 
-std::vector<DirItem> readFolder(const fs::path& folder, std::stop_token stop)
+std::vector<DirItem> readFolder(const fs::path& folder, std::stop_token stop, const DirectoryRead& read)
 {
     std::vector<DirItem> out;
-    visitFolder(folder, [&](DirItem item) { out.push_back(std::move(item)); }, stop);
+    visitFolder(folder, [&](DirItem item) { out.push_back(std::move(item)); }, stop, read);
     return out;
 }
 
-Entry fileEntry(const fs::path& f, std::string aliasPath, bool removable, bool maySidecar)
+Entry fileEntry(const fs::path& f, std::string aliasPath, bool removable, bool maySidecar, bool namesOnly)
 {
     Entry e;
     e.name = f.filename().string();
     e.file = f;
     e.aliasPath = std::move(aliasPath);
     e.removable = removable;
-    if (auto info = probeAudioFile(f))
-    {
-        e.frames = info.value().frames;
-        e.channels = info.value().channels;
-        e.rate = info.value().sampleRate;
-    }
-    else
-        e.readable = false;
-    if (maySidecar)
-    {
-        const auto file = interop::sp16::sampleSidecar(f);
-        if (! file.empty())
-            if (auto bytes = base::os::readFile(file.string(), interop::sp16::kMaxWavDatBytes + 1))
-                if (auto dat = interop::sp16::parseWavDat(bytes.value()))
-                {
-                    e.bpm = std::max(0.0, dat.value().bpm);
-                    e.bars = std::max(0.0, dat.value().bar);
-                }
-    }
+    e.mayHaveSidecar = maySidecar;
+    if (! namesOnly)
+        SampleLibrary::readDetails(e, false);
     return e;
 }
 
@@ -154,12 +141,12 @@ Entry folderEntry(std::string name, fs::path file, std::string aliasPath, bool r
 }
 
 std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPath, bool removable, SortOrder sort,
-                              std::stop_token stop)
+                              std::stop_token stop, const DirectoryRead& read)
 {
     std::vector<Entry> out;
     std::vector<std::string> audio;
     bool sidecars = false; // no lookup for the common no-sidecar folder
-    for (auto& item : readFolder(folder, stop))
+    for (auto& item : readFolder(folder, stop, read))
     {
         if (item.folder)
             out.push_back(folderEntry(item.name, folder / item.name, aliasPath + "/" + item.name, removable));
@@ -173,7 +160,7 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
     {
         if (stop.stop_requested())
             return {};
-        out.push_back(fileEntry(folder / name, aliasPath + "/" + name, removable, sidecars));
+        out.push_back(fileEntry(folder / name, aliasPath + "/" + name, removable, sidecars, read.namesOnly));
     }
     sortEntries(out, sort);
     return out;
@@ -183,11 +170,11 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
 // the library's: its folder is not searched.
 void searchFolder(const std::vector<Location>& locations, const fs::path& folder, const std::string& aliasPath,
                   bool removable, std::string_view text, std::vector<Entry>& out, std::size_t maxResults, int depth,
-                  std::stop_token stop)
+                  std::stop_token stop, const DirectoryRead& read)
 {
     if (depth > SampleLibrary::kMaxSearchDepth)
         return;
-    for (const auto& item : readFolder(folder, stop))
+    for (const auto& item : readFolder(folder, stop, read))
     {
         if (stop.stop_requested() || out.size() >= maxResults)
             return;
@@ -200,10 +187,10 @@ void searchFolder(const std::vector<Location>& locations, const fs::path& folder
                                               }));
                 }))
                 searchFolder(locations, path, aliasPath + "/" + item.name, removable, text, out, maxResults, depth + 1,
-                             stop);
+                             stop, read);
         }
         else if (isAudioFileName(item.name) && containsNoCase(item.name, text))
-            out.push_back(fileEntry(path, aliasPath + "/" + item.name, removable, true));
+            out.push_back(fileEntry(path, aliasPath + "/" + item.name, removable, true, read.namesOnly));
     }
 }
 
@@ -224,13 +211,15 @@ std::vector<fs::path> libraryFolders(const Location& library, const std::string&
 }
 
 // A name that a newer folder of the library has too means the file there: the older one is left out.
-void dropReplaced(const Location& library, std::vector<Entry>& entries)
+void dropReplaced(const Location& library, std::vector<Entry>& entries, std::stop_token stop, const DirectoryRead& read)
 {
     SampleRoots roots;
     roots.library = library.root;
     roots.olderLibraries = library.olderRoots;
     std::erase_if(entries, [&](const Entry& e) {
-        return e.aliasPath.starts_with(kLibPrefix) && resolveSamplePath(e.aliasPath, roots) != e.file;
+        if (read.checkpoint)
+            read.checkpoint();
+        return ! stop.stop_requested() && e.aliasPath.starts_with(kLibPrefix) && resolveSamplePath(e.aliasPath, roots) != e.file;
     });
 }
 
@@ -241,6 +230,35 @@ Entry libraryEntry(std::string name, const std::vector<fs::path>& folders, std::
     return e;
 }
 } // namespace
+
+void SampleLibrary::readDetails(Entry& e, bool quick)
+{
+    auto source = FileSource::open(e.file);
+    if (! source)
+    {
+        e.readable = false;
+        return;
+    }
+    if (auto info = quick ? probeAnalysisAudio(*source.value()) : probeAudio(*source.value()))
+    {
+        e.frames = info.value().frames;
+        e.channels = info.value().channels;
+        e.rate = info.value().sampleRate;
+    }
+    else
+        e.readable = false;
+    if (e.mayHaveSidecar)
+    {
+        const auto file = interop::sp16::sampleSidecar(e.file);
+        if (! file.empty())
+            if (auto bytes = base::os::readFile(file.string(), interop::sp16::kMaxWavDatBytes + 1))
+                if (auto dat = interop::sp16::parseWavDat(bytes.value()))
+                {
+                    e.bpm = std::max(0.0, dat.value().bpm);
+                    e.bars = std::max(0.0, dat.value().bar);
+                }
+    }
+}
 
 int compareNatural(std::string_view a, std::string_view b) noexcept { return base::compareNatural(a, b); }
 
@@ -272,6 +290,7 @@ base::Result<void> SampleLibrary::setRoot(const fs::path& root, bool userFolders
 
 void SampleLibrary::addLocation(Location l)
 {
+    ++revision_;
     for (auto& existing : locations_)
         if (existing.alias == l.alias)
         {
@@ -283,7 +302,8 @@ void SampleLibrary::addLocation(Location l)
 
 void SampleLibrary::removeLocation(std::string_view alias)
 {
-    std::erase_if(locations_, [alias](const Location& l) { return l.alias == alias; });
+    if (std::erase_if(locations_, [alias](const Location& l) { return l.alias == alias; }))
+        ++revision_;
 }
 
 bool SampleLibrary::setRemovable(std::vector<Location> volumes)
@@ -303,6 +323,8 @@ bool SampleLibrary::setRemovable(std::vector<Location> volumes)
                           return a.alias == b.alias && a.root == b.root && a.removable == b.removable &&
                                  a.readOnly == b.readOnly && a.olderRoots == b.olderRoots;
                       });
+    if (! same)
+        ++revision_;
     locations_ = std::move(next);
     return ! same;
 }
@@ -384,7 +406,8 @@ bool SampleLibrary::isReadOnly(const fs::path& f) const
 }
 
 std::optional<std::size_t> SampleLibrary::countChildren(const fs::path& folder, bool libraryRoot,
-                                                        std::span<const fs::path> older)
+                                                        std::span<const fs::path> older, std::stop_token stop,
+                                                        const DirectoryRead& options)
 {
     if (libraryRoot)
     {
@@ -403,19 +426,22 @@ std::optional<std::size_t> SampleLibrary::countChildren(const fs::path& folder, 
             if ((item.folder || isAudioFileName(item.name)) &&
                 std::ranges::none_of(newer, [&](const fs::path& other) { return fs::exists(other / item.name, ec); }))
                 ++count;
-        });
+        }, stop, options);
         newer.push_back(from);
         return read;
     };
     if (! add(folder))
         return {};
     for (const auto& other : older)
-        (void) add(other);
+        if (! stop.stop_requested())
+            (void) add(other);
+    if (stop.stop_requested())
+        return {};
     return count;
 }
 
 std::vector<Entry> SampleLibrary::listIn(const std::vector<Location>& locations, std::string_view aliasPath,
-                                         SortOrder sort, std::stop_token stop)
+                                         SortOrder sort, std::stop_token stop, const DirectoryRead& read)
 {
     std::vector<Entry> out;
     if (aliasPath.empty())
@@ -449,23 +475,31 @@ std::vector<Entry> SampleLibrary::listIn(const std::vector<Location>& locations,
     if (l->alias == kLibPrefix && ! l->olderRoots.empty())
     {
         for (const auto& folder : libraryFolders(*l, split->second))
-            for (auto& e : listFolder(folder, std::string(aliasPath), false, sort, stop))
+            for (auto& e : listFolder(folder, std::string(aliasPath), false, sort, stop, read))
                 out.push_back(std::move(e));
-        dropReplaced(*l, out);
+        dropReplaced(*l, out, stop, read);
         for (auto& e : out)
+        {
+            if (stop.stop_requested())
+                return {};
             if (e.folder)
+            {
+                if (read.checkpoint)
+                    read.checkpoint();
                 e = libraryEntry(e.name, libraryFolders(*l, split->second + "/" + e.name), e.aliasPath);
+            }
+        }
         sortEntries(out, sort);
         return out;
     }
     const fs::path folder = below(l->root, split->second);
     if (! isDir(folder))
         return out;
-    return listFolder(folder, std::string(aliasPath), l->removable, sort, stop);
+    return listFolder(folder, std::string(aliasPath), l->removable, sort, stop, read);
 }
 
 std::vector<Entry> SampleLibrary::searchIn(const std::vector<Location>& locations, std::string_view text,
-                                           std::size_t maxResults, std::stop_token stop)
+                                           std::size_t maxResults, std::stop_token stop, const DirectoryRead& read)
 {
     std::vector<Entry> out;
     text = trim(text);
@@ -479,12 +513,12 @@ std::vector<Entry> SampleLibrary::searchIn(const std::vector<Location>& location
         {
             for (const char* sub : kAudioFolders)
                 for (const auto& folder : libraryFolders(l, sub))
-                    searchFolder(locations, folder, l.alias + "/" + sub, l.removable, text, out, maxResults, 0, stop);
+                    searchFolder(locations, folder, l.alias + "/" + sub, l.removable, text, out, maxResults, 0, stop, read);
             if (! l.olderRoots.empty())
-                dropReplaced(l, out);
+                dropReplaced(l, out, stop, read);
         }
         else if (isDir(l.root))
-            searchFolder(locations, l.root, l.alias, l.removable, text, out, maxResults, 0, stop);
+            searchFolder(locations, l.root, l.alias, l.removable, text, out, maxResults, 0, stop, read);
     }
     sortEntries(out, SortOrder::AToZ);
     return out;

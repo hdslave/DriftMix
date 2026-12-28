@@ -30,20 +30,15 @@ namespace gui::popups
 {
 namespace
 {
-// TRACK TYPE items, the most used first (hdslave's order), each valued by the catalogue's track.type, so the order here
-// is free. EXTERNAL MIDI is one row for the two stored types (2 MIDI, 3 AS-1; domain/ExternalMidi.h): the TORAIZ AS-1
-// is one of its synth presets. PLUGIN (a CLAP instrument, freesp16 PR #16) switches the type only, SELECT PLUGIN picks
-// the plug-in. DECK plays a song from its file; its BROWSE picks it.
+// Keep the project's stored type IDs. IN 1-2 has its own routing panel.
 void trackTypes(std::string_view, std::vector<ListItem>& out)
 {
-    out.push_back({"SAMPLE", {}, {}, 0});
-    out.push_back({"PLUGIN", {}, {}, 4});
-    out.push_back({"EXTERNAL MIDI", {}, {}, 2});
-    out.push_back({"THRU", {}, {}, 1});
     out.push_back({"DECK", {}, {}, 5});
+    out.push_back({"PLUGIN", {}, {}, 4});
+    out.push_back({"SAMPLE", {}, {}, 0});
 }
 constexpr ListSpec kTrackTypeList {
-    .id = "track.type", .title = "TRACK TYPE", .source = &trackTypes, .binds = "track.type"};
+    .id = "track.type", .title = "CHANNEL SOURCE", .source = &trackTypes, .binds = "track.type"};
 
 // ---- the AS-1 preset names (plan Appendix A.4: BANK U1–U5, F1–F5 → CC32 LSB 0–9 with MSB 0; PROG P01–P99 → 0–98)
 constexpr int kAs1Banks = 10, kAs1BankMsb = 0, kAs1Programs = 99;
@@ -294,7 +289,7 @@ std::unique_ptr<PopupWidget> makeSelectPlugin(const PopupSpec&, ScreenHost& h)
 void registerTrackPopups(PopupRegistry& r)
 {
     using K = PopupSpec::Kind;
-    r.add({.kind = K::List, .id = "track.type", .title = "TRACK TYPE", .list = &kTrackTypeList});
+    r.add({.kind = K::List, .id = "track.type", .title = "CHANNEL SOURCE", .list = &kTrackTypeList});
     r.add({.kind = K::List, .id = "track.midiChannel", .title = "SELECT CH", .create = &makeSelectCh});
     r.add({.kind = K::Setting, .id = "midi.bankSelect", .title = "BANK SELECT", .create = &makeBankSelect});
     r.add({.kind = K::Setting, .id = "midi.progChange", .title = "PROG CHANGE", .create = &makeProgChange});

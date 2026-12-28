@@ -182,7 +182,12 @@ public:
             m.scan = {v->analysisAlias, v->analysisHeld};
             if (v->title.empty() && ! v->linkSend)
             {
-                destination.format("LOAD DECK %d", host_->state().selectedTrack);
+                if (v->sample)
+                    destination.format("LOAD SAMPLE %d", host_->state().selectedTrack);
+                else if (v->deck && ! v->line)
+                    destination.format("LOAD DECK %d", host_->state().selectedTrack);
+                else
+                    destination.set("PREVIEW ONLY");
                 m.title = destination.view();
                 m.monitor = "PHONES";
             }
@@ -443,15 +448,15 @@ public:
         const int column0 = stripSetting(knob);
         if (column0 < 0 || column0 >= kSettings || c.spec != &kColumns[static_cast<std::size_t>(column0)])
             return;
-        if (column0 == kLoadTo && host_)
-            if (const auto* v = view(); v && v->deck)
+        if (column0 == kLoadTo && host_ && ! forPlugin_)
+            if (const auto* v = view(); v && ! v->sample)
             {
                 const int deck = host_->state().selectedTrack;
                 auto& text = columnText_[kLoadTo];
                 std::snprintf(text.data(), text.size(), "%d%s", deck, v->line ? "  IN 1-2" : v->locked ? "  LOCK" : "");
                 c.spec = &kDeckTarget;
                 c.value = static_cast<float>(deck - 1);
-                c.valueText = text.data();
+                c.valueText = v->line || v->deck ? text.data() : "PICK DECK";
                 return;
             }
         if (column0 == kPreview)
@@ -499,10 +504,22 @@ public:
             return true;
         }
         const int column0 = stripSetting(knob);
-        if (column0 == kLoadTo && host_)
-            if (const auto* v = view(); v && v->deck)
+        if (column0 == kLoadTo && host_ && ! forPlugin_)
+            if (const auto* v = view(); v && ! v->sample)
             {
-                host_->selectTrack(std::clamp(host_->state().selectedTrack + detents, 1, base::kDecks));
+                // Count detents in song players. Crossing a sample must never
+                // turn a deck load into a full sample decode.
+                const int step = detents < 0 ? -1 : 1;
+                const int current = host_->state().selectedTrack;
+                int target = current;
+                for (int t = current + step; detents && t >= 1 && t <= base::kDecks; t += step)
+                    if (v->deckTargets & (1u << (t - 1)))
+                    {
+                        target = t;
+                        detents -= step;
+                    }
+                if (target != current)
+                    host_->selectTrack(target);
                 return true;
             }
         if (column0 < 0 || column0 >= kSettings || &spec != &kColumns[static_cast<std::size_t>(column0)])
@@ -729,6 +746,11 @@ private:
             host_->showToast("LINK SEND preview. Hold SHIFT and tap to load");
             return;
         }
+        if (const auto* v = view(); v && ! v->deck && ! v->sample)
+        {
+            host_->showToast("Select a deck or sample channel to load");
+            return;
+        }
         if (loadable(i)) // inline progress in the view; a failure is the domain's "Can't load" message
             host_->command({"browse.load", host_->state().selectedTrack - 1, i,
                             static_cast<int>(std::lround(setting(kLoadTo)))});
@@ -765,13 +787,32 @@ private:
                               v && ! v->assignedEmpty && ! v->locked && ! v->line},
                              {"RENAME FILE", {}, {}, 3, canRename(v)},
                              {"MOVE TO TRASH", {}, {}, 1, canTrash(v)}};
-            if (! deck)
-                request.items.push_back({"OPEN IN CHOP", {}, {}, 2, v && selectionVisible() && loadable(focus_)});
-            if (forPlugin_)
-                request.items.erase(request.items.begin()); // the track holds no sample to unload
+            if (v && (v->sample || forPlugin_))
+                request.items.push_back({"OPEN IN CHOP", {}, {}, 2, selectionVisible() && loadable(focus_)});
+            if (forPlugin_ || (v && ! deck && ! v->sample))
+                request.items.erase(request.items.begin());
             auto* host = host_;
-            const int selected = focus_;
-            request.onChoose = [host, t0, selected, deck](int, const ListItem& item) {
+            // Background sorting and folder expansion may move the highlighted
+            // file while this popup is open. Never apply its old row number.
+            const auto revision = v ? v->mediaRevision : 0;
+            const std::string alias = v && focus_ >= 0 && focus_ < static_cast<int>(v->rows.size())
+                ? std::string(v->rows[static_cast<std::size_t>(focus_)].alias) : std::string {};
+            request.onChoose = [host, t0, revision, alias, deck](int, const ListItem& item) {
+                const auto* current = host->viewAs<BrowseView>("browse");
+                if (! current || current->mediaRevision != revision)
+                    return;
+                int selected = -1;
+                if (item.value != 0)
+                {
+                    const auto rows = current->rows;
+                    const auto file = std::ranges::find(rows, alias, &TreeRowModel::alias);
+                    if (alias.empty() || file == rows.end() || file->kind != TreeRowModel::Kind::File)
+                    {
+                        host->showToast("File no longer listed");
+                        return;
+                    }
+                    selected = static_cast<int>(file - rows.begin());
+                }
                 if (item.value == 1)
                     host->command({"browse.trash", selected, 0, 0});
                 else if (item.value == 2)

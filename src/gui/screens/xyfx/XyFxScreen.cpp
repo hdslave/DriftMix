@@ -57,7 +57,7 @@ constexpr RectF kList{16, L::contentTop, 232, L::contentH}, kPad{264, L::content
     kInfo{880, L::contentTop, 280, L::contentH};
 constexpr RectF kOutputRow{896, 160, 248, 38}, kTracksRow{896, 204, 248, 36};
 constexpr int kChoices[] = {base::xy::kOutput, base::xy::kGroupA, base::xy::kGroupB, 0};
-constexpr int kFirstTrack = static_cast<int>(std::size(kChoices)), kDone = kFirstTrack + base::kTracks;
+constexpr int kFirstTrack = static_cast<int>(std::size(kChoices)), kDone = kFirstTrack + base::kDecks;
 
 RectF assignRect(int item) noexcept
 {
@@ -66,7 +66,7 @@ RectF assignRect(int item) noexcept
     if (item < kFirstTrack)
         return {280 + 144 * static_cast<float>(item), 200, 136, 48};
     const int t = item - kFirstTrack;
-    return {280 + 144 * static_cast<float>(t % 4), 264 + 72 * static_cast<float>(3 - t / 4), 136, 64};
+    return {280 + 288 * static_cast<float>(t % 2), 264 + 144 * static_cast<float>(t / 2), 280, 132};
 }
 
 constexpr RectF kHoldRow{896, 522, 80, 48}, kLimitRow{980, 522, 80, 48}, kStripRow{1064, 522, 80, 48};
@@ -553,7 +553,7 @@ private:
     {
         pad_.release();
         assigning_ = true;
-        assignmentRow_ = kFirstTrack + std::clamp(host_->state().selectedTrack - 1, 0, base::kTracks - 1);
+        assignmentRow_ = kFirstTrack + std::clamp(host_->state().selectedTrack - 1, 0, base::kDecks - 1);
     }
     void choose(int item)
     {
@@ -754,7 +754,7 @@ private:
             dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2}, Align::Centre, TextStyleId::Label,
                     on ? p.onAccent : p.text1, labels[i]);
         }
-        for (int t = 0; t < base::kTracks; ++t)
+        for (int t = 0; t < base::kDecks; ++t)
         {
             const auto r = assignRect(kFirstTrack + t);
             const bool on = (drawnMask_ & (1 << t)) != 0;
@@ -762,15 +762,15 @@ private:
             dl.fill(r, on ? theme::withOpacity(ink, 0.17f) : p.surface2, tk::radiusS);
             if (on)
                 dl.stroke(r, ink, 1, tk::radiusS);
-            const RectF num{r.x + 8, r.y + 6, 32, 24};
+            const RectF num{r.x + 14, r.y + 15, 54, 42};
             dl.fill(num, theme::trackIndicator(p, padColour(*host_, t + 1)), tk::radiusXs);
             char number[4];
             std::snprintf(number, sizeof number, "%d", t + 1);
-            dl.text(num.x + 16, CapMid{num.y + 12}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p), number);
-            dl.text(r.x + r.w - 8, CapMid{r.y + 18}, Align::Right, TextStyleId::Caption, on ? ink : p.text3,
+            dl.text(num.x + 27, CapMid{num.y + 21}, Align::Centre, TextStyleId::BodyStrong, theme::trackLabelInk(p), number);
+            dl.text(r.x + r.w - 16, CapMid{r.y + 36}, Align::Right, TextStyleId::Label, on ? ink : p.text3,
                     on ? "FX" : "DRY");
             const auto name = host_->state().tracks[static_cast<std::size_t>(t)].name;
-            TrackTile::drawName(dl, ctx, r.x + 8, r.y + 51, r.w - 16, TextStyleId::Caption,
+            TrackTile::drawName(dl, ctx, r.x + 14, r.y + 96, r.w - 28, TextStyleId::Label,
                                 on ? p.text1 : p.text2, name.empty() ? "--" : name);
         }
         dl.text(280, CapMid{588}, Align::Left, TextStyleId::Caption, p.text2,
@@ -799,7 +799,7 @@ private:
         dl.text(908, CapMid{222}, Align::Left, TextStyleId::Caption, p.text2, "TRACKS");
         char countText[20];
         std::snprintf(countText, sizeof countText, "%d / %d", std::popcount(static_cast<unsigned>(drawnSelection_)),
-                      base::kTracks);
+                      base::kDecks);
         const auto label = drawnSelection_ == base::xy::kOutput ? "FULL MIX" :
                            drawnSelection_ == base::xy::kGroupA ? "XFADER A" :
                            drawnSelection_ == base::xy::kGroupB ? "XFADER B" :

@@ -114,7 +114,7 @@ struct FxSlotsView
     std::size_t trackRoom = base::kInsertFxSlots.size(); // how many of them the track takes: a DECK's chain is shorter
     std::array<FxSlot, base::kSendBFxSlots.size()> sendBOrder = base::kSendBFxSlots;
     std::array<FxSlot, base::kSendFxSlots.size()> sendOrder = base::kSendFxSlots;
-    std::array<FxSlot, base::kMasterFxSlots.size()> masterOrder = base::kMasterFxSlots;
+    std::array<FxSlot, base::kLiveMasterFxSlots.size()> masterOrder = base::kLiveMasterFxSlots;
     FxMode mode = FxMode::Both;         // the current scene's FX mode (the bus page)
     std::uint32_t changes = 0;          // bumps on every change (strips rebind)
 };
@@ -125,7 +125,7 @@ inline std::span<const FxSlot> deviceChain(const FxSlotsView* view, base::FxScop
     {
     case base::FxScope::SendB: return view ? view->sendBOrder : base::kSendBFxSlots;
     case base::FxScope::Send: return view ? view->sendOrder : base::kSendFxSlots;
-    case base::FxScope::Master: return view ? view->masterOrder : base::kMasterFxSlots;
+    case base::FxScope::Master: return view ? view->masterOrder : base::kLiveMasterFxSlots;
     case base::FxScope::Track: break;
     }
     const std::span<const FxSlot> track = view ? view->trackOrder : base::kInsertFxSlots;

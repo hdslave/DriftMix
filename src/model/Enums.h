@@ -11,6 +11,11 @@ namespace model
 // Track types (plan §10.1). Stock: (Sample, −1), (Thru, −1), (Midi, 0), (Midi, 1) = AS-1; PLUGIN is ours (CLAP).
 // DECK too: a song streamed from its file, started and paused by hand (engine/sources/DeckSource.h).
 enum class TrackType : std::uint8_t { Sample, Thru, Midi, As1, Plugin, Deck };
+
+constexpr bool mixerSource(TrackType type) noexcept
+{
+    return type == TrackType::Deck || type == TrackType::Plugin || type == TrackType::Sample;
+}
 // The screens show both as one type, EXTERNAL MIDI (domain/ExternalMidi.h).
 constexpr bool isExternalMidi(TrackType type) noexcept { return type == TrackType::Midi || type == TrackType::As1; }
 // Whether the steps of a track of this type play anything (a THRU track's input and a DECK's song run on their own).

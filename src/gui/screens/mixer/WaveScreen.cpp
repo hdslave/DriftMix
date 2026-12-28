@@ -3,6 +3,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/trackmenu/DeckWave.h"
 #include "gui/screens/xfader/XfaderView.h"
@@ -32,6 +33,8 @@ constexpr RectF row(int i, bool two)
 constexpr RectF key(RectF r, int i)
 {
     constexpr float x[] = {928, 1048, 1152}, width[] = {114, 98, 104};
+    if (i == 4)
+        return {x[1], r.y + 108, x[2] + width[2] - x[1], r.h - 110};
     const float h = i < 3 ? (r.h - 16) : r.h - 110;
     if (i < 3 && r.h > 100)
         return {x[i], r.y + 8, width[i], 94};
@@ -84,12 +87,14 @@ public:
             {
                 const RectF field {kLeft, r.y + 8, kColumns * DeckWave::kPixel, r.h - 16};
                 draw::controlFace(dl, p, field, p.surface2, tokens::radiusS);
-                const auto label = d.line ? "LIVE INPUT   /   IN 1-2" : d.state == DeckView::State::Loading ? "LOADING" :
+                const auto label = d.sample ? "EDIT SAMPLE" : d.plugin ? "EDIT PLUGIN" : d.line ? "LIVE INPUT   /   IN 1-2" : d.state == DeckView::State::Loading ? "LOADING" :
                                    d.state == DeckView::State::Failed ? "LOAD FAILED   /   RETRY" : "TAP TO LOAD";
                 dl.text(field.x + field.w / 2, CapMid {field.y + field.h / 2}, Align::Centre,
                         TextStyleId::Label, p.text1, label);
             }
-            if (d.line)
+            if (d.sample || d.plugin)
+                Button::draw(dl, ctx, key(r, 0), {"EDIT"});
+            else if (d.line)
                 Button::draw(dl, ctx, key(r, 0), {"IN 1-2", ButtonStyle::Primary});
             else
                 deckTransport(dl, ctx, key(r, 0), d.ready(), d.playing && ! d.cueing);
@@ -101,14 +106,13 @@ public:
                     pfl ? p.bg : p.text1, "HP CUE");
             if (two_)
             {
-                Button::draw(dl, ctx, key(r, 3), {d.line ? "INPUT" : "LOAD"});
-                Button::draw(dl, ctx, key(r, 4), {"MUTE", active(muted)});
-                Button::draw(dl, ctx, key(r, 5), {d.loop.active ? "EXIT" : "LOOP 4", active(d.loop.active),
+                Button::draw(dl, ctx, key(r, 3), {d.line ? "INPUT" : d.plugin ? "PICK" : "LOAD"});
+                Button::draw(dl, ctx, key(r, 4), {d.loop.active ? "EXIT" : "LOOP 4", active(d.loop.active),
                                                    ! d.ready() || (! d.loop.active && d.beat <= 0)});
             }
         }
-        Button::draw(dl, ctx, action(0), {"DECKS"});
-        Button::draw(dl, ctx, action(1), {"MIXER"});
+        Button::draw(dl, ctx, action(0), {"HOME"});
+        Button::draw(dl, ctx, action(1), {"MASTER"});
         Button::draw(dl, ctx, action(2), {two_ ? "4 WAVES" : "2 WAVES"});
         FixedText<24> pair;
         pair.format("PAIR %d+%d", track(0), track(1));
@@ -153,7 +157,7 @@ public:
             host_->selectTrack(t);
             if (host_->state().selectedTrack != t)
                 return true;
-            for (int k = 0; k < (two_ ? 6 : 3); ++k)
+            for (int k = 0; k < (two_ ? 5 : 3); ++k)
                 if (contains(key(r, k), x, y))
                     return press(k, t);
             if (x >= kLeft && x < kLeft + kColumns * DeckWave::kPixel)
@@ -181,6 +185,8 @@ private:
     bool player()
     {
         const auto* d = host_->viewAs<DeckView>(kDeckView);
+        if (d && (d->sample || d->plugin))
+            return host_->open("track.menu");
         if (d && d->line)
             return host_->open("mixer.line");
         return host_->open(d && d->ready() && ! host_->state().shift ? kDeckScreen : "track.browse");
@@ -191,7 +197,7 @@ private:
         switch (i)
         {
         case 0: host_->home(); return true;
-        case 1: return host_->open("mixer");
+        case 1: return openBusChain(*host_, base::FxScope::Master);
         case 2: return host_->open(two_ ? "waves.four" : "waves.two");
         case 3:
             if (! two_)
@@ -207,6 +213,10 @@ private:
     bool press(int k, int t)
     {
         const auto* d = host_->viewAs<DeckView>(kDeckView);
+        if (d && (d->sample || d->plugin) && k == 0)
+            return host_->open("track.menu");
+        if (d && d->plugin && k == 3)
+            return host_->open("plugin.select");
         if (d && d->line && (k == 0 || k == 3))
             return host_->open("mixer.line");
         switch (k)
@@ -226,8 +236,7 @@ private:
             break;
         }
         case 3: return host_->open("track.browse");
-        case 4: setTrackParam(*host_, "track.mute", t, trackFlag(*host_, "track.mute", t) ? 0.0f : 1.0f); break;
-        case 5:
+        case 4:
             if (d && d->ready() && (d->loop.active || d->beat > 0))
                 host_->command({kDeckLoop, static_cast<int>(d->loop.active ? base::LoopAction::Reloop :
                                                                              base::LoopAction::Auto), 32});

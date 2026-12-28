@@ -99,12 +99,12 @@ void PadModes::onModeKey(PadMode m)
 {
     if (m == PadMode::Slice && mode_ != PadMode::Slice && selectedIsNoteTrack())
         return; // manual p.49
-    if (m != PadMode::Mute) // MUTE decides on its release: it may be a solo gesture
+    if (m != PadMode::Mute) // MUTE decides on its release: it may be a mute gesture
         slices_ = {.before = {}, .chosen = true};
     if (m != mode_ && m != PadMode::Play)
         setMode(m);
     else if (m == PadMode::Mute || m == PadMode::Slice || m == PadMode::Scale)
-        setMode(offMode()); // UI-104: the lit key turns its mode off, to PLAY or (TRACK MODE SILENT) to the base
+        setMode(offMode()); // UI-104: the lit key turns its mode off, to PLAY or (HOLD TO PICK) to the base
     else
         setMode(PadMode::Play); // the lit TRACK off
     if (trackHeld_ && m != PadMode::Track)
@@ -253,7 +253,7 @@ void PadModes::onMuteKey(bool pressed, double nowMs)
         if (muteDown_)
             return; // a repeated press without its release
         muteDown_ = true;
-        soloUsed_ = false;
+        muteUsed_ = false;
         muteDownMs_ = nowMs;
         modeBeforeMute_ = mode_;
         if (holdMs_ > 0)
@@ -273,8 +273,8 @@ void PadModes::onMuteKey(bool pressed, double nowMs)
         endLatch(nowMs);
     if (heldMode_ == PadMode::Mute)
         heldMode_ = PadMode::Play;
-    if (soloUsed_)
-        setMode(modeBeforeMute_); // a solo gesture, not a mode change
+    if (muteUsed_)
+        setMode(modeBeforeMute_); // a mute gesture, not a mode change
     else if (mode_ != modeBeforeMute_)
         slices_ = {.before = {}, .chosen = true};
     post();
@@ -298,7 +298,7 @@ void PadModes::onTrackKeyWhileMute(bool pressed, double nowMs)
     if (latching_)
         return; // TRACK again within the same gesture (MUTE still held)
     latching_ = true;
-    soloUsed_ = true;          // the MUTE release restores the mode the press found
+    muteUsed_ = true;          // the MUTE release restores the mode the press found
     heldMode_ = PadMode::Play; // OVER 1sec: the held MUTE key no longer switches the mode
     latchPick_ = static_cast<std::uint16_t>(perf_.armedToMute() | perf_.armedToUnmute()); // edit what is armed
     latchSinceMs_ = nowMs;
@@ -352,17 +352,15 @@ bool PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
     }
     if (muteDown_)
     {
-        solo(pad, nowMs);
+        muteChannel(pad, nowMs);
         return false;
     }
     switch (mode_)
     {
-    case PadMode::Play:
     case PadMode::Track:
-        if (mode_ == PadMode::Track)
-            select(pad); // TRACK mode: pad n selects track n; in PLAY the selection stays, as on the stock unit
-        if (mode_ == PadMode::Track && silent_ && ! perf_.track(perf_.currentScene(), pad).deck)
-            break; // TRACK MODE SILENT: it only selects (no note, no pad flash; the fast path's pads are silent)
+        select(pad);
+        break;
+    case PadMode::Play:
         if (perf_.padPress(pad, velocity) > 0)
             hit(pad, pad, nowMs);
         break;
@@ -383,17 +381,14 @@ bool PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
     return false;
 }
 
-void PadModes::solo(int pad, double nowMs)
+void PadModes::muteChannel(int pad, double nowMs)
 {
     (void) nowMs;
-    soloUsed_ = true;
+    muteUsed_ = true;
     if (heldMode_ == PadMode::Mute)
         heldMode_ = PadMode::Play; // OVER 1sec: the held key no longer switches the mode
-    // A DJ must be able to hold MUTE and cut a deck without silencing the other three.
-    if (perf_.track(perf_.currentScene(), pad).deck)
-        perf_.toggleMute(perf_.currentScene(), pad);
-    else
-        perf_.toggleSolo(perf_.currentScene(), pad);
+    // All four mixer sources share the same momentary MUTE gesture.
+    perf_.toggleMute(perf_.currentScene(), pad);
 }
 
 void PadModes::muteOthers(int pad, double nowMs)
@@ -401,7 +396,7 @@ void PadModes::muteOthers(int pad, double nowMs)
     (void) nowMs;
     if (muteDown_)
     {
-        soloUsed_ = true;
+        muteUsed_ = true;
         if (heldMode_ == PadMode::Mute)
             heldMode_ = PadMode::Play;
     }

@@ -96,7 +96,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
     const Where t = trackOf(scope);
     if (t.ok && ! base::deckIndex(t.track))
         return false;
-    if (id == ParamId::TrackType)
+    if (id == ParamId::TrackType && v != static_cast<float>(model::TrackType::Sample) &&
+        v != static_cast<float>(model::TrackType::Plugin))
         v = static_cast<float>(model::TrackType::Deck);
     if (id >= ParamId::DrumNote1 && id <= ParamId::DrumNote16 && t.ok)
     {

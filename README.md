@@ -5,22 +5,27 @@ This 0.1.0 development build needs a physical SP-16 check before live use.
 
 ## Play a set
 
-1. On **DECKS**, tap **LOAD** on a deck or tap an empty player number at the top. Pick a local song. Repeat for up to four independent players. Each card shows its assigned side or output pair, song overview, beat lights, remaining song time, playback BPM and stereo level. The last 30 seconds turn amber.
+1. On **HOME**, tap **LOAD** on a deck or tap an empty player number at the top. Pick a local song. Repeat for up to four independent players. Each card shows its assigned side or output pair, song overview, beat lights, remaining song time, playback BPM and stereo level. The last 30 seconds turn amber.
 2. Tap **▶** to play that song. The button turns green and shows **Ⅱ** to pause it. Tap any waveform or loaded player number for the large player. The four numbered keys switch players without stopping the music. The physical **PLAY** starts or resumes the selected deck. Press it again to keep playing. **STOP** exits a loop and returns just that deck to its cue point, or the beginning if no cue was set. The panel lights and status arrow follow the selected player. Empty decks and live inputs ignore both keys. Each lamp shows playback or buffering. Tap the selected card’s title for the deck menu.
 3. In the player, hold **CUE** to preview from the cue point. Press play during the preview to keep it running. Tap **HOT CUES** to switch the loop keys to sixteen cue slots. Tap one to store or recall it. Hold **SHIFT** while tapping to clear it. The large wave scratches or nudges. The song overview seeks on release. **−4 BEATS** and **+4 BEATS** jump a bar on the analysed grid. Hold **SHIFT** to move 16 beats. Jump buttons wait for a grid.
 4. Use the header to reach **BPM**, **CLOCK**, **XFADER** and **HP / LINK CUE** from a player, the mixer or the device chain. Preset controls take the place of the numbered player keys while editing a preset. **CLOCK** shows the source and warns if sync is lost.
-5. On **DECKS** and **MIXER**, tap a strip to select it, then drag its fader. Tap **MUTE** to cut the sound while the deck keeps playing or **FX** to open that deck’s devices. **MIXER** replaces the small waveforms with level and send meters. Its six encoders adjust level, pan, Send A, Send B, headphones and master. Hold **SHIFT** for the send tap and return controls.
-6. Cue a deck before bringing it in. Lower the deck fader, press **HP CUE** on its strip, then play. **HP CUE** can sum several decks with a line input or a [LINK CUE](#link-cue) preview. Drag the blend or turn the selector from cue to master. **SPLIT** puts mono cue on the left and mono master on the right. **CLEAR CUE** restores the normal headphones. The deck cue taps precede inserts, mute, crossfade and level. Local browser previews play only in headphones.
+5. On **HOME**, tap anywhere on a fader to set that channel’s level immediately. Drag to ride the level. Tap a channel’s **FX** to edit its insert chain. The knobs control volume, pan, tempo, Send A, Send B and master. Hold **SHIFT** for return levels and headphone volume.
+6. Cue a deck before bringing it in. Lower the deck fader, press **HP CUE** next to **FILTER** on its strip, then play. **HP CUE** can sum several decks with a line input or a [LINK CUE](#link-cue) preview. Drag the blend or turn the selector from cue to master. **SPLIT** puts mono cue on the left and mono master on the right. **CLEAR CUE** restores the normal headphones. The deck cue taps precede inserts, mute, crossfade and level. Local browser previews play only in headphones.
 7. **XFADER** starts centered. Move left to hear **A · decks 1 and 2** or right to hear **B · decks 3 and 4**. New patterns follow the pad order. Tap a deck to change its side for that pattern. Existing assignments stay as saved. To change an alternating setup, tap decks 2 and 3 once each and save the set. **FULL CENTRE** keeps both sides at unity in the middle. **EQUAL POWER** brings each side to about −3 dB there. **CUT** opens each side in 4% of travel. Use the group high-pass filters and resonance, assign the touch strip or use **AUTO** over 1, 2, 4 or 8 pattern lengths. The screen shows the duration in beats for the playing grid, then the beats left. A manual move takes over. Bypass the crossfader for independent level rides.
 
-**MASTER XY** opens the XY FX pad on the full stereo master from either view. It changes the XY target and leaves bypass as you set it. Use **MASTER** for the master device chain. The MIDI sequencer stays available for triggers. DriftMix preserves older arrangement data in project files and ignores it during playback.
+To swap a channel, select it with **TRACK** and a pad, then tap **SOURCE** and choose **DECK**, **PLUGIN** or **SAMPLE**. Pause a playing deck first and disconnect any input routed to that channel. Use **PICK** for a plug-in or **LOAD** for a sample. **EDIT** opens the track menu and **SEQ** opens the sequencer. Returning to **DECK** recalls the assigned song. Source changes clear that channel’s motion lanes and returning to a deck trims the insert chain to three devices. Undo restores the change.
+
+**MASTER XY** reopens the pad with its previous routing and bypass state. Choose an output, either crossfader side or any combination of channels 1–4. With **MARBLE** and **HOLD** on, gravity **OFF** lets a throw slow to a stop over the release time while the effect stays on. **ZERO** lets it keep moving.
+
+**MIDI SEQ** opens the sequencer for triggers. DriftMix preserves older arrangement data in project files and ignores it during playback.
 
 ### Performance pads
 
 | Mode | Pads 1–4 | With SHIFT |
 | --- | --- | --- |
-| PLAY or TRACK | Toggle play/pause on the matching deck. TRACK also selects it. | Pause that deck, or select it with the SHIFT+PAD preference. |
-| MUTE | Toggle mute on that deck. Tap MUTE to stay in this mode or hold MUTE while tapping pads to return to the previous mode on release. | Mute the other decks. |
+| TRACK | Select the channel without triggering or stopping it. | Select the channel. |
+| PLAY | Toggle the matching deck or trigger its instrument or sample. | Pause the deck or stop the note. |
+| MUTE | Toggle mute on that channel. Tap MUTE to stay in this mode or hold MUTE while tapping pads to return to the previous mode on release. | Mute the other mixer channels. Repeat to unmute all four. |
 | SLICE | Store or recall hot cues 1–4 on the selected player. | Clear that cue. |
 | SCALE | Set the selected player's key to 0, +1, +2 or +3 semitones. Pad 1 restores the original pitch. | Set 0, −1, −2 or −3 semitones. |
 
@@ -28,7 +33,7 @@ Pitch changes leave playback tempo alone. Choose another player with the numbere
 
 ### Stacked waves
 
-Choose **4 WAVES** or **2 WAVES** on DECKS. Each row scrolls under the same centre line. The long ticks mark beat one. Choose **4**, **8** or **16 BEATS** to change how much you see across every row. The spacing follows each song’s grid, so a player that drifts goes visibly out of step. Songs without a grid scroll at their native scale.
+Choose **4 WAVES** or **2 WAVES** on **HOME**. Each row scrolls under the same centre line. The long ticks mark beat one. Choose **4**, **8** or **16 BEATS** to change how much you see across every row. The spacing follows each song’s grid, so a player that drifts goes visibly out of step. Songs without a grid scroll at their native scale.
 
 Tap a deck name to select its knobs or tap its waveform to open the full player. In **2 WAVES**, **PAIR** cycles through all six pairs, starting with 1+2. Hold **SHIFT** to go backwards. Try 1+3 for opposite sides of the default crossfader. The lower strip shows the whole song. **LOOP 4** starts a four-beat loop and **EXIT** releases it. Switching views or pairs leaves audio, headphone cues and crossfader assignments alone. Check all four play lights above the waves before bringing up the master.
 
@@ -45,7 +50,7 @@ Tap **SET 1** above the four beat lights on the large player as you hear the fir
 Each player opens on its loop controls. **LOOPS** brings them back from **HOT CUES**. The lit buttons and highlighted waveform range show which loop is running.
 
 - Tap **LOOP IN** at the start, then **LOOP OUT** at the end. Leave **QUANTIZE** on to snap both to the song grid. Turn it off for free timing. Manual loops also work before analysis finishes.
-- With a beat grid, select **1**, **2**, **4**, **8**, **16** or **32 BEATS**. **HALVE** also reaches half a beat and shorter repeats. **DOUBLE** lengthens the loop. The start stays fixed when you change the length or the analyser refines the grid. A shorter loop folds the playing position into the new length.
+- With a beat grid, select **1**, **2**, **4**, **8**, **16** or **32 BEATS**. **HALVE** also reaches half a beat and shorter repeats. **DOUBLE** lengthens the loop. If a seek left the previous beat outside the decoded audio, a new quantized auto loop starts on the next beat so playback can continue. The start stays fixed when you change the length or the analyser refines the grid. A shorter loop folds the playing position into the new length.
 - **SYNC** keeps auto loops and straight playback on the same clock. To line up again after a nudge, switch **SYNC** off and back on. Manual IN and OUT points keep their original timing.
 - **EXIT** continues from the audible position. **RELOOP** plays again from the last loop start. Seeking out, cueing or scratching leaves loop playback. Each loaded player remembers its own last loop until replaced.
 - Enable **SLIP** before a loop. A second marker keeps moving with the music. **EXIT** returns there. Slip also works when resuming a paused song, releasing a scratch or letting go of a held on-screen hot cue. Turn Slip off to keep the current position.
@@ -61,7 +66,9 @@ Tap a value or push the selector to edit it. Use the arrows or turn the selector
 
 ## Loading music
 
-Tap **BROWSE** on an empty deck or **LOAD** on any song deck. Turn knob 1 to choose **LOAD DECK** 1–4. Knob 2 selects **FILTER TYPE**. The song list shows full durations. Drag the song list for fine scrolling or flick it to coast. Touching a moving list stops the flick. Scrolling and selecting are silent. Highlight a song, then tap the play triangle on **PREVIEW**. Tap the pause bars to hold your place. Tap play again to resume. Selecting a different song or leaving the browser ends the preview. In **FILES**, choose an audio file and use the **PREVIEW** play/pause button. To load a song in BROWSE, tap the highlighted song again or push the selector. **LINK SEND** keeps those actions in preview mode. Hold **SHIFT** when activating the song to load it.
+You can keep scrolling, selecting songs or opening another folder while the browser reads storage. Large folders show filenames first. Durations, artwork and song details fill in as you browse. Reads run in small batches and slow down during playback. Recent listings stay in a bounded RAM cache for this session. Reopening a folder checks its directory timestamps. Changing storage clears the cache. No directory index is written to the stick.
+
+Tap **BROWSE** on an empty deck or **LOAD** on any song deck. Turn knob 1 to choose **LOAD DECK**. It skips sample, plug-in and live input channels. To load a sample, use **LOAD** on a sample strip. The header shows **LOAD SAMPLE** and knob 1 changes to **LOAD TO**. Knob 2 selects **FILTER TYPE**. The song list shows full durations. Drag the song list for fine scrolling or flick it to coast. Touching a moving list stops the flick. Scrolling and selecting are silent. Highlight a song, then tap the play triangle on **PREVIEW**. Tap the pause bars to hold your place. Tap play again to resume. Selecting a different song or leaving the browser ends the preview. In **FILES**, choose an audio file and use the **PREVIEW** play/pause button. To load a song in BROWSE, tap the highlighted song again or push the selector. **LINK SEND** keeps those actions in preview mode. Hold **SHIFT** when activating the song to load it.
 
 Tap **SORT** or turn knob 3 to order songs by **BPM** or **KEY** in either direction. FILES offers the same choices. Keys use Camelot order (1A, 1B through 12A, 12B). For example, A minor displays as **8A** and C major as **8B**. Folders stay first and unknown values come last.
 
@@ -83,7 +90,9 @@ The four rolling audio windows use 32 MiB combined. Main and hot cue heads add a
 
 ## Audio routing
 
-Each deck has an insert chain. **SEND A** and **SEND B** have four device slots each and separate return levels. A supports pre- or post-fader gain. B follows the fader. Both follow the crossfader. The summed mix has its own six-slot **MASTER** chain. Leave room for peaks when blending several full-level songs.
+Each deck has an insert chain. Tap **FX** at the bottom of HOME to open **SEND A**, then choose **SEND B** to edit the second send. Each has four device slots and its own return level. A supports pre- or post-fader gain. B follows the fader. Both follow the crossfader.
+
+Tap **MASTER** to edit the four effects on the summed mix. Older projects keep slots 5 and 6 in the file with their processing disabled. Tap **MASTER METER** beside the four slots to check levels, stereo image, tuning or spectrum. On **LEVELS**, turn the selector or knob 1 to choose MAIN OUT, DriftNet, any of the four channels or EXT IN 1–2. Hold **SHIFT** and turn knob 6 to change the loudness target. **BACK** returns to the chain. Leave room for peaks when blending several full-level songs.
 
 | Mixer mode | OUT 1–2 | OUT 3–4 | OUT 5–6 | OUT 7–8 |
 | --- | --- | --- | --- | --- |
@@ -100,7 +109,7 @@ Tap **FILTER** again to remove a deck. Removing the last deck switches the filte
 
 ### Stereo line input
 
-Open **MIXER → IN 1-2**. Start with levels down. **CUE IN 1-2** previews the stereo pair in headphones even when the input is off. It replaces any other input preview and keeps the deck cues.
+Open **HOME → IN 1-2**. Start with levels down. **CUE IN 1-2** previews the stereo pair in headphones even when the input is off. It replaces any other input preview and keeps the deck cues.
 
 - Choose **DECK 1** through **DECK 4** to pause that player and feed IN 1–2 through its inserts, fader, sends and crossfader side. In EXTERNAL mode it uses that deck’s physical pair. The song stays loaded. Select **OFF**, then press play to resume it.
 - **5 THRU** keeps all four players and sends IN 1–2 through a separate three-slot **DEVICE CHAIN** into the internal master. This strip has its own level and mute and bypasses the crossfader. Turn the selector for fine level changes. The input has no song player or pad.
@@ -108,7 +117,7 @@ Open **MIXER → IN 1-2**. Start with levels down. **CUE IN 1-2** previews the s
 
 ## Link Cue
 
-Open **HP / LINK CUE** in the header, **MIXER → LINK CUE**, or **SYNC I/O → LINK CUE**. Choose one direction at a time.
+Open **HP / LINK CUE** in the header or **SYNC I/O → LINK CUE**. Choose one direction at a time.
 
 | Headphones connected to | Select on DriftMix | Audio source |
 | --- | --- | --- |

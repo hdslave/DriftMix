@@ -19,9 +19,13 @@ void enforceDecks(model::Project& p)
         for (int t = 0; t < base::kTracks; ++t)
         {
             auto& track = scene.tracks[static_cast<std::size_t>(t)];
-            track.type = base::deckIndex(t) ? model::TrackType::Deck : model::TrackType::Sample;
             if (! base::deckIndex(t))
+            {
+                track.type = model::TrackType::Sample;
                 track.solo = false;
+            }
+            else if (! model::mixerSource(track.type))
+                track.type = model::TrackType::Deck;
         }
 }
 

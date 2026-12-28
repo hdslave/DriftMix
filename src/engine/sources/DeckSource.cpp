@@ -444,7 +444,20 @@ void DeckSource::loopCommand(base::LoopAction action, int eighths) noexcept
             if (eighths < 1 || eighths > 512)
                 return;
             if (! loop_.active)
+            {
                 first = mark;
+                // Right after a seek, the nearest beat can precede the
+                // decoder's new window. Never schedule a cold rewind for
+                // the first wrap. Keep playing up to the next grid point.
+                if (playing_ && jump_ == kNoCue && first < pos_ && quantize_.load(std::memory_order_relaxed))
+                {
+                    const auto pin = std::max<std::int64_t>(0, kernels::indexOf(first) - kTapsBefore);
+                    const auto head = std::max<std::int64_t>(0, kernels::indexOf(pos_) - kTapsBefore);
+                    if (! window_->ready() || ! window_->hold(pin, static_cast<int>(head - pin)))
+                        first = std::llround(grid_.frameOf(std::ceil(grid_.beatsAt(kernels::fromFixed(pos_))))) *
+                                kernels::kOne;
+                }
+            }
             beats = eighths / 8.0;
             break;
         case Action::Half:
@@ -1260,7 +1273,11 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
         n = 1; // look again from here
         return false;
     }
-    const bool dry = ! finished && room <= 2 * kFadeFrames;
+    // The guard above already accounts for interpolation and shifter
+    // lookahead. A complete loop has no dependency on the following audio.
+    const bool wraps = loop_.active && ! cueActive_ && jump_ == kNoCue &&
+                       loop_.out <= stop * kernels::kOne;
+    const bool dry = ! finished && ! wraps && room <= 2 * kFadeFrames;
     const bool on = playing_ && jump_ == kNoCue && ! dry;
     if (gain_ == 0.0f && ! on)
     {

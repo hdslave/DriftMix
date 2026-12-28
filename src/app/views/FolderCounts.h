@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-namespace services::library { class Workers; }
+namespace services::library { class Workers; struct AnalysisLoad; }
 
 namespace app
 {
@@ -23,7 +23,8 @@ public:
     // `older`: the other places of a library folder (SampleLibrary's Entry::older).
     std::string_view label(Cell&, const std::filesystem::path&, View, services::library::Workers&,
                            std::function<void()> redraw, std::string_view prefix = {},
-                           std::span<const std::filesystem::path> older = {});
+                           std::span<const std::filesystem::path> older = {},
+                           std::shared_ptr<const services::library::AnalysisLoad> load = {});
 
 private:
     std::shared_ptr<bool> busy_ = std::make_shared<bool>(false); // message thread only

@@ -438,7 +438,7 @@ void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
     insertOrder_ = scene.insertOrder;
     setOrder(sendB_, base::inOrder(base::kSendBFxSlots, scene.sendBOrder));
     setOrder(send_, base::inOrder(base::kSendFxSlots, scene.sendOrder));
-    setOrder(master_, base::inOrder(base::kMasterFxSlots, scene.masterOrder));
+    setOrder(master_, base::liveMasterOrder(scene.masterOrder));
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& in = scene.slot[static_cast<std::size_t>(s)];
@@ -580,7 +580,7 @@ void FxSlotBank::setFxMode(::fx::FxMode m) noexcept
         slot(busSlot(address)).setDisabled(f.sendDisabled);
     for (const auto address : base::kSendFxSlots)
         slot(busSlot(address)).setDisabled(f.sendDisabled);
-    for (const auto address : base::kMasterFxSlots)
+    for (const auto address : base::kLiveMasterFxSlots)
         slot(busSlot(address)).setDisabled(f.masterDisabled);
 }
 

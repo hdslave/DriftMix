@@ -64,6 +64,13 @@ struct Entry
     std::filesystem::path file;
     std::vector<std::filesystem::path> older {}; // a library folder's other places (Location::olderRoots)
     bool readable = true; // false: an audio name whose header does not parse (shown, never loaded)
+    bool mayHaveSidecar = false;
+};
+
+struct DirectoryRead
+{
+    bool namesOnly = false;
+    std::function<void()> checkpoint; // optional worker pacing between filesystem entries
 };
 
 class SampleLibrary
@@ -84,6 +91,7 @@ public:
     const std::filesystem::path& root() const noexcept { return root_; }
 
     std::span<const Location> locations() const noexcept { return locations_; }
+    std::uint64_t revision() const noexcept { return revision_; }
     void addLocation(Location); // LIB-002; replaces one with the same alias
     void removeLocation(std::string_view alias);
     // The platform's current removable volumes: replaces every removable location (true when the list changed).
@@ -114,16 +122,20 @@ public:
 
     // Count exactly the visible direct children without probing audio headers or sorting. `older`: Entry::older.
     static std::optional<std::size_t> countChildren(const std::filesystem::path&, bool libraryRoot,
-                                                    std::span<const std::filesystem::path> older = {});
+                                                    std::span<const std::filesystem::path> older = {},
+                                                    std::stop_token stop = {}, const DirectoryRead& = {});
+    // Read one file's header and sidecar. Quick mode leaves unknown durations unset.
+    static void readDetails(Entry&, bool quick);
     static std::vector<Entry> listIn(const std::vector<Location>&, std::string_view aliasPath, SortOrder,
-                                     std::stop_token stop = {});
+                                     std::stop_token stop = {}, const DirectoryRead& = {});
     static std::vector<Entry> searchIn(const std::vector<Location>&, std::string_view text, std::size_t maxResults,
-                                       std::stop_token stop = {});
+                                       std::stop_token stop = {}, const DirectoryRead& = {});
 
 private:
     Workers& workers_;
     std::filesystem::path root_;
     std::vector<Location> locations_;
+    std::uint64_t revision_ = 0;
 };
 
 void sortEntries(std::vector<Entry>&, SortOrder);

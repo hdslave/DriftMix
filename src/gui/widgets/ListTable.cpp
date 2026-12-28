@@ -143,8 +143,11 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         if (r.assigned)
             glyph::draw(dl, glyph::Kind::Check, right + 6, cy - 8, tk::sizeIconS, p.accent);
         if (tagged)
-        {
             dl.fill({kDivider, ry, 1.6f, kRowH}, theme::withOpacity(p.text2, focused ? 0.52f : 0.28f));
+        if (tagged && r.disabled)
+            dl.text((kBpmCentre + kKeyCentre) / 2, CapMid{cy}, Align::Centre, TextStyleId::Label, p.warn, "UNREADABLE");
+        else if (tagged)
+        {
             const auto& music = *r.music;
             const auto missing = music.complete() ? "—" : "...";
             const auto field = [&](float centre, std::string_view name, std::string_view value, std::uint32_t colour) {

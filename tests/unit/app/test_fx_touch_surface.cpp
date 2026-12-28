@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 
 namespace
@@ -93,6 +94,55 @@ struct Rack
     }
 };
 } // namespace
+
+TEST_CASE("Moving master devices skips archived positions and preserves their contents", "[driftmix][meter]")
+{
+    Rack r;
+    auto project = std::make_unique<model::Project>(r.bus.project());
+    auto& scene = project->scenes[0];
+    scene.masterOrder = {0, 4, 1, 5, 2, 3};
+    scene.masterFx.type = Type::SendDelay;
+    scene.masterFxExtra[0].type = Type::Chorus;
+    scene.masterFxExtra[3].type = Type::Chorus;
+    scene.masterFxExtra[4].type = Type::SendDelay;
+    r.bus.replaceProject(std::move(project));
+    REQUIRE(domain::moveFxDevice(r.bus, 0, 0, FxSlot::Master, 1));
+    const auto& after = r.bus.project().scenes[0];
+    const base::MasterOrder expected {1, 4, 0, 5, 2, 3};
+    CHECK(after.masterOrder == expected);
+    CHECK(after.masterFxExtra[3].type == Type::Chorus);
+    CHECK(after.masterFxExtra[4].type == Type::SendDelay);
+    CHECK_FALSE(domain::moveFxDevice(r.bus, 0, 0, FxSlot::Master, 1));
+    CHECK_FALSE(domain::placeFxDevice(r.bus, 0, 0, FxSlot::Master, FxSlot::Master5));
+}
+
+TEST_CASE("Four active master devices lead to the channel meter", "[driftmix][meter]")
+{
+    Rack r;
+    r.open(Type::SendDelay, FxSlot::Master);
+    const auto* slots = r.shell.viewAs<gui::screens::FxSlotsView>("fx.slots");
+    REQUIRE(slots);
+    CHECK(slots->masterOrder.size() == 4);
+    const auto live = base::liveMasterOrder({5, 2, 4, 0, 1, 3});
+    CHECK(live[0] == FxSlot::Master3);
+    CHECK(live[1] == FxSlot::Master);
+    CHECK(live[3] == FxSlot::Master4);
+    r.touch(Phase::Down, 1120, 240);
+    r.touch(Phase::Up, 1120, 240);
+    r.draw();
+    REQUIRE(r.shell.current().id == "mixer.meter");
+    for (int source = 1; source <= 6; ++source)
+    {
+        r.host.control({Kind::Turn, Key::Selector, 1}, ++r.now);
+        r.draw();
+        CHECK(r.shell.values().get("meter.output", 0) == static_cast<float>(source));
+    }
+    r.host.control({Kind::Turn, Key::Selector, 1}, ++r.now);
+    CHECK(r.shell.values().get("meter.output", 0) == 6);
+    r.shell.back();
+    r.draw();
+    CHECK(r.shell.current().id == "mixer.busFx");
+}
 
 TEST_CASE("STOCK follows the picker on inserts and buses while NEW keeps its rotaries", "[app][fx-touch-surface]")
 {

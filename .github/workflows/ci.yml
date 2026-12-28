@@ -47,7 +47,7 @@ jobs:
         run: |
           ulimit -s 65536
           cd build/driftmix-check/tests
-          ./tests_driftmix '[driftmix],[driftnet],[afs],deck picture:*,deck:*,pdjl*,[services][deck],StreamScheduler*,app: *,XFADER views:*,performance views:*'
+          ./tests_driftmix '[driftmix],[meter],[xyfx],[bus-order],[driftnet],[afs],deck picture:*,deck:*,deck feed:*,deck song:*,pdjl*,[services][deck],StreamScheduler*,app: *,XFADER views:*,performance views:*,[preview],lib.preview*,[fx-touch-surface]'
           ./tests_midi 'midi.sync: MIDI Start lands*,midi.clockout:*,midi.sync: a clock that drops out*,midi.sync: two minutes*'
 
   unit:

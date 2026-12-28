@@ -551,7 +551,7 @@ struct FrameState
                     name = domain::frame::effectName(type);
         };
         chain(base::inOrder(base::kSendFxSlots, scene.sendOrder), mixer.sendFx, mixer.sendDevices);
-        chain(base::inOrder(base::kMasterFxSlots, scene.masterOrder), mixer.masterFx, mixer.masterDevices);
+        chain(base::liveMasterOrder(scene.masterOrder), mixer.masterFx, mixer.masterDevices);
         mixer.busPage = busPage;
         mixer.filterDecks = afs.decks();
         mixer.filterActive = afs.get("afs.active", 0) > 0.5f;
