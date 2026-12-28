@@ -7,10 +7,10 @@
 //
 // EffectPanel (components/visuals.md "EffectPanel"; UID-825…842): the one panel every effect in every slot is edited
 // on, generated from what the "fx.slots" view says of the slot's effect — no effect has a bespoke screen (UID-217).
-// Geometry: panel 16,152,1248×456; header (40 lpx icon, slot caption, name, MIX hint, BYPASS, SELECT FX); option cells x = 24 + 208·(n−1), y 240, 192 × 80; visual zone 32,336,1216×152.
-// STOCK turns the plot into a touch surface with axis selectors or faders below it. The rack (track.rack) uses the
+// Geometry: panel 16,152,1248×456; header (40 lpx icon, slot caption, name, MIX hint, BYPASS, SELECT FX); option cells x = 24 + 208·(n−1), y 240, 192 × 80; base visual zone 32,336,1216×152.
+// STOCK expands the plot above the strip. Arrows mark the active XY pair. The rack (track.rack) uses the
 // full body height for two 35-pixel touch rows above the effect controls or the embedded plug-in editor.
-// The rack groups the available options beside the effect name. LO-FI and DISTORTION have three pads.
+// Some STOCK effects have a two-way view switch beside their options. A view only routes the next gesture.
 // Its device row speaks TRACK MENU's card language: each device shows its place, icon, name and an on / bypassed dot
 // (a tap on its right 44 lpx toggles BYPASS), a › after each device shows the signal's way, and empty places are
 // outlines with nothing filled ("+ ADD" ends the track chain; Send and Master's fixed places read "+"). A device moves
@@ -30,7 +30,7 @@
 //     its live parts (IN/OUT/GR, the duck dot and SOURCE flash, the LIMIT LED) read view "fx.live" of the slot the
 //     panel asks the engine to meter (command `fx.meter` on every rebind). MULTI MODE FILTER's filterCurve diagram
 //     is touch-driven (FilterTouch.h): drag its cut-off line for CUT OFF (x) and RESONANCE (y), with the held
-//     steps as locks and a readout pill while dragging, as the EQ handles are.
+//     steps as locks and the values shown in the encoder strip.
 // Rotary focus order: SELECT FX → BYPASS → option cells left to right; push activates.
 //
 // The device chain fits the selected plug-in's screen alongside its controls. The corner arrows expand it to
@@ -44,6 +44,7 @@
 #include "gui/screens/effects/StockTouch.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
 #include "gui/screens/effects/visuals/FilterTouch.h"
+#include "gui/screens/effects/visuals/VisualDraw.h"
 #include "gui/screens/effects/visuals/GateGrid.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
 #include "gui/screens/plugin/PluginCanvas.h"
@@ -99,6 +100,8 @@ constexpr float kDragSlop = 40; // 25 px: a tap on the unit's panel wanders this
 constexpr float kRackRowH = 56, kRackKeyY = kRackPanel.y + 2;
 constexpr float kRackDeviceY = kRackKeyY + kRackRowH + 6;
 constexpr float kRackBodyY = kRackDeviceY + kRackRowH + layout::gap;
+constexpr float kStockControlsH = 56; // match the device row's 35 display pixels
+constexpr float kStockFooterH = 40;   // 24 for the two direction markers and clearance above the strip
 constexpr RectF kRackSendAmount{kRackLeft + 4 * kDevicePitch, kRackDeviceY, 400, kRackRowH};
 constexpr RectF kSendRail{kRackSendAmount.x + 156, kRackSendAmount.y + kRackSendAmount.h / 2 - 3, 180, 6};
 
@@ -278,6 +281,8 @@ public:
         const ViewHold hold{*this};
         refresh();
         paintedHeld_ = heldOption_;
+        paintedView_ = stock_.selected();
+        nextRoomFrame_ = 0;
         liveShown_ = false; // the knobs and the picture ask again
         const auto& p = ctx.palette;
         if (editing())
@@ -310,12 +315,29 @@ public:
                 paintInactiveBus(dl, ctx);
             return;
         }
-        paintOptions(dl, ctx);
+        if (! slot().stock)
+            paintOptions(dl, ctx);
         if (stock_.active() && ! stock_.current(*host_))
             stock_.end();
-        paintVisual(dl, ctx);
+        showingVisual_ = ! slot().stock || ! stock_.customPlot();
+        if (showingVisual_)
+            paintVisual(dl, ctx);
         if (slot().stock)
-            paintStock(dl, ctx);
+        {
+            if (stock_.customPlot() || (stock_.active() && ! stock_.editingQ()))
+                paintStockXY(dl, ctx);
+            if (fxActive(slot_, mode()))
+            {
+                const auto& sv = slot();
+                if (sv.effect != "filter" || currentOptions()[0] != 3)
+                    stock_.drawAxes(dl, ctx);
+                // The gap between the middle encoder marks stays clear in every view.
+                if (sv.bypass || (sv.mixHint && heardColumn(5) == 0))
+                    dl.text(640, CapMid{stock_.plot().bottom() + 16}, Align::Centre, TextStyleId::Caption,
+                            sv.bypass ? p.warn : p.text2, sv.bypass ? "BYPASSED" : "DRY ONLY");
+            }
+            paintOptions(dl, ctx); // SYNC floats on top of the modulation graph.
+        }
         else if (key_.effect != "dynamiceq")
             paintKnobs(dl, ctx);
         if (liveShown_)
@@ -325,9 +347,13 @@ public:
     {
         if (host_ == nullptr)
             return false;
+        if (nextRoomFrame_ > 0 && nowMs >= nextRoomFrame_ && ! host_->popupOpen())
+            return true;
+        if (paintedView_ != stock_.selected())
+            return true;
         if (heldOption_ != paintedHeld_) // a momentary option is being pressed or was released
             return true;
-        if (visual_ && visual_->dirty(nowMs)) // animating: the LFO scroll, live meters, the splice clock
+        if (showingVisual_ && visual_ && visual_->dirty(nowMs)) // animating: the LFO scroll, live meters, the splice clock
             return true;
         // Poll at the analyser rate, but don't rebuild the whole panel for identical frames.
         if (visual_ && key_.effect == "dynamiceq" && nowMs - eqPollMs_ >= 40)
@@ -371,7 +397,7 @@ public:
             if (sourceLit(live, currentOptions()[1]) != paintedFlash_)
                 return true;
         }
-        if (visual_ && visual_->kind() == "meters") // so do the bars
+        if (showingVisual_ && visual_ && visual_->kind() == "meters") // so do the bars
         {
             const auto* live = host_->viewAs<FxLiveView>("fx.live");
             if (live != nullptr && live->valid &&
@@ -565,6 +591,12 @@ public:
                 }
             return eqGrab(x, y, ctx); // the graph also owns the former knob row
         }
+        if (slot().stock && stock_.hasSwitch() && contains(viewSwitch(), x, y))
+        {
+            const auto r = viewSwitch();
+            stock_.select(x >= r.x + r.w / 2);
+            return true;
+        }
         int index = headerCount();
         for (int c = 0; c < kKnobs; ++c)
         {
@@ -588,9 +620,12 @@ public:
         }
         if (slot().stock)
         {
-            if (stock_.down(*host_, slot(), shiftPage(), x, y))
+            // A direct grab still edits a response handle. Elsewhere, use the current view.
+            if (eqGrab(x, y, ctx) || filterGrab(x, y, ctx))
                 return true;
-            return eqGrab(x, y, ctx) || filterGrab(x, y, ctx);
+            if (slot().effect == "filter" && currentOptions()[0] == 3)
+                return false;
+            return stock_.down(*host_, slot(), shiftPage(), x, y, eqMeter());
         }
         // A drag on a knob glyph turns its strip column (UID-163, effects.md "Interactions"): the shell turns it.
         for (int n = 0; n < kKnobs; ++n)
@@ -940,6 +975,14 @@ private:
         strip.shiftTab = hasShift ? (rack_ ? std::string_view{"DEVICE · SHIFT"} : fxShiftTab(slot_)) : std::string_view {};
         strip.shiftFine = hasShift ? s.shiftFine : std::uint8_t {0};
         auto area = lowered(fxvis::kZone);
+        if (s.stock)
+        {
+            if (fxActive(slot_, mode()))
+                area.y = kOptionY + drop() + (syncOverlay(s) ? 0 : kStockControlsH + layout::gap);
+            area.h = layout::stripY - kStockFooterH - area.y;
+        }
+        else if (s.effect == "dynamiceq")
+            area.h = bounds().bottom() - 16 - area.y;
         if (s.effect == "dynamiceq")
         {
             constexpr std::string_view mainTabs[] = {"BAND 1", "BAND 2", "BAND 3", "BAND 4"};
@@ -947,16 +990,26 @@ private:
             const int band = std::clamp(s.eqBand, 0, base::deq::kBands - 1);
             strip.tab = mainTabs[band];
             strip.shiftTab = shiftTabs[band];
-            area.h = bounds().bottom() - 16 - area.y;
         }
         host_->bindStrip(&strip);
-        // Dynamic and static EQs share a renderer kind but have different graph heights.
+        // Effects sharing a renderer kind can have different graph heights.
         const std::string_view kind = fxIsNone(s.effect) || s.effect == "plugin" ? std::string_view{} : s.visual;
         if (! visual_ || visual_->kind() != kind || visual_->bounds().h != area.h)
             visual_ = fxvis::makeFxVisual(kind, area);
         adapter_ = fxvis::visualAdapter(kind, s.effect);
-        if (s.stock)
+        if (s.stock && s.effect == "lofi")
+        {
+            if (! loFiCurve_ || loFiCurve_->bounds().h != area.h)
+                loFiCurve_ = fxvis::makeFilterCurve(area);
+        }
+        else
+            loFiCurve_.reset();
+        // Keep the chosen view across SYNC, bypass and parameter changes.
+        if (s.stock && (k.slot != key_.slot || k.scene != key_.scene || k.track != key_.track ||
+                        k.effect != key_.effect))
             stock_.bind(s, area);
+        else if (s.stock)
+            stock_.setPlot(area);
         if (visual_) // the engine meters this slot for the live parts (one slot at a time)
             host_->command({"fx.meter", static_cast<int>(slot_), k.scene - 1, k.track - 1});
         // Header texts.
@@ -1405,20 +1458,23 @@ private:
         const auto& p = ctx.palette;
         const auto& s = slot();
         const auto target = focusTarget();
-        const std::string_view effect = fxIsNone(s.effect) ? std::string_view("none") : s.effect;
-        EffectIcon::draw(dl, s.icon.empty() ? iconIdFor(effect) : s.icon, 40, 168, 40, p.text1);
-        dl.text(96, 174, Align::Left, p.driftos ? TextStyleId::Body : TextStyleId::Caption,
-                isPlugin() && (! plugin().loaded || plugin().refused) ? p.warn : p.text2, caption_.view());
-        std::string_view title = fxIsNone(s.effect) ? std::string_view("NONE") : (s.name.empty() ? s.effect : s.name);
-        if (isPlugin() && ! plugin().name.empty()) // the plug-in's name, short of the PRESETS room
-            title = TrackTile::middleTruncate(plugin().name, kPresets.x - 16 - 96, TextStyleId::Title, ctx.measure,
-                                              titleText_.data(), titleText_.size());
-        // DRIFTOS: the effect's name one size up when it fits before the mix hint.
-        const auto titleStyle =
-            p.driftos && ! isPlugin() && ctx.measure && ctx.measure(TextStyleId::Value, title) <= kMixHint.x - 112
-                ? TextStyleId::Value
-                : TextStyleId::Title;
-        dl.text(96, 200, Align::Left, titleStyle, p.text1, title);
+        if (! s.stock)
+        {
+            const std::string_view effect = fxIsNone(s.effect) ? std::string_view("none") : s.effect;
+            EffectIcon::draw(dl, s.icon.empty() ? iconIdFor(effect) : s.icon, 40, 168, 40, p.text1);
+            dl.text(96, 174, Align::Left, p.driftos ? TextStyleId::Body : TextStyleId::Caption,
+                    isPlugin() && (! plugin().loaded || plugin().refused) ? p.warn : p.text2, caption_.view());
+            std::string_view title = fxIsNone(s.effect) ? std::string_view("NONE") : (s.name.empty() ? s.effect : s.name);
+            if (isPlugin() && ! plugin().name.empty()) // the plug-in's name, short of the PRESETS room
+                title = TrackTile::middleTruncate(plugin().name, kPresets.x - 16 - 96, TextStyleId::Title, ctx.measure,
+                                                  titleText_.data(), titleText_.size());
+            // DRIFTOS: the effect's name one size up when it fits before the mix hint.
+            const auto titleStyle =
+                p.driftos && ! isPlugin() && ctx.measure && ctx.measure(TextStyleId::Value, title) <= kMixHint.x - 112
+                    ? TextStyleId::Value
+                    : TextStyleId::Title;
+            dl.text(96, 200, Align::Left, titleStyle, p.text1, title);
+        }
         if (isPlugin())
         {
             ButtonModel presets;
@@ -1426,14 +1482,12 @@ private:
             presets.focused = focus_ >= 0 && target == Target::Presets;
             Button::draw(dl, ctx, kPresets, presets);
         }
-        if (! fxIsNone(s.effect) && s.mixHint && ! isPlugin())
+        if (! s.stock && ! fxIsNone(s.effect) && s.mixHint && ! isPlugin())
         {
             dl.fill(kMixHint, p.surface2, 16);
             glyph::draw(dl, glyph::Kind::Info, 408, 180, 16, p.text2);
             dl.text(440, 189, Align::Left, TextStyleId::Body, p.text2, mixText_.view());
         }
-        if (s.stock)
-            stock_.hint(dl, ctx, kBypass.x - 32, 188, ink(p));
         ToggleModel bypass;
         bypass.label = "BYPASS";
         bypass.on = s.bypass;
@@ -1598,6 +1652,24 @@ private:
 
     // Pack only registered controls, in selector order. Drawing, hit testing and segment selection share these
     // rectangles. Reserve a title even if a future descriptor fills all six cells.
+    static bool syncOverlay(const FxSlotView& sv)
+    {
+        return sv.stock && (sv.effect == "chorus" || sv.effect == "flanger" || sv.effect == "phaser");
+    }
+    RectF viewSwitch() const
+    {
+        return {32, rack_ ? kRackBodyY : 160, 336, kStockControlsH};
+    }
+
+    RectF eqMeter() const
+    {
+        const auto tabs = viewSwitch();
+        const float left = tabs.right() + layout::gap;
+        // The rack lays its two type selectors out from the right. Standalone FX has a separate row.
+        const float right = rack_ ? rackTitle_.right() : left + 336;
+        return {left, tabs.y, right - left, tabs.h};
+    }
+
     void layoutOptions(const FxSlotView& sv) const
     {
         float width = 0;
@@ -1610,6 +1682,13 @@ private:
             const auto& o = sv.options[i];
             auto& r = optionRects_[i];
             r = cell(o.cell);
+            if (sv.stock)
+                r.h = kStockControlsH;
+            if (syncOverlay(sv))
+            {
+                r = {1072, kOptionY + drop() + 8, 160, kStockControlsH};
+                continue;
+            }
             if (! rack_)
                 continue;
             r.y = kRackBodyY;
@@ -1621,11 +1700,25 @@ private:
             ++count;
         }
         constexpr float gap = 12;
-        const float room = kRackRight - kRackLeft - 320 - gap * static_cast<float>(count);
-        const float scale = width > room ? room / width : 1.0f;
+        const bool spread = sv.stock && sv.effect == "filter";
+        const float room = kRackRight - kRackLeft - (spread ? -gap : 320) - gap * static_cast<float>(count);
+        const float scale = width > 0 && (spread || width > room) ? room / width : 1.0f;
         rackTitle_ = {kRackLeft, kRackBodyY, kRackRight - kRackLeft, kOptionH};
-        if (! rack_)
+        if (! rack_ || syncOverlay(sv))
             return;
+        if (sv.stock && sv.effect == "ducker")
+        {
+            // SOURCE and SYNC are the only controls on this row.
+            float x = 32;
+            for (const int oi : cellOption_)
+                if (oi >= 0)
+                {
+                    auto& r = optionRects_[static_cast<std::size_t>(oi)];
+                    r.x = x;
+                    x += r.w + gap;
+                }
+            return;
+        }
         for (auto it = cellOption_.rbegin(); it != cellOption_.rend(); ++it)
         {
             if (*it < 0)
@@ -1654,13 +1747,10 @@ private:
                          sv.bypass ? p.text3 : ink(p));
         dl.text(r.x + 80, r.y + 23, Align::Left, TextStyleId::Caption, p.text2, caption.view());
         const auto name = sv.name.empty() ? sv.effect : sv.name;
-        const bool hint = sv.stock && r.w >= 492;
-        const float w = r.w - 96 - (hint ? 176 : 0);
+        const float w = r.w - 96;
         const auto style = fitStyle(ctx.measure, {TextStyleId::Title, TextStyleId::Body, TextStyleId::Label}, name, w);
         dl.text(r.x + 80, r.y + 54, Align::Left, style, p.text1,
                 TrackTile::middleTruncate(name, w, style, ctx.measure, titleText_.data(), titleText_.size()));
-        if (hint)
-            stock_.hint(dl, ctx, r.right() - 16, r.y + 50, ink(p));
         const std::string_view note = sv.bypass ? "BYPASSED" : sv.mixHint ? mixText_.view() : std::string_view{};
         if (! note.empty())
             dl.text(r.right() - 16, r.y + 23, Align::Right, TextStyleId::Caption, sv.bypass ? p.warn : p.text2, note);
@@ -1678,8 +1768,12 @@ private:
         // The device row already names Dynamic EQ. Its four bands share the full row below.
         if (sv.effect == "dynamiceq")
             return;
-        if (rack_)
+        if (rack_ && ! sv.stock)
             paintRackTitle(dl, ctx, sv);
+        if (sv.stock && stock_.hasSwitch())
+            stock_.drawSwitch(dl, ctx, viewSwitch());
+        if (sv.stock && sv.effect == "eq2")
+            stock_.drawEqQ(dl, ctx, eqMeter(), heardColumn(stock_.qColumn()));
         int focusIndex = headerCount();
         for (int c = 0; c < kKnobs; ++c)
         {
@@ -1695,6 +1789,25 @@ private:
             {
             case Control::Toggle:
             {
+                if (sv.stock && spec.label == "SYNC")
+                {
+                    const bool on = v >= 0.5f;
+                    const auto colour = on ? p.accent : p.text2;
+                    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+                    const RectF face{r.x + 6, r.y + 4, r.w - 12, r.h - 8};
+                    dl.fill(face, theme::withOpacity(p.bg, 0.75f), 10);
+                    if (focused)
+                        draw::focusRing(dl, p, r, tk::radiusS);
+                    else
+                        dl.stroke(face, colour, 2, 10);
+                    const RectF lamp{cx - 48, cy - 7, 14, 14};
+                    if (on)
+                        dl.fill(lamp, colour, 7);
+                    else
+                        dl.stroke(lamp, colour, 2, 7);
+                    dl.text(cx + 11, CapMid{cy}, Align::Centre, TextStyleId::BodyStrong, colour, "SYNC");
+                    break;
+                }
                 ToggleModel m;
                 m.label = spec.label;
                 // A held momentary control reads on while the finger is down, whatever its stored value.
@@ -1711,10 +1824,10 @@ private:
                 m.items = std::span<const std::string_view>(segmentItems_.data(), static_cast<std::size_t>(n));
                 m.selected = std::min(enumIndex(spec, v), n - 1);
                 // An option bracketed to its knobs needs no caption: the bracket names what it governs.
-                m.caption = sv.bracketOption == oi ? std::string_view{} : spec.label;
+                m.caption = sv.stock || sv.bracketOption == oi ? std::string_view{} : spec.label;
                 m.captionBackground = p.surface1;
                 m.focused = focused;
-                Segmented::draw(dl, ctx, {r.x, r.y + 24, r.w, 56}, m);
+                Segmented::draw(dl, ctx, sv.stock ? r : RectF{r.x, r.y + 24, r.w, 56}, m);
                 break;
             }
             case Control::Selector:
@@ -1725,7 +1838,25 @@ private:
                 const int len = spec.formatValue(v, valueText_.data(), static_cast<int>(valueText_.size()));
                 m.value = {valueText_.data(), static_cast<std::size_t>(std::max(0, len))};
                 m.focused = focused;
-                OptionSelector::draw(dl, ctx, r, m);
+                if (sv.stock)
+                {
+                    // Put the selector's caption and current value on one line above the graph.
+                    draw::controlFace(dl, p, r, p.surface2, tk::radiusS, focused);
+                    const auto caption = sv.effect == "eq2" ? (oi == 0 ? "B1" : "B2") : spec.label;
+                    const float mid = r.y + r.h / 2;
+                    dl.text(r.x + 12, CapMid{mid}, Align::Left, TextStyleId::Label, p.text2, caption);
+                    const float labelW = ctx.measure ? ctx.measure(TextStyleId::Label, caption) : 64;
+                    const float room = r.w - 60 - labelW;
+                    const auto style = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label,
+                                                               TextStyleId::Caption}, m.value, room);
+                    dl.text(r.right() - 36, CapMid{mid}, Align::Right, style, p.text1,
+                            TrackTile::middleTruncate(m.value, room, style, ctx.measure, titleText_.data(), titleText_.size()));
+                    glyph::draw(dl, glyph::Kind::ChevronDown, r.right() - 28, mid - 9, 18, p.text2);
+                    if (focused)
+                        draw::focusRing(dl, p, r, tk::radiusS);
+                }
+                else
+                    OptionSelector::draw(dl, ctx, r, m);
                 break;
             }
             }
@@ -1869,6 +2000,10 @@ private:
         }
         const auto& st = host_->state();
         const auto opts = currentOptions();
+        // Band type can change without a slot rebind. Update the markers and the next stroke together.
+        if (sv.stock && sv.effect == "eq2")
+            for (int b = 0; b < 2; ++b)
+                stock_.eqGain(b, fxvis::eqBandHasGain(sv.effect, b, opts));
         if (eqDrag_.active())
         {
             const auto cols = fxvis::eqBandColumns(sv.effect, eqDrag_.band);
@@ -1898,13 +2033,21 @@ private:
         }
         const bool dragging = eqDrag_.active() || filterDrag_.active() || stock_.active();
         fxvis::VisualModel m = buildVisualModel(ctx.nowMs, ctx.palette, dragging, live);
-        if (dragging)
+        if (sv.stock)
+        {
+            // Keep the hot handle, with its values shown once by the encoder strip.
+            m.dragBand = eqDrag_.active() ? eqDrag_.band : -1;
+            m.filterDrag = filterDrag_.active();
+        }
+        else if (dragging)
             fillDragReadout(m);
         paintedFlash_ = m.sourceFlash;
         if (m.dynamicBand >= 0 && fxActive(slot_, mode()))
             paintBands(dl, ctx, m);
         visual_->setModel(m);
         visual_->build(dl, ctx);
+        if (sv.stock && stock_.picture() == StockTouch::Plot::Duck && fxActive(slot_, mode()))
+            stock_.drawDuck(dl, ctx, m);
     }
 
     fxvis::VisualModel buildVisualModel(double nowMs, const tk::Palette& pal, bool suppressLive,
@@ -2001,31 +2144,66 @@ private:
             paintExpandKey(dl, ctx, cornerExpandKey(frame));
     }
 
-    void paintStock(DrawList& dl, const UiContext& ctx) const
+    float heardColumn(int column) const
     {
         const auto& sv = slot();
-        StockTouch::Axes axes{};
         const bool shifted = shiftPage();
-        const auto& keys = shifted ? sv.shiftColumns : sv.columns;
-        const auto& specs = shifted ? shiftColumns_ : columns_;
-        for (std::size_t i = 0; i < specs.size(); ++i)
-        {
-            const auto key = keys[i];
-            auto& a = axes[i];
-            a.spec = specs[i];
-            if (! a.spec)
-                continue;
-            a.label = a.spec->label;
-            if (sv.effect == "ducker" && (i == 1 || i == 3))
-                a.label = i == 1 ? "ATK CURVE" : "REL CURVE";
-            a.value = value(key);
-            a.locked = lockedValue(*a.spec, key, a.value);
-            float live = 0;
-            const bool heard = ! a.locked && ! draggingParam(key) && liveValue(key, live);
-            a.heard = a.spec->normalised(heard ? live : a.value);
-        }
+        const auto key = (shifted ? sv.shiftColumns : sv.columns)[column];
+        const auto* spec = (shifted ? shiftColumns_ : columns_)[column];
+        if (! spec)
+            return 0.0f;
+        float v = value(key), live = 0;
+        if (! lockedValue(*spec, key, v) && ! draggingParam(key) && liveValue(key, live))
+            v = live;
+        return spec->normalised(v);
+    }
+
+    void paintStockXY(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& sv = slot();
         const bool dim = sv.bypass || ! fxActive(slot_, mode());
-        stock_.draw(dl, ctx, axes, theme::withOpacity(ink(ctx.palette), dim ? 0.4f : 1.0f));
+        const float u = heardColumn(stock_.horizontal()), v = heardColumn(stock_.vertical());
+        const auto colour = theme::withOpacity(ink(ctx.palette), dim ? 0.4f : 1.0f);
+        const auto r = stock_.plot();
+        using Plot = StockTouch::Plot;
+        switch (stock_.picture())
+        {
+        case Plot::Space:
+            fxvis::drawSpace(dl, ctx, r, u, v, colour,
+                             dim ? 0.0f : static_cast<float>(std::fmod(ctx.nowMs, 1800.0) / 1800.0));
+            if (! dim)
+                nextRoomFrame_ = ctx.nowMs + 40;
+            break;
+        case Plot::Filter:
+            if (loFiCurve_)
+            {
+                const int type = currentOptions()[0]; // Lo-Fi lists HP, LP, BP, OFF.
+                const bool off = type < 0 || type == 3;
+                fxvis::VisualModel m;
+                m.filterType = type == 0 ? 1 : type == 2 ? 2 : 0;
+                m.cutoffHz = fxvis::filterFrequencyFrom01(u);
+                m.resonance = fxvis::filterQFrom01(v);
+                m.filterDrag = stock_.active();
+                m.colour = colour;
+                m.opacity = off ? 0.64f : 1.0f;
+                loFiCurve_->setModel(m);
+                loFiCurve_->build(dl, ctx);
+                if (off)
+                    dl.text(r.x + 20, CapMid{r.y + 20}, Align::Left, TextStyleId::Caption, ctx.palette.text2, "LP PREVIEW");
+            }
+            break;
+        case Plot::Drive:
+            fxvis::drawDrive(dl, ctx, r, u, v, colour);
+            break;
+        case Plot::Band:
+            fxvis::drawBand(dl, ctx, r, u, v, colour);
+            break;
+        case Plot::Duck:
+            break; // The envelope already has two handles.
+        default:
+            stock_.drawXY(dl, ctx, u, v, colour);
+            break;
+        }
     }
 
     Dial dialAt(int n, const tk::Palette& p) const noexcept
@@ -2261,6 +2439,8 @@ private:
         const float outDb = oSpec != nullptr && ! oKey.empty()
                                 ? fxvis::eqOutputGainDb(sv.effect, shownParam(oSpec, oKey))
                                 : 0.0f;
+        if (sv.stock && sv.effect == "eq2")
+            stock_.select(b == 1);
         eqDrag_.start(zone(), b, slot_, scene(), st.pattern, track(), sv.effect, st.heldPatternSteps(),
                       st.popupSerial, hg, fKey, hg ? gKey : std::string_view{}, oKey, fVal, gVal, outDb, x, y);
         return eqDrag_.active();
@@ -2656,6 +2836,9 @@ private:
     // A momentary option button held down (touch or selector push); the cell paints on while `heldOption_ == oi`.
     int heldOption_ = -1;
     mutable int paintedHeld_ = -1;
+    mutable int paintedView_ = 0;
+    mutable double nextRoomFrame_ = 0;
+    mutable std::unique_ptr<fxvis::FxVisual> loFiCurve_;
     std::string_view heldKey_{};
     int heldSlot_ = -1;
     std::uint16_t heldScope_ = 0;
@@ -2683,6 +2866,8 @@ private:
     mutable bool eqMetered_ = false;
     mutable std::uint32_t paintedLive_ = 0; // the live serial the knobs were painted at
     mutable bool editorTouch_ = false;
+    // A hidden LEVEL meter cannot decay while TIMING owns the plot. Ignore its dirty flag until LEVEL returns.
+    mutable bool showingVisual_ = false;
     mutable StockTouch stock_{};
     mutable fxvis::EqDrag eqDrag_{};
     mutable fxvis::FilterDrag filterDrag_{};

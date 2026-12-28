@@ -34,7 +34,7 @@ Tap a deck name to select its knobs or tap its waveform to open the full player.
 
 ## Touch controls for STOCK effects
 
-In DEVICE CHAIN, choose an effect under **STOCK**. Tap a pair below the graph, then drag across it for the first parameter and up or down for the second. Swipe vertically on a name to change it alone. Drag the pads on LO-FI and DISTORTION, or move the points on MULTI MODE FILTER and 2 BAND EQ. The six hardware encoders still work.
+In DEVICE CHAIN, choose an effect under **STOCK**. Drag the graph left or right for X and up or down for Y. The arrows above the encoder readouts show which two controls move. On DELAY, tap TONE. Drag the dot sideways for high cut, or swipe the DRY and WET bars vertically for mix. On COMPRESSOR, tap TIMING and drag A or R sideways to adjust attack or release on its own. On LO-FI, drag left on CRUSH for wider steps and down for fewer levels. The faint line shows the original test wave. Tap FILTER for cutoff and resonance. Turn a hardware knob or swipe one readout vertically for individual edits. On MULTI MODE FILTER and 2 BAND EQ you can grab the points directly. On 2 BAND EQ the Q slider follows the last band you tapped or grabbed. Slide it sideways to adjust Q without moving the band. The B1 and B2 menus select the filter types.
 
 ## Correcting beat one
 

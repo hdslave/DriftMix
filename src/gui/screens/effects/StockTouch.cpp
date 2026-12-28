@@ -1,59 +1,96 @@
 #include "gui/screens/effects/StockTouch.h"
 
+#include "gui/screens/effects/visuals/EffectLaws.h"
 #include "gui/screens/effects/visuals/VisualDraw.h"
 #include "gui/theme/Glyphs.h"
-#include "gui/widgets/Button.h"
-#include "gui/widgets/LiveMarks.h"
-#include "gui/widgets/TrackTile.h"
-
+#include "gui/widgets/ParamColumn.h"
 #include <algorithm>
 #include <cmath>
 
 namespace gui::screens
 {
+namespace
+{
+// Only the LEVEL gesture uses this scale. Give 1:1 to 6:1 a constant 60% of the travel,
+// then accelerate smoothly to 30:1. The inverse lets a new stroke pick up any existing setting.
+constexpr float kKnee = 0.6f, kCommon = 5, kSpan = 29;
+constexpr float kSlope = kCommon / kKnee;
+constexpr float kBend = (kSpan - kSlope) / ((1 - kKnee) * (1 - kKnee));
+
+float ratioPosition(float value)
+{
+    const float delta = kSpan * value - kCommon;
+    if (delta <= 0)
+        return kSpan * value / kSlope;
+    return kKnee + 2 * delta / (kSlope + std::sqrt(kSlope * kSlope + 4 * kBend * delta));
+}
+
+float ratioValue(float position)
+{
+    const float tail = std::max(0.0f, position - kKnee);
+    return (kSlope * position + kBend * tail * tail) / kSpan;
+}
+
+// At half time duckShape is 1 / (1 + 10^curve). Its reachable height runs from 1/11 to 10/11.
+// Express travel towards a more positive curve, which is up on attack and down on release.
+constexpr float kBendSpan = 9.0f / 11;
+float bendPosition(float value)
+{
+    return (10.0f / 11 - fxvis::duckShape(0.5f, 2 * value - 1)) / kBendSpan;
+}
+
+float bendValue(float position)
+{
+    const float phase = 10.0f / 11 - position * kBendSpan;
+    return 0.5f * (1 + std::log10((1 - phase) / phase));
+}
+} // namespace
+
 void StockTouch::bind(const FxSlotView& slot, RectF plot)
 {
     *this = {};
     plot_ = plot;
     const auto id = slot.effect;
-    // Graphs take the highlighted pair. The EQ and filter have their own handles, so put complementary
-    // faders below them. With no response plot each pair has a permanent pad of its own.
-    if (id == "eq2")
-        pairs_ = {Pair{0}, Pair{3}};
-    else if (id == "filter")
-        pairs_ = {Pair{1}, Pair{3}, Pair{5}};
-    else if (id == "lofi")
-        pairs_ = {Pair{1, 2}, Pair{3, 4}, Pair{0, 5}};
+    // A view only routes the next gesture. Never write the preset when changing views.
+    if (id == "lofi")
+    {
+        views_[0] = {1, 2, "CRUSH", Plot::Crush};
+        views_[1] = {3, 4, "FILTER", Plot::Filter};
+    }
+    else if (id == "eq2")
+    {
+        views_[0] = {1, 2, "BAND 1"};
+        views_[1] = {4, 5, "BAND 2"};
+    }
     else if (id == "distortion")
-        pairs_ = {Pair{0, 4}, Pair{1, 2}, Pair{3, 5}};
+    {
+        views_[0] = {0, 4, "DRIVE", Plot::Drive};
+        views_[1] = {1, 2, "BAND", Plot::Band};
+    }
     else if (id == "compressor")
-        pairs_ = {Pair{3, 0}, Pair{1, 2}, Pair{4, 5}};
-    else if (id == "ducker")
-        pairs_ = {Pair{2, 5}, Pair{0, 1}, Pair{3}};
+    {
+        views_[0] = {0, 3, "LEVEL"};
+        views_[1] = {1, 2, "TIMING", Plot::Timing};
+    }
     else if (id == "reverb")
-        pairs_ = {Pair{2, 3}, Pair{0, 1}, Pair{4, 5}};
-    else if (id == "delay")
-        pairs_ = {Pair{0, 1}, Pair{2, 5}};
-    else if (id == "chorus")
-        pairs_ = {Pair{0, 1}, Pair{3, 2}, Pair{5}};
-    else // FLANGER, PHASER, bus DELAY
-        pairs_ = {Pair{0, 1}, Pair{2, 3}, Pair{4, 5}};
-    pads_ = id == "lofi" || id == "distortion";
-    for (const auto pair : pairs_)
-        if (pair.x >= 0)
-            ++count_;
-}
-
-RectF StockTouch::tab(int i) const
-{
-    const float pitch = (plot_.w + 12) / static_cast<float>(count_);
-    return {plot_.x + pitch * static_cast<float>(i), plot_.bottom() + 10, pitch - 12, 78};
-}
-
-RectF StockTouch::field(int i) const
-{
-    const auto r = tab(i);
-    return pads_ ? RectF{r.x, plot_.y, r.w, plot_.h} : plot_;
+    {
+        views_[0] = {2, 3, "TAIL"};
+        views_[1] = {0, 1, "SPACE", Plot::Space};
+    }
+    else if (id == "delay" || id == "delayBus")
+    {
+        views_[0] = {0, 1, "ECHO"};
+        views_[1] = {2, 5, "TONE", Plot::Tone};
+    }
+    else if (id == "filter")
+        views_[0] = {0, 2};
+    else if (id == "ducker")
+    {
+        // Tap either end of the recovery curve to choose the horizontal axis.
+        views_[0] = {2, 5, {}, Plot::Duck};
+        views_[1] = {0, 5, {}, Plot::Duck};
+    }
+    // Modulation effects default to rate and width.
 }
 
 bool StockTouch::owns(std::string_view key) const
@@ -69,61 +106,119 @@ bool StockTouch::current(ScreenHost& host) const
            state.shift == drag_.shift && state.heldPatternSteps() == drag_.steps;
 }
 
-bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, bool shifted, float x, float y)
+bool StockTouch::down(ScreenHost& host, const FxSlotView& slot, bool shifted, float x, float y, RectF eqMeter)
 {
     end();
     const auto& state = host.state();
-    for (int i = 0; i < count_; ++i)
+    Stroke stroke;
+    stroke.qMeter = slot.effect == "eq2" && contains(eqMeter, x, y);
+    if (stroke.qMeter)
+        stroke.rangeX = qRail(eqMeter).w;
+    else if (! contains(plot_, x, y))
+        return false;
+    stroke.rangeY = plot_.h - 32;
+    stroke.ratio = slot.effect == "compressor" && view_ == 0 && ! shifted;
+    if (stroke.ratio)
+        stroke.rangeX = 1024; // 640 panel pixels, 384 for the first five ratio units.
+    if (picture() == Plot::Timing)
     {
-        const auto [a, b] = pairs_[i];
-        const auto r = tab(i);
-        const bool onTab = contains(r, x, y);
-        if (! onTab && (b < 0 || (! pads_ && selected_ != i) || ! contains(field(i), x, y)))
-            continue;
-        const auto& columns = shifted ? slot.shiftColumns : slot.columns;
-        const auto first = columns[a];
-        const auto second = b < 0 ? std::string_view{} : columns[b];
-        if (first.empty() || (b >= 0 && second.empty()))
-            return false;
-        const auto scope = state.trackScope();
-        if (onTab && (b >= 0 || state.shift))
+        const fxvis::TimingPoints points(plot_, timing_[0], timing_[1]);
+        for (int i = 0; i < 2; ++i)
         {
-            // Tap either axis to choose this pair. Drag its name vertically to turn just that encoder.
-            // SHIFT keeps the strip's tap-to-reset and fine adjustment on a single fader too.
-            if (b >= 0)
-                selected_ = i;
-            host.dragColumn(b < 0 || x < r.x + r.w / 2 ? a : b);
-            return true;
+            const float dx = x - points.x[i], dy = y - points.y[i];
+            if (dx * dx + dy * dy <= 44 * 44)
+            {
+                stroke.timeHandle = i;
+                stroke.rangeX = points.travel[i];
+                break;
+            }
         }
-        if (host.mapParameter(first, scope))
-            return true;
-        Stroke stroke;
-        stroke.key[0].set(first);
-        stroke.key[1].set(second);
-        for (int axis = 0; axis < (b < 0 ? 1 : 2); ++axis)
-        {
-            const auto key = stroke.key[axis].view();
-            const auto* spec = host.values().spec(key);
-            if (! spec || (state.stepHeld && ! spec->lockable))
-                return true;
-            float v = host.values().get(key, scope);
-            if (state.stepHeld)
-                host.values().lockOf(key, scope, state.heldPatternStep(), v);
-            stroke.start[axis] = v;
-        }
-        stroke.group = i;
-        stroke.shift = state.shift;
-        stroke.popup = state.popupSerial;
-        stroke.pattern = state.pattern;
-        stroke.steps = state.heldPatternSteps();
-        stroke.x = x;
-        stroke.y = y;
-        stroke.width = onTab ? r.w - 40 : std::min(680.0f, field(i).w - 40);
-        stroke.gesture = ParamSource::nextGesture();
-        drag_ = stroke;
-        return true;
     }
-    return false;
+    bool mixOnly = false;
+    if (picture() == Plot::Tone)
+    {
+        const fxvis::TonePlot t(plot_);
+        mixOnly = x >= t.split;
+        const float dx = x - t.x(t.cut(toneCutoff_)), dy = y - t.y();
+        if (dx * dx + dy * dy <= 44 * 44)
+        {
+            stroke.toneHandle = true;
+            stroke.rangeX = t.x(t.cut(1)) - t.x(t.cut(0));
+        }
+    }
+    if (picture() == Plot::Duck)
+    {
+        float nearest = 44 * 44;
+        int handle = -1;
+        for (int i = 0; i < 4; ++i)
+        {
+            const float dx = x - duckX_[i], dy = y - duckY_[i];
+            if (dx * dx + dy * dy <= nearest)
+            {
+                nearest = dx * dx + dy * dy;
+                handle = i;
+            }
+        }
+        stroke.rangeY = plot_.h - 40;
+        stroke.downIncreases = true;
+        if (handle >= 2)
+        {
+            stroke.bend = handle == 2 ? 1 : 3;
+            stroke.downIncreases = stroke.bend == 3;
+            // Follow the drawn point, but keep fine control when the envelope is shallow or flat.
+            stroke.rangeY = std::max(112.0f, (duckY_[1] - duckY_[0]) * kBendSpan);
+        }
+        else if (handle >= 0)
+        {
+            view_ = handle;
+            stroke.rangeX = handle == 1 ? fxvis::kAttackTravel : fxvis::kReleaseTravel;
+        }
+    }
+    const auto& columns = shifted ? slot.shiftColumns : slot.columns;
+    const auto scope = state.trackScope();
+    float markerX = 0, markerY = 0;
+    const int first = stroke.bend >= 0 || mixOnly ? 1 : 0;
+    const int last = stroke.timeHandle >= 0 || stroke.toneHandle || stroke.qMeter ? 0 : 1;
+    const int binding[] = {stroke.qMeter ? qColumn() : stroke.timeHandle == 1 ? vertical() : horizontal(),
+                           stroke.bend >= 0 ? stroke.bend : vertical()};
+    for (int axis = first; axis <= last; ++axis)
+    {
+        const auto key = columns[binding[axis]];
+        if (key.empty())
+            return false;
+        const auto* spec = host.values().spec(key);
+        if (! spec || (state.stepHeld && ! spec->lockable))
+            return true;
+        stroke.key[axis].set(key);
+        float v = host.values().get(key, scope);
+        if (state.stepHeld)
+            host.values().lockOf(key, scope, state.heldPatternStep(), v);
+        stroke.start[axis] = v;
+        const bool release = stroke.timeHandle == 1 || axis == 1;
+        stroke.position[axis] = stroke.toneHandle ? fxvis::TonePlot::position(v) :
+                                picture() == Plot::Timing ? fxvis::TimingPoints::position(v, release) :
+                                stroke.ratio && axis == 0 ? ratioPosition(v) :
+                                stroke.bend >= 0 ? bendPosition(v) : v;
+        if (axis == 0)
+            markerX = plot_.x + 20 + spec->normalised(v) * (plot_.w - 40);
+        else
+            markerY = plot_.y + 16 + (1 - spec->normalised(v)) * (plot_.h - 32);
+    }
+    if (host.mapParameter(columns[binding[first]], scope))
+        return true;
+    stroke.shift = state.shift;
+    stroke.popup = state.popupSerial;
+    stroke.pattern = state.pattern;
+    stroke.steps = state.heldPatternSteps();
+    stroke.origin = {x, stroke.downIncreases ? y : -y};
+    // Follow a finger placed on the pad handle at 1:1. Elsewhere use a shorter relative sweep.
+    if (picture() == Plot::Crush && std::abs(x - markerX) <= 40 && std::abs(y - markerY) <= 40)
+        stroke.rangeX = plot_.w - 40;
+    if (picture() == Plot::Filter && std::abs(x - markerX) <= 40)
+        stroke.rangeX = plot_.w - 48;
+    stroke.gesture = ParamSource::nextGesture();
+    drag_ = stroke;
+    return true;
 }
 
 bool StockTouch::move(ScreenHost& host, float x, float y)
@@ -136,12 +231,9 @@ bool StockTouch::move(ScreenHost& host, float x, float y)
     auto& state = host.state();
     auto& values = host.values();
     const auto scope = state.trackScope();
-    // Relative pickup, with a small dead zone per axis. A tap never changes a sound, and an orthogonal
-    // sweep leaves the untouched value (even an off-grid preset) exactly as it was.
-    const auto travel = [](float delta) { return std::copysign(std::max(0.0f, std::abs(delta) - 8), delta); };
-    const float delta[] = {travel(x - drag_.x) / drag_.width, travel(drag_.y - y) / 208};
+    const float point[] = {x, drag_.downIncreases ? y : -y};
+    const float range[] = {drag_.rangeX, drag_.rangeY};
     std::array<ParamSource::ParamEdit, 2> params{};
-    std::array<ParamSource::LockEdit, 2 * base::kStepsPerPattern> locks{};
     std::size_t n = 0;
     for (int axis = 0; axis < 2; ++axis)
     {
@@ -151,34 +243,62 @@ bool StockTouch::move(ScreenHost& host, float x, float y)
         const auto* spec = values.spec(key);
         if (! spec)
             continue;
+        // Take up five panel pixels of slop once per axis. Only the moving axis starts editing.
+        auto& origin = drag_.origin[axis];
+        const float distance = point[axis] - origin;
+        if (! drag_.engaged[axis])
+        {
+            if (std::abs(distance) <= 8)
+                continue;
+            origin += std::copysign(8.0f, distance);
+            drag_.engaged[axis] = true;
+        }
         const float start = drag_.start[axis];
-        const float next = spec->clamp(start + delta[axis] * (spec->maxValue - spec->minValue));
+        const bool ratio = drag_.ratio && axis == 0, bend = drag_.bend >= 0;
+        const bool timing = picture() == Plot::Timing;
+        const bool release = drag_.timeHandle == 1 || axis == 1;
+        const float initial = drag_.position[axis];
+        const float scale = (spec->maxValue - spec->minValue) / range[axis];
+        const float raw = initial + (point[axis] - origin) * scale;
+        const float position = std::clamp(raw, spec->minValue, spec->maxValue);
+        // Rebase in finger coordinates, including on the nonlinear scales.
+        if (raw != position && scale > 0)
+            origin = point[axis] - (position - initial) / scale;
+        const float next = position == initial ? start :
+                           drag_.toneHandle ? fxvis::TonePlot::value(position) :
+                           timing ? fxvis::TimingPoints::value(position, release) :
+                           ratio ? ratioValue(position) : bend ? bendValue(position) : position;
         const float target =
-            delta[axis] == 0 || spec->fineStep <= 0
+            next == start || spec->fineStep <= 0
                 ? next
                 : spec->clamp(spec->minValue + std::round((next - spec->minValue) / spec->fineStep) * spec->fineStep);
         if (target == start && ! drag_.moved[axis])
             continue;
-        if (state.stepHeld)
-        {
-            if (! spec->lockable)
-                continue;
-            for (int step = 0; step < base::kStepsPerPattern; ++step)
-                if (drag_.steps[step])
-                {
-                    float old = 0;
-                    if (! values.lockOf(key, scope, step + 1, old) || old != target)
-                        locks[n++] = {key, step + 1, target};
-                }
-        }
-        else if (values.get(key, scope) != target)
+        if (state.stepHeld ? spec->lockable : values.get(key, scope) != target)
             params[n++] = {key, target};
         drag_.moved[axis] |= target != start;
     }
     if (n && state.stepHeld)
     {
-        values.setLocks(scope, {locks.data(), n}, drag_.gesture);
-        state.markStepKeysEdited();
+        // Ordinary drags need only two edits. Expand them to step locks only while steps are held.
+        std::array<ParamSource::LockEdit, 2 * base::kStepsPerPattern> locks{};
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            const auto& edit = params[i];
+            for (int step = 0; step < base::kStepsPerPattern; ++step)
+                if (drag_.steps[step])
+                {
+                    float old = 0;
+                    if (! values.lockOf(edit.key, scope, step + 1, old) || old != edit.value)
+                        locks[count++] = {edit.key, step + 1, edit.value};
+                }
+        }
+        if (count)
+        {
+            values.setLocks(scope, {locks.data(), count}, drag_.gesture);
+            state.markStepKeysEdited();
+        }
     }
     else if (n)
         values.setParams(scope, {params.data(), n}, drag_.gesture);
@@ -196,115 +316,138 @@ void direction(DrawList& dl, float x, float y, bool vertical, std::uint32_t colo
         else
             glyph::line(dl, x + a, y + b, x + c, y + d, 2.5f, colour);
     };
-    line(-11, 0, 11, 0);
+    line(-8, 0, 8, 0);
     for (const float side : {-1.0f, 1.0f})
     {
-        line(11 * side, 0, 5 * side, -6);
-        line(11 * side, 0, 5 * side, 6);
+        line(8 * side, 0, 3 * side, -5);
+        line(8 * side, 0, 3 * side, 5);
     }
 }
 
-void ribbon(DrawList& dl, const UiContext& ctx, RectF r, const StockTouch::Axis& axis, bool vertical, bool fader,
-            bool hot, std::uint32_t ink)
-{
-    const auto& p = ctx.palette;
-    const auto& s = *axis.spec;
-    const float x = r.x + 18, w = r.w - 36, y = r.y + 55;
-    const float t = s.normalised(axis.value);
-    const auto colour = axis.locked ? p.mod : ink;
-    char value[48], fitted[48];
-    s.formatValue(axis.value, value, sizeof value);
-    const float mid = r.y + 27;
-    const auto label = hot && ! fader ? std::string_view{value} : axis.label;
-    const float room = fader ? w * 0.54f : w - 36;
-    const auto style =
-        fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, label, room);
-    if (! fader)
-        direction(dl, x + 12, mid, vertical, colour);
-    dl.text(fader ? x : x + 34, CapMid{mid}, Align::Left, style, p.text1,
-            TrackTile::middleTruncate(label, room, style, ctx.measure, fitted, sizeof fitted));
-    if (fader)
-    {
-        const auto size = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label}, value, w * 0.44f);
-        dl.text(x + w, CapMid{mid}, Align::Right, size, p.text2,
-                TrackTile::middleTruncate(value, w * 0.44f, size, ctx.measure, fitted, sizeof fitted));
-    }
-
-    // FILTER gain is asymmetric (-30 to +15 dB). Its zero is at the default, as are both DUCKER curves.
-    const float from = s.bipolar ? s.normalised(s.defaultValue.value_or(0.5f)) : 0;
-    dl.fill({x, y - 3, w, 6}, p.borderStrong, 3);
-    if (t != from)
-        dl.fill({x + w * std::min(t, from), y - 3, w * std::abs(t - from), 6}, colour, 3);
-    if (s.bipolar)
-        dl.fill({x + w * from - 1, y - 7, 2, 14}, p.text2);
-    dl.fill({x + w * t - 4, y - 9, 8, 18}, p.text1, 2);
-    live::trackMark(dl, p, x, w, y - 1, t, axis.heard);
-}
-
-void pad(DrawList& dl, const tokens::Palette& p, RectF r, float u, float v, std::uint32_t ink, bool hot)
-{
-    fxvis::zoneBox(dl, p, r);
-    const float x0 = r.x + 20, y0 = r.y + 16, w = r.w - 40, h = r.h - 32;
-    for (int i = 0; i <= 8; ++i)
-    {
-        const float x = x0 + w * static_cast<float>(i) / 8;
-        fxvis::vline(dl, x, y0, y0 + h, i == 4 ? p.borderStrong : p.border);
-        for (int j = 0; j <= 4; ++j)
-            dl.fill({x - 2, y0 + h * static_cast<float>(j) / 4 - 2, 4, 4}, p.borderStrong, 1);
-    }
-    for (int i = 0; i <= 4; ++i)
-        fxvis::hline(dl, x0, x0 + w, y0 + h * static_cast<float>(i) / 4, i == 2 ? p.borderStrong : p.border);
-    const float x = x0 + u * w, y = y0 + (1 - v) * h;
-    dl.fill({x0, y, u * w, v * h}, theme::withOpacity(ink, hot ? 0.25f : 0.12f));
-    fxvis::hline(dl, x0, x0 + w, y, ink, 2);
-    fxvis::vline(dl, x, y0, y0 + h, ink, 2);
-    dl.fill({x - 13, y - 13, 26, 26}, p.bg, 6);
-    dl.stroke({x - 11, y - 11, 22, 22}, ink, 3, 4);
-    dl.fill({x - 4, y - 4, 8, 8}, p.text1, 2);
-}
 } // namespace
 
-void StockTouch::hint(DrawList& dl, const UiContext& ctx, float right, float mid, std::uint32_t ink) const
-{
-    const auto text = pads_ ? "DRAG PADS" : pairs_[0].y < 0 ? "DRAG POINTS" : "DRAG GRAPH";
-    const auto style = TextStyleId::Label;
-    const float cx = right - (ctx.measure ? ctx.measure(style, text) : 128) - 26;
-    direction(dl, cx, mid, false, ink);
-    direction(dl, cx, mid, true, ink);
-    dl.text(right, CapMid{mid}, Align::Right, style, ctx.palette.text2, text);
-}
-
-void StockTouch::draw(DrawList& dl, const UiContext& ctx, const Axes& axes, std::uint32_t ink) const
+void StockTouch::drawXY(DrawList& dl, const UiContext& ctx, float u, float v, std::uint32_t ink)
 {
     const auto& p = ctx.palette;
-    for (int i = 0; i < count_; ++i)
+    const auto r = plot_;
+    const float x0 = r.x + 20, y0 = r.y + 16, w = r.w - 40, h = r.h - 32;
+    const float x = x0 + (drag_.ratio ? ratioPosition(u) : u) * w, y = y0 + (1 - v) * h;
+    if (picture() == Plot::Timing)
     {
-        const auto [a, b] = pairs_[i];
-        if (! axes[a].spec || (b >= 0 && ! axes[b].spec))
-            continue;
-        const auto r = tab(i);
-        const bool hot = drag_.group == i;
-        const bool selected = b >= 0 && ! pads_ && selected_ == i;
-        const auto colour = hot || selected || pads_ || b < 0 ? ink : p.text3;
-        dl.fill(r, p.surface2, tokens::radiusS);
-        if (hot || selected)
-        {
-            dl.fill(r, theme::withOpacity(ink, hot ? 0.24f : 0.12f), tokens::radiusS);
-            dl.stroke(r, ink, 2, tokens::radiusS);
-            if (selected)
-                dl.fill({r.x + r.w / 2 - 24, r.y - 5, 48, 8}, ink, 4);
-        }
-        if (b < 0)
-        {
-            ribbon(dl, ctx, r, axes[a], false, true, hot, ink);
-            continue;
-        }
-        if (pads_)
-            pad(dl, p, field(i), axes[a].heard, axes[b].heard, ink, hot);
-        const float half = r.w / 2;
-        ribbon(dl, ctx, {r.x, r.y, half, r.h}, axes[a], false, false, hot, colour);
-        ribbon(dl, ctx, {r.x + half, r.y, half, r.h}, axes[b], true, false, hot, colour);
-        fxvis::vline(dl, r.x + half, r.y + 14, r.bottom() - 14, p.borderStrong);
+        timing_ = {u, v};
+        fxvis::drawTiming(dl, ctx, r, fxvis::TimingPoints(r, u, v), drag_.timeHandle, ink);
+        return;
+    }
+    if (picture() == Plot::Crush)
+    {
+        fxvis::drawCrush(dl, ctx, r, u, v, ink);
+        // Preserve direct pickup without drawing grid lines through the waveform.
+        const float rad = active() ? 15 : 11;
+        const RectF face{x - rad, y - rad, rad * 2, rad * 2};
+        dl.fill(face, p.bg, 4);
+        dl.stroke(face, ink, 3, 4);
+        dl.fill({x - 4, y - 4, 8, 8}, p.text1, 2);
+        return;
+    }
+    if (picture() == Plot::Tone)
+    {
+        toneCutoff_ = u;
+        fxvis::drawTone(dl, ctx, r, u, v, ink, drag_.toneHandle);
+        return;
+    }
+    // Edge ticks keep the response curve unobscured during the sweep.
+    dl.fill({x - 14, r.y + 3, 28, 6}, p.accent, 3);
+    dl.fill({r.x + 3, y - 12, 6, 24}, p.mod, 3);
+}
+
+void StockTouch::drawDuck(DrawList& dl, const UiContext& ctx, const fxvis::VisualModel& m)
+{
+    const fxvis::DuckPoints d(plot_, m);
+    const float depth = d.floor - d.top;
+    duckX_ = {d.release, d.attack, (fxvis::kDuckStart + d.attack) / 2, (d.attack + d.release) / 2};
+    duckY_ = {d.top, d.floor, d.top + depth * fxvis::duckShape(0.5f, m.attackCurve),
+              d.floor - depth * fxvis::duckShape(0.5f, m.releaseCurve)};
+    const auto& p = ctx.palette;
+    for (int i = 2; i < 4; ++i)
+    {
+        const bool hot = drag_.bend == (i == 2 ? 1 : 3);
+        const float x = duckX_[i], y = duckY_[i], r = hot ? 18 : 15;
+        const RectF face{x - r, y - r, 2 * r, 2 * r};
+        dl.fill(face, hot ? p.mod : p.bg, 8);
+        dl.stroke(face, p.mod, hot ? 3 : 2, 8);
+        direction(dl, x, y, true, hot ? p.bg : p.mod);
+    }
+    for (int i = 0; i < 2; ++i)
+    {
+        const bool selected = drag_.bend < 0 && i == view_;
+        const float r = selected && active() ? 19 : 16;
+        const float x = duckX_[i], y = duckY_[i];
+        const RectF face{x - r, y - r, 2 * r, 2 * r};
+        dl.fill(face, selected ? p.accent : p.surface2, r);
+        dl.stroke(face, p.accent, 2, r);
+        dl.text(x, CapMid{y}, Align::Centre, TextStyleId::Label, selected ? p.onAccent : p.text1, i ? "A" : "R");
     }
 }
+
+void StockTouch::drawSwitch(DrawList& dl, const UiContext& ctx, RectF r) const
+{
+    const auto& p = ctx.palette;
+    // Keep the full control row for touch pickup, with a smaller face inside it.
+    r.y += 4;
+    r.h -= 8;
+    dl.fill(r, p.bg, 9);
+    dl.stroke(r, p.borderStrong, 2, 9);
+    const float half = r.w / 2;
+    for (int i = 0; i < 2; ++i)
+    {
+        const float x = r.x + half * static_cast<float>(i);
+        if (view_ == i)
+            dl.fill({x + 3, r.y + 3, half - 6, r.h - 6}, p.accent, 7);
+        dl.text(x + half / 2, CapMid{r.y + r.h / 2}, Align::Centre, TextStyleId::BodyStrong,
+                view_ == i ? p.onAccent : p.text2, views_[i].name);
+    }
+}
+
+void StockTouch::drawEqQ(DrawList& dl, const UiContext& ctx, RectF r, float q) const
+{
+    const auto& p = ctx.palette;
+    const auto rail = qRail(r);
+    const float cy = rail.y + rail.h / 2, x = rail.x + rail.w * std::clamp(q, 0.0f, 1.0f);
+    dl.fill({r.x, r.y + 4, r.w, r.h - 8}, p.surface2, 9);
+    dl.text(r.x + 24, CapMid{cy}, Align::Centre, TextStyleId::BodyStrong, p.text1, "Q");
+    for (int i = 0; i <= 10; ++i)
+    {
+        const float tick = rail.x + rail.w * static_cast<float>(i) / 10;
+        const float len = i % 5 == 0 ? 10 : 6;
+        fxvis::vline(dl, tick, cy - len, cy + len, p.borderStrong, 2);
+    }
+    dl.fill(rail, p.borderStrong, 3);
+    dl.fill({rail.x, rail.y, x - rail.x, rail.h}, p.accent, 3);
+    const float radius = editingQ() ? 14 : 10;
+    dl.fill({x - radius, cy - radius, 2 * radius, 2 * radius}, p.accent, radius);
+    dl.fill({x - 4, cy - 4, 8, 8}, p.onAccent, 4);
+}
+
+void StockTouch::drawAxes(DrawList& dl, const UiContext& ctx) const
+{
+    const auto& p = ctx.palette;
+    const float y = plot_.bottom() + 16;
+    const auto mark = [&](int column, bool vertical, std::uint32_t colour, std::uint32_t text)
+    {
+        const float cx = ParamColumn::readoutCentre(column, p);
+        dl.fill({cx - 34, y - 12, 68, 24}, colour, 5);
+        direction(dl, cx - 12, y, vertical, text);
+        dl.text(cx + 11, CapMid{y}, Align::Centre, TextStyleId::Label, text, vertical ? "Y" : "X");
+    };
+    if (drag_.timeHandle >= 0)
+    {
+        mark(drag_.timeHandle == 0 ? horizontal() : vertical(), false, p.accent, p.onAccent);
+        return;
+    }
+    if (! active() || ! drag_.key[0].view().empty())
+        mark(editingQ() ? qColumn() : horizontal(), false, p.accent, p.onAccent);
+    if (! active() || ! drag_.key[1].view().empty())
+        mark(drag_.bend >= 0 ? drag_.bend : vertical(), true, p.mod, p.bg);
+}
+
 } // namespace gui::screens

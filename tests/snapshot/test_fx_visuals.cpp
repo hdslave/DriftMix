@@ -154,11 +154,11 @@ TEST_CASE("fx visuals: LFO-modulated STOCK EQ handle grabs at its live position 
     const auto qTick = [](const gui::DrawList& dl) {
         for (const auto& c : dl.commands())
             if (c.op == gui::DrawCmd::Op::Fill && c.argb == gui::tokens::dark.accent && c.rect.w == 4 &&
-                c.rect.h == 12 && c.rect.y >= 540 && c.rect.y <= 555)
+                c.rect.h == 12 && c.rect.y >= 724 && c.rect.y <= 748 && c.rect.x < 200)
                 return c.rect.x + 2;
         return -1.0f;
     };
-    const auto liveX = 50.0f + 566.0f * 0.65f; // left fader inset and travel
+    const auto liveX = 92.0f + 115.2f * (0.65f - 0.5f); // first encoder track
     CHECK(qTick(before) == Catch::Approx(liveX).margin(1));
 
     // Locate the drawn "1" handle text (which sits at the live modulated position, not base 0.30).
@@ -204,11 +204,9 @@ TEST_CASE("fx visuals: LFO-modulated STOCK EQ handle grabs at its live position 
     const auto& after = p.fx.settle();
     CHECK(qTick(after) == Catch::Approx(liveX).margin(1));
 
-    sendTouch(gui::touch::kDown, 180, 548);
-    sendTouch(gui::touch::kDrag, 296, 548);
-    CHECK(qTick(p.fx.settle()) < 0);
-    sendTouch(gui::touch::kUp, 296, 548);
-    CHECK(qTick(p.fx.settle()) == Catch::Approx(liveX).margin(1));
+    p.fx.values.live[{"fx1.p1", scope}] = 0.85f;
+    ++p.fx.values.liveChanges;
+    CHECK(qTick(p.fx.settle()) > liveX + 20);
     p.fx.shell->state().stepHeld = 2;
     CHECK(qTick(p.fx.settle()) < 0);
 }
@@ -217,6 +215,29 @@ TEST_CASE("fx visuals: a NEW effect without a visual leaves the zone empty", "[s
 {
     Panel p("freqshift", "none");
     CHECK(zoneCommands(p.open()) == 0);
+}
+
+TEST_CASE("fx visuals: hidden LEVEL meters do not keep compressor TIMING repainting", "[snapshot][fx]")
+{
+    Panel p("compressor", "meters");
+    p.slots.slots[0].stock = true;
+    gui::screens::FxLiveView live;
+    live.valid = true;
+    live.in = {0.7f, 0.7f};
+    p.fx.views["fx.live"] = &live;
+    p.open();
+    const auto switchTo = [&](std::int16_t x)
+    {
+        for (auto phase : {gui::touch::kDown, gui::touch::kUp})
+            p.fx.shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0, x, 118},
+                                 ++p.fx.now);
+        p.fx.settle();
+    };
+    REQUIRE(p.fx.shell->dirty(p.fx.now + 1));
+    switchTo(170);
+    CHECK_FALSE(p.fx.shell->dirty(p.fx.now + 1));
+    switchTo(64);
+    CHECK(p.fx.shell->dirty(p.fx.now + 1));
 }
 
 TEST_CASE("fx visuals: the compressor's IN / GR bars follow view fx.live", "[snapshot][fx]")
