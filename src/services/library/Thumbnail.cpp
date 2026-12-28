@@ -2,6 +2,7 @@
 #include "services/library/Thumbnail.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdlib>
 
@@ -71,24 +72,44 @@ bool thumbnail(std::span<const unsigned char> bytes, base::SongInfo& info)
     constexpr int size = base::SongInfo::kSize;
     info.pixels.resize(size * size);
     const int side = std::min(w, h);
-    // Crop centrally. Four samples per output pixel keep downsampling work independent of source size.
+    // Sample a centred square once, on the worker. Four evenly spaced taps per axis
+    // bound the cost even for large scans. A one-pixel minimum footprint smooths tiny covers.
+    constexpr int taps = 4;
+    std::array<int, size * taps> positions;
+    for (int i = 0; i < size * taps; ++i)
+    {
+        const int centre = (2 * (i / taps) + 1) * side * taps;
+        const int offset = (2 * (i % taps) + 1 - taps) * std::max(size, side);
+        positions[i] = std::clamp((centre + offset) / (2 * size * taps), 0, side - 1);
+    }
+    const auto* crop = pixels + 4 * (((h - side) / 2) * w + (w - side) / 2);
     for (int y = 0; y < size; ++y)
+    {
+        std::array<const unsigned char*, taps> rows;
+        for (int j = 0; j < taps; ++j)
+            rows[j] = crop + 4 * positions[y * taps + j] * w;
         for (int x = 0; x < size; ++x)
         {
             unsigned r = 0, g = 0, b = 0, a = 0;
-            for (int i = 0; i < 4; ++i)
-            {
-                const int sx = (w - side) / 2 + ((4 * x + 1 + 2 * (i % 2)) * side) / (4 * size);
-                const int sy = (h - side) / 2 + ((4 * y + 1 + 2 * (i / 2)) * side) / (4 * size);
-                const auto* p = pixels + 4 * (sy * w + sx);
-                r += p[0];
-                g += p[1];
-                b += p[2];
-                a += p[3];
-            }
+            for (const auto* row : rows)
+                for (int i = 0; i < taps; ++i)
+                {
+                    const auto* p = row + 4 * positions[x * taps + i];
+                    r += p[0] * p[3];
+                    g += p[1] * p[3];
+                    b += p[2] * p[3];
+                    a += p[3];
+                }
+            // Unpremultiply only translucent pixels. JPEGs and opaque PNGs use a constant divisor.
+            constexpr unsigned count = taps * taps;
+            const auto channel = [a](unsigned sum) {
+                constexpr unsigned full = count * 255;
+                return a == full ? (sum + full / 2) / full : a ? (sum + a / 2) / a : 0u;
+            };
             info.pixels[static_cast<std::size_t>(y * size + x)] =
-                ((a / 4) << 24) | ((r / 4) << 16) | ((g / 4) << 8) | (b / 4);
+                (((a + count / 2) / count) << 24) | (channel(r) << 16) | (channel(g) << 8) | channel(b);
         }
+    }
     stbi_image_free(pixels);
     return true;
 }

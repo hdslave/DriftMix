@@ -3,6 +3,7 @@
 #include "base/SongInfo.h"
 #include "gui/render/DrawList.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -14,8 +15,13 @@ struct SongCard
 {
     explicit SongCard(base::SongInfo data) : info(std::move(data))
     {
-        if (! info.pixels.empty())
-            cover = {info.pixels.data(), base::SongInfo::kSize, base::SongInfo::kSize, base::SongInfo::kSize, 1};
+        constexpr auto size = base::SongInfo::kSize;
+        if (info.pixels.size() == size * size)
+        {
+            // Immutable covers can reuse GLES textures. Never mistake a recycled buffer for its old artwork.
+            static std::atomic<std::uint64_t> next {1ull << 63};
+            cover = {info.pixels.data(), size, size, size, next.fetch_add(1, std::memory_order_relaxed), {}, true};
+        }
     }
     SongCard(const SongCard&) = delete;
     SongCard& operator=(const SongCard&) = delete;

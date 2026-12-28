@@ -603,7 +603,7 @@ void ListPopup::build(DrawList& dl, const UiContext& ctx) const
         }
         ListRow::draw(dl, m.focused ? focusedCtx : ctx, rr, m);
         if (cover)
-            dl.image({rr.x + 12, rr.y + (rr.h - 48) / 2, 48, 48}, song->cover);
+            dl.image({rr.x + 12, rr.y, rr.h, rr.h}, song->cover);
         if (entry.item >= 0 && hasChip(entry.item)) // UID-842: the track's chip before the name
             drawChip(dl, ctx, rr.x + 24 + m.indent, rr.y + (L::rowH - 24) / 2,
                      req_.chips[static_cast<std::size_t>(entry.item)]);

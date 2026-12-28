@@ -2500,10 +2500,9 @@ TEST_CASE("DriftMix artwork reads ID3, FLAC, and sidecars and bounds broken imag
         CHECK(song.artist == "West End");
         CHECK(song.key == "9A");
         CHECK(song.bpm == "124");
-        REQUIRE(song.pixels.size() == 4096);
-        // png(1) starts with a six-pixel orange bar, then the dark background.
+        REQUIRE(song.pixels.size() == base::SongInfo::kSize * base::SongInfo::kSize);
         CHECK(song.pixels.front() == 0xffff7140u);
-        CHECK(song.pixels[6] == 0xff17263du);
+        CHECK(song.pixels[5] == 0xff17263du);
     }
     const auto image = testart::png(0);
     const auto block = testart::word(3) + testart::word(9) + "image/png" + std::string(20, 0) +
@@ -2523,13 +2522,18 @@ TEST_CASE("DriftMix artwork reads ID3, FLAC, and sidecars and bounds broken imag
     CHECK(flac.tempo == 10275);
     CHECK(flac.keyName() == "12A");
     CHECK(services::library::readSongInfo(path, false).pixels.empty());
-    REQUIRE(get(path).pixels.size() == 4096);
+    const auto art = get(path);
+    REQUIRE(art.pixels.size() == base::SongInfo::kSize * base::SongInfo::kSize);
+    // The 64-pixel source's six-pixel vertical stripe covers half the fifth output pixel.
+    CHECK(art.pixels[3] == 0xff5fe7ffu);
+    CHECK(art.pixels[4] == 0xff3b879eu);
+    CHECK(art.pixels[5] == 0xff17263du);
     path = dir / "one.wav";
     CHECK(get(path).pixels.empty());
     std::ofstream(dir / "one.png", std::ios::binary) << image.substr(0, 19);
     CHECK(get(path).pixels.empty());
     std::ofstream(dir / "cover.png", std::ios::binary) << image;
-    REQUIRE(get(path).pixels.size() == 4096);
+    REQUIRE(get(path).pixels.size() == base::SongInfo::kSize * base::SongInfo::kSize);
     std::ofstream(dir / "one.png", std::ios::binary) << testart::png(1);
     CHECK(get(path).pixels != get(dir / "two.wav").pixels);
     fs::remove(dir / "cover.png");
@@ -2537,6 +2541,21 @@ TEST_CASE("DriftMix artwork reads ID3, FLAC, and sidecars and bounds broken imag
     corrupt.replace(6, 4, 4, 127);
     std::ofstream(dir / "bad.mp3", std::ios::binary) << corrupt;
     CHECK(get(dir / "bad.mp3").pixels.empty());
+}
+
+TEST_CASE("DriftMix centres a tiny transparent cover without colour fringes", "[driftmix][artwork]")
+{
+    const auto dir = folder("driftmix-small-art") / "Samples";
+    // Crop off two green sides. The centre is opaque red beside transparent blue.
+    const auto edge = testart::word(0x00ff00ffu);
+    const auto row = std::string(1, '\0') + edge + testart::word(0xff0000ffu) + testart::word(0x0000ff00u) + edge;
+    std::ofstream(dir / "cover.png", std::ios::binary) << testart::pngRows(4, 2, row + row, true);
+    const auto art = services::library::readSongInfo(dir / "one.wav");
+    constexpr int size = base::SongInfo::kSize;
+    REQUIRE(art.pixels.size() == size * size);
+    CHECK(art.pixels.front() == 0xffff0000u);
+    CHECK(art.pixels[size / 2] == 0x80ff0000u);
+    CHECK(art.pixels.back() == 0u);
 }
 
 TEST_CASE("DriftMix artwork coalesces scroll requests and invalidates on media change", "[driftmix][artwork]")

@@ -99,7 +99,7 @@ void SongCards::frame(services::library::Workers& workers, double nowMs)
         if (! discard_)
         {
             recent_.push_front({reading_, std::make_shared<gui::SongCard>(std::move(*result))});
-            if (recent_.size() > 32) // 512 KiB of thumbnail pixels including the active decks
+            if (recent_.size() > 32) // 288 KiB of thumbnail pixels in the cache
                 recent_.pop_back();
         }
         reading_.clear();

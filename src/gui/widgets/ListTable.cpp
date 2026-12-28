@@ -15,6 +15,8 @@ namespace
 {
 namespace tk = ::gui::tokens;
 constexpr float kX = 224, kW = 1040;
+// Leave the focus stripe visible. File titles stay aligned while artwork arrives.
+constexpr float kCoverX = kX + 4, kLabelX = kCoverX + ListTable::kRowH + 12;
 
 float textW(const UiContext& ctx, TextStyleId s, std::string_view t)
 {
@@ -86,12 +88,6 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         dl.text(kX + kW / 2, CapMid{cy}, Align::Centre, TextStyleId::Body, r.disabled ? p.text3 : p.text2, r.name);
         return;
     }
-    const float ix = kX + 24 + 24 * static_cast<float>(std::min(r.level, 10));
-    if (r.level > 0)
-    {
-        draw::vline(dl, ix - 14, std::max(kRowY0, ry - 8), std::max(kRowY0, cy), p.borderStrong);
-        draw::hline(dl, ix - 14, ix - 4, cy, p.borderStrong);
-    }
     const auto style = focused ? TextStyleId::Title : TextStyleId::ValueS;
     char fit[512];
     if (r.kind == TreeRowModel::Kind::File)
@@ -99,14 +95,14 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         const bool art = song && song->cover.pixels;
         const bool playing = focused && previewing;
         const auto ink = r.assigned ? p.accent : (r.disabled ? p.text3 : p.text1);
-        const float x = ix + 76;
         if (art)
-            dl.image({ix, cy - 32, 64, 64}, song->cover);
+            dl.image({kCoverX, ry, kRowH, kRowH}, song->cover);
         else
         {
-            dl.fill({ix, cy - 30, 60, 60}, p.surface3, 4);
-            fileIcon(dl, ix + 20, cy - 10, r.assigned ? p.accent : p.text2);
+            dl.fill({kCoverX, ry, kRowH, kRowH}, p.surface3);
+            fileIcon(dl, kCoverX + kRowH / 2 - 10, cy - 10, r.assigned ? p.accent : p.text2);
         }
+        constexpr float x = kLabelX;
         const auto label = [&](std::string_view text, float pos, float y, float room, TextStyleId font,
                                std::uint32_t color) {
             if (room > 0 && ! text.empty())
@@ -158,6 +154,12 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
                     playing ? (r.usb ? "USB  PREVIEW" : "PREVIEW") : "USB");
         return;
     }
+    const float ix = kX + 24 + 24 * static_cast<float>(std::min(r.level, 10));
+    if (r.level > 0)
+    {
+        draw::vline(dl, ix - 14, std::max(kRowY0, ry), std::max(kRowY0, cy), p.borderStrong);
+        draw::hline(dl, ix - 14, ix - 4, cy, p.borderStrong);
+    }
     const bool open = r.kind == TreeRowModel::Kind::OpenFolder;
     dl.text(ix - 2, cy, Align::Right, TextStyleId::Body, p.text3, open ? "\xE2\x96\xBE" : "\xE2\x96\xB8");
     folderIcon(dl, ix + 2, cy - 11, open, p.text2);
@@ -199,9 +201,8 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
         drawRow(dl, ctx, ry, k, row, k == m.focused, m.previewing, song.get());
         if (k == m.loadingRow && m.loading >= 0) // inline load progress, never blocking (UID-686)
         {
-            const float x0 = kX + 24 + 24 * static_cast<float>(m.rows[static_cast<std::size_t>(k)].level) + 28;
-            dl.fill({x0, ry + kRowH - 8, 400, 4}, p.surface3, 2);
-            dl.fill({x0, ry + kRowH - 8, std::max(4.0f, 400 * std::min(1.0f, m.loading)), 4}, p.accent, 2);
+            dl.fill({kLabelX, ry + kRowH - 8, 400, 4}, p.surface3, 2);
+            dl.fill({kLabelX, ry + kRowH - 8, std::max(4.0f, 400 * std::min(1.0f, m.loading)), 4}, p.accent, 2);
         }
     }
     // The fixed header and knob strip mask the two partial rows. The maximum overhang

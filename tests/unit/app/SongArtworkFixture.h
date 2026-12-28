@@ -19,7 +19,7 @@ inline std::string word(std::uint32_t v, unsigned bits = 8)
     return s;
 }
 
-inline std::string png(int index)
+inline std::string pngRows(unsigned w, unsigned h, const std::string& rows, bool alpha = false)
 {
     auto chunk = [](std::string type, const std::string& data) {
         type += data;
@@ -27,6 +27,17 @@ inline std::string png(int index)
                word(static_cast<std::uint32_t>(crc32(0, reinterpret_cast<const Bytef*>(type.data()),
                                                      static_cast<uInt>(type.size()))));
     };
+    uLongf n = compressBound(static_cast<uLong>(rows.size()));
+    std::string compressed(n, '\0');
+    REQUIRE(compress(reinterpret_cast<Bytef*>(compressed.data()), &n, reinterpret_cast<const Bytef*>(rows.data()),
+                     static_cast<uLong>(rows.size())) == Z_OK);
+    compressed.resize(n);
+    const auto header = word(w) + word(h) + std::string(alpha ? "\10\6\0\0\0" : "\10\2\0\0\0", 5);
+    return "\x89PNG\r\n\x1a\n" + chunk("IHDR", header) + chunk("IDAT", compressed) + chunk("IEND", "");
+}
+
+inline std::string png(int index)
+{
     std::string rows;
     constexpr unsigned colors[] = {0x5fe7ff, 0xff7140, 0xffce51, 0xd087ff};
     for (int y = 0; y < 64; ++y)
@@ -41,13 +52,7 @@ inline std::string png(int index)
             rows += word(pixel).substr(1);
         }
     }
-    uLongf n = compressBound(static_cast<uLong>(rows.size()));
-    std::string compressed(n, '\0');
-    REQUIRE(compress(reinterpret_cast<Bytef*>(compressed.data()), &n, reinterpret_cast<const Bytef*>(rows.data()),
-                     static_cast<uLong>(rows.size())) == Z_OK);
-    compressed.resize(n);
-    return "\x89PNG\r\n\x1a\n" + chunk("IHDR", word(64) + word(64) + std::string("\10\2\0\0\0", 5)) +
-           chunk("IDAT", compressed) + chunk("IEND", "");
+    return pngRows(64, 64, rows);
 }
 
 inline std::string id3(int index, bool modern)

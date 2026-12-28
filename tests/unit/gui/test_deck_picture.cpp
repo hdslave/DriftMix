@@ -3,11 +3,16 @@
 // the place is told in blocks.
 #include "gui/screens/trackmenu/DeckPicture.h"
 
+#include "gui/render/GlesRenderer.h"
 #include "gui/theme/Theme.h"
+#include "gui/widgets/ListTable.h"
+#include "unit/gui/FakeGles.h"
+#include "unit/gui/RenderFixtures.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -374,4 +379,68 @@ TEST_CASE("DriftMix wave grid preserves transients and phase across tempos, jump
     a.update(slow.view, f.ctx, kInks, 8);
     CHECK(a.pixelsPerSecond() == slow.view.wave.perSecond);
     CHECK(at(a, 202, 0) == kInks.low);
+}
+
+TEST_CASE("DriftMix browser covers fill their rows and reuse textures during a drag", "[driftmix][artwork]")
+{
+    using Table = gui::ListTable;
+    constexpr int count = Table::kVisible + 1;
+    constexpr int size = base::SongInfo::kSize;
+    std::array<gui::TreeRowModel, count> rows {};
+    std::array<gui::SongCardPtr, count> cards;
+    for (int i = 0; i < count; ++i)
+    {
+        rows[i].level = i + 1;
+        rows[i].name = "Song";
+        base::SongInfo info;
+        info.pixels.assign(size * size, 0xff001100u + static_cast<unsigned>(i));
+        cards[i] = std::make_shared<gui::SongCard>(std::move(info));
+    }
+    gui::ListTableModel model;
+    model.rows = rows;
+    model.song = [&](int i, bool) { return cards[i]; };
+    Frame f;
+    fakegles::Surface surface({800, 480}, true);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(surface, rendertest::atlas(0.625f), error);
+    INFO(error);
+    REQUIRE(renderer);
+    const auto render = [&](float offset, int visible, std::size_t newCovers) {
+        model.rowOffset = offset;
+        gui::DrawList dl;
+        Table::draw(dl, f.ctx, model);
+        int images = 0;
+        for (const auto& cmd : dl.commands())
+        {
+            // The scrollbar has the same colour as the old tree lines, on the far right.
+            if (cmd.op == gui::DrawCmd::Op::Fill && cmd.rect.x < Table::kPanel.x + 220)
+                CHECK(cmd.argb != f.ctx.palette.borderStrong);
+            if (cmd.op != gui::DrawCmd::Op::Image)
+                continue;
+            REQUIRE(images < visible);
+            CHECK(cmd.image == &cards[images]->cover);
+            CHECK(cmd.rect.y == Table::kRowY0 + images * Table::kRowH - offset);
+            CHECK(cmd.rect.w == Table::kRowH);
+            CHECK(cmd.rect.h == Table::kRowH);
+            ++images;
+        }
+        CHECK(images == visible);
+        renderer->invalidate();
+        fakegles::record().reset();
+        gui::FrameTiming timing;
+        REQUIRE(renderer->render(dl, timing));
+        CHECK(fakegles::record().texSubImageBytes == newCovers * size * size * 4);
+    };
+    render(0, count - 1, count - 1);
+    render(12.5f, count, 1);
+    render(40, count, 0);
+    render(0, count - 1, 0);
+    // A replacement may get the old cover's address when the cache evicts an entry.
+    const auto oldSerial = cards[0]->cover.serial;
+    cards[0].reset();
+    base::SongInfo info;
+    info.pixels.assign(size * size, 0xffddee00u);
+    cards[0] = std::make_shared<gui::SongCard>(std::move(info));
+    CHECK(cards[0]->cover.serial != oldSerial);
+    render(0, count - 1, 1);
 }
