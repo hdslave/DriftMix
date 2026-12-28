@@ -2865,6 +2865,33 @@ TEST_CASE("DriftMix artwork coalesces scroll requests and invalidates on media c
     CHECK_FALSE(cache.find(a, false, {}));
 }
 
+TEST_CASE("DriftMix drops a removed row mid-scan and fills its replacement", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-index-reselect") / "Samples";
+    const auto file = dir / "two.wav";
+    tagTone(file, 1);
+    services::library::Workers workers(1);
+    app::SongCards cards;
+    auto row = std::make_shared<base::SongTags>();
+    const std::weak_ptr<base::SongTags> removed = row;
+    cards.measure(file, row, app::SongCards::Priority::Focus, [] { FAIL("removed row redrawn"); });
+    cards.frame(workers, 0);
+    REQUIRE(cards.loadingFrom(dir.string()));
+    row.reset(); // The worker and its queued completion must not keep a browser row alive.
+    CHECK(removed.expired());
+    workers.drain();
+    CHECK_FALSE(cards.loadingFrom(dir.string()));
+
+    row = std::make_shared<base::SongTags>();
+    int updates = 0;
+    cards.measure(file, row, app::SongCards::Priority::Focus, [&] { ++updates; });
+    cards.frame(workers, 10);
+    workers.drain();
+    CHECK(updates == 1);
+    CHECK(row->keyName() == "9A");
+    CHECK(row->tempo == 12400);
+}
+
 TEST_CASE("DriftMix prioritises highlighted music and drops stale scans", "[driftmix][music]")
 {
     const auto dir = folder("driftmix-index-queue") / "Samples";
