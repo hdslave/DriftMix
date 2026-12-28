@@ -243,7 +243,10 @@ void PreviewService::tick()
 void PreviewService::publish(const fs::path& file, const dsp::SampleBuffer* buffer)
 {
     if (onPlay && onPlay(buffer))
+    {
         playing_ = file;
+        playingUntil_ = now() + 1000.0 * static_cast<double>(buffer->frames) / rate_;
+    }
 }
 
 void PreviewService::playClip(const fs::path& file, SampleBufferPtr clip)
@@ -273,6 +276,26 @@ bool PreviewService::audition(const fs::path& file, const dsp::SampleBuffer* buf
     if (restart)
         playing_ = file;
     return true;
+}
+
+bool PreviewService::playFile(const fs::path& file, bool memoryOnly, int position)
+{
+    if (file.empty() || position < -1 || position >= 1000)
+        return false;
+    stop();
+    focused_ = file;
+    memoryOnly_ = memoryOnly;
+    start(file, position);
+    return true;
+}
+
+bool PreviewService::previewing(const fs::path& file) const
+{
+    if (file.empty() || file != focused_)
+        return false;
+    if (file == playing_ && now() < playingUntil_)
+        return true;
+    return std::any_of(reads_.begin(), reads_.end(), [](const auto& read) { return ! read->cancel.load(); });
 }
 
 bool PreviewService::section(int position)

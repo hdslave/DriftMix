@@ -89,7 +89,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
     const float ix = kX + 24 + 24 * static_cast<float>(std::min(r.level, 10));
     if (r.level > 0)
     {
-        draw::vline(dl, ix - 14, ry - (zebra == 0 ? 0 : 8), cy, p.borderStrong);
+        draw::vline(dl, ix - 14, std::max(kRowY0, ry - 8), std::max(kRowY0, cy), p.borderStrong);
         draw::hline(dl, ix - 14, ix - 4, cy, p.borderStrong);
     }
     const auto style = focused ? TextStyleId::Title : TextStyleId::ValueS;
@@ -115,9 +115,9 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         };
         const bool titled = song && ! song->info.title.empty();
         const bool artist = song && ! song->info.artist.empty();
-        const bool tagged = song && (! song->info.bpm.empty() || ! song->info.key.empty());
+        const bool tagged = r.music != nullptr;
         const bool timed = r.seconds > 0 && r.seconds < 360000;
-        const float right = (tagged ? 954.0f : timed || playing || r.usb ? 1110.0f : 1232.0f) - (r.assigned ? 32 : 0);
+        const float right = (tagged ? 922.0f : timed || playing || r.usb ? 1110.0f : 1232.0f) - (r.assigned ? 32 : 0);
         const bool detail = artist || titled || ! r.value.empty();
         label(titled ? std::string_view(song->info.title) : r.name, x, cy - (detail ? 14 : 0), right - x,
               style, ink);
@@ -134,11 +134,17 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
             glyph::draw(dl, glyph::Kind::Check, right + 6, cy - 8, tk::sizeIconS, p.accent);
         if (tagged)
         {
-            FixedText<32> bpm;
-            if (! song->info.bpm.empty())
-                bpm.format("%s BPM", song->info.bpm.c_str());
-            label(bpm.view(), 968, cy - 14, 138, TextStyleId::Label, p.accent);
-            label(song->info.key, 968, cy + 16, 138, TextStyleId::Body, p.text2);
+            const auto& music = *r.music;
+            const auto bpm = music.bpmLabel();
+            const auto missing = music.complete() ? "—" : "...";
+            label(music.tempo ? bpm.data() : music.complete() ? "— BPM" : "... BPM",
+                  936, cy - 14, 176, TextStyleId::ValueS, music.tempo ? p.accent : p.text3);
+            const auto key = music.keyName();
+            label("KEY", 936, cy + 16, 58, TextStyleId::Label, p.text2);
+            FixedText<12> value;
+            if (! key.empty())
+                value.format("%s%.*s", music.estimatedKey ? "~" : "", static_cast<int>(key.size()), key.data());
+            label(music.key ? value.view() : missing, 1000, cy + 16, 108, TextStyleId::ValueS, music.key ? p.text1 : p.text3);
         }
         if (timed)
         {
@@ -174,6 +180,37 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
 {
     const auto& p = ctx.palette;
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
+    const int count = static_cast<int>(m.rows.size());
+    for (int i = 0; i < kVisible + (m.rowOffset > 0); ++i)
+    {
+        const float ry = kRowY0 + kRowH * static_cast<float>(i) - m.rowOffset;
+        const int k = m.first + i;
+        if (k >= count)
+        {
+            if (! p.driftos)
+                dl.fill({kX, ry, kW, kRowH}, i % 2 == 0 ? p.surface2 : p.surface1);
+            continue;
+        }
+        auto row = m.rows[static_cast<std::size_t>(k)];
+        if (m.folderCount && (row.kind == TreeRowModel::Kind::OpenFolder || row.kind == TreeRowModel::Kind::ClosedFolder))
+            row.value = m.folderCount(k);
+        const auto song = m.song && row.kind == TreeRowModel::Kind::File && ! row.disabled
+                              ? m.song(k, k == m.focused) : nullptr;
+        drawRow(dl, ctx, ry, k, row, k == m.focused, m.previewing, song.get());
+        if (k == m.loadingRow && m.loading >= 0) // inline load progress, never blocking (UID-686)
+        {
+            const float x0 = kX + 24 + 24 * static_cast<float>(m.rows[static_cast<std::size_t>(k)].level) + 28;
+            dl.fill({x0, ry + kRowH - 8, 400, 4}, p.surface3, 2);
+            dl.fill({x0, ry + kRowH - 8, std::max(4.0f, 400 * std::min(1.0f, m.loading)), 4}, p.accent, 2);
+        }
+    }
+    // The fixed header and knob strip mask the two partial rows. The maximum overhang
+    // is one row (12 canvas pixels more than the header).
+    if (m.rowOffset > 0)
+    {
+        dl.fill({kX, kRowY0 - kRowH, kW, kRowH}, p.bg);
+        dl.fill({kX, kRowY0 + kVisible * kRowH, kW, kRowH}, p.bg);
+    }
     dl.fill({kX, kSort.y, kW, kSort.h}, p.surface2, tk::radiusM);
     dl.fill({kX, kRowY0 - 12, kW, 12}, p.surface2);
     const auto titleStyle = p.driftos ? TextStyleId::Value : TextStyleId::Title;
@@ -194,32 +231,8 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
     else
         dl.text(kX + kW - 24, CapMid{184}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
     dl.text(freeSpaceRight, CapMid{184}, Align::Right, TextStyleId::Label, p.text2, m.freeSpace);
-    const int count = static_cast<int>(m.rows.size());
-    for (int i = 0; i < kVisible; ++i)
-    {
-        const float ry = kRowY0 + kRowH * static_cast<float>(i);
-        const int k = m.first + i;
-        if (k >= count)
-        {
-            if (! p.driftos)
-                dl.fill({kX, ry, kW, kRowH}, i % 2 == 0 ? p.surface2 : p.surface1);
-            continue;
-        }
-        auto row = m.rows[static_cast<std::size_t>(k)];
-        if (m.folderCount && (row.kind == TreeRowModel::Kind::OpenFolder || row.kind == TreeRowModel::Kind::ClosedFolder))
-            row.value = m.folderCount(k);
-        const auto song = m.song && row.kind == TreeRowModel::Kind::File && ! row.disabled
-                              ? m.song(k, k == m.focused) : nullptr;
-        drawRow(dl, ctx, ry, i, row, k == m.focused, m.previewing, song.get());
-        if (k == m.loadingRow && m.loading >= 0) // inline load progress, never blocking (UID-686)
-        {
-            const float x0 = kX + 24 + 24 * static_cast<float>(m.rows[static_cast<std::size_t>(k)].level) + 28;
-            dl.fill({x0, ry + kRowH - 8, 400, 4}, p.surface3, 2);
-            dl.fill({x0, ry + kRowH - 8, std::max(4.0f, 400 * std::min(1.0f, m.loading)), 4}, p.accent, 2);
-        }
-    }
     if (count > kVisible)
         Scrollbar::draw(dl, ctx, {kX + kW - 8, kRowY0 + 4, 4, kRowH * kVisible - 8},
-                        {static_cast<float>(count), static_cast<float>(kVisible), static_cast<float>(m.first)});
+                        {static_cast<float>(count), static_cast<float>(kVisible), static_cast<float>(m.first) + m.rowOffset / kRowH});
 }
 } // namespace gui

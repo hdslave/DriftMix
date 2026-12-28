@@ -32,6 +32,7 @@ app_module(services
         library/PcmReader.cpp
         library/PreviewService.cpp
         library/SongArtwork.cpp
+        library/SongIndex.cpp
         library/Thumbnail.cpp
         library/Resampler.cpp
         library/SampleLibrary.cpp

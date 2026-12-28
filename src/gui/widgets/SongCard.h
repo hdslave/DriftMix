@@ -15,7 +15,7 @@ struct SongCard
     explicit SongCard(base::SongInfo data) : info(std::move(data))
     {
         if (! info.pixels.empty())
-            cover = {info.pixels.data(), info.kSize, info.kSize, info.kSize, 1};
+            cover = {info.pixels.data(), base::SongInfo::kSize, base::SongInfo::kSize, base::SongInfo::kSize, 1};
     }
     SongCard(const SongCard&) = delete;
     SongCard& operator=(const SongCard&) = delete;

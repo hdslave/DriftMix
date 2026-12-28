@@ -30,6 +30,7 @@ struct BrowseView
     std::function<std::string_view(int)> folderCount {};
     SongRow song {};
     bool headphones = true;
+    bool analysing = false;
     bool canTrash = false;
     bool canRename = false;
     bool assignedEmpty = true;              // the selected track has no sample (ASSIGNED SAMPLE, UNLOAD disabled)

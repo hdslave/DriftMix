@@ -2,6 +2,7 @@
 // host opens it on a worker, streams it and installs its player; the model is followed over undo, scenes, a track
 // exchange and another project; four songs can play at once; and the TRACK MENU of a DECK track plays and seeks it.
 #include "app/DeckHost.h"
+#include "app/Document.h"
 #include "SongArtworkFixture.h"
 #include "services/library/SongArtwork.h"
 #include "app/EngineHost.h"
@@ -14,6 +15,8 @@
 #include "app/UiRouter.h"
 #include "app/XyPad.h"
 #include "app/views/Areas.h"
+#include "app/views/FileOrder.h"
+#include "services/library/SongIndex.h"
 #include "platform/shared/display/MemorySurface.h"
 #include "platform/shared/input/QueuedPanel.h"
 #include "platform/shared/midi/LoopbackMidi.h"
@@ -28,6 +31,7 @@
 #include "engine/Engine.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
+#include "gui/widgets/BrowseScroll.h"
 #include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/trackmenu/DeckView.h"
@@ -1421,6 +1425,94 @@ TEST_CASE("DriftMix console recalls the filter group and ignores a legacy arrang
     CHECK(rig.engine.feed().pattern == 2);
 }
 
+TEST_CASE("DriftMix music sort uses numeric tempo and Camelot order", "[driftmix][music]")
+{
+    using services::library::SongIndex;
+    using base::FileOrder;
+    const auto a = SongIndex::parse(" 98.50 ", "Am");
+    CHECK(a.tempo == 9850);
+    CHECK(a.keyName() == "8A");
+    CHECK(std::string_view(a.bpmLabel().data()) == "98.5 BPM");
+    CHECK(SongIndex::parse("", "C").key == SongIndex::parse("", "8b").key);
+    CHECK(SongIndex::parse("", "D minor").keyName() == "7A");
+    CHECK(SongIndex::parse("", "F# min").keyName() == "11A");
+    CHECK(SongIndex::parse("", "G♭m").keyName() == "11A");
+    CHECK(SongIndex::parse("100x", "13A").tempo == 0);
+    CHECK(SongIndex::parse("0", "13A").key == 0);
+    CHECK(SongIndex::parse("nan", "unknown").tempo == 0);
+    CHECK(SongIndex::parse("501", "unknown").tempo == 0);
+    app::FileOrderKey dir, low, high, unknown, tie;
+    dir.folder = true;
+    dir.name = "Z";
+    unknown.name = "a";
+    low.name = "Track 2";
+    low.music = std::make_shared<base::SongTags>(SongIndex::parse("98.50", "2B"));
+    high.name = "b";
+    high.music = std::make_shared<base::SongTags>(SongIndex::parse("125.25", "10A"));
+    tie = low;
+    tie.name = "Track 10";
+    for (auto order : {FileOrder::BpmUp, FileOrder::BpmDown, FileOrder::KeyUp, FileOrder::KeyDown})
+    {
+        CHECK(dir.compare(low, order) < 0);
+        CHECK(low.compare(tie, order) < 0);
+        CHECK(low.compare(unknown, order) < 0);
+        CHECK(unknown.compare(high, order) > 0);
+        const bool ascending = order == FileOrder::BpmUp || order == FileOrder::KeyUp;
+        CHECK((low.compare(high, order) < 0) == ascending);
+        CHECK((high.compare(low, order) > 0) == ascending);
+    }
+}
+
+TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", "[driftmix][music]")
+{
+    const auto samples = folder("dj-index") / "Samples";
+    const auto song = samples / "one.wav";
+    services::library::SongIndex index;
+    tagTone(song, 0);
+    const auto fields = services::library::readSongInfo(song, false);
+    CHECK(fields.pixels.empty());
+    CHECK(fields.title.empty());
+    CHECK(fields.key == "8A");
+    const auto tagged = index.read(song, true);
+    CHECK(tagged.keyName() == "8A");
+    CHECK(tagged.tempo == 12200);
+    CHECK_FALSE(tagged.estimatedTempo);
+    CHECK_FALSE(tagged.estimatedKey);
+    // A single C major chord gated twice a second.
+    constexpr int frames = 44100 * 16;
+    writeTone(song, frames, 0);
+    {
+        std::ofstream f(song, std::ios::binary | std::ios::in | std::ios::out);
+        f.seekp(44);
+        for (int i = 0; i < frames; ++i)
+        {
+            const double t = 6.283185307 * i / 44100;
+            const double signal = std::sin(t * 261.63) + std::sin(t * 329.63) + std::sin(t * 392.0);
+            const auto sample = static_cast<std::int16_t>((i % 22050 < 16000 ? 7000 : 0) * signal);
+            put16(f, static_cast<std::uint16_t>(sample));
+        }
+    }
+    CHECK_FALSE(index.read(song, false).complete());
+    int calls = 0;
+    CHECK_FALSE(index.read(song, true, [&calls] { return ++calls >= 5; }).complete());
+    CHECK_FALSE(index.read(song, false).complete());
+    const auto measured = index.read(song, true);
+    CHECK(measured.estimatedKey);
+    CHECK(measured.keyName() == "8B");
+    CHECK(measured.estimatedTempo);
+    CAPTURE(measured.tempo);
+    CHECK(std::abs(int(measured.tempo) - 12000) <= 50);
+    CHECK(index.read(song, false).checked);
+    index.clear();
+    CHECK_FALSE(index.read(song, false).complete());
+    writeTone(song, 44100 * 4, 0);
+    const auto silent = index.read(song, true);
+    CHECK(silent.complete());
+    CHECK(silent.tempo == 0);
+    CHECK(silent.key == 0);
+    CHECK(index.read(samples / "broken.wav", true).complete());
+}
+
 TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]")
 {
     Rig rig("driftmix-dj");
@@ -1595,6 +1687,45 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     REQUIRE(rig.wait([&] { return row("Samples") >= 0; }));
     REQUIRE(shell.command({"browse.toggle", row("Samples")}));
     REQUIRE(rig.wait([&] { return row("one.wav") >= 0; }));
+    turn(hal::Control::Selector, -100);
+    turn(hal::Control::Selector, row("two.wav"));
+    // Scrolling and settling must remain silent until PREVIEW is pressed.
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    draw();
+    rig.samples.workers().drain();
+    auto& preview = rig.samples.preview();
+    CHECK(preview.focused().empty());
+    CHECK(preview.playing().empty());
+    tap(100, 280);
+    REQUIRE(rig.wait([&] { return preview.playing().filename() == "two.wav"; }));
+    CHECK(rig.status(0).load == Load::Empty);
+    turn(hal::Control::Knob2, 5);
+    CHECK(row("one.wav") < row("two.wav"));
+    CHECK(row("two.wav") < row("three.wav"));
+    CHECK(row("three.wav") < row("four.wav"));
+    CHECK(row("four.wav") < row("broken.wav"));
+    turn(hal::Control::Knob2, 1);
+    CHECK(row("four.wav") < row("one.wav"));
+    CHECK(row("one.wav") < row("broken.wav"));
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->focusRow == row("two.wav"));
+    CHECK(preview.playing().filename() == "two.wav");
+    tap(100, 280);
+    CHECK(preview.playing().empty());
+    turn(hal::Control::Knob3, 1);
+    REQUIRE(rig.wait([&] { return preview.playing().filename() == "two.wav"; }));
+    turn(hal::Control::Selector, 1);
+    CHECK(preview.playing().empty());
+    turn(hal::Control::Selector, -1);
+    CHECK(preview.focused().empty());
+    turn(hal::Control::Knob2, 1);
+    CHECK(row("one.wav") < row("three.wav"));
+    CHECK(row("three.wav") < row("four.wav"));
+    CHECK(row("four.wav") < row("two.wav"));
+    turn(hal::Control::Knob2, 1);
+    CHECK(row("two.wav") < row("four.wav"));
+    CHECK(row("four.wav") < row("one.wav"));
+    CHECK(row("three.wav") < row("broken.wav"));
+    turn(hal::Control::Knob2, -8);
     REQUIRE(shell.command({"browse.load", 0, row("one.wav"), 0}));
     REQUIRE(rig.ready(0));
     const auto before = rig.track(0, 0).deck.song;
@@ -1606,7 +1737,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     draw();
     REQUIRE(rig.status(0).playing);
     capture("track.browse", "locked");
-    // The browser only requests tags for visible rows. The root folders can push one.wav below the first page.
+    // The browser only requests covers for visible rows. The root folders can push one.wav below the first page.
     turn(hal::Control::Selector, -100);
     turn(hal::Control::Selector, row("one.wav"));
     REQUIRE(rig.wait([&] {
@@ -2006,6 +2137,13 @@ TEST_CASE("DriftMix Link Send auditions a browser section without loading or lea
     CHECK_FALSE(shows("INPUT"));
     REQUIRE(shows("TAP TO SEEK   0%"));
     auto& source = midi.proDjLink().audition();
+    // Even a previously saved automatic preview preference cannot transmit while scrolling.
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    draw();
+    rig.samples.workers().drain();
+    CHECK(source.generation() == 0);
+    CHECK(rig.samples.preview().focused().empty());
+    tap(100, 280);
     REQUIRE(rig.wait([&] { return source.generation() != 0; }));
     CHECK_FALSE(rig.engine.engine().preview().active());
     CHECK(rig.run(8) == 0.0f);
@@ -2370,12 +2508,21 @@ TEST_CASE("DriftMix artwork reads ID3, FLAC, and sidecars and bounds broken imag
     const auto image = testart::png(0);
     const auto block = testart::word(3) + testart::word(9) + "image/png" + std::string(20, 0) +
                        testart::word(static_cast<std::uint32_t>(image.size())) + image;
-    const std::string comment = "title=Signal";
-    const auto data = std::string("\0\0\0\0\1\0\0\0\14\0\0\0", 12) + comment;
+    std::string data("\0\0\0\0\3\0\0\0", 8);
+    for (std::string_view comment : {"title=Signal", "BPM=102.75", "initialKey=C# minor"})
+    {
+        data.push_back(static_cast<char>(comment.size()));
+        data.append(3, '\0');
+        data.append(comment);
+    }
     path = dir / "test.flac";
     std::ofstream(path, std::ios::binary) << "fLaC" << testart::word(0x04000000u + static_cast<unsigned>(data.size()))
         << data << testart::word(0x86000000u + static_cast<unsigned>(block.size())) << block;
     CHECK(get(path).title == "Signal");
+    const auto flac = services::library::SongIndex().read(path, false);
+    CHECK(flac.tempo == 10275);
+    CHECK(flac.keyName() == "12A");
+    CHECK(services::library::readSongInfo(path, false).pixels.empty());
     REQUIRE(get(path).pixels.size() == 4096);
     path = dir / "one.wav";
     CHECK(get(path).pixels.empty());
@@ -2423,4 +2570,171 @@ TEST_CASE("DriftMix artwork coalesces scroll requests and invalidates on media c
     CHECK_FALSE(cache.loadingFrom(dir.string()));
     CHECK_FALSE(cache.find(b, false, {}));
     CHECK_FALSE(cache.find(a, false, {}));
+}
+
+TEST_CASE("DriftMix prioritises highlighted music and drops stale scans", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-index-queue") / "Samples";
+    const auto a = dir / "one.wav", b = dir / "two.wav";
+    tagTone(a, 0);
+    tagTone(b, 1);
+    services::library::Workers workers(1);
+    app::SongCards cards;
+    using Priority = app::SongCards::Priority;
+    auto first = std::make_shared<base::SongTags>();
+    auto second = std::make_shared<base::SongTags>();
+    int updates = 0;
+    cards.measure(a, first, Priority::Sort, [&] { FAIL("offscreen scan won"); });
+    cards.measure(b, second, Priority::Focus, [&] { ++updates; });
+    cards.measure(a, first, Priority::Visible, [&] { FAIL("highlight lost priority"); });
+    cards.frame(workers, 0);
+    REQUIRE(cards.loadingFrom(dir.string()));
+    workers.drain();
+    CHECK(updates == 1);
+    CHECK(second->keyName() == "9A");
+    CHECK(second->tempo == 12400);
+    CHECK_FALSE(first->complete());
+    cards.measure(a, first, Priority::Visible, [&] { FAIL("media removed"); });
+    cards.frame(workers, 10);
+    cards.clear();
+    workers.drain();
+    CHECK_FALSE(cards.loadingFrom(dir.string()));
+    CHECK_FALSE(first->complete());
+    cards.measure(a, first, Priority::Sort, [&] { FAIL("row removed"); });
+    first.reset();
+    cards.frame(workers, 20);
+    CHECK_FALSE(cards.loadingFrom(dir.string()));
+}
+
+TEST_CASE("DriftMix FILES auditions only a manual file action", "[driftmix][music][preview]")
+{
+    Rig rig("driftmix-manual-files");
+    const auto file = rig.lib / "z-test.wav";
+    writeTone(file, 441000, 330);
+    tagTone(file, 1);
+    app::Document document({.dataDir = rig.lib, .resume = false, .autosave = false});
+    app::AppContext context;
+    context.document = &document;
+    context.samples = &rig.samples;
+    auto host = std::make_unique<app::GuiHost>(document.bus(), &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                               fs::path {}, context);
+    auto& shell = host->shell();
+    shell.state().reduceMotion = true;
+    double now = 1000;
+    const auto shows = [&](std::string_view text) {
+        gui::DrawList draw;
+        host->router().frame(++now);
+        shell.frame(draw, ++now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+    using Key = gui::TextKey;
+    REQUIRE(host->router().command({"system.files"}));
+    REQUIRE(shows("LIBRARY"));
+    REQUIRE(shell.textKey(Key::Return));
+    REQUIRE(rig.wait([&] { return shows("NEW FOLDER"); }));
+    REQUIRE(shell.textKey(Key::End));
+    REQUIRE(shows("z-test.wav"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    rig.run(4);
+    rig.samples.workers().drain();
+    auto& preview = rig.samples.preview();
+    CHECK(preview.focused().empty());
+    CHECK(preview.playing().empty());
+    REQUIRE(shell.textKey(Key::Return));
+    REQUIRE(shows("PREVIEW / STOP"));
+    CHECK(preview.playing().empty());
+    REQUIRE(shell.textKey(Key::Return));
+    REQUIRE(rig.wait([&] { return preview.playing() == file; }));
+    REQUIRE(shell.textKey(Key::Return));
+    CHECK(preview.playing().empty());
+    REQUIRE(shell.textKey(Key::Return));
+    REQUIRE(rig.wait([&] { return preview.playing() == file; }));
+    REQUIRE(shell.textKey(Key::Escape));
+    CHECK(preview.playing().empty());
+    REQUIRE(rig.wait([&] { return shows("NEW FOLDER"); }));
+    shell.home();
+}
+
+TEST_CASE("DriftMix touch scrolling follows the drag and catches a flick without selecting", "[driftmix][music]")
+{
+    gui::BrowseScroll motion;
+    int first = 0, selected = -1;
+    auto touch = [&](std::int16_t kind, std::int16_t y, double now, bool reduced = false) {
+        hal::ControlEvent e {hal::ControlEvent::Kind::Touch, hal::Control::Screen, kind};
+        e.x = 330;
+        e.y = y;
+        REQUIRE(motion.handle(e, now, reduced, 40, first, [&](int i) { selected = i; }));
+    };
+    using namespace gui::touch;
+    touch(kDown, 300, 10);
+    touch(kDrag, 280, 40);
+    CHECK(first == 0);
+    CHECK(motion.offset() == 32);
+    touch(kDrag, 220, 80);
+    CHECK(first == 1);
+    CHECK(motion.offset() == 52);
+    touch(kUp, 220, 90);
+    CHECK(motion.animating());
+    motion.frame(165, first);
+    CHECK(first >= 2);
+    touch(kDown, 300, 170);
+    touch(kUp, 300, 180);
+    CHECK(selected == -1);
+    motion.frame(800, first);
+    CHECK_FALSE(motion.moving());
+    CHECK(motion.offset() == 0);
+    touch(kDown, 200, 840);
+    touch(kUp, 201, 920);
+    CHECK(selected == first + 1);
+    selected = -1;
+    touch(kDown, 375, 1000);
+    touch(kDrag, 240, 1050);
+    touch(kUp, 240, 1060, true);
+    CHECK_FALSE(motion.moving());
+    CHECK(motion.offset() == 0);
+    first = 34;
+    touch(kDown, 260, 1100);
+    touch(kUp, 150, 1150);
+    motion.frame(1600, first);
+    CHECK(first == 34);
+    CHECK(selected == -1);
+}
+
+TEST_CASE("DriftMix corrects half tempo and triplet errors on separated pulses", "[driftmix][music]")
+{
+    const auto dir = folder("music-pulses");
+    services::library::SongIndex index;
+    constexpr int rate = 22050;
+    for (int bpm : {112, 170, 175})
+    {
+        CAPTURE(bpm);
+        const auto path = dir / (std::to_string(bpm) + ".wav");
+        const int period = 60 * rate / bpm;
+        const int count = 18 * rate / period;
+        const int frames = count * period;
+        writeTone(path, frames, 0);
+        {
+            std::ofstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(24);
+            put32(f, rate);
+            put32(f, rate * 2);
+            f.seekp(44);
+            const bool minor = bpm != 170;
+            const double root = bpm == 112 ? 146.83 : bpm == 170 ? 220.0 : 233.08;
+            std::vector<std::int16_t> chord(static_cast<std::size_t>(period));
+            for (int i = 0; i < period * 0.56; ++i)
+            {
+                const double t = 6.283185307 * root * i / rate;
+                chord[i] = static_cast<std::int16_t>(6000 * (std::sin(t) + std::sin(t * (minor ? 1.189207 : 1.259921))
+                                                               + std::sin(t * 1.498307)));
+            }
+            for (int i = 0; i < count; ++i)
+                f.write(reinterpret_cast<const char*>(chord.data()), period * 2);
+        }
+        const auto result = index.read(path, true);
+        CHECK(std::abs(int(result.tempo) - bpm * 100) <= 50);
+        CHECK(result.keyName() == (bpm == 112 ? "7A" : bpm == 170 ? "11B" : "3A"));
+    }
 }

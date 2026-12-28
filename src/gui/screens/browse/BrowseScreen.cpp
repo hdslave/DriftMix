@@ -2,7 +2,7 @@
 // rail+content with the compact five-item rail, context bar trackContext. ListTable tree of the library's locations
 // (virtualised, 6 rows); push on a folder expands / collapses, push on a file loads it onto the selected track (inline
 // progress, never blocking, UID-686); SHIFT + turn jumps folder to folder, a screenful of them at a time where they
-// follow each other (LIB-017, gui/core/FastScroll.h); PREVIEW on plays the focused file (UI-313); the assigned file is
+// follow each other (LIB-017, gui/core/FastScroll.h); PREVIEW auditions the selected song; the assigned file is
 // accent with ✓; USB marks removable files; UNLOAD acts at once with a toast, undoable (UID-683). FILTER TYPE = TEXT
 // opens the search dialog. The BACK key goes up a folder (closes the focused row's folder, or the open folder under
 // the focus; a search goes back to FOLDER) and leaves the screen only from the closed roots; the context bar's BACK
@@ -22,7 +22,7 @@
 #include "base/FileOrder.h"
 #include "gui/core/FastScroll.h"
 #include "gui/core/Layout.h"
-#include "gui/widgets/FileListTouch.h"
+#include "gui/widgets/BrowseScroll.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
@@ -82,7 +82,7 @@ enum Setting : int
 };
 constexpr std::array<std::string_view, kSettings> kSettingKeys = {
     {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume", "browse.loadTo", "browse.info"}};
-constexpr std::array<float, kSettings> kSettingDefaults = {{0, 0, 1, 50, 0, 0}};
+constexpr std::array<float, kSettings> kSettingDefaults = {{0, 0, 0, 50, 0, 0}};
 
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
 constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
@@ -139,7 +139,7 @@ ColumnSpec column(std::string_view label, ColumnSpec::Kind kind, float maxValue,
 }
 const std::array<ColumnSpec, kSettings> kColumns = {{
     column("FILTER TYPE", ColumnSpec::Kind::Enum, 1, &formatFilter),
-    column("SORT", ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Sequence), &formatSort),
+    column("SORT", ColumnSpec::Kind::Enum, static_cast<float>(base::kLastFileOrder), &formatSort),
     column("PREVIEW", ColumnSpec::Kind::Enum, 1, &formatOffOn),
     column("PREVIEW VOLUME", ColumnSpec::Kind::Integer, 127, &formatInteger),
     column("LOAD TO", ColumnSpec::Kind::Enum, 2, &formatLoadTo),
@@ -196,7 +196,9 @@ public:
         m.sort = base::kFileOrderLabels[static_cast<std::size_t>(sort)];
         m.freeSpace = v != nullptr ? v->freeSpace : std::string_view {};
         m.rows = v != nullptr ? v->rows : std::span<const TreeRowModel>(&kUnavailable, 1);
+        touch_.frame(ctx.nowMs, first_);
         m.first = first_;
+        m.rowOffset = touch_.offset();
         m.focused = focus_;
         drawnPreview_ = m.previewing = v != nullptr && v->previewing;
         m.loading = v != nullptr ? v->loading : -1.0f;
@@ -204,6 +206,8 @@ public:
         drawnProgress_ = m.loading;
         if (v != nullptr)
             m.folderCount = v->folderCount;
+        if (v && v->analysing)
+            m.freeSpace = "ANALYSING";
         if (m.loading >= 0)
             m.freeSpace = "LOADING";
         drawnLink_ = v ? v->linkState : base::LinkState::Off;
@@ -220,7 +224,7 @@ public:
         if (sending)
         {
             const auto& p = ctx.palette;
-            const bool ready = previewRow_ >= 0;
+            const bool ready = previewRow_ >= 0 && selectionVisible();
             dl.fill(kLinkSeek, p.surface1, 5);
             if (ready)
                 dl.fill({kLinkSeek.x + (kLinkSeek.w - 6) * static_cast<float>(seek_) / 1000, 155, 6, kLinkSeek.h - 6}, p.accent, 2);
@@ -236,11 +240,11 @@ public:
     bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (v->previewing != drawnPreview_ || v->linkState != drawnLink_ || v->locked != drawnLocked_ || v->focusSerial != focusSerial_ ||
+        return v != nullptr && (touch_.animating() || v->previewing != drawnPreview_ || v->linkState != drawnLink_ || v->locked != drawnLocked_ || v->focusSerial != focusSerial_ ||
                                 v->loading != drawnProgress_ || (v->loading >= 0 && wave_.dirty(nowMs)));
     }
 
-    bool handle(const hal::ControlEvent& e, UiContext&) override
+    bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         if (host_ == nullptr)
             return false;
@@ -255,13 +259,16 @@ public:
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            activate(focus_);
+            if (touch_.moving() || ! selectionVisible())
+                setFocus(first_);
+            else
+                activate(focus_);
             return true;
         }
         if (! touch::isTouch(e))
             return false;
         const float x = touch::x(e), y = touch::y(e);
-        if (e.value == touch::kDown && contains(kLinkSeek, x, y) && previewRow_ >= 0)
+        if (e.value == touch::kDown && contains(kLinkSeek, x, y) && previewRow_ >= 0 && selectionVisible())
         {
             const auto* v = view();
             if (! forPlugin_ && v && v->linkSend && v->loading < 0)
@@ -288,20 +295,18 @@ public:
             host_->showList(std::move(request));
             return true;
         }
-        if (touch_.handle(e, {ListTable::kPanel.x, ListTable::kRowY0, ListTable::kPanel.w,
-                              ListTable::kRowH * ListTable::kVisible},
-                          ListTable::kRowH, ListTable::kVisible, rowCount(), first_, [this](int row) {
+        const bool moving = touch_.moving();
+        if (touch_.handle(e, ctx.nowMs, host_->state().reduceMotion, rowCount(), first_, [this](int row) {
                 if (row == focus_)
                     activate(row);
                 else
-                {
                     setFocus(row);
-                    const auto* v = view();
-                    if (! forPlugin_ && v && v->linkSend && loadable(row) && setting(kPreview) < 0.5f)
-                        setSetting(kPreview, 1);
-                }
             }))
+        {
+            if (! moving && touch_.moving() && view() && view()->previewing)
+                host_->command({"browse.preview", -1});
             return true;
+        }
         return contains(bounds(), x, y);
     }
 
@@ -325,7 +330,8 @@ public:
             st.value = kFilterLabels[filterText() ? 1 : 0];
             break;
         case kRailPreview:
-            st.on = setting(kPreview) >= 0.5f;
+            st.disabled = ! selectionVisible() || ! loadable(focus_);
+            st.on = v && v->previewing;
             break;
         case kRailAssigned:
             st.disabled = empty || filterText();
@@ -361,6 +367,13 @@ public:
                 c.valueText = text.data();
                 return;
             }
+        if (column0 == kPreview)
+        {
+            const auto* v = view();
+            c.value = v && v->previewing ? 1.0f : 0.0f;
+            c.valueText = c.value ? "PLAYING" : selectionVisible() && loadable(focus_) ? "READY" : "SELECT";
+            return;
+        }
         c.readOnly = column0 == kInfo;
         c.value = column0 == kInfo ? info() : setting(column0);
         auto& text = columnText_[static_cast<std::size_t>(column0)];
@@ -377,6 +390,12 @@ public:
             }
         if (column0 < 0 || column0 >= kSettings || &spec != &kColumns[static_cast<std::size_t>(column0)])
             return false;
+        if (column0 == kPreview)
+        {
+            if (detents && selectionVisible() && loadable(focus_))
+                host_->command({"browse.preview", detents > 0 ? focus_ : -1});
+            return true;
+        }
         if (column0 != kInfo) // INFO: the focused file's length, never stored (no detents)
             setSetting(column0, spec.step(setting(column0), detents, fine));
         return true;
@@ -424,7 +443,7 @@ private:
     static constexpr TreeRowModel kUnavailable {0, TreeRowModel::Kind::Message, "Library not available", {}, {},
                                                 false, false, true};
 
-    bool selectionVisible() const { return focus_ >= first_ && focus_ < first_ + ListTable::kVisible; }
+    bool selectionVisible() const { return ! touch_.moving() && focus_ >= first_ && focus_ < first_ + ListTable::kVisible; }
 
     bool canRename(const BrowseView* v) const
     {
@@ -503,8 +522,6 @@ private:
         if (host_->values().spec(key) != nullptr)
             host_->values().set(key, 0, v);
         host_->command({"browse.setting", k, static_cast<int>(std::lround(v)), 0});
-        if (k == kPreview)
-            previewNow();
     }
     bool filterText() const { return setting(kFilterType) >= 0.5f; }
 
@@ -530,29 +547,17 @@ private:
         const int n = rowCount();
         if (n == 0)
             return;
+        touch_.cancel();
         focus_ = std::clamp(i, 0, n - 1);
         first_ = ListTable::scrollFor(focus_, first_, n);
         host_->command({"browse.focus", focus_, 0, 0}); // the free space of its location (LIB-004)
-        previewNow();
-    }
-    // PREVIEW on: the focused file plays; moving away (or a folder) stops it (UI-313). The row is compared by what it
-    // shows, not only its index: after a TEXT search, a SORT change or ASSIGNED SAMPLE the focus can land on the
-    // index that was previewed with another file there, and that file must play too.
-    void previewNow()
-    {
-        const int next = setting(kPreview) >= 0.5f && loadable(focus_) ? focus_ : -1;
-        std::string key;
-        if (next >= 0)
+        // Keep the seek marker across reordering, but never start audio on a focus event.
+        previewRow_ = loadable(focus_) ? focus_ : -1;
+        const auto alias = previewRow_ >= 0 ? view()->rows[static_cast<std::size_t>(focus_)].alias : std::string_view {};
+        if (previewKey_ != alias)
         {
-            const auto& row = view()->rows[static_cast<std::size_t>(next)];
-            key.append(row.name).append(1, '\x1f').append(row.value).append(1, '\x1f').append(std::to_string(row.level));
-        }
-        if (next != previewRow_ || key != previewKey_)
-        {
+            previewKey_ = alias;
             seek_ = 0;
-            previewRow_ = next;
-            previewKey_ = std::move(key);
-            host_->command({"browse.preview", next, 0, 0});
         }
     }
 
@@ -577,10 +582,7 @@ private:
         if (const auto* v = view(); v && v->linkSend && loadable(i) && ! host_->state().shift)
         {
             // An audition must never replace a playing deck on a second tap or selector press.
-            if (setting(kPreview) < 0.5f)
-                setSetting(kPreview, 1);
-            else
-                host_->command({"browse.preview", i});
+            host_->command({"browse.preview", i});
             seek_ = 0;
             host_->showToast("LINK SEND preview. Hold SHIFT and tap to load");
             return;
@@ -600,7 +602,11 @@ private:
             host_->open("browse.filterType");
             break;
         case kRailPreview:
-            setSetting(kPreview, setting(kPreview) >= 0.5f ? 0.0f : 1.0f);
+            if (selectionVisible() && loadable(focus_))
+            {
+                host_->command({"browse.preview", v && v->previewing ? -1 : focus_});
+                seek_ = 0;
+            }
             break;
         case kRailSetting: // PREVIEW MONITOR, PREVIEW VOLUME
             host_->open("browse.setting");
@@ -642,7 +648,7 @@ private:
         }
     }
 
-    FileListTouch touch_;
+    mutable BrowseScroll touch_;
     ScreenHost* host_;
     const bool forPlugin_;
     LoadingWave wave_ {52, 24};
@@ -651,8 +657,9 @@ private:
     mutable base::LinkState drawnLink_ = base::LinkState::Off;
     int seek_ = 0;
     mutable float drawnProgress_ = -1;
-    int focus_ = 0, first_ = 0, previewRow_ = -1;
-    std::string previewKey_; // name, folder path (TEXT) and level of the previewed row
+    int focus_ = 0, previewRow_ = -1;
+    mutable int first_ = 0;
+    std::string previewKey_; // library alias of the previewed row
     std::uint32_t focusSerial_ = 0;
     std::array<float, kSettings> settings_ {};
     mutable std::array<std::array<char, 32>, kSettings> columnText_ {};

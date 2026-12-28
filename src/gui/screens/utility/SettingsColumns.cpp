@@ -245,7 +245,7 @@ constexpr Setting normalised(std::string_view key, std::string_view label, float
 
 constexpr Setting kSettings[] = {
     choice("deck.loadLock", "LOCK PLAYING DECKS", lOffOn, 1, Kind::Bool),
-    choice("browse.preview", "PREVIEW", lOffOn, 1, Kind::Bool),
+    choice("browse.preview", "PREVIEW", lOffOn, 0, Kind::Bool),
     integer("browse.previewVolume", "PREVIEW VOLUME", 0, 127, 50),
     // BROWSE / FILES SETTING › PREVIEW MONITOR: the preview on MAIN and the headphones, or the headphones only.
     choice("browse.previewMonitor", "PREVIEW MONITOR", lPreviewMonitor, 1),

@@ -41,6 +41,9 @@ public:
 
     void setEngineRate(double rate) noexcept { rate_ = rate; }
     void focus(const std::filesystem::path& file, bool memoryOnly = false); // the browser's focus moved to this file (a folder / none: {})
+    // A deliberate action in DriftMix. Selection alone never calls this or arms the focus debounce.
+    bool playFile(const std::filesystem::path&, bool memoryOnly = false, int position = -1);
+    bool previewing(const std::filesystem::path&) const;
     // Explicit LINK SEND seek in thousandths of the focused song. No deck is opened or modified.
     bool section(int position);
     void setEnabled(bool);                         // browse.preview (default ON)
@@ -74,7 +77,7 @@ private:
     Clock clock_;
     bool enabled_ = true, memoryOnly_ = false;
     std::filesystem::path focused_, playing_;
-    double focusAt_ = 0;
+    double focusAt_ = 0, playingUntil_ = 0;
     bool pending_ = false;
     struct Read;
     std::vector<std::shared_ptr<Read>> reads_; // cancelled reads stay busy until the worker returns

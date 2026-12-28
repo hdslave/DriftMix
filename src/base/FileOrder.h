@@ -6,14 +6,22 @@
 
 namespace base
 {
-enum class FileOrder { AToZ, ZToA, Smallest, Largest, Sequence };
-inline constexpr std::string_view kFileOrderLabels[] = {"A→Z", "Z→A", "SMALLEST", "LARGEST", "TIME"};
+enum class FileOrder { AToZ, ZToA, Smallest, Largest, Sequence, BpmUp, BpmDown, KeyUp, KeyDown };
+inline constexpr FileOrder kLastFileOrder = FileOrder::KeyDown;
+inline bool musicOrder(FileOrder order) noexcept { return order >= FileOrder::BpmUp; }
+inline bool tempoOrder(FileOrder order) noexcept { return order == FileOrder::BpmUp || order == FileOrder::BpmDown; }
+inline constexpr std::string_view kFileOrderLabels[] = {"A→Z", "Z→A", "SMALLEST", "LARGEST", "TIME",
+                                                        "BPM ↑", "BPM ↓", "KEY ↑", "KEY ↓"};
 inline constexpr std::string_view kFileOrderChoices[] = {"NAME   A → Z", "NAME   Z → A", "SIZE   SMALLEST FIRST",
-                                                        "SIZE   LARGEST FIRST", "TIME"};
+                                                        "SIZE   LARGEST FIRST", "TIME",
+                                                        "BPM   LOW TO HIGH", "BPM   HIGH TO LOW",
+                                                        "KEY   1A → 12B", "KEY   12B → 1A"};
+static_assert(std::size(kFileOrderLabels) == std::size(kFileOrderChoices));
+static_assert(std::size(kFileOrderChoices) == static_cast<int>(kLastFileOrder) + 1);
 
 inline FileOrder fileOrder(int index) noexcept
 {
-    return static_cast<FileOrder>(std::clamp(index, 0, static_cast<int>(FileOrder::Sequence)));
+    return static_cast<FileOrder>(std::clamp(index, 0, static_cast<int>(kLastFileOrder)));
 }
 
 // Natural order without case, with a deterministic tie-break for case and leading zeros.

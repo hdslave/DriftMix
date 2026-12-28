@@ -1,9 +1,11 @@
 #pragma once
 
 #include "base/FileOrder.h"
+#include "base/SongTags.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -16,6 +18,7 @@ struct FileOrderKey
     bool folder = false;
     std::optional<std::filesystem::file_time_type> written;
     std::optional<std::uintmax_t> bytes;
+    std::shared_ptr<base::SongTags> music {};
 
     void prepare(const std::filesystem::path& file)
     {
@@ -42,6 +45,19 @@ struct FileOrderKey
             if (! bytes || ! other.bytes)
                 return bytes ? -1 : 1;
             return (*bytes < *other.bytes) == (order == base::FileOrder::Smallest) ? -1 : 1;
+        }
+        if (! folder && base::musicOrder(order))
+        {
+            const bool tempo = base::tempoOrder(order);
+            const bool descending = order == base::FileOrder::BpmDown || order == base::FileOrder::KeyDown;
+            const int a = music ? (tempo ? music->tempo : music->key) : 0;
+            const int b = other.music ? (tempo ? other.music->tempo : other.music->key) : 0;
+            if (a != b)
+            {
+                if (! a || ! b)
+                    return a ? -1 : 1;
+                return (a < b) != descending ? -1 : 1;
+            }
         }
         if (order == base::FileOrder::Sequence && written != other.written)
             return written > other.written ? -1 : 1;

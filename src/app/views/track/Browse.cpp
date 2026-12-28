@@ -59,7 +59,7 @@ constexpr int kSettings = 7;
 constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType", "browse.sort", "browse.preview",
                                                             "browse.previewVolume", "browse.loadTo", "browse.info",
                                                             "browse.previewMonitor"}};
-constexpr std::array<float, kSettings> kDefaults = {{0, 0, 1, 50, 0, 0, 1}};
+constexpr std::array<float, kSettings> kDefaults = {{0, 0, 0, 50, 0, 0, 1}};
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
 constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
@@ -129,7 +129,7 @@ gui::ColumnSpec column(std::string_view label, gui::ColumnSpec::Kind kind, float
 }
 const std::array<gui::ColumnSpec, kSettings> kColumns = {
     {column("FILTER TYPE", gui::ColumnSpec::Kind::Enum, 1, &formatFilter),
-     column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Sequence), &formatSort),
+     column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::kLastFileOrder), &formatSort),
      column("PREVIEW", gui::ColumnSpec::Kind::Bool, 1, &formatOffOn),
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
      column("LOAD TO", gui::ColumnSpec::Kind::Enum, 2, &formatLoadTo),
@@ -163,10 +163,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.song = [this](int i, bool focused) -> gui::SongCardPtr {
             if (! host() || picking || ! validRow(i))
                 return {};
-            return host()->songCards().find(nodes[static_cast<std::size_t>(i)].file, focused, [weak = weak_from_this()] {
+            const auto& n = nodes[static_cast<std::size_t>(i)];
+            auto redraw = [weak = weak_from_this()] {
                 if (auto part = weak.lock(); part && part->sh.ctx.host)
                     part->sh.ctx.host->requestRedraw();
-            });
+            };
+            auto& cards = host()->songCards();
+            cards.measure(n.file, n.music, focused ? SongCards::Priority::Focus : SongCards::Priority::Visible, redraw);
+            return cards.find(n.file, focused, redraw);
         };
         view.folderCount = [this](int i) -> std::string_view {
             if (! validRow(i) || host() == nullptr)
@@ -183,7 +187,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             }, {}, node.older);
         };
         if (sh.ctx.settings != nullptr && host() != nullptr)
-            for (const int k : {kPreview, kPreviewVolume, kPreviewMonitor}) // as saved: after a power-off too
+            for (const int k : {kPreviewVolume, kPreviewMonitor}) // as saved: after a power-off too
                 setting(k, static_cast<int>(std::lround(sh.ctx.settings->get(kKeys[static_cast<std::size_t>(k)], 0))));
     }
     Shared& sh;
@@ -318,6 +322,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         std::vector<lib::Location> locations;
         std::map<std::string, std::vector<Node>> listings;
         std::stop_source stop;
+        std::shared_ptr<lib::SongIndex> index;
         gui::Progress* popup = nullptr; // message thread only
         bool failed = false;
 
@@ -336,6 +341,13 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                     return;
                 auto& n = result.emplace_back(nodeOf(entry, 0));
                 n.prepare(n.file);
+                if (index && ! n.folder && n.readable && lib::isAudioFileName(n.name))
+                {
+                    auto music = index->read(n.file, false, [this] { return stop.stop_requested(); });
+                    if (! music.tempo)
+                        music.tempo = base::SongTags::bpm(entry.bpm);
+                    n.music = std::make_shared<base::SongTags>(music);
+                }
             }
         }
     };
@@ -360,6 +372,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         auto task = std::make_shared<Scan>();
         active = task;
         task->locations.assign(locations.begin(), locations.end());
+        if (! picking)
+            task->index = host()->songCards().index();
         auto work = [task, read = std::move(read)] {
             try
             {
@@ -634,6 +648,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     void focusRow(int i)
     {
         focus = i;
+        if (host() && ! host()->preview().focused().empty() &&
+            (! validRow(i) || nodes[static_cast<std::size_t>(i)].file != host()->preview().focused()))
+            preview(-1);
         const auto alias = validRow(i) ? std::string_view(nodes[static_cast<std::size_t>(i)].alias) : std::string_view {};
         const auto* loc = library().findLocation(alias.substr(0, alias.find('/')));
         const fs::path root = loc ? loc->root : fs::path {};
@@ -680,7 +697,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             pv.focus({});
             return;
         }
-        pv.focus(nodes[static_cast<std::size_t>(i)].file, linkSend());
+        const auto& row = nodes[static_cast<std::size_t>(i)];
+        if (row.readable && takes(row))
+            pv.playFile(row.file, linkSend());
     }
 
     // A project install can fill the control queue at startup. Keep only the latest
@@ -719,9 +738,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             }
             break;
         case kPreview:
-            host()->preview().setEnabled(v != 0);
-            if (sh.ctx.settings != nullptr)
-                sh.ctx.settings->set("browse.preview", 0, static_cast<float>(v != 0));
+            // A preview is a one-shot command, never a preference to restore or arm while scrolling.
+            values[kPreview] = 0;
+            preview(v ? focus : -1);
             break;
         case kPreviewVolume:
             gainPending = true;
@@ -1047,7 +1066,10 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                      : n.folder ? (n.open ? Row::Kind::OpenFolder : Row::Kind::ClosedFolder)
                                 : Row::Kind::File;
             r.name = n.name;
+            r.alias = n.alias;
             r.seconds = n.seconds;
+            if (! picking)
+                r.music = n.music.get();
             if (! query.empty() && ! n.message)
                 r.value = std::string_view(n.alias).substr(0, n.alias.rfind('/'));
             const bool internal = n.alias.starts_with(kInternalAlias); // the unit's disk: not a USB volume
@@ -1067,12 +1089,46 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         rowsDirty = false;
     }
 
+    // Sort tagged rows immediately. Missing values are filled one song at a time, then
+    // commit one final ordering so a scrolling target does not jump on every completion.
+    std::size_t cursor = 0;
+    bool waitingForSort = false;
+    void followSort()
+    {
+        view.analysing = false;
+        if (rowsDirty || ! base::musicOrder(sort) || picking)
+        {
+            cursor = 0;
+            waitingForSort = false;
+        }
+        if (! base::musicOrder(sort) || picking || ! host()->workers().threads())
+            return;
+        const bool byTempo = base::tempoOrder(sort);
+        while (cursor < nodes.size())
+        {
+            const auto& n = nodes[cursor];
+            if (n.music && ! n.music->complete() && (byTempo ? ! n.music->tempo : ! n.music->key))
+            {
+                view.analysing = waitingForSort = true;
+                host()->songCards().measure(n.file, n.music, SongCards::Priority::Sort, [weak = weak_from_this()] {
+                    if (auto part = weak.lock(); part && part->sh.ctx.host)
+                        part->sh.ctx.host->requestRedraw();
+                });
+                return;
+            }
+            ++cursor;
+        }
+        if (std::exchange(waitingForSort, false))
+            reorder();
+    }
+
     const gui::screens::BrowseView* fill()
     {
         if (host() == nullptr)
             return nullptr;
         if (nodes.empty())
             roots();
+        followSort();
         const auto assigned = assignedPath(sh.scene(), sh.track());
         if (rowsDirty || assigned != rowAssignment)
             rebuildRows(assigned);
@@ -1089,8 +1145,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         view.headphones = values[kPreviewMonitor] != 0;
         view.linkSend = linkSend();
         view.linkState = view.linkSend ? sh.ctx.midi->proDjLink().linkState() : base::LinkState::Off;
-        view.previewing = pv.enabled() && validRow(focus) && ! pv.playing().empty() &&
-                          pv.playing() == nodes[static_cast<std::size_t>(focus)].file;
+        view.previewing = validRow(focus) && pv.previewing(nodes[static_cast<std::size_t>(focus)].file);
         view.loading = -1;
         view.loadingRow = -1;
         if (loadingTrack >= 0)
@@ -1189,8 +1244,9 @@ void registerBrowse(UiRouter& r, Shared& sh)
     on("browse.linkSection", [](BrowsePart& p, const gui::UiCommand& c) {
         if (! p.linkSend() || ! p.validRow(c.a) || ! p.host())
             return false;
-        auto& pv = p.host()->preview();
-        return pv.focused() == p.nodes[static_cast<std::size_t>(c.a)].file && pv.section(c.b);
+        const auto& row = p.nodes[static_cast<std::size_t>(c.a)];
+        return c.a == p.focus && c.b >= 0 && ! row.folder && ! row.message && row.readable &&
+               p.host()->preview().playFile(row.file, true, c.b);
     });
     on("browse.toggle", [](BrowsePart& p, const gui::UiCommand& c) {
         if (! p.validRow(c.a))

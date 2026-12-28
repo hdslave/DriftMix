@@ -1,6 +1,7 @@
 // BROWSE draws six touch rows down to the knob captions. Only visible rows request artwork.
 #pragma once
 
+#include "base/SongTags.h"
 #include "gui/core/Widget.h"
 #include "gui/widgets/SongCard.h"
 
@@ -25,12 +26,15 @@ struct TreeRowModel
     std::string_view name{}, badge{}, value{}; // value: TEXT results' folder path (x 744)
     bool usb = false, assigned = false, disabled = false;
     float seconds = 0;
+    const base::SongTags* music = nullptr;
+    std::string_view alias {}; // stable across a sort, unique even for duplicate names
 };
 
 struct ListTableModel
 {
     std::string_view title = "FOLDER", freeSpace{}, sort{};
     std::span<const TreeRowModel> rows;
+    float rowOffset = 0;
     int first = 0, focused = -1; // first visible row, focused row (absolute indices)
     bool previewing = false;     // ▶ PREVIEW after the focused file
     float loading = -1;          // progress 0–1 of the focused row's load, < 0 none

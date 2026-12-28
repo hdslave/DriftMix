@@ -4,6 +4,7 @@
 #include "services/library/SongArtwork.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace app
 {
@@ -29,11 +30,54 @@ gui::SongCardPtr SongCards::find(const std::filesystem::path& file, bool priorit
     return {};
 }
 
+void SongCards::measure(const std::filesystem::path& file, const std::shared_ptr<base::SongTags>& tags,
+                        Priority priority, std::function<void()> redraw)
+{
+    if (! tags || tags->complete() || file.empty() || file == reading_)
+        return;
+    if (next_.tags.expired() || priority > next_.priority || (priority == Priority::Focus && next_.file != file))
+        next_ = {file, tags, priority, std::move(redraw)};
+}
+
 void SongCards::frame(services::library::Workers& workers, double nowMs)
 {
     fresh_ = true;
-    if (pending_.empty() || ! workers.threads())
+    if (! workers.threads())
         return;
+    if (pending_.empty())
+    {
+        if (next_.tags.expired() || ! reading_.empty() || ! workers.idle())
+            return;
+        auto task = std::exchange(next_, {});
+        reading_ = task.file;
+        auto result = std::make_shared<base::SongTags>();
+        std::weak_ptr<bool> alive = alive_;
+        workers.run([file = reading_, row = task.tags, index = index_, token = cancel_.get_token(), result] {
+            *result = index->read(file, true, [&] { return token.stop_requested() || row.expired(); });
+        }, [this, alive, result, task = std::move(task)] {
+            if (alive.expired())
+                return;
+            reading_.clear();
+            const bool valid = ! std::exchange(discard_, false);
+            if (auto row = task.tags.lock(); valid && row)
+            {
+                if (! row->tempo)
+                {
+                    row->tempo = result->tempo;
+                    row->estimatedTempo = result->estimatedTempo;
+                }
+                if (! row->key)
+                {
+                    row->key = result->key;
+                    row->estimatedKey = result->estimatedKey;
+                }
+                row->checked = true;
+                if (task.redraw)
+                    task.redraw();
+            }
+        });
+        return;
+    }
     if (first_ != pending_.front().file)
     {
         first_ = pending_.front().file;
@@ -67,6 +111,10 @@ void SongCards::frame(services::library::Workers& workers, double nowMs)
 
 void SongCards::clear()
 {
+    next_ = {};
+    cancel_.request_stop();
+    cancel_ = {};
+    index_->clear();
     recent_.clear();
     pending_.clear();
     first_.clear();

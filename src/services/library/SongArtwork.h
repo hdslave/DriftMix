@@ -6,6 +6,6 @@
 
 namespace services::library
 {
-// Worker only. Malformed or oversized pictures fall back to sidecars, then the normal file icon.
-base::SongInfo readSongInfo(const std::filesystem::path& file);
+// Worker only. With pictures disabled, skip covers and sidecars while indexing the library.
+base::SongInfo readSongInfo(const std::filesystem::path& file, bool pictures = true);
 } // namespace services::library

@@ -1,10 +1,12 @@
 #pragma once
 
 #include "gui/widgets/SongCard.h"
+#include "services/library/SongIndex.h"
 #include "services/library/Workers.h"
 
 #include <filesystem>
 #include <list>
+#include <stop_token>
 
 namespace app
 {
@@ -14,6 +16,11 @@ class SongCards
 {
 public:
     gui::SongCardPtr find(const std::filesystem::path&, bool priority, std::function<void()> redraw);
+    std::shared_ptr<services::library::SongIndex> index() const { return index_; }
+    // Priorities are off-screen sort, visible row, selected song. The UI owns the row and its sort key.
+    enum class Priority { Sort, Visible, Focus };
+    void measure(const std::filesystem::path&, const std::shared_ptr<base::SongTags>&, Priority,
+                 std::function<void()> redraw);
     void frame(services::library::Workers&, double nowMs);
     void clear();
     bool loadingFrom(std::string_view root) const;
@@ -29,6 +36,16 @@ private:
         std::filesystem::path file;
         gui::SongCardPtr card;
     };
+    struct Measurement
+    {
+        std::filesystem::path file;
+        std::weak_ptr<base::SongTags> tags;
+        Priority priority = Priority::Sort;
+        std::function<void()> redraw;
+    };
+    Measurement next_;
+    std::shared_ptr<services::library::SongIndex> index_ = std::make_shared<services::library::SongIndex>();
+    std::stop_source cancel_;
     std::list<Entry> recent_;
     std::vector<Request> pending_;
     std::filesystem::path reading_, first_;

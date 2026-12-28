@@ -114,23 +114,22 @@ void field(base::SongInfo& song, std::string_view name, Bytes value, int encodin
     else if (name == "TBPM" || name == "BPM")
     {
         const auto bpm = text(value, encoding);
-        if (bpm.size() <= 7 && bpm.find_first_not_of("0123456789.") == std::string::npos)
+        if (bpm.size() <= 12 && bpm.find_first_not_of("0123456789. \t") == std::string::npos)
             song.bpm = bpm;
     }
     else if (name == "TKEY" || name == "INITIALKEY" || name == "KEY")
     {
         const auto key = text(value, encoding);
-        if (key.size() <= 8)
+        if (key.size() <= 24)
             song.key = key;
     }
 }
 
-Bytes attachedPicture(Bytes frame, bool& front)
+Bytes attachedPicture(Bytes frame)
 {
     const auto mimeEnd = chars(frame).find('\0', 1);
     if (mimeEnd == std::string_view::npos || mimeEnd + 2 >= frame.size())
         return {};
-    front = frame[mimeEnd + 1] == 3;
     const bool wide = frame[0] == 1 || frame[0] == 2;
     for (auto i = mimeEnd + 2; i + (wide ? 1 : 0) < frame.size(); i += wide ? 2 : 1)
         if (! frame[i] && (! wide || ! frame[i + 1]))
@@ -138,47 +137,62 @@ Bytes attachedPicture(Bytes frame, bool& front)
     return {};
 }
 
-void id3(ByteSource& source, std::int64_t at, std::int64_t space, base::SongInfo& song)
+void id3(ByteSource& source, std::int64_t at, std::int64_t space, base::SongInfo& song, bool pictures)
 {
     const auto header = read(source, at, 10);
     if (header.empty() || ! chars(header).starts_with("ID3") || (header[3] != 3 && header[3] != 4))
         return;
     const auto size = syncSafe(header.data() + 6);
-    if (size > space - 10 || size > kTagLimit)
+    if (size > space - 10)
         return;
-    const auto body = read(source, at + 10, size);
-    Bytes frames(body), picture;
     const bool modern = header[3] == 4;
-    if ((header[5] & 64) && frames.size() >= 4)
+    at += 10;
+    const auto end = at + size;
+    if (header[5] & 64)
     {
-        const auto skip = modern ? syncSafe(frames.data()) : be(frames.data());
-        if (skip > frames.size() - (modern ? 0 : 4))
+        const auto ext = read(source, at, 4);
+        if (ext.empty())
             return;
-        frames = frames.subspan(skip + (modern ? 0 : 4));
+        at += modern ? syncSafe(ext.data()) : 4LL + be(ext.data());
     }
-    for (int i = 0; i < kMaxChunks && frames.size() >= 10 && frames[0]; ++i)
+    // Walk frame headers by offset. A sort never reads or decodes an attached picture.
+    std::int64_t image = 0;
+    std::size_t imageSize = 0;
+    for (int i = 0; i < kMaxChunks && at + 10 <= end; ++i)
     {
-        const auto name = chars(frames.first(4));
-        const auto length = modern ? syncSafe(frames.data() + 4) : be(frames.data() + 4);
-        const int flags = frames[9];
-        frames = frames.subspan(10);
-        if (length > frames.size())
+        const auto head = read(source, at, 10);
+        if (head.empty() || ! head[0])
             break;
-        const auto frame = frames.first(length);
-        frames = frames.subspan(length);
-        if (frame.empty() || flags)
-            continue;
-        if (name == "APIC")
+        const auto name = chars(head).substr(0, 4);
+        const auto length = modern ? syncSafe(head.data() + 4) : be(head.data() + 4);
+        at += 10;
+        if (length > end - at)
+            break;
+        if (! head[9] && name == "APIC" && pictures && length <= kTagLimit)
         {
-            bool front = false;
-            const auto data = attachedPicture(frame, front);
-            if (! data.empty() && (front || picture.empty()))
-                picture = data;
+            const auto prefix = read(source, at, std::min(length, 128u));
+            const auto mime = chars(prefix).find('\0', 1);
+            if (! imageSize || (mime != std::string_view::npos && mime + 1 < prefix.size() && prefix[mime + 1] == 3))
+            {
+                image = at;
+                imageSize = length;
+            }
         }
-        else if (name[0] == 'T')
-            field(song, name, frame.subspan(1), frame[0]);
+        if (! head[9] && (name == "TBPM" || name == "TKEY" ||
+                         (pictures && (name == "TIT2" || name == "TALB" || name == "TPE1"))))
+        {
+            const auto frame = read(source, at, std::min(length, 512u));
+            if (! frame.empty())
+                field(song, name, Bytes(frame).subspan(1), frame[0]);
+        }
+        at += length;
     }
-    thumbnail(picture, song);
+    if (imageSize)
+    {
+        const auto frame = read(source, image, imageSize);
+        if (! frame.empty())
+            thumbnail(attachedPicture(frame), song);
+    }
 }
 
 bool stringBlock(Bytes& data, Bytes& result, bool little)
@@ -212,7 +226,7 @@ void comments(Bytes data, base::SongInfo& song)
     }
 }
 
-void flac(ByteSource& source, base::SongInfo& song)
+void flac(ByteSource& source, base::SongInfo& song, bool pictures)
 {
     constexpr int kVorbisComment = 4;
     constexpr int kPicture = 6;
@@ -227,7 +241,7 @@ void flac(ByteSource& source, base::SongInfo& song)
             break;
         const auto length = be(head.data()) & 0xffffff;
         const int type = head[0] & 127;
-        if ((type == kVorbisComment || (type == kPicture && ! front)) && length <= budget)
+        if ((type == kVorbisComment || (pictures && type == kPicture && ! front)) && length <= budget)
         {
             const auto block = read(source, at + 4, length);
             budget -= length;
@@ -252,16 +266,16 @@ void flac(ByteSource& source, base::SongInfo& song)
     }
 }
 
-void tags(ByteSource& source, base::SongInfo& song)
+void tags(ByteSource& source, base::SongInfo& song, bool pictures)
 {
     const auto start = read(source, 0, 12);
     if (start.empty())
         return;
     const auto type = chars(start).substr(0, 4);
     if (type.starts_with("ID3"))
-        id3(source, 0, source.size(), song);
+        id3(source, 0, source.size(), song, pictures);
     else if (type == "fLaC")
-        flac(source, song);
+        flac(source, song, pictures);
     else if (type == "RIFF" || type == "FORM")
     {
         std::int64_t at = 12;
@@ -275,7 +289,7 @@ void tags(ByteSource& source, base::SongInfo& song)
                 break;
             if (chars(head).starts_with("ID3 ") || chars(head).starts_with("id3 "))
             {
-                id3(source, at + 8, n, song);
+                id3(source, at + 8, n, song, pictures);
                 break;
             }
             at += 8 + n + (n % 2); // seek over sample data
@@ -284,14 +298,14 @@ void tags(ByteSource& source, base::SongInfo& song)
 }
 } // namespace
 
-base::SongInfo readSongInfo(const std::filesystem::path& file)
+base::SongInfo readSongInfo(const std::filesystem::path& file, bool pictures)
 {
     base::SongInfo song;
     auto source = FileSource::open(file);
     if (! source)
         return song;
-    tags(*source.value(), song);
-    if (song.pixels.empty())
+    tags(*source.value(), song, pictures);
+    if (pictures && song.pixels.empty())
     {
         const auto dir = file.parent_path();
         const auto name = file.stem().string();

@@ -79,6 +79,8 @@ struct Entry
     std::string_view detail {};
     fs::path folder {};
     FolderCounts::Cell count {};
+    std::shared_ptr<base::SongTags> music {};
+    std::string musicLabel {};
 };
 
 struct FileProgress
@@ -331,7 +333,7 @@ private:
     }
 
     void list(std::string_view title, std::vector<Entry> entries, bool preview = false,
-              std::function<void()> back = {})
+              std::function<void()> back = {}, bool manual = false)
     {
         auto items = std::make_shared<std::vector<Entry>>(std::move(entries));
         gui::ListRequest request;
@@ -341,29 +343,46 @@ private:
             request.items.push_back({(*items)[i].label, {}, {}, static_cast<int>(i), true, (*items)[i].detail});
         if (request.items.empty())
             request.items.push_back({"EMPTY FOLDER", {}, {}, -1});
-        request.onChoose = [items, preview, weak = weak_from_this()](int, const gui::ListItem& item) {
-            if (auto self = weak.lock(); self && preview)
-                self->previewFile({});
+        // The first audio file action stays open for a second press to stop playback.
+        if (manual)
+            request.items.front().stays = true;
+        request.onChoose = [items, manual, weak = weak_from_this()](int, const gui::ListItem& item) {
+            if (auto self = weak.lock(); self && manual && ! item.stays)
+                self->stopPreview();
             if (item.value >= 0)
                 (*items)[static_cast<std::size_t>(item.value)].action();
         };
         if (preview)
         {
+            request.detailW = 260;
             request.song = [items, weak = weak_from_this()](int index, bool focused) -> gui::SongCardPtr {
                 auto self = weak.lock();
                 if (! self || ! self->ctx_.samples || index < 0 || static_cast<std::size_t>(index) >= items->size())
                     return {};
-                const auto& file = (*items)[static_cast<std::size_t>(index)].audio;
-                return self->ctx_.samples->songCards().find(file, focused, [weak] {
+                const auto& row = (*items)[static_cast<std::size_t>(index)];
+                auto& cards = self->ctx_.samples->songCards();
+                auto redraw = [weak] {
                     if (auto files = weak.lock(); files && files->ctx_.host)
                         files->ctx_.host->requestRedraw();
-                });
+                };
+                cards.measure(row.audio, row.music, focused ? SongCards::Priority::Focus : SongCards::Priority::Visible,
+                              redraw);
+                return cards.find(row.audio, focused, redraw);
             };
             request.rowDetail = [items, weak = weak_from_this()](int index) -> std::string_view {
                 if (index < 0 || static_cast<std::size_t>(index) >= items->size())
                     return {};
                 auto& row = (*items)[static_cast<std::size_t>(index)];
                 auto self = weak.lock();
+                if (row.music && row.detail.empty())
+                {
+                    const auto& tags = *row.music;
+                    const auto bpm = tags.bpmLabel();
+                    row.musicLabel = tags.tempo ? bpm.data() : tags.complete() ? "— BPM" : "... BPM";
+                    row.musicLabel += tags.estimatedKey ? "   ~" : "   ";
+                    row.musicLabel += tags.key ? tags.keyName() : tags.complete() ? "—" : "...";
+                    return row.musicLabel;
+                }
                 if (! self || row.folder.empty())
                     return row.detail;
                 if (row.count)
@@ -373,22 +392,28 @@ private:
                         files->ctx_.host->requestRedraw();
                 }, row.detail);
             };
-            request.onFocus = [items, weak = weak_from_this()](const gui::ListItem& item) {
-                if (auto self = weak.lock(); self && item.value >= 0)
-                    self->previewFile((*items)[static_cast<std::size_t>(item.value)].audio);
+        }
+        if (manual)
+        {
+            request.onFocus = [weak = weak_from_this()](const gui::ListItem& item) {
+                if (auto self = weak.lock(); self && ! item.stays)
+                    self->stopPreview();
             };
             request.onCancel = [weak = weak_from_this()] {
                 if (auto self = weak.lock())
-                    self->previewFile({});
+                    self->stopPreview();
             };
         }
         ctx_.host->showList(std::move(request));
     }
 
-    void previewFile(const fs::path& file)
+    void stopPreview()
     {
-        if (ctx_.samples != nullptr)
-            ctx_.samples->preview().focus(file);
+        if (ctx_.samples && ! ctx_.samples->preview().focused().empty())
+        {
+            ctx_.samples->preview().stop();
+            ctx_.samples->preview().focus({});
+        }
     }
 
     struct FileRow : FileOrderKey
@@ -403,8 +428,9 @@ private:
 
     void folder(const fs::path& path, const fs::path& root, bool readOnly)
     {
-        job<FolderListing>("READING FOLDER",
-            [path, root, kind = driveKind(root), order = order_](chop::Progress& progress) -> base::Result<FolderListing> {
+        job<FolderListing>(base::musicOrder(order_) ? "SORTING SONGS" : "READING FOLDER",
+            [path, root, kind = driveKind(root), order = order_,
+             index = ctx_.samples ? ctx_.samples->songCards().index() : nullptr](chop::Progress& progress) -> base::Result<FolderListing> {
                 FolderListing listing;
                 listing.guard = libfiles::driveProtection(root, kind, path);
                 std::error_code ec;
@@ -420,13 +446,35 @@ private:
                     key.folder = it->is_directory(typeError);
                     if (typeError)
                         continue;
-                    if (order != base::FileOrder::AToZ && order != base::FileOrder::ZToA)
+                    if (order >= base::FileOrder::Smallest && order <= base::FileOrder::Sequence)
                         key.prepare(it->path());
+                    if (index && ! key.folder && lib::isAudioFileName(key.name))
+                        key.music = std::make_shared<base::SongTags>();
                     key.protectedItem = libfiles::driveProtection(root, kind, it->path()).lock != libfiles::WriteLock::None;
                     listing.files.push_back(std::move(key));
                 }
                 if (ec)
                     return base::Result<FolderListing>::failure("Could not read the folder. Check storage.");
+                if (index && base::musicOrder(order))
+                {
+                    const auto stop = [&progress] { return progress.cancelled.load(std::memory_order_relaxed); };
+                    std::size_t done = 0;
+                    for (auto& key : listing.files)
+                    {
+                        if (stop())
+                            return base::Result<FolderListing>::failure("Cancelled");
+                        if (key.music)
+                        {
+                            const auto file = path / key.name;
+                            auto& tags = *key.music;
+                            tags = index->read(file, false, stop);
+                            if (! tags.complete() && (base::tempoOrder(order) ? ! tags.tempo : ! tags.key))
+                                tags = index->read(file, true, stop);
+                        }
+                        progress.fraction.store(static_cast<float>(++done) / static_cast<float>(listing.files.size()),
+                                                std::memory_order_relaxed);
+                    }
+                }
                 std::sort(listing.files.begin(), listing.files.end(),
                           [order](const auto& a, const auto& b) { return a.compare(b, order) < 0; });
                 return listing;
@@ -466,11 +514,6 @@ private:
         addProtection(actions, guard, readOnly);
         if (ctx_.samples != nullptr)
         {
-            const bool on = ctx_.samples->preview().enabled();
-            actions.push_back({on ? "PREVIEW ON" : "PREVIEW OFF", [this, path, root, readOnly, on] {
-                ctx_.host->values().set("browse.preview", 0, on ? 0.0f : 1.0f);
-                folder(path, root, readOnly);
-            }});
             actions.push_back({"PREVIEW SETTING", [this] { ctx_.host->open("browse.setting"); }}); // VOLUME, MONITOR
         }
         actions.push_back({"DISK SPACE", [this, path] {
@@ -509,7 +552,7 @@ private:
             else
                 actions.push_back({(marked_.contains(child) ? std::string("✓ ") : std::string{}) + child.filename().string(), [this, child, path, root, readOnly] {
                     chooseFile(child, path, root, readOnly);
-                }, lib::isAudioFileName(child.filename().string()) ? child : fs::path {}, detail});
+                }, lib::isAudioFileName(child.filename().string()) ? child : fs::path {}, detail, {}, {}, entry.music});
         }
         list("FILES", std::move(actions), true, back);
     }
@@ -527,6 +570,15 @@ private:
     void chooseFile(const fs::path& file, const fs::path& path, const fs::path& root, bool readOnly)
     {
         std::vector<Entry> actions;
+        const bool audio = ctx_.samples && lib::isAudioFileName(file.filename().string());
+        if (audio)
+            actions.push_back({"PREVIEW / STOP", [this, file] {
+                auto& player = ctx_.samples->preview();
+                if (player.previewing(file))
+                    stopPreview();
+                else
+                    player.playFile(file, true);
+            }});
         if (domain::projects::extensionIs(file, ".mid") || domain::projects::extensionIs(file, ".midi"))
             actions.push_back({"IMPORT TO TRACK", [this, file] { confirmImport(file); }});
         actions.push_back({"FILE INFO", [this, file] { fileInfo(file); }});
@@ -549,7 +601,8 @@ private:
             actions.push_back({"MOVE TO TRASH", [this, file, root] { reviewTrash(file, root); }});
         }
         actions.push_back({"BACK TO FILES", [this, path, root, readOnly] { folder(path, root, readOnly); }});
-        list("FILE ACTIONS", std::move(actions), false, [this, path, root, readOnly] { folder(path, root, readOnly); });
+        list("FILE ACTIONS", std::move(actions), false, [this, path, root, readOnly] { folder(path, root, readOnly); },
+             audio);
     }
 
     chop::Options chopDefaults() const

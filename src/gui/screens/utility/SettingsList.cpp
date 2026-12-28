@@ -127,7 +127,6 @@ constexpr RowSpec kMetronome[] = {
 // What the STOP key's first press cuts (the second press, stopped, always cuts every voice and FX tail).
 constexpr RowSpec kDeckRows[] = {
     {kValue, "LOCK PLAYING DECKS", "deck.loadLock"},
-    {kValue, "AUTO PREVIEW", "browse.preview"},
     {kValue, "PREVIEW OUTPUT", "browse.previewMonitor"},
     {kValue, "PREVIEW LEVEL", "browse.previewVolume"},
     {kAction, "SONG DATA", {}, kSongDataScreen},
