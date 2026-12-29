@@ -1,8 +1,8 @@
 // MIDI FX in the engine (engine/EngineMidiFx.cpp, MidiStage::midiFxOut): a MIDI track's notes through its chain to
 // the MIDI out, a PLUGIN track's to its instrument; the sequencer's steps on the transport (ARP across pattern passes,
 // a negative SHIFT played early, a pattern's MIDI FX OFF); STOP; REC records what was played, never the chain's
-// output; MASTER KEY; and no MIDI FX = the direct path. Built from a model project through the SceneImage, as the
-// bridge installs it.
+// output; MASTER KEY; and no MIDI FX = the direct path. Plug-in tracks use the normal scene install.
+// External MIDI and AS-1 exercise the underlying MIDI engine through the test rig.
 #include "MidiRig.h"
 
 #include "engine/bridge/ParamApply.h"
@@ -76,10 +76,18 @@ struct Fx
         c.trig = model::Trig::Full;
         c.velocity = 100;
     }
-    // The bridge's install: the scene image, then every pattern.
-    void install()
+    void installScene()
     {
         r.e->installScene(*engine::scene::buildSceneImage(*p, 0, r.e->fx()));
+        // DriftMix maps standalone MIDI and AS-1 sources to Deck on load. Restore only
+        // those routes for component tests, including when an edit reloads the scene.
+        for (int t = 0; t < base::kDecks; ++t)
+            if (model::isExternalMidi(track(t).type))
+                r.setType(t, track(t).type);
+    }
+    void install()
+    {
+        installScene();
         for (int q = 0; q < base::kPatterns; ++q)
         {
             const auto* d = engine::seq::buildPattern(pattern(q));
@@ -703,7 +711,7 @@ TEST_CASE("MIDI FX out: a MIDI IN key on a MIDI track plays through its chain on
     if (removeChain) // the chain goes while the key is down: the key's Off must still end the chain's note
     {
         f.track().midiFx[0] = {};
-        f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+        f.installScene();
         f.r.blocks(2);
         REQUIRE(f.r.e->midiFx().routed() == 0);
     }
@@ -759,7 +767,7 @@ TEST_CASE("MIDI FX out: a held key ends when let go after its slot became ARP", 
     f.r.blocks(2);
     REQUIRE(f.ons().size() == 1);
     f.slot(0, fxp::Type::Arp); // a scene switch to a scene with ARP does the same
-    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.installScene();
     f.r.blocks(2);
     f.r.in(f.r.frame() + 1, {0x80, 64, 0});
     f.r.blocks(2);
@@ -786,7 +794,7 @@ TEST_CASE("MIDI FX out: a key let go while its SHIFTed start waits plays once, a
         f.track().midiFx[0].bypass = true;
     else
         f.slot(0, fxp::Type::Velocity);
-    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.installScene();
     f.r.blocks(2);
     f.r.in(f.r.frame() + 1, {0x80, 64, 0});
     f.r.blocks(static_cast<int>(std::ceil(2.0 * kSps / engine::kBlockFrames)));
@@ -864,7 +872,7 @@ TEST_CASE("MIDI FX out: a track exchange moves a chain's queued notes and a held
     // What the bridge applies (bridge/TrackExchange.h): the engine's exchange, then the scene's new image.
     std::swap(f.track(0), f.track(1));
     f.r.e->exchangeTracks(0, 0, 1);
-    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.installScene();
     f.r.blocks(1);
     if (!held)
     {
@@ -919,7 +927,7 @@ TEST_CASE("MIDI FX out: a track exchange ends a PLUGIN chain note on the instrum
 
     std::swap(f.track(0), f.track(1));
     f.r.e->exchangeTracks(0, 0, 1);
-    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.installScene();
     f.r.blocks(static_cast<int>(0.9 * kSps / engine::kBlockFrames)); // up to the next step
     const auto ons = a.of(NoteKind::On), offs = a.of(NoteKind::Off);
     REQUIRE(ons.size() == 2); // the second hit, from the chain that moved
@@ -1253,7 +1261,7 @@ TEST_CASE("Notes nothing ends cannot use up a PLUGIN track's room: the oldest en
     f.track(0).midi.notes[1] = 3;
     f.track(0).midi.notes[2] = 7;
     f.track(0).midi.notes[3] = 10;
-    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.installScene();
     f.r.press(0, 0, 100, engine::notes::NoteSource::Repeat);
     f.r.blocks(1);
     const auto ons = rec.of(NoteKind::On);
@@ -1307,7 +1315,7 @@ TEST_CASE("A PLUGIN track's held chord ends when its MIDI FX chain comes or goes
         f.track().midiFx[0] = {};
     else // … or comes
         f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
-    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.installScene();
     f.r.blocks(4);
     CHECK(rec.of(NoteKind::Off).size() == 3); // all three, the pad's lift could no longer reach them …
     CHECK(endedOnKey(rec));                   // … each on its own key
@@ -1338,7 +1346,7 @@ TEST_CASE("A PLUGIN track's chain going does not cut a step's note short; STOP k
         f.r.blocks(static_cast<int>(0.5 * kSps / engine::kBlockFrames));
         REQUIRE(rec.of(NoteKind::On).size() == 2);
         f.track().midiFx[0] = {}; // the chain goes half a step into a two-step note
-        f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+        f.installScene();
         f.r.blocks(4);
         CHECK(rec.of(NoteKind::Off).empty()); // not cut
         f.r.blocks(static_cast<int>(2.0 * kSps / engine::kBlockFrames));
@@ -1421,7 +1429,7 @@ TEST_CASE("A PLUGIN note ended for want of room, or by a chain coming, ends on t
     REQUIRE(rec.of(NoteKind::On).size() == 1);
     CHECK(rec.of(NoteKind::On)[0].e.channel == 1);
     f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}}, 1); // a chain comes under it
-    f.r.e->installScene(*engine::scene::buildSceneImage(*f.p, 0, f.r.e->fx()));
+    f.installScene();
     f.r.blocks(2);
     const auto offs = rec.of(NoteKind::Off);
     REQUIRE(offs.size() == 1);
@@ -1998,13 +2006,18 @@ TEST_CASE("Link Pads: overlapping plug-in notes release by their original pitch 
     REQUIRE(router.pushLive(pad));
     f.r.blocks(1);
     auto other = pad;
-    other.pad = 4;
+    other.pad = 4; // pad 5 is outside DriftMix's four active pads
+    REQUIRE(router.pushLive(other));
+    f.r.blocks(1);
+    REQUIRE(rec.of(NoteKind::On).size() == 1);
+    CHECK(rec.of(NoteKind::Off).empty());
+    other.pad = 3; // pad 4 plays G in D major
     REQUIRE(router.pushLive(other));
     f.r.blocks(1);
     auto on = rec.of(NoteKind::On);
     REQUIRE(on.size() == 2);
     CHECK(on[0].e.semitones + 60 == 66 + transpose);
-    CHECK(on[1].e.semitones + 60 == 69 + transpose);
+    CHECK(on[1].e.semitones + 60 == 67 + transpose);
     bank.arp[a::Scale] = a::MinorPenta;
     bank.arpRoot = 0; // F minor pentatonic, third degree B-flat
     ribbon.setBank(0, bank);
