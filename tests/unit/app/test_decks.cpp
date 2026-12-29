@@ -1440,6 +1440,9 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
     using C = hal::Control;
     using K = hal::ControlEvent::Kind;
     Rig rig("driftmix-eq");
+    tagTone(rig.lib / "Samples" / "one.wav", 0);
+    tagTone(rig.lib / "Samples" / "two.wav", 1);
+    tagTone(rig.lib / "Samples" / "three.wav", 2);
     rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}});
     for (int t = 0; t < base::kDecks; ++t)
         REQUIRE(rig.ready(t));
@@ -1524,7 +1527,47 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
             host->frame(display, now += 50);
         REQUIRE(host->writeScreenshot(std::string(APP_ARTIFACT_DIR "/driftmix-") + std::string(name) + ".ppm"));
     };
-    capture("channel-eq");
+    // Tagged titles and artwork share the deck header. No cover leaves the whole lane for the filename.
+    REQUIRE(rig.wait([&] {
+        frame();
+        return drew("Atlas") && drew("Cascade") && drew("Northern Lights") && drew("four");
+    }));
+    capture("channel-eq"); // load the actual 800 x 480 glyph atlas before checking title fit
+    frame();
+    int covers = 0, labels = 0, titles = 0;
+    for (const auto& cmd : dl.commands())
+    {
+        const auto& r = cmd.rect;
+        if (cmd.op == gui::DrawCmd::Op::Image && r.y == 152)
+        {
+            REQUIRE(cmd.image);
+            CHECK(cmd.image->width == base::SongInfo::kSize);
+            CHECK(r.x == 16 + 314 * static_cast<float>(covers));
+            CHECK(r.w == r.h);
+            CHECK(r.w == 68);
+            ++covers;
+        }
+        if (cmd.op != gui::DrawCmd::Op::Text || r.y < 152 || r.y >= 220)
+            continue;
+        if (dl.textOf(cmd).starts_with("DECK "))
+        {
+            CHECK(gui::baseTextStyle(cmd.style) == gui::TextStyleId::Caption);
+            ++labels;
+        }
+        else if (cmd.textClip.active())
+        {
+            const float x = 16 + 314 * static_cast<float>(titles);
+            const auto style = dl.textOf(cmd) == "Northern Lights" ? gui::TextStyleId::BodyStrong
+                                                                  : gui::TextStyleId::Title;
+            CHECK(gui::baseTextStyle(cmd.style) == style);
+            CHECK(cmd.textClip.left == x + (titles < 3 ? 76 : 8));
+            CHECK(cmd.textClip.right < x + 224);
+            ++titles;
+        }
+    }
+    CHECK(covers == 3);
+    CHECK(labels == 4);
+    CHECK(titles == 4);
     shift(true);
     frame();
     for (auto label : {"PAN", "SEND A", "SEND B", "HEADPHONES"})
@@ -2452,6 +2495,12 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK_FALSE(drew("BAR:BEAT:STEP"));
     CHECK(drew("CLOCK"));
     CHECK(drew("XFADER"));
+    tap(1260, 156); // top right of deck 4
+    REQUIRE(shell.current().id == "track.browse");
+    CHECK(shell.state().selectedTrack == 4);
+    REQUIRE(shell.open("home"));
+    shell.selectTrack(1);
+    draw();
     tap(485, 90);
     REQUIRE(shell.current().id == "xfader");
     CHECK(drew("4 BEATS"));
@@ -2472,15 +2521,20 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     const auto bars = [&] {
         return std::ranges::count_if(dl.commands(), [](const auto& c) {
             return c.op == gui::DrawCmd::Op::Fill && c.rect.x > 150 && c.rect.x < 190 &&
-                   c.rect.y > 471 && c.rect.y < 477 && c.rect.w > 13 && c.rect.w < 14 && c.rect.h >= 50;
+                   c.rect.y > 475 && c.rect.y < 482 && c.rect.w > 13 && c.rect.w < 14 && c.rect.h >= 50;
         });
     };
     CHECK(bars() == 0);
+    tap(319, 550); // bottom right is SYNC, not PLAY or the neighbouring fader
+    CHECK(rig.track(0, 0).deck.sync);
+    CHECK_FALSE(rig.status(0).playing);
+    tap(319, 550);
+    CHECK_FALSE(rig.track(0, 0).deck.sync);
     tap(205, 488); // inside the larger play target, clear of SYNC
     draw();
     CHECK(rig.status(0).playing);
     CHECK(bars() == 2);
-    tap(163, 515);
+    tap(163, 550); // PLAY extends to the bottom edge
     draw();
     CHECK_FALSE(rig.status(0).playing);
     CHECK(bars() == 0);
@@ -2495,13 +2549,13 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
         finger(hal::TouchEvent::Kind::Up, x, b);
         draw();
     };
-    tap(56, 525);
+    tap(20, 550); // lower-left corner is part of the fader
     CHECK(volume(1) == 0);
-    tap(56, 239);
+    tap(56, 240);
     CHECK(volume(1) == 127);
-    drag(56, 300, 452);
+    drag(56, 300, 463);
     CHECK(volume(1) == Catch::Approx(32).margin(1));
-    tap(375, 382); // select and set the next fader in one press
+    tap(375, 388); // select and set the next fader in one press
     CHECK(volume(2) == Catch::Approx(64).margin(1));
     CHECK(shell.state().selectedTrack == 2);
     tap(455, 300);
@@ -2558,7 +2612,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     REQUIRE(shell.current().id == "home");
     CHECK(volume(1) == Catch::Approx(32).margin(1));
     tap(375, 300);
-    drag(375, 300, 452);
+    drag(375, 300, 463);
     CHECK(volume(2) == Catch::Approx(32).margin(1));
     drag(375, 461, 169);
     CHECK(volume(2) == 127);
@@ -2572,10 +2626,10 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     tap(1105, 355);
     const auto& afs = rig.engine.engine().analogFilter();
     CHECK_FALSE(shell.command({"mixer.filter", 16}));
-    tap(215, 356); // gap between HP CUE and FILTER on channel 1
+    tap(219, 356); // gap between HP CUE and FILTER on channel 1
     CHECK(afs.route() == engine::afs::Route::Master);
     CHECK(rig.engine.engine().cueSelection().pads == 8);
-    tap(265, 356);
+    tap(319, 356); // right edge of FILTER
     CHECK(rig.engine.engine().cueSelection().pads == 8);
     rig.run(6);
     CHECK(afs.track() == 0);
@@ -2952,6 +3006,12 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     }));
     draw();
     REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-wave4.ppm"));
+    REQUIRE(shell.open("home"));
+    for (int i = 0; i < 7; ++i)
+        draw(); // include the full HOME transition
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-console-playing.ppm"));
+    REQUIRE(shell.open("waves.four"));
+    draw();
     tap(990, 505);
     CHECK_FALSE(rig.status(3).playing);
     const auto held = rig.status(3).position;
