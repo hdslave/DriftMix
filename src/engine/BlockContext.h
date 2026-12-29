@@ -50,6 +50,8 @@ struct BlockContext
     int startFrame = 0; // first playing frame of a start block (pre-count, MIDI Start / Continue)
     double startPpq = 0.0; // transport position at that edge, before rounding to a frame
 
+    bool deckClockArmed = false; // a ready synced deck can start the internal sequencer at its own position
+
     double barTempo() const noexcept { return barBpm > 0.0 ? barBpm : bpm; }
 };
 } // namespace engine

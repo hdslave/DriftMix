@@ -97,7 +97,7 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
                 sum += level;
                 peak = std::max(peak, level);
             }
-            const float h = 2 + std::min(42.0f, static_cast<float>(peak + 3 * sum / (end - first)) * 0.054f);
+            const float h = 2 + std::min(38.0f, static_cast<float>(peak + 3 * sum / (end - first)) * 0.049f);
             const float at = start + 2 * static_cast<float>(i);
             dl.fill({at, 271 - h, 2, h}, at < head ? p.text3 : ink);
         }
@@ -204,12 +204,11 @@ public:
             const auto title = d.song && ! d.song->info.title.empty() ? std::string_view(d.song->info.title)
                                                                       : d.name.empty() ? emptyName : d.name;
             const float room = right - left;
-            const auto style = ctx.measure && ctx.measure(TextStyleId::Value, title) <= room
-                                   ? TextStyleId::Value : TextStyleId::Title;
+            constexpr auto style = TextStyleId::Title;
             if (selected && ctx.scrollNames)
-                TrackTile::drawName(dl, ctx, left, 203, room, style, p.text1, title);
+                TrackTile::drawName(dl, ctx, left, 202, room, style, p.text1, title);
             else
-                dl.text(left, 203, Align::Left, style, p.text1, title, 0, {left, right});
+                dl.text(left, 202, Align::Left, style, p.text1, title, 0, {left, right});
             Button::draw(dl, ctx, load, {d.line ? "IN 1-2" : d.plugin ? "PICK" : "LOAD", ButtonStyle::Plain});
             strip(dl, ctx, t, x, selected, ink);
             timeline(dl, ctx, d, x, ink);

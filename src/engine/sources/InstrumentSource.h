@@ -41,6 +41,9 @@ public:
     }
     // Still producing sound (held notes or a tail): the engine keeps rendering a fading instrument while true.
     virtual bool sounding() const noexcept = 0;
+    // Read before the next render, after both audio partitions have joined. A playing deck
+    // can supply its next quarter-note position for an internal transport start.
+    virtual bool deckPlaying(double* /*startPpq*/) const noexcept { return false; }
     // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones, a
     // muted track's at a scene switch): it lets go now, as in a last block (ctx: this block's context), ending what it
     // holds. Default: nothing to end.

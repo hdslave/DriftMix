@@ -1559,9 +1559,7 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
         else if (cmd.textClip.active())
         {
             const float x = 16 + 314 * static_cast<float>(titles);
-            const auto style = dl.textOf(cmd) == "Northern Lights" ? gui::TextStyleId::Title
-                                                                  : gui::TextStyleId::Value;
-            CHECK(gui::baseTextStyle(cmd.style) == style);
+            CHECK(gui::baseTextStyle(cmd.style) == gui::TextStyleId::Title);
             CHECK(cmd.textClip.left == x + (titles < 3 ? 77 : 8));
             CHECK(cmd.textClip.right < x + 218);
             ++titles;
@@ -3042,6 +3040,127 @@ TEST_CASE("DriftMix Link Send auditions a browser section without loading or lea
     CHECK_FALSE(midi.wanted().linkSend);
     CHECK_FALSE(source.generation());
     CHECK_FALSE(rig.engine.engine().preview().active());
+}
+
+TEST_CASE("DriftMix console starts the sequencer at the first synced song position", "[driftmix][sync]")
+{
+    Rig rig("driftmix-deck-clock");
+    auto store = rig.decks->songs();
+    const auto path = rig.lib / "Samples" / "phase.wav";
+    constexpr int frames = 44100 * 20;
+    writeTone(path, frames, 110);
+    auto file = services::library::FileSource::open(path);
+    REQUIRE(file);
+    auto id = services::decks::songIdOf(*file.value());
+    REQUIRE(id);
+    services::decks::SongData data;
+    data.name = "phase";
+    data.frames = frames;
+    data.sampleRate = 44100;
+    data.framesPerColumn = services::decks::SongScan::framesPerColumn(frames, 44100);
+    data.analysed = true;
+    data.grid = {21000.0, 1000.0}; // 126 BPM, intro before the downbeat
+    dsp::SongPeaks peaks(frames, data.framesPerColumn);
+    REQUIRE(store->write(id.value(), data, &peaks, store->turn()));
+    for (const int t : {2, 0})
+    {
+        rig.decks->load(0, t, path, {});
+        REQUIRE(rig.ready(t));
+        REQUIRE(rig.status(t).grid == data.grid);
+    }
+    rig.decks->setSync(0, 2, true);
+    rig.decks->cue(0, 2, true);
+    rig.run(5);
+    REQUIRE(rig.status(2).cueing);
+    CHECK_FALSE(rig.engine.feed().playing);
+    rig.decks->cue(0, 2, false);
+    rig.run(4);
+    constexpr auto cue = 1000 + 18 * 21000 + 5250; // bar 5, a quarter of the way through beat 3
+    rig.decks->seek(0, 2, cue);
+    REQUIRE(rig.wait([&] { return ! rig.status(2).waiting && rig.status(2).position == cue; }));
+    auto& core = rig.engine.engine();
+    SECTION("External clock keeps control")
+    {
+        core.midi().setSyncSource(engine::midi_rt::SyncSource::DinMidi);
+        rig.decks->setPlaying(0, 2, true);
+        rig.run(6);
+        CHECK(rig.status(2).playing);
+        CHECK_FALSE(rig.engine.feed().playing);
+    }
+    SECTION("Internal clock follows the first start, not later starts or loop wraps")
+    {
+        rig.decks->setPlaying(0, 2, true);
+        rig.run(2);
+        auto f = rig.engine.feed();
+        REQUIRE(f.playing);
+        CHECK(f.bpm == 120);
+        CHECK(f.patternStep % 16 == 9);
+        CHECK(std::abs(f.runStartPpq - 18.25) < 0.00001);
+        CHECK(std::abs(f.ppq - 18.25) < 0.025);
+        CHECK(std::abs(f.ppq - data.grid.beatsAt(static_cast<double>(rig.status(2).position))) < 0.001);
+        rig.decks->loop(0, 2, base::LoopAction::Auto, 8);
+        rig.decks->setSync(0, 0, true);
+        rig.decks->setPlaying(0, 0, true);
+        rig.run(120);
+        REQUIRE(rig.status(2).loop.active);
+        REQUIRE(rig.status(0).playing);
+        CHECK(std::abs(rig.engine.feed().ppq - f.ppq - 120 * 256.0 / 22050) < 0.001);
+        rig.decks->setPlaying(0, 2, false);
+        rig.run(4);
+        CHECK(rig.engine.feed().playing);
+        rig.decks->setPlaying(0, 0, false);
+        rig.run(4);
+        CHECK_FALSE(rig.engine.feed().playing);
+        rig.decks->seek(0, 0, 1000 + 6 * 21000);
+        REQUIRE(rig.wait([&] { return ! rig.status(0).waiting && rig.status(0).position == 127000; }));
+        rig.decks->setPlaying(0, 0, true);
+        rig.run(2);
+        REQUIRE(rig.engine.feed().playing);
+        CHECK(std::abs(rig.engine.feed().ppq - 6.0) < 0.025);
+        core.transport().command({engine::TransportCmd::Stop, 1.0});
+        rig.run(4);
+        CHECK_FALSE(rig.engine.feed().playing);
+    }
+    SECTION("An unsynced player neither launches the sequence nor prevents a later synced start")
+    {
+        rig.decks->setPlaying(0, 0, true);
+        rig.run(6);
+        CHECK_FALSE(rig.engine.feed().playing);
+        rig.decks->setPlaying(0, 2, true);
+        rig.run(2);
+        REQUIRE(rig.engine.feed().playing);
+        CHECK(std::abs(rig.engine.feed().ppq - 18.25) < 0.025);
+        rig.decks->transport(0, 2, false);
+        rig.run(4);
+        CHECK(rig.engine.feed().playing);
+        rig.decks->transport(0, 0, false);
+        rig.run(4);
+        CHECK_FALSE(rig.engine.feed().playing);
+    }
+    SECTION("An intro counts through to beat one, and the end of a song releases the clock")
+    {
+        rig.decks->seek(0, 2, 0);
+        REQUIRE(rig.wait([&] { return ! rig.status(2).waiting && rig.status(2).position == 0; }));
+        rig.decks->setPlaying(0, 2, true);
+        rig.run(2);
+        REQUIRE(rig.engine.feed().playing);
+        CHECK(std::abs(rig.engine.feed().ppq - 32 + 1000.0 / 21000) < 0.025);
+        rig.run(5);
+        CHECK(rig.engine.feed().ppq > 32);
+        rig.decks->seek(0, 2, frames - 1000);
+        REQUIRE(rig.wait([&] { return ! rig.status(2).playing && ! rig.engine.feed().playing; }));
+    }
+    SECTION("A manually started sequencer keeps running")
+    {
+        core.transport().command({engine::TransportCmd::Play, 0.0});
+        rig.run(4);
+        rig.decks->setPlaying(0, 2, true);
+        rig.run(4);
+        CHECK(rig.engine.feed().ppq < 1);
+        rig.decks->setPlaying(0, 2, false);
+        rig.run(4);
+        CHECK(rig.engine.feed().playing);
+    }
 }
 
 TEST_CASE("DriftMix waves switch layouts and pairs without moving the other players", "[driftmix]")

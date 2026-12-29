@@ -536,6 +536,7 @@ private:
     void stepEvents() noexcept; // steps 2–8, shared with dry instrument prints
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
+    void followDeckTransport() noexcept;
     void stepTransport() noexcept;
     // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
     // the first STOP with FIRST PRESS CUTS LOOPS, and the PLAY key's pause.
@@ -573,6 +574,7 @@ private:
 
     // Stages (declaration order = construction order; the router and the sinks before their users).
     transport::TransportStage transport_;
+    bool deckStarted_ = false, deckWaitForStop_ = false;
     seq::ScenePatternSwitcher switcher_;
     seq::ChainPlayer chain_;
     seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)

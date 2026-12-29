@@ -12,8 +12,8 @@
 //           while CUE is held; PLAY meanwhile keeps it playing.
 //   hot cue an empty one is set here; a set one is played from at once.
 //   SYNC    the song's beats (dsp/SongGrid.h) run at DriftOS's tempo, or at half or twice it if that is closer, and on
-//           its beats: those of the transport, or while it stands still a beat that both decks share. A start or a
-//           jump moves by up to half a beat to meet them, small errors are pulled in over about a second.
+//           its beats. The first synced player starts the internal sequencer at its own grid position.
+//           Later players can move by up to half a beat to join it. Small errors pull in over about a second.
 //   hand    the song follows a finger: grab, drag, let go (it takes its speed up again, or runs out when paused).
 //   NUDGE   the finger bends the speed instead, as the rim of a jog wheel does: a drag forwards is a little faster for
 //           as long as it moves, one backwards slower, and the song never stops. Over a whole drag it has moved by a
@@ -144,6 +144,7 @@ public:
     void allNotesOff(int frame) noexcept override; // the scene or the track's type changed: a fade, then a pause
     bool render(const BlockContext&, float* l, float* r) noexcept override;
     bool sounding() const noexcept override;
+    bool deckPlaying(double* startPpq) const noexcept override;
     void drop(const BlockContext&) noexcept override;
     const void* library() const noexcept override { return this; } // two decks may be split over the audio cores
 

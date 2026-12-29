@@ -752,6 +752,22 @@ void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 
 // ---- SYNC ----
 
+bool DeckSource::deckPlaying(double* startPpq) const noexcept
+{
+    if (! playing_ || cueing_)
+        return false;
+    if (startPpq && synced_ && locked() && ! waiting_ && ! hand_.on && jump_ == kNoCue)
+    {
+        // Count from the marked downbeat, including the tempo octave chosen by SYNC.
+        // An intro before beat one belongs to the preceding phrase, never a negative locate.
+        const double quarters = grid_.beatsAt(kernels::fromFixed(pos_)) / beats_;
+        constexpr double phrase = dsp::BeatGrid::kBar * base::kBarsPerPattern;
+        if (std::isfinite(quarters))
+            *startPpq = quarters < 0 ? quarters - phrase * std::floor(quarters / phrase) : quarters;
+    }
+    return true;
+}
+
 DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexcept
 {
     Lock lock;
@@ -821,7 +837,7 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
         step = lock.step;
         const bool inLoop = beatLoop() && pos_ >= loop_.in && (diversion_ == Slip::Off || diversion_ == Slip::Loop);
         const bool straight = ! loop_.active && diversion_ == Slip::Off;
-        if (playing_ && (straight || inLoop) && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
+        if (! ctx.deckClockArmed && playing_ && (straight || inLoop) && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
         {
             if (nudged && ! align_)
                 lean_ += lock.off; // it stays where the finger leaves it
@@ -1224,6 +1240,10 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
     {
         shifting_ = false;
         shifted_ = key_ != 0 ? 1.0f : 0.0f;
+        // Start on the next block with the sequencer, at the actual cue. Do this only after
+        // prebuffering, before either the free clock or the resampler can move the playhead.
+        if (ctx.deckClockArmed && playing_ && ! cueing_ && synced_ && index < frames_)
+            return false;
         // Leave auto-loop alignment for steer() once the buffer is ready and the deck is audible.
         if (! beatLoop() && std::exchange(align_, align_ && ! playing_) && playing_ && ! loop_.active &&
             diversion_ == Slip::Off && locked())

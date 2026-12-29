@@ -65,6 +65,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     const double fs = config.sampleRate > 0.0 ? config.sampleRate : base::kEngineRate;
     config_.sampleRate = fs;
     transport_.prepare(fs);
+    deckStarted_ = deckWaitForStop_ = false;
     preview_.prepare(fs);
     switcher_.reset();
     sequencer_.prepare(fs);
@@ -1110,6 +1111,53 @@ void Engine::fadeLoops(bool paused) noexcept
     sampling_.stopLivePlayback(paused);
 }
 
+void Engine::followDeckTransport() noexcept
+{
+    ctx_.deckClockArmed = false;
+    if (midi_.syncSource() != midi_rt::SyncSource::Internal || transport_.preCount())
+    {
+        deckStarted_ = false;
+        return;
+    }
+    const bool running = transport_.playing();
+    if (running && ! deckStarted_)
+        return; // a manually started sequencer keeps its own transport
+    if (! running && ctx_.playing)
+    {
+        // An explicit sequencer stop must not be undone by a deck that is already playing.
+        deckStarted_ = false;
+        deckWaitForStop_ = true;
+    }
+    const bool arm = ! running && ! deckWaitForStop_;
+    bool playing = false;
+    double ppq = -1;
+    for (int t = 0; t < base::kDecks; ++t)
+    {
+        if (sources_.type(t) != notes::TrackType::Deck)
+            continue;
+        const auto* deck = sources_.instrument(t);
+        if (deck && deck->deckPlaying(arm ? &ppq : nullptr))
+        {
+            playing = true;
+            if (! arm || ppq >= 0)
+                break;
+        }
+    }
+    if (! playing)
+    {
+        if (deckStarted_)
+            transport_.command({TransportCmd::Stop, 1.0});
+        deckStarted_ = deckWaitForStop_ = false;
+    }
+    if (ppq >= 0)
+    {
+        transport_.command({TransportCmd::Play, 0.0});
+        transport_.command({TransportCmd::Locate, ppq});
+        deckStarted_ = true;
+    }
+    ctx_.deckClockArmed = ! transport_.playing() && ! deckWaitForStop_;
+}
+
 void Engine::stepTransport() noexcept
 {
     auto& b = *b_;
@@ -1119,6 +1167,7 @@ void Engine::stepTransport() noexcept
     // (not while a MIDI clock's START owns it: the bridge's drain refuses PLAY then too).
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
+    followDeckTransport();
     transport_.process(ctx_, b);
     if (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock)
         router_.cancelAttacks();
