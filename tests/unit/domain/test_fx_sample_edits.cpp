@@ -443,6 +443,10 @@ TEST_CASE("domain: a region goes to other tracks without copying the sample, in 
     const std::array<domain::RegionSend, 2> partly {{{3, 0, 100}, {2, 100, 100}}};
     CHECK_FALSE(domain::sendRegions(bus, 0, 0, partly, "SLICES TO PADS")); // all of them or none
     CHECK(tracks[3].playback.sample.empty());
+    const std::array<domain::RegionSend, 2> offDeck {{{3, 0, 100}, {base::kDecks, 100, 100}}};
+    CHECK_FALSE(domain::sendRegions(bus, 0, 0, offDeck, "SLICES TO PADS"));
+    CHECK(tracks[3].playback.sample.empty());
+    CHECK(tracks[base::kDecks].playback.sample.empty());
     CHECK_FALSE(domain::sendRegions(bus, 0, 9, {&send, 1}, "SLICE TO PAD")); // no sample there to send
 }
 
@@ -458,7 +462,7 @@ TEST_CASE("domain: a slice copied to a pad takes its own sound along", "[domain]
     tracks[0].playback.pitchCents = 300;
     tracks[0].playback.reverse = true;
     const auto send = [&](model::SliceSound sound) {
-        const domain::RegionSend one {4, 1000, 2500, sound};
+        const domain::RegionSend one {3, 1000, 2500, sound};
         return domain::sendRegions(bus, 0, 0, {&one, 1}, "SLICE TO PAD");
     };
     // How loud the pad plays, in dB.
@@ -468,22 +472,22 @@ TEST_CASE("domain: a slice copied to a pad takes its own sound along", "[domain]
                                                                               : model::ampenv::velocityGain(v);
         return 20.0 * std::log10(static_cast<double>(gain));
     };
-    const auto before = tracks[4];
+    const auto before = tracks[3];
 
     REQUIRE(send({.reverse = true, .pitchCents = -500, .levelTenths = -60}));
-    CHECK_FALSE(tracks[4].playback.reverse); // turned around twice
-    CHECK(tracks[4].playback.pitchCents == -200);
-    CHECK(level(tracks[4]) == Catch::Approx(-6.0).margin(0.1));
-    CHECK(tracks[4].slices == model::SliceSettings {}); // its sound is the track's now, not a slice's on top
-    CHECK(tracks[4].volume == before.volume);           // the mixer is the user's
+    CHECK_FALSE(tracks[3].playback.reverse); // turned around twice
+    CHECK(tracks[3].playback.pitchCents == -200);
+    CHECK(level(tracks[3]) == Catch::Approx(-6.0).margin(0.1));
+    CHECK(tracks[3].slices == model::SliceSettings {}); // its sound is the track's now, not a slice's on top
+    CHECK(tracks[3].volume == before.volume);           // the mixer is the user's
     REQUIRE(bus.undo());
-    CHECK(tracks[4] == before);
+    CHECK(tracks[3] == before);
 
     SECTION("PITCH stops at the track's range")
     {
         REQUIRE(send({.pitchCents = 2400}));
-        CHECK(tracks[4].playback.pitchCents == 2400);
-        CHECK(tracks[4].playback.reverse);
+        CHECK(tracks[3].playback.pitchCents == 2400);
+        CHECK(tracks[3].playback.reverse);
     }
     SECTION("the pad is as loud as the slice is on its own track, whatever was copied there before")
     {
@@ -494,53 +498,53 @@ TEST_CASE("domain: a slice copied to a pad takes its own sound along", "[domain]
         const auto steps = bus.history().undoDepth();
         REQUIRE(send({.levelTenths = -60})); // there already, and not quieter still
         CHECK(bus.history().undoDepth() == steps);
-        CHECK(level(tracks[4]) == Catch::Approx(level(tracks[0]) - 6.0).margin(0.15));
+        CHECK(level(tracks[3]) == Catch::Approx(level(tracks[0]) - 6.0).margin(0.15));
         REQUIRE(send({}));
-        CHECK(tracks[4].ampEnv.volume == 100);
+        CHECK(tracks[3].ampEnv.volume == 100);
     }
     SECTION("a LEVEL past full velocity is left out")
     {
-        tracks[4].ampEnv.volume = 90;
-        CHECK_FALSE(domain::levelFits(project, 0, 0, 4, 10));
+        tracks[3].ampEnv.volume = 90;
+        CHECK_FALSE(domain::levelFits(project, 0, 0, 3, 10));
         REQUIRE(send({.levelTenths = 10}));
-        CHECK(tracks[4].ampEnv.volume == 127);
+        CHECK(tracks[3].ampEnv.volume == 127);
         tracks[0].ampEnv.volume = 64; // room above it
-        CHECK(domain::levelFits(project, 0, 0, 4, 10));
+        CHECK(domain::levelFits(project, 0, 0, 3, 10));
         REQUIRE(send({.levelTenths = 10}));
-        CHECK(level(tracks[4]) == Catch::Approx(level(tracks[0]) + 1.0).margin(0.1));
+        CHECK(level(tracks[3]) == Catch::Approx(level(tracks[0]) + 1.0).margin(0.1));
     }
     SECTION("a bypassed envelope has no level to set")
     {
-        tracks[4].ampEnv.bypass = true;
-        CHECK_FALSE(domain::levelFits(project, 0, 0, 4, -60));
-        CHECK(domain::levelFits(project, 0, 0, 4, 0));
+        tracks[3].ampEnv.bypass = true;
+        CHECK_FALSE(domain::levelFits(project, 0, 0, 3, -60));
+        CHECK(domain::levelFits(project, 0, 0, 3, 0));
         tracks[0].ampEnv.volume = 64; // quieter than the bypassed pad would play it
-        CHECK_FALSE(domain::levelFits(project, 0, 0, 4, 0));
+        CHECK_FALSE(domain::levelFits(project, 0, 0, 3, 0));
         tracks[0].ampEnv.bypass = true;
-        CHECK(domain::levelFits(project, 0, 0, 4, 0));
+        CHECK(domain::levelFits(project, 0, 0, 3, 0));
         tracks[0].ampEnv = before.ampEnv;
         REQUIRE(send({.levelTenths = -60}));
-        CHECK(tracks[4].ampEnv == [&] { auto e = before.ampEnv; e.bypass = true; return e; }());
-        tracks[4].ampEnv.bypass = false;
+        CHECK(tracks[3].ampEnv == [&] { auto e = before.ampEnv; e.bypass = true; return e; }());
+        tracks[3].ampEnv.bypass = false;
         tracks[0].ampEnv.bypass = true; // the source at full level
         tracks[0].ampEnv.volume = 5;
         REQUIRE(send({.levelTenths = -60}));
-        CHECK(level(tracks[4]) == Catch::Approx(-6.0).margin(0.1));
+        CHECK(level(tracks[3]) == Catch::Approx(-6.0).margin(0.1));
     }
     SECTION("the quietest LEVEL is not silence")
     {
         tracks[0].ampEnv.volume = 20;
         REQUIRE(send({.levelTenths = -600}));
-        CHECK(tracks[4].ampEnv.volume == 1);
+        CHECK(tracks[3].ampEnv.volume == 1);
     }
     SECTION("a plain selection leaves the envelope alone")
     {
-        tracks[4].ampEnv.volume = 90;
-        const domain::RegionSend selection {4, 1000, 2500};
+        tracks[3].ampEnv.volume = 90;
+        const domain::RegionSend selection {3, 1000, 2500};
         REQUIRE(domain::sendRegions(bus, 0, 0, {&selection, 1}, "SELECTION TO PAD"));
-        CHECK(tracks[4].ampEnv.volume == 90);
-        CHECK(tracks[4].playback.reverse);
-        CHECK(tracks[4].playback.pitchCents == 300);
+        CHECK(tracks[3].ampEnv.volume == 90);
+        CHECK(tracks[3].playback.reverse);
+        CHECK(tracks[3].playback.pitchCents == 300);
     }
 }
 

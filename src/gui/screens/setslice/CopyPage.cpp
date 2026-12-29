@@ -1,5 +1,5 @@
 // SLICE's COPY / SAVE page: a copy of the slice for another pad, or files of the slices as they sound. Neither changes
-// this track. The left panel is the sixteen pads as they lie on the unit; the right one writes WAV files or opens CHOP.
+// this track. The left panel is the four playable channels; the right one writes WAV files or opens CHOP.
 #include "gui/screens/setslice/SlicePages.h"
 
 #include "gui/theme/Draw.h"
@@ -14,9 +14,9 @@ namespace tk = ::gui::tokens;
 constexpr RectF kCopy {16, 236, 760, 396}, kSave {792, 236, 472, 396}; // lint-ok: the page margin
 constexpr RectF kChoice {464, 244, 296, 64};
 constexpr RectF half(int i) noexcept { return {kChoice.x + kChoice.w / 2 * static_cast<float>(i), kChoice.y, kChoice.w / 2, kChoice.h}; }
-constexpr RectF padCell(int track0) noexcept // pad 1 stands bottom left
+constexpr RectF padCell(int track0) noexcept // same order as the mixer strips
 {
-    return {32 + 183.0f * static_cast<float>(track0 % 4), 320 + 77.0f * static_cast<float>(3 - track0 / 4), 179, 73};
+    return {32 + 183.0f * static_cast<float>(track0), 320, 179, 304};
 }
 constexpr RectF kFile {808, 340, 440, 80}, kFiles {808, 432, 440, 80}, kChop {808, 536, 440, 80};
 
@@ -29,7 +29,7 @@ public:
     {
         out.add(kOneSlice, half(0), Press::Touch);
         out.add(kAndUp, half(1), Press::Touch);
-        for (int t = 0; t < base::kTracks; ++t)
+        for (int t = 0; t < base::kDecks; ++t)
             out.add(kFirstPad + t, padCell(t));
         out.add(kSaveOne, kFile);
         out.add(kSaveAll, kFiles);
@@ -38,7 +38,7 @@ public:
 
     const char* refusal(int id, const View& v) const override
     {
-        if (id < kFirstPad || id >= kFirstPad + base::kTracks)
+        if (id < kFirstPad || id >= kFirstPad + base::kDecks)
             return nullptr;
         const int t = id - kFirstPad;
         return t == v.track ? "This pad plays the slices already. Tap another one"
@@ -76,7 +76,7 @@ public:
         title(dl, ctx, kCopy, "COPY TO ANOTHER PAD", "Tap a pad here on the screen");
         const std::string_view choice[] {one.view(), up.view()};
         drawChoice(dl, ctx, kChoice, choice, andUp_ ? 1 : 0, false);
-        for (int t = 0; t < base::kTracks; ++t)
+        for (int t = 0; t < base::kDecks; ++t)
             drawPad(dl, ctx, v, t, pressed == kFirstPad + t);
         draw::plotPanel(dl, p, kSave, tk::radiusM);
         title(dl, ctx, kSave, "SAVE AS WAV FILES", "To Samples, with pitch, reverse, level and stretch,", "without effects. The pads do not change.");

@@ -1704,7 +1704,7 @@ private:
     // TO PAD: the slice, with its edits, as a file of its own on that track; the editor stays open.
     void sliceToPad(const Session& session, std::size_t slice, int pad)
     {
-        if (! ctx_.samples || ctx_.state() == nullptr)
+        if (! base::deckIndex(pad) || ! ctx_.samples || ctx_.state() == nullptr)
             return;
         stopAudition();
         auto batch = loadOnto(shownScene(), pad, 1);

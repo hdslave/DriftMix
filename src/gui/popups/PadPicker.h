@@ -1,4 +1,4 @@
-// SEND TO PAD: the sixteen pads in the order they stand on the unit, to put a selection or a slice on another track
+// SEND TO PAD: the four deck pads, to put a selection or a slice on another track
 // (SAMPLING/EDIT, CHOP). Hit the pad itself, tap it on the screen, or turn and push the rotary. Pads
 // whose track is not a SAMPLE track, and the source's own, are greyed and refuse. BACK or a tap outside cancels.
 #pragma once
@@ -14,7 +14,7 @@ namespace gui::popups
 struct PadPickRequest
 {
     std::string title;
-    int source = 0; // 1–16: the track the audio comes from; 0 = none (a file)
+    int source = 0; // 1–4: the track the audio comes from; 0 = none (a file)
     std::function<void(int track0)> onPick;
 };
 std::unique_ptr<PopupWidget> padPicker(PadPickRequest);

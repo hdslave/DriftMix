@@ -398,7 +398,7 @@ bool sendRegions(edit::CommandBus& bus, int scene, int from, std::span<const Reg
     auto group = std::make_unique<edit::CommandGroup>(std::string(label));
     for (const auto& send : sends)
     {
-        if (send.track < 0 || send.track >= base::kTracks || send.track == from || send.start < 0 || send.length < 1)
+        if (! base::deckIndex(send.track) || send.track == from || send.start < 0 || send.length < 1)
             return false;
         const auto& now = trackOf(bus.project(), scene, send.track);
         if (now.type != model::TrackType::Sample)

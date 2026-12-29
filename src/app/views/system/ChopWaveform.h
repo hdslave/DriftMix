@@ -30,7 +30,7 @@ struct WaveformActions
     // worker; the plan's line moves when the answer comes, unless it was moved again meanwhile.
     std::function<void(std::size_t line, int direction)> snap;
     std::function<void(std::size_t slice, int track0)> toPad;
-    int source = 0;                  // the pad (1–16) that plays this file, which TO PAD refuses; 0 = none
+    int source = 0;                  // the pad (1–4) that plays this file, which TO PAD refuses; 0 = none
     std::function<void()> closed {}; // the page went away: BACK, EDIT or HOME
 };
 std::unique_ptr<gui::PopupWidget> waveformPopup(std::shared_ptr<SlicePlan>, WaveformActions,

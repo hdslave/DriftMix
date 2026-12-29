@@ -258,6 +258,8 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
 
     bool toPad(int track, int slice, int pad)
     {
+        if (! base::deckIndex(track) || ! base::deckIndex(pad))
+            return false;
         const auto pts = domain::slice::slicePoints(settings(track), frames(track));
         if (slice < 0 || slice >= pts.count)
             return false;
@@ -276,10 +278,12 @@ struct SlicesPart : std::enable_shared_from_this<SlicesPart>
     // passed over. Asked first when a pad among them has a sample already.
     bool toPads(int track, int slice, int pad)
     {
+        if (! base::deckIndex(track) || ! base::deckIndex(pad))
+            return false;
         const auto pts = domain::slice::slicePoints(settings(track), frames(track));
         const auto& tracks = sceneTracks();
         std::vector<domain::RegionSend> sends;
-        for (int t = std::max(0, pad), i = std::max(0, slice); t < base::kTracks && i < pts.count; ++t)
+        for (int t = pad, i = std::max(0, slice); t < base::kDecks && i < pts.count; ++t)
             if (t != track && tracks[static_cast<std::size_t>(t)].type == model::TrackType::Sample)
             {
                 sends.push_back({t, pts.start(i), pts.end(i) - pts.start(i), domain::slice::sliceSound(settings(track), i)});
@@ -502,8 +506,8 @@ void registerSlices(UiRouter& r, Shared& sh)
     r.addCommand("slice.cut", [part](const gui::UiCommand& c) { return part->cut(c); });
     r.addCommand("slice.place", [part](const gui::UiCommand& c) { return part->place(c); });
     r.addCommand("slice.snapAll", [part](const gui::UiCommand& c) { return part->snapAll(c.a & (base::kTracks - 1)); });
-    r.addCommand("slice.toPad", [part](const gui::UiCommand& c) { return part->toPad(c.a & (base::kTracks - 1), c.b, c.c); });
-    r.addCommand("slice.toPads", [part](const gui::UiCommand& c) { return part->toPads(c.a & (base::kTracks - 1), c.b, c.c); });
+    r.addCommand("slice.toPad", [part](const gui::UiCommand& c) { return part->toPad(c.a, c.b, c.c); });
+    r.addCommand("slice.toPads", [part](const gui::UiCommand& c) { return part->toPads(c.a, c.b, c.c); });
     r.addCommand("slice.process", [part](const gui::UiCommand& c) { return part->process(c.a & (base::kTracks - 1), c.b); });
     r.addCommand("wave.audition", [part](const gui::UiCommand& c) { return part->audition(c, false); });
     r.addCommand("wave.loop", [part](const gui::UiCommand& c) { return part->audition(c, true); });

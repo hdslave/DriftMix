@@ -1876,8 +1876,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     // SELECTION TO PAD: the selection on another track, sharing this sample (domain/SampleEdits sendRegions).
     bool toPad(int scene, int track, int pad)
     {
+        if (! base::deckIndex(track) || ! base::deckIndex(pad))
+            return false;
         scene &= base::kScenes - 1;
-        track &= base::kTracks - 1;
         const auto* b = sh.buffer(track);
         if (b == nullptr || b->frames <= 0)
             return false;

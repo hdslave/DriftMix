@@ -4,7 +4,7 @@
 // SYNC form (`<id>.div`, the Sixteen tables of FX-1210, "%.2f" sixteenths; free "%.1f" ms, FX-068) through the
 // DuckerAttack / DuckerRelease families of fx. Curves are shown −100 … +100 (0 = linear), Depth in %.
 //
-// Options (model fields): sync (Bool), type1 Source (TRACK 1 … TRACK 16 → 0 … 15; FX-1262: SelectFxType sets a new
+// Options (model fields): sync (Bool), type1 Source (DECK 1 … DECK 4 → 0 … 3; FX-1262: SelectFxType sets a new
 // insert Ducker's Source to its own track).
 #include "fx/Knobs.h"
 
