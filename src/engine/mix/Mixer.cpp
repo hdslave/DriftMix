@@ -693,7 +693,17 @@ void Mixer::beginTracks(BlockBuffers& b) noexcept
     b.sendBActive = false;
     sendUsed_ = false; // the send bus is cleared by its first tap (or by processSend): most blocks have no send
     stripOut_ = 0;
-    std::memset(&meters_, 0, sizeof meters_);
+    // prepare() clears every row. Only decks, LINE and the two buses have writers in peak mode.
+    if (sumSquares_)
+        meters_ = {};
+    else
+    {
+        for (int i = 0; i <= base::kLineTrack; ++i)
+            meters_.peak[i][0] = meters_.peak[i][1] = 0.0f;
+        meters_.peak[kMeterSend][0] = meters_.peak[kMeterSend][1] = 0.0f;
+        meters_.peak[kMeterMaster][0] = meters_.peak[kMeterMaster][1] = 0.0f;
+        meters_.clip = 0;
+    }
 }
 
 bool Mixer::finishSilentTracks() noexcept

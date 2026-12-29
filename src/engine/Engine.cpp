@@ -748,8 +748,8 @@ void Engine::accumulateFeed() noexcept
         const auto src = std::as_bytes(std::span {m.peak});
         const auto dst = std::as_writable_bytes(std::span {feedAcc_.peak});
         const bool fresh = feedFrames_ == 0;
-        for (std::size_t offset = 0; offset < src.size(); offset += sizeof(F32x4))
-        {
+        const auto addPair = [&](std::size_t row) {
+            const auto offset = row * sizeof(m.peak[0]);
             // prepare() and each whole snapshot leave the accumulator at zero.
             F32x4 a = F32x4::zero(), b;
             if (! fresh)
@@ -757,7 +757,12 @@ void Engine::accumulateFeed() noexcept
             std::memcpy(&b, src.data() + offset, sizeof b);
             const auto peak = select(greaterThan(b, a), b, a);
             std::memcpy(dst.data() + offset, &peak, sizeof peak);
-        }
+        };
+        // Reserved project rows between LINE and SEND never have a signal in DriftMix.
+        static_assert(base::kLineTrack + 1 < mix::kMeterSend && mix::kMeterSend + 1 == mix::kMeterMaster);
+        for (std::size_t row = 0; row <= base::kLineTrack; row += 2)
+            addPair(row);
+        addPair(mix::kMeterSend);
 #else
         for (int k = 0; k < mix::kMeters; ++k)
             for (int c = 0; c < 2; ++c)
