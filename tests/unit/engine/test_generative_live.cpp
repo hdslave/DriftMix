@@ -203,7 +203,7 @@ TEST_CASE("GROOVE plays all tracks once per grid point at maximum swing", "[seq]
         g.seed = static_cast<std::uint8_t>(t + 1);
         r.seq.setGenerative(0, t, g);
     }
-    r.setPattern(0, 0, p);
+    r.setPartPattern(0, 0, p, base::kTracks);
     r.seq.setSwing(model::musictime::kMaxSwing);
     r.clock.setTempo(300);
     r.clock.play();

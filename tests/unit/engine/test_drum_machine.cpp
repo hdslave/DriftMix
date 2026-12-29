@@ -408,7 +408,10 @@ TEST_CASE("DRUM MACHINE keeps to the kit through edits, gestures, switches and s
                             own.cells[static_cast<std::size_t>(t)] = {};
                     for (int step = 0; strokesOf && step < own.length; ++step)
                         write(own, step, drums >> step % 24, p.kits != nullptr);
-                    p.setPattern(s, i, own);
+                    if (p.kits)
+                        p.setPattern(s, i, own);
+                    else
+                        p.setPartPattern(s, i, own, kDrumCount);
                 });
         };
         for (const int s : {0, 1})
