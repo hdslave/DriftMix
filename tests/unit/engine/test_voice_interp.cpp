@@ -435,6 +435,40 @@ TEST_CASE("voice.sinc16: stereo matches independent mono bit for bit and agrees 
     }
 }
 
+TEST_CASE("voice.sinc16: stereo preserves every table phase and its nearest fractional neighbours",
+          "[voice][interp][sinc]")
+{
+    constexpr int n = 1024, frames = 64;
+    constexpr auto phase = k::kOne / 256;
+    const auto l = noise(n, 73), r = noise(n, 91);
+    const float* src[] = {l.data(), r.data()};
+    float left[frames], right[frames], mono[frames];
+    float* stereo[] = {left, right};
+    float* reference[] = {mono};
+
+    // Visit each row in all five cutoff bands. A single low bit in either the starting
+    // position or the increment requires interpolation, even when the first frame lands on a row.
+    for (int stride : {240, 264, 384, 576, 768})
+        for (int direction : {-1, 1})
+            for (int adjacent : {0, -1, 1})
+                for (int offset = 0; offset < 256; ++offset)
+                {
+                    const auto start = 512 * k::kOne + offset * phase + (offset % 2 ? adjacent : 0);
+                    const auto step = direction * stride * phase + (offset % 2 ? 0 : adjacent);
+                    k::sinc16Checked(src, 2, n, 0, start, step, stereo, frames);
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        k::sinc16Checked(src + c, 1, n, 0, start, step, reference, frames);
+                        if (std::memcmp(stereo[c], mono, sizeof mono) != 0)
+                        {
+                            CAPTURE(stride, direction, adjacent, offset, c);
+                            FAIL("stereo and mono sinc samples differ");
+                        }
+                    }
+                }
+    SUCCEED();
+}
+
 TEST_CASE("voice.sinc16: a step that glides, without a bend the same as ever", "[voice][interp][sinc]")
 {
     const int n = 4096, frames = 64;

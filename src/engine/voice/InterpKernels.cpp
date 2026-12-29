@@ -700,10 +700,15 @@ APP_ALWAYS_INLINE base::simd::F32x4 sincFraction(std::uint32_t low) noexcept
 // both channels, in the fewest steps ARMv7 has for it: one load takes eight values. (GCC loads four, and keeps sums that
 // it must have in order in memory.) VMLA rounds twice, see accumulateTap(). Volatile: it writes to memory, and GCC would
 // drop it where nothing uses the pointers after it.
+// Exact selects a single row at assembly time. The stereo dot products are the same in both loops.
+template <bool Exact>
 APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, const float* left, const float* right,
                                  float*& l, float*& r) noexcept
 {
     asm volatile("vld1.32 {d0-d3}, [%[c]]!\n\t"
+        ".if %c[exact]\n\t"
+        "vld1.32 {d4-d7}, [%[c]]\n\t"
+        ".else\n\t"
         "vdup.32 q15, %[f]\n\t"
         "vld1.32 {d4-d7}, [%[c]]!\n\t"
         "vcvt.f32.u32 q15, q15, #32\n\t"
@@ -716,8 +721,11 @@ APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, con
         "vmla.f32 q0, q8, q15\n\t"
         "vmla.f32 q2, q10, q15\n\t"
         "vmla.f32 q1, q9, q15\n\t"
+        ".endif\n\t"
         "vld1.32 {d16-d19}, [%[a]]!\n\t"
+        ".if !%c[exact]\n\t"
         "vmla.f32 q3, q11, q15\n\t"
+        ".endif\n\t"
         "vld1.32 {d20-d23}, [%[a]]\n\t"
         "vmul.f32 q8, q8, q0\n\t"
         "vld1.32 {d24-d27}, [%[b]]!\n\t"
@@ -737,15 +745,20 @@ APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, con
         "vst1.32 {d16[0]}, [%[l]]!\n\t"
         "vst1.32 {d16[1]}, [%[r]]!"
         : [c] "+&r"(phase), [a] "+&r"(left), [b] "+&r"(right), [l] "+&r"(l), [r] "+&r"(r)
-        : [f] "r"(fraction)
+        : [f] "r"(Exact ? 0 : fraction), [exact] "i"(Exact)
         : "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15", "memory");
 }
 #else
+template <bool Exact>
 APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, const float* left, const float* right,
                                  float*& l, float*& r) noexcept
 {
     base::simd::F32x4 w[kSincQuads];
-    sincWeights(phase, phase + kSincTaps, sincFraction(fraction >> 8), w);
+    if constexpr (Exact)
+        for (int q = 0; q < kSincQuads; ++q)
+            w[q] = base::simd::F32x4::load(phase + 4 * q);
+    else
+        sincWeights(phase, phase + kSincTaps, sincFraction(fraction >> 8), w);
     base::simd::storeSum(l++, sincSums(left, w));
     base::simd::storeSum(r++, sincSums(right, w));
 }
@@ -780,11 +793,40 @@ APP_HOT APP_NOINLINE void sincStereo(const float (*table)[kSincTaps], const floa
     // Offset the fixed-point position, keeping the base pointers inside the source.
     pos -= before * kOne;
     const float* const end = l + frames;
+    // Fold the float stride into each ARMv7 address. Sharing a separate shift costs an instruction
+    // per frame at fixed rates. Keep the compiler's register allocation for the bending cursor.
+    const auto taps = [](const float* base, std::ptrdiff_t at) {
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+        if constexpr (! Bends)
+        {
+            const float* p;
+            asm("add %0, %1, %2, lsl #2" : "=r"(p) : "r"(base), "r"(at));
+            return p;
+        }
+#endif
+        return base + at;
+    };
+    if constexpr (! Bends)
+    {
+        // A row is 1/256 of a frame. Both the initial position and the step must have all
+        // 24 lower bits clear, so the interpolation factor stays exactly zero for the whole run.
+        if ((static_cast<std::uint32_t>(pos | step) << 8) == 0)
+        {
+            while (l != end)
+            {
+                const auto low = static_cast<std::uint32_t>(pos);
+                const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
+                sincFrame<true>(table[low >> 24], 0, taps(left, at), taps(right, at), l, r);
+                pos += step;
+            }
+            return;
+        }
+    }
     while (l != end)
     {
         const auto low = static_cast<std::uint32_t>(pos);
         const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
-        sincFrame(table[low >> 24], low << 8, left + at, right + at, l, r);
+        sincFrame<false>(table[low >> 24], low << 8, taps(left, at), taps(right, at), l, r);
         pos += step;
         if constexpr (Bends)
             step += bend;
