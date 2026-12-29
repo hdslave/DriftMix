@@ -248,7 +248,7 @@ private:
 // REN-003 names use "<project>_<scene>_<pattern>_<n>.wav" (1-based, stems add "_T<track>").
 std::filesystem::path fileFor(const std::filesystem::path& dir, std::string_view project, const Job&);
 
-// REN-004 TO TRACK: the tracks of `scene` a rendered file may go to — SAMPLE tracks without a sample that nothing
+// REN-004 TO TRACK: only the mixer's active slots can receive a file. Choose empty SAMPLE tracks that nothing
 // plays: no steps in any pattern, no GENERATE. Steps on a track without a sample have a use, they cut its CHOKE GROUP
 // off. With the file on that track they would play it in every later render.
 std::vector<int> freeTracks(const model::Project&, int scene);
