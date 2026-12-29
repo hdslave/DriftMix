@@ -556,6 +556,14 @@ TEST_CASE("The strokes of a pattern fold into one bar", "[generative][mine]")
     s.fold(1, 4, true, at({2}));
     CHECK(s.any[1] == steps({2, 6, 10, 14}));
     CHECK(s.every[1] == s.any[1]);
+    int calls = 0;
+    s.fold(1, 4, true, [&](int i) {
+        ++calls;
+        return i == 2;
+    });
+    CHECK(calls == 4);
+    CHECK(s.any[1] == steps({2, 6, 10, 14}));
+    CHECK(s.every[1] == s.any[1]);
     CHECK(s.loose == 0);
     s.fold(2, 12, true, at({0, 4}));
     s.fold(3, 16, false, at({0}));

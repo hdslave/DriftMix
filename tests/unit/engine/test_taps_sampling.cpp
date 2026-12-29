@@ -2419,3 +2419,41 @@ TEST_CASE("taps.live: OVERDUB records another track, never the take's own", "[en
     live.setOverdub(true, 0, 6);
     CHECK(live.capturingOverdub());
 }
+
+TEST_CASE("taps.live: all tracks finish before a deferred input change takes effect", "[engine][taps]")
+{
+    Rig rig;
+    auto& status = rig.hub->status;
+    rig.st->setLiveMode(true);
+    rig.st->setLiveLength(2); // one beat
+    rig.run(2);
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        rig.st->setLiveInput(t, kSourceLineIn);
+        rig.st->liveArm(0, t, static_cast<std::uint32_t>(t + 1), true);
+    }
+    const auto start = rig.head() + rig.st->latency();
+    rig.step();
+    rig.st->setSource(kSourceResample);
+    rig.run((start + kBeat - 1 - rig.head()) / kBlockFrames);
+    REQUIRE(status.finishedCount.load() == 0);
+    CHECK(rig.st->ringSource() == kSourceLineIn);
+    rig.step();
+    REQUIRE(status.finishedCount.load() == base::kTracks);
+    CHECK(rig.st->ringSource() == kSourceLineIn);
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto& lane = rig.st->lane(t);
+        REQUIRE(lane.state() == LiveState::Done);
+        base::capture::FinishedTake take;
+        REQUIRE(finishedTake(status, lane.seq(), take));
+        CHECK(take.track == t);
+        CHECK(take.start == start);
+        CHECK(take.length == kBeat);
+    }
+    const auto change = rig.head();
+    rig.run(2);
+    CHECK(rig.st->ringSource() == kSourceResample);
+    CHECK(status.sourceStart.load() == change);
+    CHECK(status.finishedCount.load() == base::kTracks);
+}

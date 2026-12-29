@@ -11,6 +11,7 @@
 //   sampling_input_meter      stereo line input metering before the capture ring is allocated
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   live_target_bar_capture    forward live sampling with a numbered REC START and a fixed REC LENGTH
+//   live_layered_capture       all 16 tracks taking the same live input on the beat
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_cue       all 16 dry taps with stereo line input in PHONES
 //   engine_16_voices_cue_switch  the same voices while changing the cue input every block
@@ -41,6 +42,7 @@
 //   sequencer_frozen_passes    conditions counting the original one-bar passes after FREEZE TO PATTERN
 //   sequencer_printed_generator  eight tracks with printed notes alongside eight live generators
 //   engine_mod_envelopes       16 retriggering attack, hold and decay envelopes routed to cutoff
+//   sequencer_live_quant_midi  LIVE QNT with a full keyboard block and no pads
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   sequencer_gate_retime      256 held plug-in notes while the tempo moves in every block
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
@@ -665,6 +667,7 @@ BENCH(sampling_input_meter, 1500)
     });
 }
 
+template <int Tracks = 1>
 static void liveCapture(bench::State& state, bool retro)
 {
     base::capture::CaptureHub hub;
@@ -676,10 +679,11 @@ static void liveCapture(bench::State& state, bool retro)
     stage.setSource(engine::taps::kSourceResample);
     stage.setLiveMode(true);
     stage.setLiveRetro(retro);
-    if (! retro)
+    if (! retro && Tracks == 1)
         stage.setLiveStart(static_cast<int>(base::capture::LiveStart::Bar1) + 4); // BAR 5
     stage.setLiveLength(2);
-    stage.setLiveInput(0, engine::taps::kSourceResample);
+    for (int t = 0; t < Tracks; ++t)
+        stage.setLiveInput(t, engine::taps::kSourceResample);
     engine::seq::ScenePatternSwitcher sw;
     sw.setUnit(engine::seq::SwitchUnit::Beat);
     const int patternSteps = retro ? base::kStepsPerBar : base::kStepsPerPattern;
@@ -693,8 +697,12 @@ static void liveCapture(bench::State& state, bool retro)
     std::array<float, engine::kBlockFrames> tap {};
     base::rt::ScopedRealtimeThread rt;
     state.run([&] {
-        if (stage.lane(0).state() != base::capture::LiveState::Armed)
-            stage.liveArm(0, 0, 0, false);
+        for (int t = 0; t < Tracks; ++t)
+        {
+            const auto& lane = stage.lane(t);
+            if (Tracks == 1 ? lane.state() != base::capture::LiveState::Armed : ! lane.inFlight())
+                stage.liveArm(0, t, 0, false);
+        }
         ctx.ppqStart = ctx.ppqEnd;
         ctx.ppqEnd += step;
         if (ctx.ppqStart >= b->timing.patternStartPpq + pass)
@@ -713,6 +721,11 @@ BENCH(live_retro_capture, 2500)
 BENCH(live_target_bar_capture, 2500)
 {
     liveCapture(state, false);
+}
+
+BENCH(live_layered_capture, 10000)
+{
+    liveCapture<base::kTracks>(state, false);
 }
 
 BENCH(sequencer_sparse, 12000)
@@ -847,6 +860,32 @@ BENCH(engine_mod_envelopes, 18000)
         const bool trigger = (context.blockIndex++ % 32) == 0;
         stage->process(context, 0, {hits.data(), trigger ? hits.size() : 0}, matrix);
         bench::doNotOptimize(matrix.value(0, ParamId::Fx1P1).offset01);
+    });
+}
+
+BENCH(sequencer_live_quant_midi, 2500)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    engine::seq::LiveQuant quant;
+    quant.set(true, 3);
+    engine::BlockContext ctx {};
+    ctx.playing = true;
+    ctx.ppqStart = 0.1;
+    ctx.ppqEnd = 0.103;
+    NoteEvent key;
+    key.source = NoteSource::Midi;
+    key.velocity = 100;
+    for (int i = 0; i < NoteRouter::kMaxLiveEvents; ++i)
+    {
+        key.key = static_cast<std::uint8_t>(36 + i);
+        router->push(key);
+    }
+    state.run([&] {
+        bench::clobberMemory();
+        quant.takePresses(ctx, *router);
+        bench::doNotOptimize(router->pending());
     });
 }
 
