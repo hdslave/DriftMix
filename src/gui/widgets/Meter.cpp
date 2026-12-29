@@ -438,7 +438,7 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
         for (int db = -5; db > -50; db -= 10)
             dl.fill({x + 31, meterY(static_cast<float>(db), top, bottom, m.topDb), 3, 1.6f}, ctx.palette.borderStrong);
         const auto& p = ctx.palette;
-        const bool endMarks = p.classic && ! p.driftos && ctx.focus.screen == "home" && binds_ == "master";
+        const bool endMarks = p.classic && ! p.driftos && ctx.focus.screen == "trackSetting" && binds_ == "master";
         drawBars(dl, ctx, x + 38, top, bottom, 16, m, endMarks);
         return;
     }

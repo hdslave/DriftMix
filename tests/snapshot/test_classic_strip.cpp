@@ -4,7 +4,6 @@
 
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
-#include "gui/widgets/ChannelStrip.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -70,8 +69,12 @@ TEST_CASE("snapshot.classic strip: every screen's tab joins the strip's divider,
             const bool lifted = skin == Skin::Classic;
             const auto& p = lifted ? classic : gui::tokens::dark;
             const float y = lifted ? tabY : L::stripY;
-            const bool tab = hasFill(dl, {0, y, L::tabTopW, L::tabH}, p.surface2);
-            const bool divider = hasFill(dl, {0, (lifted ? y + L::tabH : y) - 0.5f, L::canvasW, 1},
+            // The song list uses the space alongside the shorter browser tab through its last row.
+            const bool browse = spec.id == "track.browse" || spec.id == "plugin.browse";
+            const float width = browse ? 168.0f : L::tabTopW;
+            const float dividerY = browse ? L::columnTop : lifted ? y + L::tabH : y;
+            const bool tab = hasFill(dl, {0, y, width, L::tabH}, p.surface2);
+            const bool divider = hasFill(dl, {0, dividerY - 0.5f, L::canvasW, 1},
                                          lifted ? p.surface2 : p.border);
             if (spec.id == "utility.touchCalibration")
             {
@@ -94,13 +97,13 @@ TEST_CASE("snapshot.classic strip: a parameter's caption is styled alike on ever
 {
     using Caption = std::pair<std::string_view, std::uint32_t>;
     const std::pair<std::string_view, std::vector<Caption>> pages[] = {
-        {"home", {{"PITCH", classic.mod}, {"LOOP", classic.text3}, {"TRIGGER MODE", classic.text3}}},
+        {"home", {{"VOLUME", classic.mod}, {"EQ MID", classic.text2}, {"MASTER", classic.text2}}},
         {"track.playback", {{"PITCH", classic.mod}, {"LOOP", classic.text3}, {"TRIGGER MODE", classic.text3}}},
         {"track.playback.setScale", {{"KEY SHIFT", classic.text2}, {"TIME STRETCH", classic.text3}}},
         {"track.ampEnvelope", {{"ATTACK", classic.mod}, {"TRIGGER MODE", classic.text3}, {"ENV DEST", classic.text3}}},
         {"track.lfo", {{"DEPTH", classic.mod}, {"SHAPE", classic.text3}}},
         {"trackSetting", {{"PAD COLOR", classic.text3}, {"MUTE MODE", classic.text3}}},
-        {"mixer", {{"VOLUME", classic.mod}, {"HEADPHONES", classic.text2}, {"MASTER", classic.text2}}},
+        {"mixer.output", {{"VOLUME", classic.mod}, {"HEADPHONES", classic.text2}, {"MASTER", classic.text2}}},
     };
     for (const auto& [id, captions] : pages)
     {
@@ -148,14 +151,20 @@ TEST_CASE("snapshot.classic strip: the MIXER's selection outline stays clear of 
     snapshot::ShellFixture fx;
     fx.shell->state().skin = Skin::Classic;
     REQUIRE(fx.shell->open("mixer"));
-    const auto strip = gui::ChannelStrip::mixerLayout(1, true).strip;
-    REQUIRE(strip.x < L::tabTopW); // the first channel stands over the tab's end
-    int outlines = 0;
-    for (const auto& d : fx.settle().commands())
-        if (d.op == DrawCmd::Op::Stroke && d.rect.x >= strip.x && d.rect.x < strip.x + 2 && d.rect.h > 400)
-        {
-            ++outlines;
-            CHECK(d.rect.bottom() < tabY);
-        }
-    CHECK(outlines == 1);
+    REQUIRE(fx.shell->current().id == "home");
+    for (int deck = 1; deck <= base::kDecks; ++deck)
+    {
+        fx.shell->selectTrack(deck);
+        const auto& dl = fx.settle();
+        int outlines = 0;
+        for (const auto& d : dl.commands())
+            if (d.op == DrawCmd::Op::Stroke && d.rect.h > 400 && d.rect.y == L::contentTop)
+            {
+                ++outlines;
+                CHECK(d.rect.x == 16 + (deck - 1) * 314);
+                CHECK(d.rect.w == 306);
+                CHECK(d.rect.bottom() < tabY);
+            }
+        CHECK(outlines == 1);
+    }
 }

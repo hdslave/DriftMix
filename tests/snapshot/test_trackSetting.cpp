@@ -1,6 +1,4 @@
-// TRACK SETTING against the reference frame (tests/snapshot/v1/trackSetting.dl): HOME's demo tracks on the shared
-// tile grid, the MASTER meter and track 1's pad settings (VELOCITY ON, CHOKE --, PAD COLOR RED, MOTION REC OFF, MUTE
-// MODE STOP SOUND).
+// TRACK SETTING uses one row of four deck tracks beside the MASTER meter.
 #include "snapshot/Screens.h"
 
 #include "gui/core/Layout.h"
@@ -12,39 +10,44 @@ TEST_CASE("snapshot.trackSetting: TRACK SETTING matches the reference frame", "[
     snapshot::checkScreen(fx, "trackSetting", "trackSetting");
 }
 
-// The context bar's TRACKS button: TRACK SETTING from HOME, a HOME shortcut on every other screen that shows the menu
-// buttons (TRACK SETTING itself included); the selected track stays.
-TEST_CASE("snapshot.trackSetting: TRACKS opens TRACK SETTING from HOME and returns HOME from the other screens",
-          "[snapshot]")
+// Menu pages use TRACKS to return home. The DJ header has four deck selectors in its place.
+TEST_CASE("snapshot.trackSetting: the first menu key returns home or picks deck one on performance pages",
+          "[snapshot][theme]")
 {
-    snapshot::ShellFixture fx;
-    const auto tapTracks = [&fx] { // a tap on the context bar's first menu button
+    const auto tapFirst = [](snapshot::ShellFixture& fx) {
         const auto b = gui::layout::menuButton(0);
         hal::ControlEvent e;
         e.kind = hal::ControlEvent::Kind::Touch;
         e.control = hal::Control::Screen;
         e.x = static_cast<std::int16_t>((b.x + b.w / 2) / gui::touch::kToCanvas);
         e.y = static_cast<std::int16_t>((b.y + b.h / 2) / gui::touch::kToCanvas);
-        e.value = gui::touch::kDown;
-        fx.shell->dispatch(e, fx.now);
-        e.value = gui::touch::kUp;
-        fx.shell->dispatch(e, fx.now);
+        for (const auto value : {gui::touch::kDown, gui::touch::kUp})
+        {
+            e.value = value;
+            fx.shell->dispatch(e, fx.now);
+        }
         fx.settle();
     };
-    fx.shell->selectTrack(5);
-    REQUIRE(fx.shell->current().id == "home");
-    tapTracks();
-    REQUIRE(fx.shell->current().id == "trackSetting");
-    tapTracks();
-    CHECK(fx.shell->current().id == "home");
-    for (const auto* screen : {"mixer", "waves.four", "utility", "utility.pads", "project", "sceneManager"})
+    for (const auto page : {"trackSetting", "sceneManager", "mixer.output"})
     {
-        CAPTURE(screen);
-        REQUIRE(fx.shell->open(screen));
+        CAPTURE(page);
+        snapshot::ShellFixture fx;
+        fx.shell->selectTrack(base::kDecks);
+        REQUIRE(fx.shell->open(page));
         fx.settle();
-        REQUIRE(fx.shell->current().contextBar == gui::ContextBarKind::Menu); // the menu buttons are shown
-        tapTracks();
+        tapFirst(fx);
         CHECK(fx.shell->current().id == "home");
-        CHECK(fx.shell->state().selectedTrack == 5); // the selection survives the return
+        CHECK(fx.shell->state().selectedTrack == base::kDecks);
+    }
+    for (const auto page : {"home", "mixer", "waves.four", "utility", "project"})
+    {
+        CAPTURE(page);
+        snapshot::ShellFixture fx;
+        fx.shell->selectTrack(base::kDecks);
+        REQUIRE(fx.shell->open(page));
+        fx.settle();
+        tapFirst(fx);
+        CHECK(fx.shell->current().id == "track.browse"); // deck 1 is empty
+        CHECK(fx.shell->state().selectedTrack == 1);
     }
 }

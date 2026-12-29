@@ -62,18 +62,61 @@ struct NoRoutes final : gui::screens::QuickRoutes
 };
 } // namespace
 
+// The DJ header shows the deck clock below BPM and CLOCK, even when a pattern has a different length.
+TEST_CASE("snapshot.bars: the performance header follows the deck clock in four and eight bar mode",
+          "[snapshot][theme][bar-counter]")
+{
+    for (const auto skin : kSkins)
+    {
+        snapshot::ShellFixture fx;
+        auto& st = fx.shell->state();
+        st.skin = skin;
+        for (const auto page : {"home", "track.menu", "waves.four", "waves.two"})
+        {
+            REQUIRE(fx.shell->open(page));
+            for (const int bars : {base::kStockBarsPerPattern, base::kBarsPerPattern})
+            {
+                setBars(st, 16, 0, 0, bars);
+                for (int active = 0; active < bars; ++active)
+                {
+                    CAPTURE(page, static_cast<int>(skin), bars, active);
+                    st.clockBar = active;
+                    const auto& dl = fx.settle();
+                    REQUIRE(hasText(dl, "BPM"));
+                    REQUIRE(hasText(dl, "CLOCK"));
+                    CHECK_FALSE(hasText(dl, "BAR:BEAT:STEP"));
+                    const auto& p = gui::theme::palette(skin == Skin::Noir ? Skin::Classic : skin);
+                    const auto lit = bars == 8 && active < 4 ? p.play :
+                                     p.driftos ? gui::theme::trackColour(p, 11) : p.accent;
+                    int cells = 0;
+                    for (const auto& c : dl.commands())
+                    {
+                        if (c.op != DrawCmd::Op::Fill || cells >= bars)
+                            continue;
+                        const auto r = BarCounter::cell(L::menuTempo, bars, cells);
+                        if (c.rect.x != r.x || c.rect.y != r.y || c.rect.w != r.w || c.rect.h != r.h)
+                            continue;
+                        CHECK((c.argb == lit) == (cells == active));
+                        ++cells;
+                    }
+                    CHECK(cells == bars);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("snapshot.bars: the counter stays clear of the readout; only NOIR drops the BAR:BEAT:STEP caption",
           "[snapshot][theme][bar-counter]")
 {
     for (const auto skin : kSkins)
-        for (const std::string_view screen : {"home", "track.menu"})
+        for (const std::string_view screen : {"trackSetting", "track.playback"})
         {
             CAPTURE(static_cast<int>(skin), screen);
             snapshot::ShellFixture fx;
             fx.shell->state().skin = skin;
-            if (screen != "home")
-                REQUIRE(fx.shell->open(screen));
-            const auto slot = screen == "home" ? L::menuPosition : L::slotD;
+            REQUIRE(fx.shell->open(screen));
+            const auto slot = screen == "trackSetting" ? L::menuPosition : L::slotD;
             const auto top = static_cast<int>(std::lround(BarCounter::cell(slot, 8, 0).y / kPixel));
             fx.shell->state().position.set("003:02:04");
             CHECK(hasText(fx.settle(), "003:02:04"));
@@ -97,7 +140,7 @@ TEST_CASE("snapshot.bars: every header's caption and bars stand two pixels above
           "[snapshot][theme][bar-counter]")
 {
     for (const auto skin : kSkins)
-        for (const std::string_view screen : {"home", "track.menu", "shift"})
+        for (const std::string_view screen : {"trackSetting", "track.playback", "shift"})
         {
             CAPTURE(static_cast<int>(skin), screen);
             snapshot::ShellFixture fx;
@@ -106,8 +149,7 @@ TEST_CASE("snapshot.bars: every header's caption and bars stand two pixels above
             auto& st = fx.shell->state();
             st.skin = skin;
             st.position.set("003:02:04");
-            if (screen == "track.menu")
-                REQUIRE(fx.shell->open(screen));
+            REQUIRE(fx.shell->open(screen == "shift" ? "track.playback" : screen));
             st.shift = screen == "shift";
             const auto& dl = fx.settle();
             // The middle of a header text's capitals, in the panel's pixels.
@@ -190,6 +232,7 @@ TEST_CASE("snapshot.bars: length, the bar heard and the bar in view read apart o
         snapshot::ShellFixture fx;
         auto& st = fx.shell->state();
         st.skin = skin;
+        REQUIRE(fx.shell->open("trackSetting"));
         const auto cell = [&](int bar) { return BarCounter::cell(L::menuPosition, st.maxBars, bar); };
         const auto mark = [&](int bar) { return BarCounter::viewMark(cell(bar)); };
         const auto picture = [&] { return snapshot::render(fx.settle(), 800, 480); };
@@ -226,7 +269,7 @@ TEST_CASE("snapshot.bars: length, the bar heard and the bar in view read apart o
         CHECK(inkAt(img, mark(1)) == rgb(p.accent));
 
         setBars(st, 80, 1, 1, base::kBarsPerPattern, false); // paused in it
-        const auto paused = skin == Skin::Classic ? p.text2 : p.text1; // SP-16 CLASSIC mutes HOME's header
+        const auto paused = p.text1;
         CHECK(inkAt(picture(), cell(1)) == rgb(paused));
         setBars(st, 80, 1, -1); // stopped
         CHECK(inkAt(picture(), cell(1)) == greenDim);

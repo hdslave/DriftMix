@@ -42,7 +42,7 @@ jobs:
       - name: Build the headless player and focused tests
         run: |
           cmake --preset driftmix-check
-          cmake --build --preset driftmix-check --target driftmix tests_driftmix tests_midi tests_model tests_params tests_fx -j3
+          cmake --build --preset driftmix-check --target driftmix tests_driftmix tests_snapshot tests_midi tests_model tests_params tests_fx -j3
       - name: Project defaults, parameter bindings and EQ
         run: |
           ulimit -s 65536
@@ -50,6 +50,11 @@ jobs:
           ./tests_model '[model]'
           ./tests_params '[params]'
           ./tests_fx '[channeleq],[dynamiceq]'
+      - name: Deck headers, themes and strip alignment
+        run: |
+          ulimit -s 65536
+          cd build/driftmix-check/tests
+          ./tests_snapshot '[strip],[classic-strip],[theme],snapshot.header:*,snapshot.trackSetting:*,snapshot.text:*'
       - name: Decks, streaming, routing and synchronisation
         run: |
           ulimit -s 65536

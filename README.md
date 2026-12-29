@@ -175,7 +175,7 @@ The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`
 
 Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After a successful build, `python3 -B tools/driftmix-app.py` verifies the ARM application and produces `deliverables/unit-armel/DriftMix-app.zip` for an existing compatible launcher. This local test package contains only the application folder. It excludes the launcher, firmware, external plug-ins, user settings and songs.
 
-The focused headless target is `tests_driftmix` in the `driftmix-check` preset. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). The remaining upstream tests and [original manual](README-DriftOS.md) describe a sixteen-track sampler. Its release downloads and installer target DriftOS.
+The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). The remaining upstream tests and [original manual](README-DriftOS.md) describe a sixteen-track sampler. Its release downloads and installer target DriftOS.
 
 ## Upstream reference
 

@@ -1,10 +1,5 @@
-// TRACK SETTING (07-ui-design/screens/track-setting.md; UI-212/213, UID-525…531; v1 ui/screens/tracksetting): the pad
-// settings of all 16 tracks — template content+meter, context bar menu (TRACKS selected), the TrackTile grid in its
-// setting variant (VEL / CHOKE / #NN badges, chip and frame in the pad colour, so a PAD COLOR turn shows at once), the
-// MASTER meter and the strip VELOCITY, CHOKE, PAD COLOR, MOTION REC, MUTE MODE of the selected track (track
-// parameters, none lockable: a held step disables them, UI-204). Two track selections exchange track contents and
-// sequences. The grid body is HOME's "TrackTile" (screens/home), which picks the setting variant for this screen id.
-// v1's track.padVelocity is v2's env.velocitySensitive (TRK-032 / ENV-006: the same model field).
+// TRACK SETTING shows the four deck tracks beside the MASTER meter. The strip edits the selected
+// track. Selecting a pair of tiles exchanges their contents and sequences.
 #include "gui/screens/Screens.h"
 
 namespace gui::screens

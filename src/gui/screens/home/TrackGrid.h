@@ -1,7 +1,5 @@
-// The 4 × 4 TrackTile grid of HOME and TRACK SETTING (v1 ui/screens/home/TrackGrid.h; home.md, track-setting.md;
-// UID-500…504, UID-525…531): tiles in pad order at the fixed grid (layout::trackTile), selection following taps and
-// the rotary (wraps 1 → 16), trigger flashes and mini levels from the feeds (UID-503). HOME opens TRACK MENU on a
-// second tap or a rotary push (UID-155, UI-401). In TRACK SETTING, choose a pair of pads to exchange their tracks.
+// TRACK SETTING shows one tile per deck. Drawing and touch use the same bounds.
+// Turn the selector to choose a deck or tap two tiles to exchange their tracks.
 #pragma once
 
 #include "gui/core/Owners.h"
@@ -33,7 +31,7 @@ public:
     TrackTileModel model(int track, const UiContext&) const noexcept;
 
 private:
-    RectF tileBounds(int track, const UiContext&) const noexcept;
+    RectF tileBounds(int track) const noexcept;
     const PluginPageView* pluginPage() const;
     mutable std::array<PluginKnob, 2> pluginKnobs_{};
     mutable std::uint16_t pluginKnobScope_ = 0;

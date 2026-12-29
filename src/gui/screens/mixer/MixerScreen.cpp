@@ -208,7 +208,8 @@ public:
             const float room = right - left;
             const bool longName = ctx.measure && ctx.measure(TextStyleId::Title, title) > room;
             const auto style = longName ? TextStyleId::ValueS : TextStyleId::Title;
-            if (selected && ctx.scrollNames)
+            // When scrolling is off, shorten the middle of the name so the identifying suffix stays visible.
+            if (selected || ! ctx.scrollNames)
                 TrackTile::drawName(dl, ctx, left, 202, room, style, p.text1, title);
             else
                 dl.text(left, 202, Align::Left, style, p.text1, title, 0, {left, right});

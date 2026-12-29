@@ -1,9 +1,4 @@
-// HOME (07-ui-design/screens/home.md; 03-ui/screens.md UI-210…217; UID-500…504; v1 ui/screens/home/HomeScreen.cpp):
-// template content+meter, context bar menu, the TrackTile grid and the MASTER meter (a touch on it opens MASTER METER),
-// knob strip VOLUME, PAN, PITCH, TIME STRETCH, LOOP, TRIGGER MODE of the selected sample track. THRU has no playback
-// columns. MIDI and AS-1 show note, velocity and length, with the chord intervals available on MIDI tracks. A PLUGIN
-// track shows VOLUME, PAN and TRANSPOSE, then VELOCITY (the track's ON/OFF switch). Knobs 5 and 6 follow recent
-// plug-in edits. Tap either parameter to keep it there, then tap it again to follow edits.
+// HOME uses the four-channel deck console. TRACK SETTING uses one row of deck tiles beside the master meter.
 #include "gui/screens/home/TrackGrid.h"
 
 #include "gui/core/Feeds.h"
@@ -49,15 +44,19 @@ TrackGrid::TrackGrid(const BodyArgs& a, TrackTileModel::Variant v) noexcept : ho
 
 RectF TrackGrid::bounds() const noexcept
 {
-    return {16, L::contentTop, 1144, L::contentH};
+    return L::bodyRects(BodyTemplate::ContentMeter).content;
 }
 
-RectF TrackGrid::tileBounds(int track, const UiContext& ctx) const noexcept
+RectF TrackGrid::tileBounds(int track) const noexcept
 {
-    const auto& p = ctx.palette;
-    const bool classicHome = variant_ == TrackTileModel::Variant::Home && p.classic && ! p.driftos;
-    const auto r = L::trackTile(track, classicHome);
-    return {r.x, L::contentTop + 144, r.w, r.h};
+    // Center the row on the native display. Convert both edges the same way as a touch in the gutter.
+    constexpr float px = touch::kToCanvas;
+    constexpr auto area = L::bodyRects(BodyTemplate::ContentMeter).content;
+    constexpr float inset = 8, gap = 5, height = 70;
+    constexpr float width = (area.w / px - 2 * inset - (base::kDecks - 1) * gap) / base::kDecks;
+    const float x = area.x / px + inset + static_cast<float>(track - 1) * (width + gap);
+    constexpr float y = (area.y + area.h / 2) / px - height / 2;
+    return {x * px, y * px, (x + width) * px - x * px, height * px};
 }
 
 TrackTileModel TrackGrid::model(int t, const UiContext& ctx) const noexcept
@@ -177,7 +176,7 @@ void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
     readTrigFlash(ctx.nowMs);
     for (int t = 1; t <= base::kDecks; ++t)
     {
-        const auto bounds = tileBounds(t, ctx);
+        const auto bounds = tileBounds(t);
         const auto tile = model(t, ctx);
         TrackTile::draw(dl, ctx, bounds, tile);
         if (tile.loading >= 0)
@@ -252,7 +251,7 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
         return false;
     auto& state = host_->state();
     const bool home = variant_ == TrackTileModel::Variant::Home;
-    if (e.control == hal::Control::Selector && e.kind == Kind::Turn) // selection follows the rotary, wraps 1 → 16
+    if (e.control == hal::Control::Selector && e.kind == Kind::Turn) // wrap across the four decks
     {
         host_->selectTrack(((state.selectedTrack - 1 + e.value) % base::kDecks + base::kDecks) % base::kDecks + 1);
         return true;
@@ -272,7 +271,7 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
         for (int t = 1; t <= base::kDecks; ++t)
-            if (const auto pad = tileBounds(t, ctx); contains(pad, touch::x(e), touch::y(e)))
+            if (const auto pad = tileBounds(t); contains(pad, touch::x(e), touch::y(e)))
             {
                 const auto& summary = state.tracks[static_cast<std::size_t>(t - 1)];
                 if (home && summary.motion != 0 && summary.loading < 0 &&

@@ -38,7 +38,7 @@ Edges edges(const gui::DrawList& dl, float keyTop)
     Edges out;
     for (const auto& c : dl.commands())
     {
-        if (c.op == gui::DrawCmd::Op::Text && out.crumb < 0 && dl.textOf(c) == "HOME")
+        if (c.op == gui::DrawCmd::Op::Text && out.crumb < 0 && dl.textOf(c) == "DRIFTMIX")
             out.crumb = c.rect.x;
         // The first key's face: the leftmost fill that starts on the keys' top and is as tall as a key.
         if (c.op == gui::DrawCmd::Op::Fill && c.rect.y == keyTop && c.rect.h > 60 && c.rect.w < 200 &&
@@ -90,7 +90,7 @@ TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snap
             CHECK(e.crumb == 29);
             CHECK(e.key == 29);
             tap(fx, 20, keyMidY); // left of the key: nothing
-            CHECK(fx.shell->current().id == stockPlaces);
+            CHECK(fx.shell->current().id == (stockPlaces == "mixer" ? "home" : stockPlaces));
             tap(fx, 40, keyMidY); // PROJECT
             CHECK(fx.shell->current().id == "project");
         }
@@ -103,8 +103,8 @@ TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snap
             const auto e = edges(fx.settle(), 58);
             CHECK(e.crumb == gui::layout::breadcrumbX);
             CHECK(e.key == gui::layout::slotA.x);
-            tap(fx, 20, keyMidY); // inside the key now: PROJECT
-            CHECK(fx.shell->current().id == "project");
+            tap(fx, 20, keyMidY); // inside the key now: performance pages have BACK
+            CHECK(fx.shell->current().id == (atMargin == "sceneManager" ? "project" : "home"));
         }
         // A track screen: the key is BACK and reaches the margin too.
         snapshot::ShellFixture fx;
@@ -133,7 +133,7 @@ TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and relea
                 REQUIRE(fx.shell->open(screen));
             CHECK(edges(fx.settle(), gui::layout::ctlY).key == 29);
             tap(fx, 20, 97);
-            CHECK(fx.shell->current().id == screen);
+            CHECK(fx.shell->current().id == "home");
             tap(fx, 40, 97);
             CHECK(fx.shell->current().id == "project");
         }
@@ -175,9 +175,16 @@ TEST_CASE("snapshot.header: NOIR opens Scene from its left edge and keeps the ga
     fx.shell->state().skin = gui::theme::Skin::Noir;
     fx.values.set("ui.touchRelease", 0, GENERATE(0.0f, 1.0f));
     fx.settle();
+    // The same tap is on the clock on HOME and in the gap to the left of Scene in TRACK SETTING.
+    tap(fx, 367, 97);
+    REQUIRE(fx.shell->current().id == "mixer.sync");
+    fx.shell->back();
+    REQUIRE(fx.shell->current().id == "home");
+    REQUIRE(fx.shell->open("trackSetting"));
+    fx.settle();
     // NOIR's menu tempo ends at 362 and Scene starts at 372. The other themes start Scene at 390.
     tap(fx, 367, 97);
-    REQUIRE(fx.shell->current().id == "home");
+    REQUIRE(fx.shell->current().id == "trackSetting");
     tap(fx, 375, 97);
     CHECK(fx.shell->current().id == "sceneManager");
 }

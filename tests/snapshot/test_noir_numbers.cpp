@@ -30,6 +30,8 @@ bool entering(const gui::DrawList& dl, TextStyleId style, std::string_view value
 TEST_CASE("NOIR numbers: the header and encoder strip settle and forget hidden values", "[snapshot][theme][noir]")
 {
     snapshot::ShellFixture fx;
+    // OUTPUT SETTING has both the pattern header and the channel volume strip.
+    REQUIRE(fx.shell->open("mixer.output"));
     auto& shell = *fx.shell;
     auto& state = shell.state();
     state.skin = GENERATE(Skin::Noir, Skin::Classic, Skin::Dark, Skin::Light, Skin::DriftOS);
@@ -184,6 +186,8 @@ TEST_CASE("NOIR numbers: a moving readout costs the same glyphs and batches as t
           "[snapshot][theme][noir][gles-uploads]")
 {
     snapshot::ShellFixture fx;
+    // OUTPUT SETTING has both the pattern header and the channel volume strip.
+    REQUIRE(fx.shell->open("mixer.output"));
     auto& state = fx.shell->state();
     state.skin = Skin::Noir;
     fakegles::Surface surface({800, 480});
