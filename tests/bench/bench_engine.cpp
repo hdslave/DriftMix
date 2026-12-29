@@ -587,6 +587,8 @@ void deckBlocks(bench::State& state, double rate, double tempo)
 
 BENCH(deck_block, 3000) { deckBlocks(state, 44100, 0); }
 BENCH(deck_block_tempo, 12000) { deckBlocks(state, 44100, 4); }
+// A 128 BPM deck at 120 BPM advances by exactly 240 of the 256 sinc phases per frame.
+BENCH(deck_block_128_to_120, 12000) { deckBlocks(state, 44100, -6.25); }
 BENCH(deck_block_48k, 12000) { deckBlocks(state, 48000, 0); }
 BENCH(deck_block_dearest, 30000) { deckBlocks(state, 192000, 50); }
 
