@@ -145,7 +145,7 @@ struct Rig
 
     app::SampleHost samples; // before the engine: the pool outlives the engine's references
     app::EngineHost engine;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     std::unique_ptr<app::GuiHost> gui;
     double now = 1000.0;
 };

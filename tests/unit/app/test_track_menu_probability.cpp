@@ -18,7 +18,7 @@ TEST_CASE("TRACK MENU: the SEQUENCE card shows PROB and puts the track's trig PR
 {
     using Kind = hal::ControlEvent::Kind;
     using hal::Control;
-    edit::CommandBus bus(model::newProject());
+    edit::CommandBus bus(model::newSamplerProject());
     app::GuiHost host(bus, nullptr, "");
     auto& shell = host.shell();
     double now = 1000;

@@ -68,7 +68,7 @@ namespace
 {
 struct Area
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::AppContext ctx;
     app::UiRouter router;
     explicit Area(app::SampleHost* samples = nullptr)
@@ -1426,7 +1426,7 @@ TEST_CASE("track area: BROWSE cancels, retries and drops scans from another proj
     REQUIRE(browser()->rows.size() == 1);
     CHECK(browser()->rows[0].name == "kick.wav");
     REQUIRE(a.cmd("browse.search.missing"));
-    a.bus.replaceProject(model::newProject());
+    a.bus.replaceProject(model::newSamplerProject());
     samples.workers().drain();
     CHECK_FALSE(shell.topPopup());
     CHECK(browser()->rows[0].name == "kick.wav");
@@ -1539,7 +1539,7 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK_FALSE(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
 
     REQUIRE(a.cmd("browse.load", 2, rowOf("snare.wav"), 0));
-    (void) a.bus.replaceProject(model::newProject());
+    (void) a.bus.replaceProject(model::newSamplerProject());
     samples.workers().drain();
     samples.frame();
     CHECK(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
@@ -2300,7 +2300,7 @@ TEST_CASE("track area: SAVE SAMPLE keeps the chosen name across edits and number
     fs::remove_all(lib);
     fs::create_directories(lib / "Samples");
     writeWav(lib / "Samples" / "Break 2.wav", 8000);
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     auto& project = const_cast<model::Project&>(bus.project());
     project.samples.push_back({"source", "$Lib/Samples/Break 2.wav", "Break 2", {}});
     auto& pb = project.scenes[0].tracks[0].playback;

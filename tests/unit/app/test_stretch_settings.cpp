@@ -27,7 +27,7 @@ TEST_CASE("SettingsValues: STRETCH ENGINE preserves its saved indices and HOME s
     const app::SettingsValues reloaded(file);
     CHECK(app::stretchBackend(&reloaded) == "two-band");
 
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->scenes[0].tracks[2].playback.stretch = model::StretchMode::TwoBand;
     gui::UiState state;
     app::fillUiState(state, *p, nullptr);

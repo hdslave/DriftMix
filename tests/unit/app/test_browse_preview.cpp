@@ -1,6 +1,6 @@
 // BROWSE previews end to end in the application's wiring (bug report "previews not playing intermittently"): a
 // selection settles in the PreviewService (120 ms), which decodes the file or takes the pool's buffer and posts it
-// through EngineBridge to the engine's preview voice, heard on MAIN. Every settled selection of a file must sound,
+// through EngineBridge to the engine's preview voice, heard on PHONES. Every settled selection of a file must sound,
 // whatever was heard before it: the same pool-resident file again, or a new decode that the allocator placed at the
 // address of the preview that just finished and was freed.
 #include "app/EngineHost.h"
@@ -52,7 +52,7 @@ void writeTone(const fs::path& file, int frames)
 
 struct Rig
 {
-    explicit Rig(const fs::path& lib) : samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }), engine(2, 0, 44100)
+    explicit Rig(const fs::path& lib) : samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }), engine(4, 0, 44100, app::EngineHost::ChannelMap::MainPhones)
     {
         samples.attach(engine);
     }
@@ -63,21 +63,22 @@ struct Rig
         run(4);
         samples.detach();
     }
-    // Runs `periods` device periods of 256 frames; returns the peak of MAIN L.
+    // Runs `periods` device periods of 256 frames; returns the peak of PHONES L.
     float run(int periods)
     {
         float peak = 0;
         std::vector<float> l(256), r(256);
-        float* outs[] = {l.data(), r.data()};
+        std::vector<float> phonesL(256), phonesR(256);
+        float* outs[] = {l.data(), r.data(), phonesL.data(), phonesR.data()};
         hal::AudioIO io;
-        io.outputs = std::span<float* const>(outs, 2);
+        io.outputs = std::span<float* const>(outs, 4);
         io.frames = 256;
         for (int i = 0; i < periods; ++i)
         {
             engine.process(io);
             engine.collect();
             samples.frame();
-            for (float v : l)
+            for (float v : phonesL)
                 peak = std::max(peak, std::abs(v));
         }
         return peak;

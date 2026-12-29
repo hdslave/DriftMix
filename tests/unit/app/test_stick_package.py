@@ -68,7 +68,7 @@ class PackageTest(unittest.TestCase):
         self.env.pop("GITHUB_REPOSITORY", None)
         self.env.pop("GITHUB_REF", None)
         self.env.pop("GITHUB_SHA", None)
-        self.env.pop("DRIFTOS_SOURCE_URL", None)
+        self.env.pop("DRIFTMIX_SOURCE_URL", None)
         self.env.pop("MIDI_CHORD_SETS", None)
         self.set_release()
         self.set_launcher()
@@ -107,9 +107,37 @@ class PackageTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / "tools/stick-package.py"), str(self.app), *options],
                               env=self.env, capture_output=True, text=True)
 
+    def test_driftmix_archive_for_an_existing_launcher(self):
+        # Run the app-only packager in a private tree, without touching a real unit build.
+        tools = self.root / "tools"
+        tools.mkdir()
+        script = tools / "driftmix-app.py"
+        shutil.copyfile(ROOT / "tools" / script.name, script)
+        for rel in ("tools/stick-package.py", "packaging", "resources", "THIRD_PARTY.md"):
+            (self.root / rel).symlink_to(ROOT / rel)
+        out = self.root / "deliverables/unit-armel"
+        out.mkdir(parents=True)
+        app = app_elf()
+        ini = (ROOT / "packaging/driftmix/app.ini").read_bytes()
+        (out / "driftmix").write_bytes(app)
+        (out / "app.ini").write_bytes(ini)
+        result = subprocess.run([sys.executable, str(script)], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(out / "DriftMix-app.zip") as archive:
+            folder = "apps/driftmix/"
+            self.assertCountEqual(archive.namelist(), [folder + name for name in
+                                  ("driftmix", "app.ini", "MIDI/presets.tsv", "Chords/MIDI.tsv", "LICENSES.txt",
+                                   "THIRD_PARTY.md")])
+            self.assertEqual(archive.read(folder + "driftmix"), app)
+            self.assertEqual(archive.read(folder + "app.ini"), ini)
+            self.assertIn(b"prefix=DRIFTMIX_", ini.splitlines())
+            self.assertIn(b"exe=driftmix", ini.splitlines())
+            self.assertTrue(archive.getinfo(folder + "driftmix").external_attr >> 16 & 0o111)
+
     def test_repository_bundle_matches_documented_releases(self):
         pins = packager.read_pins(ROOT / "tools/bundled-plugins.tsv")
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        # The inherited stick bundle is documented in the sampler manual.
+        readme = (ROOT / "README-DriftOS.md").read_text(encoding="utf-8")
         table = readme.split("## Install CLAP plug-ins", 1)[1].split("### Install LV2", 1)[0]
         rows = re.findall(r"^\| ([^|]+) \| \[([^\]]+)\]\(([^)]+)\) \|", table, re.M)
         expected = [(pin["plugin"], pin["version"],
@@ -146,7 +174,7 @@ class PackageTest(unittest.TestCase):
 
     def test_texts_agree_on_how_to_prepare_and_update_a_stick(self):
         texts = {"INSTALL.txt": " ".join(packager.install_text(packager.identity()).split())}
-        for path in ("README.md", "docs/manual/Manual.md", "docs/quest/README.md", "docs/quest/index.html"):
+        for path in ("README-DriftOS.md", "docs/manual/Manual.md", "docs/quest/README.md", "docs/quest/index.html"):
             texts[path] = (ROOT / path).read_text(encoding="utf-8")
         for name, text in texts.items():
             with self.subTest(text=name):
@@ -227,7 +255,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(files["app/film/driftos-boot.film"], (ROOT / "resources/film/driftos-boot.film").read_bytes())
         ini = dict(line.split("=") for line in files["app/app.ini"].decode().splitlines() if not line.startswith("#"))
         self.assertEqual(ini, {"name": DISPLAY, "exe": NAME, "data": "data", "conf": f"{NAME}.conf",
-                               "prefix": "DRIFTOS_", "animation": "vhs", "splash": "splash.png"})
+                               "prefix": "DRIFTMIX_", "animation": "vhs", "splash": "splash.png"})
         # EMBER16's start menu shows no picture of another size
         self.assertEqual(files["app/splash.png"][:8] + files["app/splash.png"][12:24], b"\x89PNG\r\n\x1a\nIHDR" + struct.pack(">II", 800, 480))
 
@@ -239,7 +267,7 @@ class PackageTest(unittest.TestCase):
 
         # One file has the text of every license, each once.
         licenses = files[LICENSES].decode()
-        self.assertIn("Find the source code at\nhttps://github.com/hdslave/DriftOS\n", licenses)
+        self.assertIn("Find the source code at\nhttps://github.com/hdslave/DriftMix\n", licenses)
         for source in ("LICENSE", "LICENSING.md", "THIRD_PARTY.md", "LICENSE-hdslave-plugins.txt", "third_party/clap/LICENSE",
                        "third_party/lv2/LICENSE", "third_party/serd/LICENSE", "third_party/zlib/LICENSE",
                        "third_party/dr_libs/LICENSE", "third_party/ableton-link/LICENSE.md",
@@ -299,13 +327,16 @@ class PackageTest(unittest.TestCase):
     }
     STICKS = {
         "empty": {},
-        "0.0.7": {
-            BOOT_IMAGE: b"old menu", NAME: b"old app", "Plugins/Test.clap": b"old plug-in",
+        "DriftOS 0.0.7": {
+            BOOT_IMAGE: b"old menu", "driftos": b"old app", "Plugins/Test.clap": b"old plug-in",
             "Plugins/minitonic.clap": b"old name", "PluginDocs/Test-docs/README.md": MANUAL,
-            f"{NAME}-data/{NAME}-docs/INSTALL.txt": MANUAL,
-            f"{NAME}-data/{NAME}/MIDI/presets.tsv": b"edited presets", f"{NAME}-data/{NAME}/Chords/MIDI.tsv": b"chords",
-            f"{NAME}-data/{NAME}/Chords/User.tsv": b"own chords", f"{NAME}-data/{NAME}/System/settings.txt": b"settings",
-            f"{NAME}-data/{NAME}/Projects/Old.sixteen": b"older library", **USER_FILES},
+            "driftos-data/driftos-docs/INSTALL.txt": MANUAL,
+            "driftos-data/driftos/MIDI/presets.tsv": b"edited presets", "driftos-data/driftos/Chords/MIDI.tsv": b"chords",
+            "driftos-data/driftos/Chords/User.tsv": b"own chords", "driftos-data/driftos/System/settings.txt": b"settings",
+            "driftos-data/driftos/Projects/Old.sixteen": b"older library", **USER_FILES},
+        "DriftOS with consolidated licenses": {
+            BOOT_IMAGE: b"old menu", "apps/driftos/LICENSES.txt": b"licenses", "apps/driftos/driftos": b"sampler",
+            "driftos-data/driftos-docs/INSTALL.txt": MANUAL, "PluginDocs/Test-docs/README.md": MANUAL, **USER_FILES},
         "hdslaveOS-SP16": {
             BOOT_IMAGE: b"old menu", "hdslaveos-sp16": b"old app", "hdslaveos-sp16.conf": b"conf",
             "hdslaveos-sp16-data/hdslaveos-sp16/Projects/P.sixteen": b"project",
@@ -353,7 +384,7 @@ class PackageTest(unittest.TestCase):
         installed |= {f"apps/{NAME}/{LIST}": files[LIST], "Plugins/Test.clap": self.clap}
 
         replaced = {BOOT_IMAGE, NAME, f"apps/{NAME}/{NAME}", f"apps/{NAME}/{LIST}"}
-        manuals = {f"{NAME}-data/{NAME}-docs/INSTALL.txt", "PluginDocs/Test-docs/README.md"}
+        manuals = {"driftos-data/driftos-docs/INSTALL.txt", "PluginDocs/Test-docs/README.md"}
         for name, before in self.STICKS.items():
             for unpacked in (False, True):
                 with self.subTest(stick=name, unpacked=unpacked):
@@ -375,13 +406,19 @@ class PackageTest(unittest.TestCase):
                     expected = {**installed, **({"Plugins/Test.clap": test_clap} if test_clap else {})}
                     if unpacked or name != "empty":
                         expected[BOOT_IMAGE] = self.boot_image
-                    self.assertEqual({path: own.get(path) for path in expected}, expected)
+                    for path, data in expected.items():
+                        self.assertIn(path, own)
+                        self.assertEqual(own[path], data, path)
+                    # DriftMix is a separate app. The launcher tidies old manuals only
+                    # when DriftOS already provides its consolidated licenses.
+                    tidy = "apps/driftos/LICENSES.txt" in before
                     for path, data in before.items():
-                        if path in replaced or path in manuals:
+                        if path in replaced or (tidy and path in manuals):
                             continue
                         places = [path, *(new + path[len(old):] for old, new in self.MOVED if new and path.startswith(old))]
                         self.assertIn(data, [after.get(place) for place in places], path)
-                    self.assertFalse(manuals & set(after) if name != "this layout" else set())
+                    if tidy:
+                        self.assertFalse(manuals & set(after))
                     self.assertEqual([p for p in after if p.startswith(("updates/", "app/", "plugins/"))], [])
                     found = subprocess.run([str(launcher), "list", "--stick", str(stick)], check=True, capture_output=True, text=True).stdout
                     self.assertIn(f"{NAME}@stick\t{DISPLAY}\t{VERSION}\t", found)
@@ -467,12 +504,12 @@ class PackageTest(unittest.TestCase):
 
     def test_ci_package_links_to_its_source_commit(self):
         revision = "0123456789abcdef" * 2 + "01234567"
-        self.env.update(GITHUB_REPOSITORY="owner/DriftOS", GITHUB_REF="refs/heads/main", GITHUB_SHA=revision)
+        self.env.update(GITHUB_REPOSITORY="owner/DriftMix", GITHUB_REF="refs/heads/main", GITHUB_SHA=revision)
         result = self.package(app_elf())
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
             licenses = archive.read(LICENSES).decode()
-            self.assertIn(f"Find the source code at\nhttps://github.com/owner/DriftOS/tree/{revision}\n", licenses)
+            self.assertIn(f"Find the source code at\nhttps://github.com/owner/DriftMix/tree/{revision}\n", licenses)
             self.assertNotIn("/releases/download/", licenses)
 
     def test_custom_and_archived_source_links(self):
@@ -483,12 +520,12 @@ class PackageTest(unittest.TestCase):
         with patch.object(packager, "ROOT", self.root), patch.dict(os.environ, self.env, clear=True):
             self.assertEqual(packager.source_url(ident), archive_url)
             revision = "e" * 40
-            with patch.dict(os.environ, GITHUB_REPOSITORY="owner/DriftOS", GITHUB_SHA=revision):
-                self.assertEqual(packager.source_url(ident), f"https://github.com/owner/DriftOS/tree/{revision}")
-                with patch.dict(os.environ, DRIFTOS_SOURCE_URL=custom):
+            with patch.dict(os.environ, GITHUB_REPOSITORY="owner/DriftMix", GITHUB_SHA=revision):
+                self.assertEqual(packager.source_url(ident), f"https://github.com/owner/DriftMix/tree/{revision}")
+                with patch.dict(os.environ, DRIFTMIX_SOURCE_URL=custom):
                     self.assertEqual(packager.source_url(ident), custom)
             for invalid in ("https://example.org/source/broken path", "https://example.org:bad/source"):
-                with self.subTest(url=invalid), patch.dict(os.environ, DRIFTOS_SOURCE_URL=invalid):
+                with self.subTest(url=invalid), patch.dict(os.environ, DRIFTMIX_SOURCE_URL=invalid):
                     with self.assertRaisesRegex(packager.Refused, "HTTP or HTTPS source URL"):
                         packager.source_url(ident)
 
@@ -506,7 +543,7 @@ class PackageTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
         version = VERSION + suffix
-        self.env["GITHUB_REF"] = f"refs/tags/v{version}"
+        self.env.update(GITHUB_REPOSITORY="owner/DriftMix", GITHUB_REF=f"refs/tags/v{version}")
         app = app_elf(version=version)
         result = self.package(app)
         self.assertEqual(result.returncode, 0, result.stderr)

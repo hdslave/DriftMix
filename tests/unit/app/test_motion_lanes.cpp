@@ -763,7 +763,7 @@ TEST_CASE("M badges: a taken-over lane's badge is dim: the accent's weak fill un
 TEST_CASE("MOTION: TRACK MENU's SEQUENCE card underlines the shown bar's steps with recorded movement",
           "[app][motion-lanes]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::GuiHost host {bus, nullptr, ""};
     auto& shell = host.shell();
     shell.state().skin = gui::theme::Skin::Dark;
@@ -840,9 +840,9 @@ TEST_CASE("AUTOMATION and TRACK MENU show recorded lanes in the parameter list",
           "[app][motion-lanes]")
 {
     app::EngineHost engine {2, 0, 44100.0};
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->scenes[0].tracks[0].motionRec = true;
     bus.replaceProject(std::move(project));
     app::GuiHost gui {bus, &engine, ""};
@@ -952,7 +952,7 @@ TEST_CASE("AUTOMATION: four touch rows scroll, draw and zoom on the selected par
 {
     using Slot = model::LockSlot;
     using Kind = hal::ControlEvent::Kind;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     auto& pattern = doc(bus).scenes[0].patterns[0];
     for (auto slot : {Slot::Volume, Slot::Pitch, Slot::Pan, Slot::SendAmount, Slot::Attack})
         pattern.setLock({0, 0, slot, 10.0});

@@ -4367,7 +4367,13 @@ TEST_CASE("DriftMix browser analysis yields to four playing decks and retries af
     CHECK(published == 0);
     for (int i = 0; i < 120; ++i)
         scheduler.observeAudioStats(0.1f, 1);
-    CHECK_FALSE(index->held());
+    REQUIRE(scheduler.audioLoad() < services::library::AnalysisLoad::kBusy);
+    // Audio load has recovered. The stream worker publishes its own pressure
+    // independently, and can still be filling one of the four decks.
+    using Stream = services::library::AnalysisLoad::Stream;
+    for (int i = 0; i < 1000 && scheduler.analysisLoad()->stream.load() == Stream::Urgent; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE_FALSE(index->held());
     CHECK_FALSE(index->read(file, false).complete());
     scheduler.analysisLoad()->preview.store(true);
     cards.frame(rig.samples.workers(), 0);

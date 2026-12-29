@@ -50,7 +50,7 @@ struct Bench
     bool booted = false; // from a stick
     libtest::TempDir folder {"chop-editor"};
     fs::path stick = booted ? folder / "stick" : fs::path {};
-    fs::path data = booted ? stick / "data" / "driftos" : folder.dir();
+    fs::path data = booted ? stick / "data" / "driftmix" : folder.dir();
     fs::path input = folder / "Take.wav";
     fs::path written = write();
     std::unique_ptr<hal::Platform> platform = booted ? usb() : nullptr;
@@ -77,7 +77,7 @@ struct Bench
     {
         samples.attach(engine);
         document.bus().setApplyHook([this](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
-        document.bus().replaceProject(model::newProject());
+        document.bus().replaceProject(model::newSamplerProject());
         shell.state().reduceMotion = true;
         samples.preview().onPlay = [this](const dsp::SampleBuffer* b) {
             sounding = b != nullptr;
@@ -499,9 +499,9 @@ TEST_CASE("CHOP opened from BROWSE or FILES sends a slice to a pad and goes back
     REQUIRE(b.page() == Page::Waveform);
     b.tool(Bench::ToPad);
     REQUIRE(b.title() == "SLICE 1 TO PAD");
-    b.hit(Control::Pad7);
-    REQUIRE(b.wait([&] { return ! b.track(6).playback.sample.empty(); }));
-    CHECK(b.track(6).playback.length == kQuarter);
+    b.hit(Control::Pad4);
+    REQUIRE(b.wait([&] { return ! b.track(3).playback.sample.empty(); }));
+    CHECK(b.track(3).playback.length == kQuarter);
     REQUIRE(b.wait([&] { return b.page() == Page::Waveform; }));
     b.back();
     REQUIRE(b.page() == Page::Slices);

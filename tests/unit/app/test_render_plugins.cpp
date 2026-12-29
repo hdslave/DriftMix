@@ -357,7 +357,7 @@ TEST_CASE("Render with plug-ins: a plug-in that listens to a track hears it in t
           "stem or its Freeze",
           "[track-input][pluginfreeze]")
 {
-    constexpr int kListener = 5;
+    constexpr int kListener = 3;
     Rig rig;
     auto full = song("test.synth.clap", "", "");
     full->scenes[0].tracks[kSynth].volume = 0; // what is heard is the listener's
@@ -621,6 +621,7 @@ TEST_CASE("Render with plug-ins: one that cannot be loaded renders as missing, a
     Rig rig;
     // Not installed (an instrument, MASTER), refused (an instrument in an FX slot); track 1 plays a burst.
     auto p = song("no.such.plugin", "test.instrument", "no.such.master");
+    p->scenes[0].tracks[0].type = model::TrackType::Sample;
     p->scenes[0].patterns[0].cells[0][0].trig = model::Trig::Full;
     rig.open(std::move(p));
     CHECK_FALSE(rig.host->tracks().mounted(0, kSynth)); // live: none of them either
@@ -2251,12 +2252,13 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         REQUIRE(rig.bus.undo());
         // This target holds different notes: the pasted track stays frozen (each pattern keeps the part the copied
         // track played there), so neither the paste nor its redo needs the instrument.
+        const auto originalType = rig.bus.project().scenes[0].tracks[1].type;
         REQUIRE(rig.bus.execute(cb.pasteTrack(rig.bus.project(), 0, 1, false)));
         run(24);
         CHECK(rig.bus.project().scenes[0].tracks[1].isFrozen());
         CHECK_FALSE(rig.host->tracks().live(0, 1));
         REQUIRE(rig.bus.undo());
-        CHECK(rig.bus.project().scenes[0].tracks[1].type == model::TrackType::Sample);
+        CHECK(rig.bus.project().scenes[0].tracks[1].type == originalType);
         REQUIRE(rig.bus.redo());
         CHECK(rig.bus.project().scenes[0].tracks[1].isFrozen());
     }
@@ -3838,6 +3840,7 @@ TEST_CASE("An empty frozen pattern releases the mute on a scene switch to a samp
     clear->apply(*p);
     REQUIRE(first.tracks[kSynth].plugin.frozen->length[0] == 0);
     auto& second = p->scenes[1];
+    second.tracks[kSynth].type = model::TrackType::Sample;
     second.tracks[kSynth].ampEnv.bypass = true;
     second.patterns[0].cells[kSynth][0].trig = model::Trig::Full;
     rig.open(std::move(p));

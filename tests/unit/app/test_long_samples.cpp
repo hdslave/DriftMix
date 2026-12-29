@@ -36,6 +36,7 @@ struct LongRig : Rig
         auto project = std::make_unique<model::Project>(bus.project());
         project->samples.push_back({"long", "$Lib/Samples/long.wav", "Long", {}});
         playback.sample = "long";
+        project->scenes[0].tracks[0].type = model::TrackType::Sample;
         project->scenes[0].tracks[0].playback = playback;
         bus.replaceProject(std::move(project));
         const auto* before = current();

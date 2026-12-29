@@ -108,23 +108,23 @@ TEST_CASE("boot film: an operation ends it and does nothing else", "[app][boot-f
         s.tick(k % 2 == 0);
     SECTION("a button")
     {
-        s.host.control({Kind::Press, C::ExtMixer, 127}, s.now);
-        s.host.control({Kind::Release, C::ExtMixer}, s.now);
+        s.host.control({Kind::Press, C::ExtProject, 127}, s.now);
+        s.host.control({Kind::Release, C::ExtProject}, s.now);
         REQUIRE(s.host.frame(s.surface, s.now));
         CHECK(s.host.shell().current().id == "home");
-        s.host.control({Kind::Press, C::ExtMixer, 127}, s.now += 20);
-        s.host.control({Kind::Release, C::ExtMixer}, s.now += 20);
+        s.host.control({Kind::Press, C::ExtProject, 127}, s.now += 20);
+        s.host.control({Kind::Release, C::ExtProject}, s.now += 20);
         s.host.frame(s.surface, s.now += 20);
-        CHECK(s.host.shell().current().id == "mixer"); // the next one counts
+        CHECK(s.host.shell().current().id == "project"); // the next one counts
     }
     SECTION("a touch, until it lifts")
     {
-        // On HOME's master meter, which opens MASTER METER.
-        const auto meter = gui::layout::bodyRects(gui::BodyTemplate::ContentMeter).meter;
+        // HOME opens the project screen from the upper left.
         const auto tap = [&](double at)
         {
-            const int x = static_cast<int>((meter.x + meter.w / 2) * 0.625f),
-                      y = static_cast<int>((meter.y + meter.h / 2) * 0.625f);
+            constexpr auto key = gui::layout::padSlotA;
+            constexpr int x = static_cast<int>((key.x + key.w / 2) * 0.625f);
+            constexpr int y = static_cast<int>((key.y + key.h / 2) * 0.625f);
             s.host.touch({hal::TouchEvent::Kind::Down, x, y}, at);
             s.host.touch({hal::TouchEvent::Kind::Move, x, y}, at + 20);
             s.host.touch({hal::TouchEvent::Kind::Up, x, y}, at + 40);
@@ -134,7 +134,7 @@ TEST_CASE("boot film: an operation ends it and does nothing else", "[app][boot-f
         CHECK(s.host.shell().current().id == "home");
         tap(s.now);
         s.host.frame(s.surface, s.now += 50);
-        CHECK(s.host.shell().current().id == "mixer.meter"); // the next one counts
+        CHECK(s.host.shell().current().id == "project"); // the next one counts
     }
     SECTION("a knob")
     {
@@ -190,12 +190,12 @@ TEST_CASE("boot film: where the knobs stand and a key still down from the start 
     value(C::AfsDrive, 700);
     value(C::MainVolume, 512);
     value(C::AfsHpCutoff, 0);
-    s.host.control({Kind::Press, C::ExtMixer, 127}, s.now);
+    s.host.control({Kind::Press, C::ExtProject, 127}, s.now);
     s.host.touch({hal::TouchEvent::Kind::Down, 400, 240}, s.now);
     CHECK(drive() == 700);
     REQUIRE(s.tick(true));
     s.host.touch({hal::TouchEvent::Kind::Up, 400, 240}, s.now);
-    s.host.control({Kind::Release, C::ExtMixer}, s.now);
+    s.host.control({Kind::Release, C::ExtProject}, s.now);
     value(C::AfsDrive, 706); // nobody touches it: it trembles
     CHECK(drive() == 706);
     for (int k = 1; k < 20; ++k) // the film goes on, a picture every other tick
@@ -209,10 +209,10 @@ TEST_CASE("boot film: where the knobs stand and a key still down from the start 
     s.now += 1000.0 / 60;
     REQUIRE(s.host.frame(s.surface, s.now));
     REQUIRE_FALSE(s.host.frame(s.surface, s.now)); // HOME, at rest
-    s.host.control({Kind::Press, C::ExtMixer, 127}, s.now += 20);
-    s.host.control({Kind::Release, C::ExtMixer}, s.now += 20);
+    s.host.control({Kind::Press, C::ExtProject, 127}, s.now += 20);
+    s.host.control({Kind::Release, C::ExtProject}, s.now += 20);
     s.host.frame(s.surface, s.now += 20);
-    CHECK(s.host.shell().current().id == "mixer");
+    CHECK(s.host.shell().current().id == "project");
 }
 
 TEST_CASE("boot film: a pad that ends it makes no sound", "[app][boot-film]")
@@ -257,9 +257,9 @@ TEST_CASE("boot film: a release from before it goes through, and a second press 
 {
     Stage s;
     s.tick(true);
-    s.host.control({Kind::Press, C::ExtMixer, 127}, s.now);
+    s.host.control({Kind::Press, C::ExtProject, 127}, s.now);
     s.host.control({Kind::Press, C::ExtUtility, 127}, s.now); // in the same tick, but the film is over
-    s.host.control({Kind::Release, C::ExtMixer}, s.now);
+    s.host.control({Kind::Release, C::ExtProject}, s.now);
     s.host.control({Kind::Release, C::ExtUtility}, s.now);
     s.host.frame(s.surface, s.now += 20);
     CHECK(s.host.shell().current().id == "utility");

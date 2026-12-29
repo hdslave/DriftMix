@@ -202,7 +202,7 @@ struct Rig
 
     app::SampleHost samples; // before the engine: the pool outlives the engine's references
     app::EngineHost engine;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     platform::shared::MemorySurface surface {{800, 480}};
     app::GuiHost gui;
     gui::DrawList dl;
