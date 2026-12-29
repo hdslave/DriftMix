@@ -72,7 +72,7 @@ class SurfaceHost::Port final : public surface::ShellPort
 {
 public:
     Port(gui::Shell& shell, const domain::Performer& perf, hal::Platform* platform, const Document* document,
-         SampleHost* samples, const PluginHost* plugins, const DeckHost* decks,
+         SampleHost* samples, const PluginHost* plugins, DeckHost* decks,
          const std::function<void()>& exitToBootmenu)
         : shell_(shell), perf_(perf), platform_(platform), document_(document), samples_(samples), plugins_(plugins),
           decks_(decks), exitToBootmenu_(exitToBootmenu)
@@ -82,6 +82,12 @@ public:
     // Route DJ keys through the shared modifier and hold logic first. A DJ press must cancel
     // deferred BACK before it opens a screen, just like a press on the common panel.
     std::unique_ptr<DjsSection> djs;
+    bool followDeck = false;
+    void updateStripTarget() const
+    {
+        if (followDeck && decks_)
+            decks_->followStrip(base::deckIndex(selectedTrack()) ? selectedTrack() : -1);
+    }
     void forward(const hal::ControlEvent& e, double nowMs) override
     {
         // With Chord Lock, leave the current screen and its encoders alone. The surface
@@ -350,13 +356,13 @@ private:
     const Document* document_;
     SampleHost* samples_;
     const PluginHost* plugins_;
-    const DeckHost* decks_;
+    DeckHost* decks_;
     const std::function<void()>& exitToBootmenu_;
 };
 
 SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* engine, SettingsValues* settings,
                          hal::Platform* platform, const Document* document, SampleHost* samples,
-                         const PluginHost* plugins, const DeckHost* decks)
+                         const PluginHost* plugins, DeckHost* decks)
     : shell_(shell), engine_(engine), settings_(settings), platform_(platform),
       perf_(bus, engine != nullptr ? &engine->bridge() : nullptr), recorder_(bus),
       port_(std::make_unique<Port>(shell, perf_, platform, document, samples, plugins, decks, exitToBootmenu)),
@@ -433,7 +439,12 @@ void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
     nowMs_ = std::max(nowMs_, nowMs);
     const bool latched = router_.shiftLatched();
+    // Selection and the next strip event can arrive in the same display period.
+    if (e.control == hal::Control::Strip)
+        port_->updateStripTarget();
     router_.handle(e, nowMs);
+    if (e.control != hal::Control::Strip)
+        port_->updateStripTarget();
     if (latched != router_.shiftLatched())
         shell_.showToast(router_.shiftLatched() ? "SHIFT ON" : "SHIFT OFF");
     updatePadsSilent();
@@ -461,6 +472,7 @@ void SurfaceHost::readSettings()
     o.feel.curve = static_cast<domain::VelocityCurve>(std::clamp(get("pads.velocityCurve"), 0,
                                                                  static_cast<int>(domain::VelocityCurve::Fixed)));
     o.shiftLatch = get("pads.shiftLatch") != 0;
+    port_->followDeck = get("ribbon.followDeck") != 0;
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec
     o.silentTrack = get("pads.trackMode") == 1;                         // HOLD TO PICK
     o.preCountBars = get("transport.preCount");
@@ -524,6 +536,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         settingsReadMs_ = nowMs;
         readSettings();
     }
+    port_->updateStripTarget(); // settings edits, loading a project, or selection outside panel input
     if (const bool direct = engine_ != nullptr && engine_->padsDirect(); direct != router_.directPads())
         router_.setDirectPads(direct);
     if (feed != nullptr)

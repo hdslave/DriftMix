@@ -66,6 +66,8 @@ Tap the gear for **DJ SETTINGS**. The top row opens **HP / LINK CUE**, **CROSSFA
 
 Tap a value or push the selector to edit it. Use the arrows or turn the selector, then tap the value or push again to save. **BACK** cancels an edit. Use **PREV** and **NEXT** to page through longer lists. Clock source and load lock take effect on confirmation. **PADS & STRIP** starts with a guide to the four active pads.
 
+In **DJ SETTINGS → PADS & STRIP → TOUCH STRIP**, turn **FOLLOW SELECTED DECK** on to keep **SEARCH** or **JOG** as you change decks. Lift your finger before using the new deck. PITCH, REPEAT, SCRATCH and USER also target the selected deck. Assigning the strip to the crossfader or XY still takes priority. With follow off (the default), SEARCH and JOG stay on their assigned deck and **STRIP ACTS ON** and **REPEAT PRIORITY** return to their saved settings.
+
 In **DJ SETTINGS → PADS & STRIP**, **SHIFT LATCH** defaults to **OFF**. Turn it **ON** to press **SHIFT** once for shifted controls and again to return to normal. DriftMix remembers the setting and starts each session with Shift inactive. Computer keyboard Shift remains momentary.
 
 **PROJECT** recalls or saves a set. **SAVE AS PACKAGE** collects its audio. **SONG DATA** manages cached analysis. Scene import, export and copy are under **SCENE TOOLS**. The inherited offline sampler renderer is unavailable for DJ sets.

@@ -342,6 +342,7 @@ constexpr Setting kSettings[] = {
     // the rail's and messages' buttons act on the touch (UID-155); ON RELEASE, on the lift inside them, as on stock.
     choice("ui.touchRelease", "TOUCH BUTTON RESPONSE", lTouchResponse, 0),
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
+    choice("ribbon.followDeck", "FOLLOW SELECTED DECK", lOffOn, 0, Kind::Bool),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
     choice("ribbon.pitchMode", "PITCH MODE", lPitchMode, params::display::ribbon::kDefaultPitchMode),
     choice("ribbon.repeatZones", "REPEAT ZONES", lRepeatZones, 0),

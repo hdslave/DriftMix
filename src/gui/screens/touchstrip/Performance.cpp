@@ -418,6 +418,13 @@ class Performance final : public Widget, public StripOwner, public LeaveGuard
             return col == 0 ? scratch : acts;
         return mode_ == 0 && col == 2 ? acts : SV{};
     }
+    bool followsDeck(SV key) const
+    {
+        if ((key != acts && key != priority) || host_->values().get("ribbon.followDeck", 0) < 0.5f)
+            return false;
+        host_->showToast("FOLLOW SELECTED DECK is on in PADS & STRIP");
+        return true;
+    }
     std::string setting(SV key) const
     {
         char s[48]{};
@@ -628,6 +635,8 @@ public:
             const auto key = preference(col);
             if (key.empty())
                 return false;
+            if (followsDeck(key))
+                return true;
             auto& values = host_->values();
             values.set(key, 0, column.step(values.get(key, 0), n, fine));
             return true;
@@ -874,6 +883,8 @@ public:
             }
             const SV keys[] = {acts, scratch, zones, priority, {}, {}, repeatVelocity};
             const auto key = keys[arg];
+            if (followsDeck(key))
+                break;
             if (const auto* spec = host_->values().spec(key))
             {
                 const float now = host_->values().get(key, 0);

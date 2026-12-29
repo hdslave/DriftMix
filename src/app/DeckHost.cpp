@@ -943,8 +943,26 @@ void DeckHost::setStrip(int track, Strip mode)
     strip_ = mode;
 }
 
+void DeckHost::followStrip(int selected)
+{
+    if (strip_ == Strip::Off || stripTrack_ == selected)
+        return;
+    // Release a jog on the old deck. A finger already down must never seek the new one.
+    if (stripHeld_)
+    {
+        stripMoved(0, false);
+        stripWaitRelease_ = true;
+    }
+    stripTrack_ = selected;
+}
+
 bool DeckHost::stripMoved(int position, bool contact)
 {
+    if (stripWaitRelease_)
+    {
+        stripWaitRelease_ = contact;
+        return true;
+    }
     auto* player = playerAt(scene_, stripTrack_);
     if (player == nullptr)
     {

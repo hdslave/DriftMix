@@ -160,6 +160,7 @@ public:
     };
     Strip strip(int track) const noexcept { return track == stripTrack_ ? strip_ : Strip::Off; }
     void setStrip(int track, Strip mode); // one deck at a time has it
+    void followStrip(int selected); // move the existing SEARCH or JOG assignment
     // Its contact, 0 … 127. False: no deck has the strip, or its song is not loaded.
     bool stripMoved(int position, bool contact) override;
     // Where the song is along the strip, 0 … 127; −1: as above.
@@ -305,7 +306,7 @@ private:
     std::array<Prepared, base::kDecks> prepared_ {};
     int stripTrack_ = -1;
     Strip strip_ = Strip::Off;
-    bool stripHeld_ = false;
+    bool stripHeld_ = false, stripWaitRelease_ = false;
     int stripFrom_ = 0;     // where the finger came down
     std::array<int, 2> hands_ {-1, -1}; // the deck that each Hand holds
     std::int64_t inputNs_ = 0;          // inputAt

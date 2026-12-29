@@ -5,6 +5,7 @@
 #include "dsp/stretch/TimeStretcher.h"
 #include "edit/CommandBus.h"
 #include "model/BarMode.h"
+#include "model/RibbonLaw.h"
 #include "model/Project.h"
 #include "gui/screens/utility/SettingsColumns.h"
 
@@ -76,6 +77,10 @@ const gui::ColumnSpec* SettingsValues::spec(std::string_view key) const
 
 float SettingsValues::get(std::string_view key, std::uint16_t scope) const
 {
+    // The panel, engine and mapping editor share this effective scope. Keep the saved choice intact.
+    if ((key == "ribbon.applyTo" || key == "ribbon.repeatPriority") && get("ribbon.followDeck", 0) >= 0.5f)
+        return key == "ribbon.applyTo" ? static_cast<float>(model::ribbon::ApplyTo::SelectedTrack)
+                                      : static_cast<float>(model::ribbon::RepeatPriority::ModeOnly);
     const auto* s = utility::findSetting(key);
     if (s == nullptr)
         return 0;
@@ -101,6 +106,8 @@ bool SettingsValues::reset(std::string_view key, std::uint16_t scope)
 
 void SettingsValues::set(std::string_view key, std::uint16_t scope, float value)
 {
+    if ((key == "ribbon.applyTo" || key == "ribbon.repeatPriority") && get("ribbon.followDeck", 0) >= 0.5f)
+        return;
     const auto* s = utility::findSetting(key);
     if (s == nullptr)
         return;

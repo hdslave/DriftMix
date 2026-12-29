@@ -13,6 +13,7 @@
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/SurfaceHost.h"
+#include "app/UtilitySync.h"
 #include "app/UiRouter.h"
 #include "app/XyPad.h"
 #include "app/views/Areas.h"
@@ -887,6 +888,125 @@ TEST_CASE("app: a deck has an XY pad of its own, kept in the project", "[app][de
     const float filtered = rig.run(20); // the first effect, a low-pass at its lowest
     INFO(open << " " << filtered);
     CHECK(filtered < 0.7f * open);
+}
+
+TEST_CASE("DriftMix console follows the selected deck without transferring a held strip", "[driftmix][deck][strip-follow]")
+{
+    using Strip = app::DeckHost::Strip;
+    using C = hal::Control;
+    using K = hal::ControlEvent::Kind;
+    namespace utility = gui::screens::utility;
+    Rig rig("driftmix-strip-follow");
+    rig.project({{0, "one"}, {1, "two"}});
+    REQUIRE(rig.ready(0));
+    REQUIRE(rig.ready(1));
+    const auto prefs = rig.lib / "strip.conf";
+    fs::remove(prefs);
+    app::SettingsValues settings(prefs);
+    app::UtilitySync sync(rig.engine.bridge(), settings, &rig.bus);
+    app::AppContext context;
+    context.settings = &settings;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas", fs::path {}, context);
+    auto& shell = host->shell();
+    double now = 1000;
+    const auto tap = [&](C key) {
+        host->control({K::Press, key, 100}, ++now);
+        host->control({K::Release, key, 0}, ++now);
+    };
+    const auto strip = [&](K kind, std::int16_t at) {
+        host->control({kind, C::Strip, at}, ++now);
+        rig.run(4);
+    };
+    auto& values = shell.values();
+    const auto frame = [&] { host->surface().frame(now += 50, nullptr); };
+    frame();
+    CHECK(values.get("ribbon.followDeck", 0) == 0);
+    values.set("ribbon.applyTo", 0, 2);
+    rig.decks->setStrip(0, Strip::Search);
+    shell.selectTrack(2);
+    frame();
+    CHECK(rig.decks->strip(0) == Strip::Search);
+    utility::forgetUtilityFocus();
+    REQUIRE(shell.open("utility.pads"));
+    const auto rows = utility::rowLabels("utility.pads", values, nullptr);
+    const auto row = std::ranges::find(rows, "FOLLOW SELECTED DECK");
+    REQUIRE(row != rows.end());
+    host->control({K::Turn, C::Selector, static_cast<std::int16_t>(row - rows.begin())}, ++now);
+    tap(C::SelectorPush);
+    host->control({K::Turn, C::Selector, 1}, ++now);
+    CHECK(values.get("ribbon.followDeck", 0) == 0);
+    tap(C::SelectorPush);
+    frame();
+    REQUIRE(values.get("ribbon.followDeck", 0) == 1);
+    CHECK(app::SettingsValues(prefs).get("ribbon.followDeck", 0) == 1);
+    CHECK(values.get("ribbon.applyTo", 0) == 1);
+    sync.frame();
+    rig.run(4);
+    CHECK(rig.engine.engine().ribbon().repeatPriority() == model::ribbon::RepeatPriority::ModeOnly);
+    REQUIRE(rig.decks->strip(1) == Strip::Search);
+    CHECK(rig.decks->strip(0) == Strip::Off);
+    platform::shared::MemorySurface display({800, 480});
+    for (int i = 0; i < 6; ++i)
+        host->frame(display, now += 50);
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-strip-follow.ppm"));
+    REQUIRE(shell.open("home"));
+    strip(K::Touch, 64);
+    CHECK(rig.status(1).position == 441000 * 64 / 127);
+    CHECK(rig.status(0).position == 0);
+    tap(C::PadModeTrack);
+    tap(C::Pad1);
+    REQUIRE(shell.state().selectedTrack == 1);
+    REQUIRE(rig.decks->strip(0) == Strip::Search);
+    strip(K::Value, 85);
+    strip(K::Release, 85);
+    CHECK(rig.status(0).position == 0);
+    strip(K::Touch, 32);
+    strip(K::Release, 32);
+    CHECK(rig.status(0).position == rig.status(0).frames * 32 / 127);
+    CHECK(rig.status(1).position == 441000 * 64 / 127);
+    REQUIRE(rig.ready(0));
+    rig.decks->setStrip(0, Strip::Jog);
+    strip(K::Touch, 10);
+    REQUIRE(rig.status(0).held);
+    shell.selectTrack(2);
+    strip(K::Value, 60); // no display frame between selection and input
+    strip(K::Release, 60);
+    CHECK_FALSE(rig.status(0).held);
+    CHECK_FALSE(rig.status(1).held);
+    CHECK(rig.decks->strip(1) == Strip::Jog);
+    REQUIRE(rig.ready(1));
+    strip(K::Touch, 10);
+    CHECK(rig.status(1).held);
+    strip(K::Release, 10);
+    shell.selectTrack(3);
+    frame();
+    CHECK(rig.decks->stripPlace() == -1); // empty deck
+    shell.selectTrack(1);
+    frame();
+    CHECK(rig.decks->strip(0) == Strip::Jog);
+    rig.decks->setStrip(-1, Strip::Off); // XFADER or XY takes over
+    shell.selectTrack(2);
+    frame();
+    CHECK(rig.decks->strip(1) == Strip::Off);
+    strip(K::Touch, 80); // the normal pitch strip also follows, overriding the saved ALL scope
+    CHECK(rig.engine.engine().ribbon().targetTracks() == 2);
+    tap(C::Pad1);
+    strip(K::Value, 90);
+    CHECK(rig.engine.engine().ribbon().targetTracks() == 1);
+    strip(K::Release, 90);
+    values.set("ribbon.followDeck", 0, 0);
+    frame();
+    CHECK(app::SettingsValues(prefs).get("ribbon.applyTo", 0) == 2);
+    sync.frame();
+    rig.run(4);
+    CHECK(rig.engine.engine().ribbon().repeatPriority() == model::ribbon::RepeatPriority::HeldFirst);
+    rig.decks->setStrip(1, Strip::Search);
+    shell.selectTrack(1);
+    frame();
+    CHECK(rig.decks->strip(1) == Strip::Search);
+    utility::forgetUtilityFocus();
 }
 
 TEST_CASE("app: the touch strip searches and scratches a deck", "[app][deck]")

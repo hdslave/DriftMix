@@ -204,6 +204,7 @@ constexpr RowSpec kStripRows[] = {
     {kAction, "USER2 SETTING", {}, "utility.touchStrip.user2"},
     {kValue, "PITCH RANGE", "settings.pitchRange"},
     {kValue, "PITCH MODE", "ribbon.pitchMode"},
+    {kValue, "FOLLOW SELECTED DECK", "ribbon.followDeck"},
     {kValue, "STRIP ACTS ON", "ribbon.applyTo"},
     {kValue, "REPEAT ZONES", "ribbon.repeatZones"},
     {kValue, "REPEAT PRIORITY", "ribbon.repeatPriority"},
@@ -546,6 +547,9 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
         std::vector<SettingsRow> rows;
         for (const auto& spec : s.rows)
         {
+            if ((spec.binds == "ribbon.applyTo" || spec.binds == "ribbon.repeatPriority") &&
+                values.get("ribbon.followDeck", 0) >= 0.5f)
+                continue; // the stored scope is available again when follow is off
             if ((spec.binds == "driftnet.buses" || spec.binds == "driftnet.stereo") &&
                 (networkAuto || values.get("driftnet.transport", 0) >= 0.5f))
                 continue; // Auto uses the Mac's layout, and VBAN always carries all streams.
@@ -1507,7 +1511,8 @@ private:
         return page_ == "utility.outputMap" || row.bind.store == Binding::Store::Interface ||
                row.bind.store == Binding::Store::Sync || row.bind.key == "deck.loadLock" ||
                row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key) ||
-               row.bind.key == "pads.shiftLatch" || startsWith(row.bind.key, "driftnet.");
+               row.bind.key == "pads.shiftLatch" || row.bind.key == "ribbon.followDeck" ||
+               startsWith(row.bind.key, "driftnet.");
     }
 
     // ---- editing ----
