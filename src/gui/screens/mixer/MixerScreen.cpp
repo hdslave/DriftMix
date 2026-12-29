@@ -95,6 +95,7 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, int colu
     // One background for the waveform and EQ, tucked under the rounded fader edge.
     constexpr float join = kGap + 4;
     dl.fill({wave.x - join, wave.y, wave.w + join, kCueTop - wave.y}, p.bg);
+    dl.fill({wave.x, wave.bottom(), wave.w, kGap}, p.surface1);
     if (! song.ready())
     {
         const auto text = song.plugin ? "EDIT PLUGIN" : song.sample ? "EDIT SAMPLE" : song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
