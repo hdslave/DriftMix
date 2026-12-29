@@ -309,11 +309,11 @@ TEST_CASE("live take: takes that finish between two frames are all built, oldest
     r.finished(8000, 4000, 2, 2); // another track's, a stereo input's, finished too before the app's next frame
     r.status().ringChannels = 2;
     r.settle();
-    CHECK(r.view().liveTrack == 4); // the newest is the live take now
-    CHECK((r.view().unsaved >> 3 & 1u) == 1u);
-    CHECK((r.view().unsaved >> 4 & 1u) == 1u);
-    const auto* first = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
-    const auto* second = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {4});
+    CHECK(r.view().liveTrack == 2); // the newest is the live take now
+    CHECK((r.view().unsaved >> 1 & 1u) == 1u);
+    CHECK((r.view().unsaved >> 2 & 1u) == 1u);
+    const auto* first = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+    const auto* second = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {2});
     REQUIRE(first != nullptr);
     REQUIRE(second != nullptr);
     CHECK(first->frames == 4000 + 2 * 500);
@@ -341,35 +341,35 @@ TEST_CASE("live take: with the sample host on an engine, takes built in one fram
         }
     } detach {r};
     host.sync().installProject(r.bus().project());
-    r.arm(0, 3); // the ring: 16,384 frames
-    r.finished(2000, 4000, 3, 1);
-    r.finished(8000, 4000, 4, 2);
+    r.arm(0, 1); // the ring: 16,384 frames
+    r.finished(2000, 4000, 1, 1);
+    r.finished(8000, 4000, 2, 2);
     r.settle();
-    for (const int t : {3, 4})
+    for (const int t : {1, 2})
     {
         CAPTURE(t);
         const auto& id = r.track(0, t).playback.sample;
         REQUIRE_FALSE(id.empty());
         const auto* ref = r.bus().project().sample(id);
         REQUIRE(ref != nullptr);
-        CHECK(fs::path(ref->path).filename().string() == "bpm120_" + std::to_string(t - 3) + ".wav"); // built in order
+        CHECK(fs::path(ref->path).filename().string() == "bpm120_" + std::to_string(t - 1) + ".wav"); // built in order
         const auto* buffer = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {t});
         REQUIRE(buffer != nullptr);
         CHECK(buffer->frames == 4000 + 2 * 500);
     }
-    // Track 6's take is built and decoding when a BROWSE load lands there: its load never arrives.
-    r.finished(12000, 2000, 5, 2);
+    // Track 4's take is built and decoding when a BROWSE load lands there: its load never arrives.
+    r.finished(12000, 2000, 3, 2);
     r.router.frame(0);
-    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5}));
-    CHECK((r.view().unsaved >> 5 & 1u) == 1u); // on its way
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {3}));
+    CHECK((r.view().unsaved >> 3 & 1u) == 1u); // on its way
     CHECK_FALSE(r.ctx.projectChangeBlocked().empty());
-    REQUIRE(r.load(0, 5, "other"));
-    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5})); // other.wav now
-    CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    REQUIRE(r.load(0, 3, "other"));
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {3})); // other.wav now
+    CHECK((r.view().unsaved >> 3 & 1u) == 0u);
     CHECK(r.ctx.projectChangeBlocked().empty()); // the two takes that landed do not hold it either
     r.settle();
-    CHECK(r.track(0, 5).playback.sample == "other");
-    CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    CHECK(r.track(0, 3).playback.sample == "other");
+    CHECK((r.view().unsaved >> 3 & 1u) == 0u);
 }
 
 TEST_CASE("live take: a take lands on its track looped, with TIME STRETCH on (the track's own, else MASTER TEMPO) and "

@@ -929,7 +929,7 @@ TEST_CASE("app: a pad without a slice leaves the held step as it is", "[step-sli
     const bool sequence = GENERATE(false, true);
     CAPTURE(sequence);
     auto& shell = r.gui->shell();
-    REQUIRE(shell.command({"slice.setCount", 0, 8}));
+    REQUIRE(shell.command({"slice.setCount", 0, 2}));
     r.frames(2);
     r.tap(Control::Pad2);
     r.tap(Control::Step3);
@@ -952,12 +952,12 @@ TEST_CASE("app: a pad without a slice leaves the held step as it is", "[step-sli
     shell.selectTrack(1);
     r.frames(1);
     r.press(Control::Step3);
-    r.tap(Control::Pad9); // the ninth pad of eight slices
+    r.tap(Control::Pad3); // the third pad of two slices
     r.release(Control::Step3);
     CHECK(r.pattern() == before);
     r.press(Control::Step3); // a slice, then one pad too far
     r.tap(Control::Pad2);
-    r.tap(Control::Pad9);
+    r.tap(Control::Pad3);
     r.release(Control::Step3);
     CHECK(r.row(0) == "..b.............");
 }
@@ -1046,10 +1046,10 @@ TEST_CASE("app: REC gives a slice hit to the held step alone", "[step-slice]")
     CHECK(triggers() == 2);
     CHECK(r.slice(2) == 2);
 
-    // A plug-in track has no slices for its steps: the hit is recorded as without the hold, and the step is kept.
+    // A THRU track has no slices for its steps: the hit is recorded as without the hold, and the step is kept.
     const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
     REQUIRE(r.rig.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType, track,
-                                                               static_cast<int>(model::TrackType::Plugin))));
+                                                               static_cast<int>(model::TrackType::Thru))));
     r.press(Control::Step3);
     r.tap(Control::Pad1);
     r.frames(8);

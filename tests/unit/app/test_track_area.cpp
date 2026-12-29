@@ -1426,7 +1426,7 @@ TEST_CASE("track area: BROWSE cancels, retries and drops scans from another proj
     REQUIRE(browser()->rows.size() == 1);
     CHECK(browser()->rows[0].name == "kick.wav");
     REQUIRE(a.cmd("browse.search.missing"));
-    a.bus.replaceProject(model::newSamplerProject());
+    a.bus.replaceProject(model::newProject());
     samples.workers().drain();
     CHECK_FALSE(shell.topPopup());
     CHECK(browser()->rows[0].name == "kick.wav");
@@ -1539,7 +1539,7 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK_FALSE(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
 
     REQUIRE(a.cmd("browse.load", 2, rowOf("snare.wav"), 0));
-    (void) a.bus.replaceProject(model::newSamplerProject());
+    (void) a.bus.replaceProject(model::newProject());
     samples.workers().drain();
     samples.frame();
     CHECK(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
