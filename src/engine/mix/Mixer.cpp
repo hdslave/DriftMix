@@ -48,6 +48,8 @@ StripParams sanitise(StripParams p) noexcept
     p.send = static_cast<std::uint8_t>(p.send > 127 ? 127 : p.send);
     p.pan = static_cast<std::int8_t>(clampi(p.pan, -64, 64));
     p.sendB = std::min<std::uint8_t>(127, p.sendB);
+    for (auto& gain : p.eq)
+        gain = std::isfinite(gain) ? std::clamp(gain, -15.0f, 15.0f) : 0.0f;
     p.sendChannel = static_cast<std::uint8_t>(p.sendChannel > 1 ? 1 : p.sendChannel);
     return p;
 }
@@ -182,7 +184,46 @@ Mixer::Mixer() noexcept
     prepare(44100.0, kN);
 }
 
-void Mixer::prepare(double, int, MeterDetail meters)
+void Mixer::DjEq::prepare(double rate)
+{
+    // Broad shelves at 200 Hz and 4 kHz, 1 kHz bell. Only the gains change during a set.
+    filter.setParam(7, 0.75f);
+    filter.setParam(9, 0.5f);
+    filter.prepare(rate, kN);
+    hasHistory = false;
+    running = target != std::array<float, 3> {};
+}
+
+void Mixer::DjEq::set(const std::array<float, 3>& gains) noexcept
+{
+    if (target == gains)
+        return;
+    target = gains;
+    constexpr int indices[] = {1, 3, 4};
+    for (std::size_t i = 0; i < gains.size(); ++i)
+        filter.setParam(indices[i], 0.5f + gains[i] / 30.0f);
+    running = true;
+}
+
+void Mixer::DjEq::process(StereoBlock& block) noexcept
+{
+    // Let the existing gain glides reach unity before bypassing the entire processor.
+    static constexpr ::fx::ProcessContext context {};
+    filter.process(block.l, block.r, context);
+    running = target != std::array<float, 3> {} || filter.stage(1).on || filter.stage(2).on || filter.stage(3).on;
+    hasHistory = running;
+}
+
+void Mixer::DjEq::suspend() noexcept
+{
+    if (hasHistory)
+    {
+        filter.clearHistory();
+        hasHistory = false;
+    }
+}
+
+void Mixer::prepare(double rate, int, MeterDetail meters)
 {
     sumSquares_ = meters == MeterDetail::Full;
     // Every ramp lands on its target: the mixer starts settled at its parameters (our choice: no start-up ramps —
@@ -190,6 +231,8 @@ void Mixer::prepare(double, int, MeterDetail meters)
     for (int t = 0; t < base::kDecks; ++t)
     {
         const auto ti = static_cast<std::size_t>(t);
+        eq_[ti].set(params_[static_cast<std::size_t>(scene_)][ti].eq);
+        eq_[ti].prepare(rate);
         for (auto& r : rt_[ti].ramps)
             r.reset(r.target());
         rt_[ti].mute.reset(((audible_ >> t) & 1u) == 0);
@@ -332,6 +375,8 @@ void Mixer::setStrip(int scene, int track, const StripParams& p, int frame) noex
     }
     const auto previous = stored;
     stored = next;
+    if (previous.eq != stored.eq)
+        eq_[static_cast<std::size_t>(track)].set(stored.eq);
     // A fader move only changes this strip's ramps. Mute, solo and mute mode affect the whole mix.
     if (previous.volume != stored.volume || previous.pan != stored.pan || previous.send != stored.send)
         retarget(track, frame);
@@ -414,6 +459,8 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(overrideWeight_[i], overrideWeight_[j]);
     std::swap(rt_[i], rt_[j]);
     std::swap(sendBGain_[i], sendBGain_[j]);
+    if (i < eq_.size() && j < eq_.size())
+        std::swap(eq_[i], eq_[j]);
     std::swap(sendTap_[i], sendTap_[j]);
     std::swap(overridden_[i], overridden_[j]);
     busyRamps_ = exchangeBits(busyRamps_, a, b);
@@ -448,6 +495,8 @@ void Mixer::setScene(int scene, int frame) noexcept
     if (scene < 0 || scene >= kScenes || scene == scene_)
         return;
     scene_ = scene;
+    for (std::size_t i = 0; i < eq_.size(); ++i)
+        eq_[i].set(params_[static_cast<std::size_t>(scene)][i].eq);
     if (masterVolumePerScene_)
         retargetMaster(frame);
     for (int t = 0; t < base::kDecks; ++t)
@@ -549,6 +598,8 @@ bool Mixer::finishSilentTracks() noexcept
     for (std::size_t i = 0; i < base::kDecks; ++i)
         if (! rt_[i].mute.settled())
             return false;
+    for (auto& eq : eq_)
+        eq.suspend();
     silentTracks_ = true;
     // beginTracks cleared the buses, meters and valid strips. Only the direct routing can still change.
     for (std::size_t i = 0; i < mainGain_.size(); ++i)
@@ -616,8 +667,11 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
             lanes.end[k] = g.endIn(kN);
         }
 
+    auto* eq = ti < eq_.size() && eq_[ti].running ? &eq_[ti] : nullptr;
     if (! active || mk == MuteRamp::Kind::Closed)
     {
+        if (eq)
+            eq->suspend();
         if (active && (b.cueCapture & (1u << ti)) != 0)
         {
             auto& tap = b.cueTap[ti];
@@ -642,12 +696,17 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
     const bool insert = h.insert[ti] != nullptr;
     pass.metered = ! sumSquares_ && ! busy && mk == MuteRamp::Kind::Open &&
                    (h.xfader == nullptr || h.xfader->bypassed(ti));
-    guardTrack(t, blk.l, blk.r, ! insert && pass.metered ? &res.meter : nullptr);
+    guardTrack(t, blk.l, blk.r, ! insert && ! eq && pass.metered ? &res.meter : nullptr);
     if ((b.cueCapture & (1u << ti)) != 0)
         b.cueTap[ti] = blk;
     if (insert)
     {
         h.insert[ti]->process(blk.l, blk.r);
+        guardTrack(t, blk.l, blk.r, ! eq && pass.metered ? &res.meter : nullptr);
+    }
+    if (eq)
+    {
+        eq->process(blk);
         guardTrack(t, blk.l, blk.r, pass.metered ? &res.meter : nullptr);
     }
     return true;

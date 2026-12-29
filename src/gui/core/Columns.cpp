@@ -38,6 +38,11 @@ int formatPan(const void*, float v, char* buf, int n) noexcept
     return put(buf, n, "%c%ld", p < 0 ? 'L' : 'R', p < 0 ? -p : p);
 }
 
+int formatDjEq(const void*, float v, char* buf, int n) noexcept
+{
+    return v == 0 ? put(buf, n, "0 dB") : put(buf, n, "%+.1f dB", static_cast<double>(v));
+}
+
 int formatMidiPan(const void* ctx, float v, char* buf, int n) noexcept
 {
     return v < 0 ? put(buf, n, "--") : formatPan(ctx, v - 64.0f, buf, n);
@@ -199,6 +204,9 @@ constexpr Override kOverrides[] = {
     {"track.motionRec", nullptr, true},
     {"track.muteMode", &formatMuteMode},
     {"track.pan", &formatPan},
+    {"track.eqLow", &formatDjEq},
+    {"track.eqMid", &formatDjEq},
+    {"track.eqHigh", &formatDjEq},
 };
 
 ColumnSpec make(const params::ParamSpec& s) noexcept

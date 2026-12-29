@@ -63,6 +63,80 @@ struct FourDecks
 };
 } // namespace
 
+TEST_CASE("DriftMix channel EQ shapes only its own output and returns to exact unity", "[driftmix][dj-eq]")
+{
+    FourDecks mix;
+    mix.b.activeTracks = 3;
+    mix.b.cueCapture = 1;
+    constexpr double hz[] = {40, 1000, 12000};
+    constexpr int n = base::kBlockFrames;
+    for (std::size_t band = 0; band < 3; ++band)
+    {
+        for (float db : {6.0f, -6.0f, 0.0f})
+        {
+            CAPTURE(band, db);
+            auto strip = mix.mixer.strip(0, 0);
+            strip.eq[band] = db;
+            mix.mixer.setStrip(0, 0, strip, 0);
+            double in = 0, out = 0;
+            const auto phaseStep = 6.28318530718 * hz[band] / base::kEngineRate;
+            bool dryCue = true, isolated = true, stereo = true, exact = true;
+            for (int b = 0; b < 80; ++b)
+            {
+                float signal[n];
+                auto& track = mix.b.track[0];
+                auto& other = mix.b.track[1];
+                for (int i = 0; i < n; ++i)
+                {
+                    signal[i] = static_cast<float>(0.05 * std::sin(phaseStep * (b * n + i)));
+                    track.l[i] = signal[i];
+                    track.r[i] = -signal[i];
+                    other.l[i] = other.r[i] = 0.125f;
+                }
+                mix.mixer.processTracks(mix.b, mix.hooks);
+                for (int i = 0; i < n; ++i)
+                {
+                    dryCue &= mix.b.cueTap[0].l[i] == signal[i] && mix.b.cueTap[0].r[i] == -signal[i];
+                    isolated &= other.l[i] == 0.125f && other.r[i] == 0.125f;
+                    stereo &= track.l[i] == -track.r[i];
+                    if (b < 40)
+                        continue;
+                    exact &= track.l[i] == signal[i];
+                    in += static_cast<double>(signal[i] * signal[i]);
+                    out += static_cast<double>(track.l[i] * track.l[i]);
+                }
+            }
+            CHECK(dryCue);
+            CHECK(isolated);
+            CHECK(stereo);
+            if (db == 0)
+                CHECK(exact);
+            else
+                CHECK(std::abs(10.0 * std::log10(out / in) - static_cast<double>(db)) < 0.5);
+        }
+    }
+}
+
+TEST_CASE("DriftMix drops EQ history when all strips go idle", "[driftmix][dj-eq]")
+{
+    FourDecks mix;
+    auto strip = mix.mixer.strip(0, 0);
+    strip.eq = {12, -6, 6};
+    mix.mixer.setStrip(0, 0, strip, 0);
+    mix.run(12);
+    mix.b.activeTracks = 0;
+    mix.mixer.beginTracks(mix.b);
+    REQUIRE(mix.mixer.finishSilentTracks());
+    mix.b.activeTracks = 1;
+    mix.b.track[0].clear();
+    mix.mixer.processTracks(mix.b, mix.hooks);
+    for (int i = 0; i < base::kBlockFrames; ++i)
+    {
+        CHECK(mix.b.track[0].l[i] == 0);
+        CHECK(mix.b.track[0].r[i] == 0);
+    }
+}
+
 TEST_CASE("DriftMix isolates the four decks on physical pairs and switches back to the master", "[driftmix]")
 {
     using engine::mix::RoutingParam;

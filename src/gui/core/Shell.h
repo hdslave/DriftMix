@@ -225,6 +225,15 @@ private:
 
     const StripSpec* stripOverride_ = nullptr;
     const void* boundSource_ = nullptr;
+    struct EqDetent
+    {
+        double untilMs = 0;
+        int direction = 0;
+        int remaining = 0;
+        std::uint16_t scope = 0;
+        float step(float value, float proposed, int ticks, double now, std::uint16_t track) noexcept;
+    };
+    std::array<EqDetent, base::kKnobs> eqDetents_ {};
     bool boundShiftPage_ = false;
     std::uint8_t boundShiftFine_ = 0; // StripSpec::shiftFine of the bound SHIFT page
     std::array<const ColumnSpec*, base::kKnobs> bound_ {};

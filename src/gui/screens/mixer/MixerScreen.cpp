@@ -681,6 +681,6 @@ void registerMixer(ScreenRegistry& screens, BodyRegistry& bodies)
                                                    "project.masterVolume"}}});
     screens.add(ScreenSpec {.id = "mixer", .title = "MIXER", .parent = "home", .body = BodyTemplate::Full,
                             .contextBar = ContextBarKind::Menu, .rail = {}, .bodyComponent = "DeckConsole",
-                            .strip = kLiveMixStrip});
+                            .strip = kPerformanceStrip});
 }
 } // namespace gui::screens

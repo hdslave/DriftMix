@@ -1435,6 +1435,143 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
     panel.stop();
 }
 
+TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the selected strip", "[driftmix][dj-eq]")
+{
+    using C = hal::Control;
+    using K = hal::ControlEvent::Kind;
+    Rig rig("driftmix-eq");
+    rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}});
+    for (int t = 0; t < base::kDecks; ++t)
+        REQUIRE(rig.ready(t));
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas", fs::path {}, context);
+    auto& shell = host->shell();
+    double now = 1000;
+    const auto turn = [&](C knob, int n) {
+        host->control({K::Turn, knob, static_cast<std::int16_t>(n)}, now += 5);
+    };
+    const auto shift = [&](bool down) {
+        host->control({down ? K::Press : K::Release, C::Shift, static_cast<std::int16_t>(down)}, now += 5);
+    };
+    gui::DrawList dl;
+    const auto frame = [&] {
+        rig.run(3);
+        dl.clear();
+        shell.frame(dl, now += 10);
+    };
+    const auto drew = [&](std::string_view label) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label;
+        });
+    };
+    REQUIRE(shell.open("home"));
+    frame();
+    for (auto label : {"EQ LOW", "EQ MID", "EQ HIGH", "0 dB", "TEMPO", "MASTER"})
+        CHECK(drew(label));
+    CHECK_FALSE(drew("PAN"));
+    constexpr C knobs[] = {C::Knob2, C::Knob3, C::Knob4};
+    constexpr std::string_view keys[] = {"track.eqLow", "track.eqMid", "track.eqHigh"};
+    for (int t = 1; t <= base::kDecks; ++t)
+    {
+        shell.selectTrack(t);
+        frame();
+        const auto scope = shell.state().trackScope();
+        for (int band = 0; band < 3; ++band)
+        {
+            CAPTURE(t, band);
+            const auto k = knobs[band];
+            const auto value = [&] { return shell.values().get(keys[band], scope); };
+            REQUIRE(value() == 0);
+            turn(k, -4);
+            REQUIRE(value() == -2);
+            turn(k, 18); // accelerated turn crosses flat
+            CHECK(value() == 0);
+            turn(k, 8);
+            turn(k, 1);
+            CHECK(value() == 0);
+            turn(k, 1); // keep turning through the detent, with up to 2x panel acceleration
+            CHECK(value() > 0);
+            CHECK(value() <= 1);
+            turn(k, -16);
+            REQUIRE(value() == 0);
+            turn(k, 1); // immediate reversal
+            CHECK(value() == 0.5f);
+            turn(k, -1);
+            now += 160;
+            turn(k, -1); // the next deliberate step works after a pause
+            CHECK(value() == -0.5f);
+            turn(k, 1);
+            REQUIRE(value() == 0);
+            frame();
+        }
+    }
+    shell.selectTrack(1);
+    turn(C::Knob4, 6); // no leftover detent from channel four
+    turn(C::Knob2, -12);
+    turn(C::Knob3, 3);
+    frame();
+    CHECK(drew("-6.0 dB"));
+    CHECK(drew("+1.5 dB"));
+    const std::array<float, 3> gains {-6, 1.5f, 3};
+    const std::array<float, 3> flat {};
+    CHECK(rig.engine.engine().mixer().strip(0, 0).eq == gains);
+    CHECK(rig.engine.engine().mixer().strip(0, 3).eq == flat);
+    platform::shared::MemorySurface display({800, 480});
+    const auto capture = [&](std::string_view name) {
+        for (int i = 0; i < 6; ++i)
+            host->frame(display, now += 50);
+        REQUIRE(host->writeScreenshot(std::string(APP_ARTIFACT_DIR "/driftmix-") + std::string(name) + ".ppm"));
+    };
+    capture("channel-eq");
+    shift(true);
+    frame();
+    for (auto label : {"PAN", "SEND A", "SEND B", "HEADPHONES"})
+        CHECK(drew(label));
+    capture("channel-sends");
+    turn(C::Knob1, -9);
+    turn(C::Knob2, 23);
+    turn(C::Knob3, 47);
+    turn(C::Knob4, -10);
+    turn(C::Knob5, -7);
+    turn(C::Knob6, -8);
+    shift(false);
+    frame();
+    const auto& ch = rig.track(0, 0);
+    CHECK(ch.pan == -9);
+    CHECK(ch.send.amount == 23);
+    CHECK(ch.sendB == 47);
+    CHECK(rig.bus.project().settings.sendTrackVolume == 90);
+    CHECK(rig.bus.project().settings.sendBVolume == 93);
+    CHECK(rig.bus.project().settings.headphoneVolume == 92);
+    CHECK(rig.engine.engine().mixer().strip(0, 0).eq == gains);
+    CHECK(rig.track(0, 1).send.amount == 0);
+    auto copy = model::newProject();
+    services::store::DecodeReport report;
+    services::store::fromCbor(services::store::toCbor(rig.bus.project()), *copy, report);
+    CHECK(copy->scenes[0].tracks[0].eqLow == -6);
+    CHECK(copy->scenes[0].tracks[0].eqMid == 1.5);
+    CHECK(copy->scenes[0].tracks[0].eqHigh == 3);
+    for (auto screen : {"waves.two", "waves.four", "mixer"})
+    {
+        REQUIRE(shell.open(screen));
+        shell.selectTrack(2);
+        frame();
+        CHECK(drew("EQ LOW"));
+        turn(C::Knob2, 2);
+        frame();
+        REQUIRE(rig.track(0, 1).eqLow == 1);
+        turn(C::Knob2, -2);
+        shift(true);
+        frame();
+        CHECK(drew("SEND A"));
+        CHECK(drew("SEND B"));
+        shift(false);
+        frame();
+    }
+}
+
 TEST_CASE("DriftMix console recalls the filter group and ignores a legacy arrangement", "[driftmix]")
 {
     Rig rig("driftmix-legacy");

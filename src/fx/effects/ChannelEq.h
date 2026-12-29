@@ -22,6 +22,12 @@ class ChannelEq final : public EffectBase
 public:
     void prepare(double sampleRate, int maxBlock) override;
     void reset() noexcept override;
+    // Discard old audio on a stopped strip without redesigning filters or interrupting parameter glides.
+    void clearHistory() noexcept
+    {
+        for (auto& band : band_)
+            band.clear();
+    }
     void setParam(int index, float value01) noexcept override;
     void setOption(int which, int value) noexcept override; // kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;

@@ -1,7 +1,7 @@
 // The track mixer, send bus, master and meters (ported from v1 engine/mixer/Mixer; research docs/effects/
 // signal-flow.md and the MIT models tools/fx/track_mix.py, bus_mix.py):
 //
-//   per track (step 9):   source → insert hook → pan (linear balance) → mute ramp (128) → fader (GainLaw) →
+//   per track (step 9):   source → insert hook → DJ EQ → pan (linear balance) → mute ramp (128) → fader (GainLaw) →
 //                         main bus. The send taps before or after the fader (GainLaw × 0.5); ramps 100 samples
 //   send (step 10):       send bus → Send FX hook (null = Send FX Off = the return is silence) → return fader
 //   master (step 11):     main bus → Master FX hook and send return (order selected per project) → + input monitor →
@@ -18,6 +18,7 @@
 #include "engine/BlockBuffers.h"
 #include "engine/mix/Ramps.h"
 #include "engine/mix/StripKernels.h"
+#include "fx/effects/ChannelEq.h"
 
 #include <array>
 #include <cstdint>
@@ -43,7 +44,7 @@ class Xfader;
 
 struct Hooks // null = no FX; the FX slot bank installs them (virtual per block only)
 {
-    std::array<BusInsert*, kTracks> insert {}; // track: source → insert → pan
+    std::array<BusInsert*, kTracks> insert {}; // track: source → insert → DJ EQ → pan
     BusInsert* sendFx = nullptr;               // null = Send FX Off = the return is silence (audio-engine.md)
     BusInsert* masterFx = nullptr;             // null = pass-through
     BusInsert* xyFx = nullptr;                 // XY FX (freesp16): after return + monitor, before the fader
@@ -62,6 +63,7 @@ struct StripParams // per [scene][track]
     bool stopSteps = false;
     bool sendPostFader = false;
     std::uint8_t sendB = 0;
+    std::array<float, 3> eq {}; // low, mid and high in dB
 
     friend bool operator== (const StripParams&, const StripParams&) = default;
 };
@@ -195,7 +197,7 @@ public:
     }
     void beginTracks(BlockBuffers& b) noexcept;
     bool finishSilentTracks() noexcept; // after beginTracks, when all sources and inserts are idle
-    // insert → pan → mute → send tap → fader. `active` = the track's block holds audio this block (the fork-join passes
+    // insert → DJ EQ → pan → mute → send tap → fader. `active` = the track's block holds audio this block (the fork-join passes
     // it per track; the other overload reads b.activeTracks, which nothing writes during the parallel part then).
     void stripTrack(int track, BlockBuffers& b, const Hooks& h, bool active) noexcept;
     void stripTrack(int track, BlockBuffers& b, const Hooks& h) noexcept
@@ -321,6 +323,18 @@ private:
         TrackResult result {};
     };
 
+    // Each channel belongs to its strip worker. No EQ is allocated for unused tracks or 5 THRU.
+    struct alignas(kCacheLine) DjEq
+    {
+        ::fx::ChannelEq filter;
+        std::array<float, 3> target {};
+        bool running = false, hasHistory = false;
+        void prepare(double rate);
+        void set(const std::array<float, 3>& gains) noexcept;
+        void process(StereoBlock& block) noexcept;
+        void suspend() noexcept;
+    };
+    std::array<DjEq, base::kDecks> eq_ {};
     std::array<std::array<StripParams, kTracks>, kScenes> params_ {};
     std::array<LockState, kTracks> locks_ {};
     std::array<Levels, kTracks> levels_ {};

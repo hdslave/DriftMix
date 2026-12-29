@@ -457,6 +457,7 @@ struct Track
     std::array<EffectSlot, base::kInsertsPerTrack> insertFx {};
     base::InsertOrder insertOrder = base::kDefaultInsertOrder;
     int sendB = 0; // post-fader tap
+    double eqLow = 0, eqMid = 0, eqHigh = 0; // DJ channel gains in dB
     Send send {};
     Lfo lfo {};
     MidiTrack midi {};

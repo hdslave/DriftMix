@@ -317,7 +317,6 @@ void registerWaves(ScreenRegistry& screens, BodyRegistry& bodies)
         screens.add(ScreenSpec {.id = two ? "waves.two" : "waves.four", .title = two ? "2 WAVES" : "4 WAVES",
                                 .parent = "home", .body = BodyTemplate::Full, .contextBar = ContextBarKind::Menu,
                                 .rail = {}, .bodyComponent = "Waves",
-                                .strip = {"DECK {track}", {"track.volume", "deck.tempo", "send.amount", "track.sendB",
-                                                          "project.headphoneVolume", "project.masterVolume"}}});
+                                .strip = kPerformanceStrip});
 }
 } // namespace gui::screens

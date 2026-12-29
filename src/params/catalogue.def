@@ -863,3 +863,17 @@ APP_PARAM(TrackSendB, APP_ON(Track, Track, sendB, sendB),
 APP_PARAM(ProjectSendBVolume, APP_ON(Project, ProjectSettings, sendBVolume, settings.sendBVolume),
     .key = "project.sendBVolume", .label = "RETURN B", .shortLabel = "RTN B", .group = "MIXER",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .defaultValue = 100, .scope = ParamScope::Project)
+
+// DJ channel gains. Append to preserve existing parameter IDs.
+APP_PARAM(TrackEqLow, APP_ON(Track, Track, eqLow, eqLow),
+    .key = "track.eqLow", .label = "EQ LOW", .shortLabel = "LOW", .group = "MIXER",
+    .type = ParamType::Continuous, .minValue = -15, .maxValue = 15, .coarseStep = 0.5, .fineStep = 0.5,
+    .unit = "dB", .flags = kBipolar, .scope = ParamScope::Track)
+APP_PARAM(TrackEqMid, APP_ON(Track, Track, eqMid, eqMid),
+    .key = "track.eqMid", .label = "EQ MID", .shortLabel = "MID", .group = "MIXER",
+    .type = ParamType::Continuous, .minValue = -15, .maxValue = 15, .coarseStep = 0.5, .fineStep = 0.5,
+    .unit = "dB", .flags = kBipolar, .scope = ParamScope::Track)
+APP_PARAM(TrackEqHigh, APP_ON(Track, Track, eqHigh, eqHigh),
+    .key = "track.eqHigh", .label = "EQ HIGH", .shortLabel = "HIGH", .group = "MIXER",
+    .type = ParamType::Continuous, .minValue = -15, .maxValue = 15, .coarseStep = 0.5, .fineStep = 0.5,
+    .unit = "dB", .flags = kBipolar, .scope = ParamScope::Track)

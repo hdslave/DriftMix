@@ -223,6 +223,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     s.solo = t.solo;
     s.send = clampTo<std::uint8_t>(t.send.amount, 0, kKnobMax);
     s.sendB = clampTo<std::uint8_t>(t.sendB, 0, kKnobMax);
+    s.eq = {static_cast<float>(t.eqLow), static_cast<float>(t.eqMid), static_cast<float>(t.eqHigh)};
     s.sendChannel = clampTo<std::uint8_t>(t.send.channel, 0, 1);
     s.sendPostFader = t.send.postFader;
     s.stopSteps = t.muteMode == model::MuteMode::Steps;

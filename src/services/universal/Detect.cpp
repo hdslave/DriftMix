@@ -30,7 +30,7 @@ bool trackShowsUs(const Value& t)
 {
     using model::Track;
     if (anyOf(&t, {tag<&Track::midiFx>(), tag<&Track::directOut>(), tag<&Track::insertOrder>(), tag<&Track::sendB>(),
-                  tag<&Track::synthInput>()}))
+                  tag<&Track::synthInput>(), tag<&Track::eqLow>(), tag<&Track::eqMid>(), tag<&Track::eqHigh>()}))
         return true;
     // Not MASTER KEY FOLLOW (28): freesp16 writes its DIRECT OUT there (sources/Freesp16.cpp).
     if (anyOf(member(t, tag<&Track::playback>()), {tag<&model::Playback::grain>(), tag<&model::Playback::wave>()}))

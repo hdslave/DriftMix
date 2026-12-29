@@ -9,12 +9,18 @@
 
 namespace gui::screens
 {
-// Keep the mixer knobs in reach while choosing a project or changing DJ settings.
+// Identical performance banks on HOME, the mixer and both wave layouts.
+inline constexpr StripSpec kPerformanceStrip {
+    "DECK {track}", {"track.volume", "track.eqLow", "track.eqMid", "track.eqHigh", "deck.tempo", "project.masterVolume"},
+    1u << 5, {"track.pan", "send.amount", "track.sendB", "project.sendVolume", "project.sendBVolume",
+              "project.headphoneVolume"}, "SENDS {track}"};
+
+// Keep access to the pre/post tap and return routing while choosing projects or changing DJ settings.
 inline constexpr StripSpec kLiveMixStrip {
-    "DECK {track}", {"track.volume", "track.pan", "send.amount", "track.sendB", "project.headphoneVolume",
+    "DECK {track}", {"track.volume", "track.eqLow", "track.eqMid", "track.eqHigh", "project.headphoneVolume",
                      "project.masterVolume"}, 1u << 4,
-    {"send.postFader", "project.sendIntoMaster", "project.sendVolume", "project.sendBVolume",
-     "project.headphoneVolume", "project.masterVolume"}, "RETURNS"};
+    {"track.pan", "send.amount", "track.sendB", "send.postFader", "project.sendIntoMaster",
+     "project.headphoneVolume"}, "ROUTING {track}"};
 
 void registerHome(ScreenRegistry&, BodyRegistry&);
 void registerTrackMenu(ScreenRegistry&, BodyRegistry&);

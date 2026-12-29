@@ -396,6 +396,7 @@ void Shell::selectTrack(int t)
         hold->releaseHold();
     if (state_.lineReturnDeck && screens::lineRack(nav_.current().id))
         nav_.backTo("mixer.line");
+    eqDetents_.fill({});
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
     if (focus_.screen != "home" && focus_.screen != "trackSetting")
         restartTrackText_ = true;
@@ -464,6 +465,7 @@ void Shell::resolveStrip()
         return;
     strip_.enableNumberMotion(false, 0); // a new binding starts with its own value
     boundSource_ = source;
+    eqDetents_.fill({});
     boundShiftPage_ = shiftPage;
     boundShiftFine_ = shiftPage ? strip.shiftFine : 0;
     bound_.fill(nullptr);
@@ -504,6 +506,26 @@ bool Shell::hasPluginStrip()
         return false;
     resolveStrip();
     return std::ranges::any_of(boundKey_, [editor](auto key) { return editor->accepts(key); });
+}
+
+float Shell::EqDetent::step(float value, float proposed, int ticks, double now, std::uint16_t track) noexcept
+{
+    const int sign = ticks > 0 ? 1 : -1;
+    // An accelerated event may span several dB. Always land on flat first.
+    if ((value < 0 && proposed >= 0) || (value > 0 && proposed <= 0))
+    {
+        *this = {now + 140.0, sign, 2, track};
+        return 0;
+    }
+    // Absorb at most two more reports from the same sweep. A pause,
+    // reversal or deck change immediately restores normal response.
+    if (value == 0 && scope == track && sign == direction && now < untilMs && remaining > 0)
+    {
+        --remaining;
+        return 0;
+    }
+    *this = {};
+    return proposed;
 }
 
 void Shell::turnEncoder(int n0, int detents, double nowMs)
@@ -553,7 +575,17 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         values_->turnStepLocks(key, scope, state_.heldPatternSteps(), *spec, detents, fine);
     }
     else
-        values_->set(key, scope, spec->step(values_->get(key, scope), detents, fine));
+    {
+        const float value = values_->get(key, scope);
+        float next = spec->step(value, detents, fine);
+        if (key == "track.eqLow" || key == "track.eqMid" || key == "track.eqHigh")
+        {
+            next = eqDetents_[n].step(value, next, detents, nowMs, scope);
+            if (next == value)
+                return; // no redundant edits or messages to the audio thread at the stop
+        }
+        values_->set(key, scope, next);
+    }
     touchedMs_[n] = nowMs;
     strip_.lastTouchMs = nowMs;
     changedSinceFrame_ = true;

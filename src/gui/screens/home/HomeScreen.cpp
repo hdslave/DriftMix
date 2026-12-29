@@ -30,10 +30,6 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr int kTracks = base::kTracks;
 
-constexpr StripSpec kHomeStrip {"DECK {track}",
-    {"track.volume", "track.pan", "deck.tempo", "send.amount", "track.sendB", "project.masterVolume"},
-    1u << 5, {"track.volume", "track.pan", "deck.tempo", "project.sendVolume", "project.sendBVolume",
-              "project.headphoneVolume"}, "RETURNS"};
 constexpr StripSpec kHomeThruStrip {"TRACK {track}", {"track.volume", "track.pan", "", "", "", "track.triggerMode"}};
 constexpr StripSpec kHomeDeckStrip {"TRACK {track}", {"track.volume", "track.pan", "deck.tempo", "send.amount", "", ""}};
 constexpr StripSpec kHomeMidiStrip {
@@ -316,7 +312,7 @@ void registerHome(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = {},
                             .bodyComponent = "DeckConsole",
-                            .strip = kHomeStrip,
+                            .strip = kPerformanceStrip,
                             .alignToPads = true});
 }
 } // namespace gui::screens
