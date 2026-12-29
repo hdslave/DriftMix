@@ -481,6 +481,78 @@ TEST_CASE("DriftMix sums stereo returns on the right side of master FX and keeps
     }
 }
 
+TEST_CASE("DriftMix crossfades moving returns around one master FX call per block", "[driftmix][bus-order]")
+{
+    using engine::mix::GainRamp;
+    using engine::mix::GlobalParam;
+    constexpr int frames = base::kBlockFrames;
+    constexpr int fade = static_cast<int>(base::kEngineRate / 100);
+    FourDecks mix;
+    ReturnProbe a, b, master;
+    a.gain = 0.375f;
+    b.gain = -0.5f;
+    master.gain = 0.625f;
+    mix.hooks.sendFx = &a;
+    mix.hooks.sendBFx = &b;
+    mix.hooks.masterFx = &master;
+    mix.b.activeTracks = 1;
+    auto strip = mix.mixer.strip(0, 0);
+    strip.send = 93;
+    strip.sendB = 119;
+    mix.mixer.setStrip(0, 0, strip, 0);
+    mix.mixer.setGlobal(GlobalParam::SendIntoMaster, 0);
+    mix.mixer.setGlobal(GlobalParam::SendReturnVolume, 100);
+    mix.mixer.setGlobal(GlobalParam::SendBReturnVolume, 100);
+    mix.mixer.prepare(base::kEngineRate, frames);
+
+    GainRamp route, levelA, levelB;
+    route.reset(0);
+    levelA.reset(1);
+    levelB.reset(1);
+    for (int block = 0; block < 16; ++block)
+    {
+        CAPTURE(block);
+        // Reverse the route mid-fade, then let it settle. Move both returns at different sample offsets.
+        const float serial = block < 3 || block >= 8 ? 1.0f : 0.0f;
+        const int volA = (block * 37) % 128, volB = 127 - volA;
+        mix.mixer.setGlobal(GlobalParam::SendIntoMaster, serial, 7);
+        mix.mixer.setGlobal(GlobalParam::SendReturnVolume, static_cast<float>(volA), 63);
+        mix.mixer.setGlobal(GlobalParam::SendBReturnVolume, static_cast<float>(volB), 19);
+        route.setTarget<fade>(serial, 7);
+        levelA.setTarget(dsp::GainLaw::gain(volA), 63);
+        levelB.setTarget(dsp::GainLaw::gain(volB), 19);
+        float split[frames], gainA[frames], gainB[frames];
+        route.fill(split, frames);
+        levelA.fill(gainA, frames);
+        levelB.fill(gainB, frames);
+        for (int i = 0; i < frames; ++i)
+        {
+            mix.b.track[0].l[i] = static_cast<float>(i - 31) / 83.0f;
+            mix.b.track[0].r[i] = static_cast<float>(19 - i) / 127.0f;
+        }
+        mix.mixer.processTracks(mix.b, mix.hooks);
+        const auto dry = mix.b.mainBus, sendA = mix.b.sendBus, sendB = mix.b.sendBBus;
+        engine::StereoBlock expected {}, wet {};
+        for (int i = 0; i < frames; ++i)
+        {
+            wet.l[i] = sendA.l[i] * a.gain * gainA[i] + sendB.l[i] * b.gain * gainB[i];
+            wet.r[i] = sendA.r[i] * a.gain * gainA[i] + sendB.r[i] * b.gain * gainB[i];
+            const auto sum = [&](float main, float fx) {
+                return (main + fx * split[i]) * master.gain + fx * (1.0f - split[i]);
+            };
+            expected.l[i] = sum(dry.l[i], wet.l[i]);
+            expected.r[i] = sum(dry.r[i], wet.r[i]);
+        }
+        mix.mixer.processSend(mix.b, mix.hooks);
+        mix.mixer.processMaster(mix.b, mix.hooks);
+        REQUIRE(master.calls == block + 1);
+        REQUIRE(std::memcmp(expected.l, mix.b.master.l, sizeof expected.l) == 0);
+        REQUIRE(std::memcmp(expected.r, mix.b.master.r, sizeof expected.r) == 0);
+        REQUIRE(std::memcmp(wet.l, mix.mixer.sendReturn().l, sizeof wet.l) == 0);
+        REQUIRE(std::memcmp(wet.r, mix.mixer.sendReturn().r, sizeof wet.r) == 0);
+    }
+}
+
 TEST_CASE("DriftMix sends have independent input, gain, off state and tails", "[driftmix]")
 {
     using engine::mix::GlobalParam;

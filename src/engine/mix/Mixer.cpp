@@ -56,33 +56,31 @@ StripParams sanitise(StripParams p) noexcept
     return p;
 }
 
-// dst = src × ramp (in place when dst == src); skips the multiply when the ramp is idle at exactly 1.
-void applyGain(GainRamp& g, float* gainBuf, float* dstL, float* dstR, const float* srcL, const float* srcR) noexcept
+// The master, output trim and send B run in place. Keep their common unity path out of the block loops.
+void applyGain(GainRamp& g, float* gainBuf, StereoBlock& dst, const StereoBlock& src) noexcept
 {
     if (g.idle())
     {
         const float v = g.current();
         if (v == 1.0f)
         {
-            if (dstL != srcL)
-            {
-                std::memcpy(dstL, srcL, sizeof(float) * kN);
-                std::memcpy(dstR, srcR, sizeof(float) * kN);
-            }
+            if (&dst != &src)
+                std::memcpy(&dst, &src, sizeof(StereoBlock));
             return;
         }
-        dsp::scale(dstL, srcL, v, kN);
-        dsp::scale(dstR, srcR, v, kN);
+        dsp::scale(dst.l, src.l, v, kN);
+        dsp::scale(dst.r, src.r, v, kN);
         return;
     }
     g.fill(gainBuf, kN);
-    if (dstL != srcL)
+    using base::simd::F32x4;
+    static_assert(kN % 4 == 0);
+    for (int i = 0; i < kN; i += 4)
     {
-        std::memcpy(dstL, srcL, sizeof(float) * kN);
-        std::memcpy(dstR, srcR, sizeof(float) * kN);
+        const auto gain = F32x4::load(gainBuf + i);
+        (F32x4::load(src.l + i) * gain).store(dst.l + i);
+        (F32x4::load(src.r + i) * gain).store(dst.r + i);
     }
-    dsp::multiply(dstL, gainBuf, kN);
-    dsp::multiply(dstR, gainBuf, kN);
 }
 
 void storeMeter(MeterBlock& m, int index, const kernels::StereoMeter& v) noexcept
@@ -1078,6 +1076,27 @@ void processBusFx(BusInsert& effect, StereoBlock& block, std::uint64_t& invalid)
     if (const unsigned repaired = kernels::clearNonFinite(block.l, block.r))
         invalid += repaired;
 }
+
+APP_NOINLINE void crossfadeReturn(StereoBlock& m, const StereoBlock& dry, const StereoBlock& wet, const float* ramp,
+                                  BusInsert& effect, std::uint64_t& invalid) noexcept
+{
+    // Split the return around one live master processor so delay lines and other FX tails keep advancing once.
+    using base::simd::F32x4;
+    static_assert(kN % 4 == 0);
+    for (int i = 0; i < kN; i += 4)
+    {
+        const auto gain = F32x4::load(ramp + i);
+        addProduct(F32x4::load(dry.l + i), F32x4::load(wet.l + i), gain).store(m.l + i);
+        addProduct(F32x4::load(dry.r + i), F32x4::load(wet.r + i), gain).store(m.r + i);
+    }
+    processBusFx(effect, m, invalid);
+    for (int i = 0; i < kN; i += 4)
+    {
+        const auto gain = F32x4::splat(1.0f) - F32x4::load(ramp + i);
+        addProduct(F32x4::load(m.l + i), F32x4::load(wet.l + i), gain).store(m.l + i);
+        addProduct(F32x4::load(m.r + i), F32x4::load(wet.r + i), gain).store(m.r + i);
+    }
+}
 } // namespace
 
 void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
@@ -1092,7 +1111,7 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
             b.sendBus.clear();
         sendUsed_ = true;
         processBusFx(*h.sendFx, b.sendBus, invalidSend_);
-        applyGain(returnRamp_, busGain_, return_.l, return_.r, b.sendBus.l, b.sendBus.r);
+        applyGain(returnRamp_, busGain_, return_, b.sendBus);
     }
     else
         returnRamp_.fill(nullptr, kN);
@@ -1101,7 +1120,7 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
         if (! b.sendBActive)
             b.sendBBus.clear();
         processBusFx(*h.sendBFx, b.sendBBus, invalidSendB_);
-        applyGain(returnBRamp_, busGain_, b.sendBBus.l, b.sendBBus.r, b.sendBBus.l, b.sendBBus.r);
+        applyGain(returnBRamp_, busGain_, b.sendBBus, b.sendBBus);
         if (! b.sendActive)
             return_.clear();
         dsp::add(return_.l, b.sendBBus.l, kN);
@@ -1166,19 +1185,8 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     auto& m = b.master;
     if (! returnRoute_.idle() && h.masterFx != nullptr && wet != nullptr)
     {
-        // Split the return around one live master processor so delay lines and other FX tails keep advancing once.
         returnRoute_.fill(busGain_, kN);
-        for (int i = 0; i < kN; ++i)
-        {
-            m.l[i] = b.mainBus.l[i] + wet->l[i] * busGain_[i];
-            m.r[i] = b.mainBus.r[i] + wet->r[i] * busGain_[i];
-        }
-        processBusFx(*h.masterFx, m, invalidMaster_);
-        for (int i = 0; i < kN; ++i)
-        {
-            m.l[i] += wet->l[i] * (1.0f - busGain_[i]);
-            m.r[i] += wet->r[i] * (1.0f - busGain_[i]);
-        }
+        crossfadeReturn(b.master, b.mainBus, *wet, busGain_, *h.masterFx, invalidMaster_);
     }
     else
     {
@@ -1210,7 +1218,7 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     }
     if (xyTracks_ == 0 && h.xyFx != nullptr) // XY FX (freesp16): the whole bus as it reaches the master fader
         h.xyFx->process(m.l, m.r);
-    applyGain(masterRamp_, busGain_, m.l, m.r, m.l, m.r);
+    applyGain(masterRamp_, busGain_, m, m);
     if (b.auxActive) // post-master additions (preview, metronome)
     {
         dsp::add(m.l, b.aux.l, kN);
@@ -1225,7 +1233,7 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
         limiter_.process(m.l, m.r, kN);
     storeMeter(meters_, kMeterMaster, kernels::meter(m.l, m.r, kN, sumSquares_));
     if (trimInMaster_) // MIX-060 output trim (main); otherwise the output stage trims every output
-        applyGain(trimRamp_, busGain2_, m.l, m.r, m.l, m.r);
+        applyGain(trimRamp_, busGain2_, m, m);
     else
         trimRamp_.fill(nullptr, kN); // keep the ramp's state (global() / a later setTrimInMaster(true))
 }
