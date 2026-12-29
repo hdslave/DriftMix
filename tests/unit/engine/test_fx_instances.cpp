@@ -445,7 +445,7 @@ TEST_CASE("fx.instances: a type released and chosen again within the resend time
     engine::bridge::EngineBridge bridge(*e);
     using engine::bridge::FxMsg;
     using engine::bridge::FxOp;
-    const int slot = engine::fxbank::insertSlot(5, 1);
+    const int slot = engine::fxbank::insertSlot(2, 1);
     const int dist = typeOf(e->fx().slot(slot), "distortion");
     REQUIRE(dist >= 0);
     auto type = [&](int t)

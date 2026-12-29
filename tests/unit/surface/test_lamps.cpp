@@ -213,11 +213,10 @@ TEST_CASE("the pad ladder: MUTE LED BRIGHTNESS lights a muted pad at its own lev
 TEST_CASE("lamp frame: pads by track, mode keys one-hot, REC / PLAY, the step entry bar")
 {
     Rig r;
-    // Tracks without a sample are empty: give two of them a type that needs none (THRU).
-    r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                   base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}), 1.0));
-    r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                   base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1}), 1.0));
+    auto project = model::newSamplerProject();
+    for (int t = 0; t < 2; ++t)
+        project->scenes[0].tracks[static_cast<std::size_t>(t)].playback.sample = "kick";
+    r.bus.replaceProject(std::move(project));
     r.perf.toggleMute(0, 1);
     r.perf.toggleMute(0, 3); // an empty track muted
     auto f = r.frame();
@@ -398,7 +397,7 @@ TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layo
     Rig r;
     auto project = model::newProject();
     auto& track = project->scenes[0].tracks[0];
-    track.type = model::TrackType::Midi;
+    track.type = model::TrackType::Plugin;
     track.midiScale.position = 1;
     r.bus.replaceProject(std::move(project));
     r.tap(Control::PadModeScale);
@@ -406,21 +405,21 @@ TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layo
     LampFeed feed;
     feed.scaleScene = 0;
     feed.scaleTrack = 0;
-    feed.scaleHitMs[4] = 100.0;
+    feed.scaleHitMs[2] = 100.0;
     LampFrame f;
     r.router.lamps(f, feed, 100.0);
-    CHECK(f[Control::Pad5].mode == LampMode::Flash);
-    CHECK(resolve(f[Control::Pad5], 100.0).rgb == lampcolour::white);
-    CHECK(f[Control::Pad9].mode == LampMode::On); // chromatic root in area +1
+    CHECK(f[Control::Pad3].mode == LampMode::Flash);
+    CHECK(resolve(f[Control::Pad3], 100.0).rgb == lampcolour::white);
+    CHECK(f[Control::Pad9].mode == LampMode::Off); // the next root lies outside the active pads
     CHECK(f[Control::Pad1].mode == LampMode::Dim);
 
     feed.scaleTrack = 1;
     r.router.lamps(f, feed, 100.0);
-    CHECK(f[Control::Pad5].mode == LampMode::Dim);
+    CHECK(f[Control::Pad3].mode == LampMode::Dim);
     feed.scaleTrack = 0;
     feed.scaleScene = 1;
     r.router.lamps(f, feed, 100.0);
-    CHECK(f[Control::Pad5].mode == LampMode::Dim);
+    CHECK(f[Control::Pad3].mode == LampMode::Dim);
 }
 
 // PAD TRIG FLASH (requested: "toggle to have pad led flash when triggered like on stock"): the engine's per-track hit
@@ -459,9 +458,10 @@ TEST_CASE("PAD TRIG FLASH: a moved hit counter starts a flash; the baseline and 
 TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-flash]")
 {
     Rig r;
-    for (int t : {0, 1, 2}) // tracks without a sample are empty: a type that needs none (THRU)
-        r.bus.execute(std::make_unique<edit::SetParam>(
-            params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {t}), 1.0));
+    auto project = model::newSamplerProject();
+    for (int t = 0; t < 3; ++t)
+        project->scenes[0].tracks[static_cast<std::size_t>(t)].playback.sample = "kick";
+    r.bus.replaceProject(std::move(project));
     r.perf.toggleMute(0, 1);
     LampFeed feed;
     for (int t : {0, 1, 2, 3}) // 1 selected, 2 muted, 3 dim, 4 empty
@@ -487,7 +487,7 @@ TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-f
     CHECK(resolve(f[Control::Pad3], 100.0 + kFlashMs).rgb == ledColour(2)); // back to its own colour
     CHECK(f[Control::Pad2].mode == LampMode::Off); // muted
     CHECK(f[Control::Pad4].mode == LampMode::Dim); // empty: plays nothing, no flash
-    CHECK(f[Control::Pad5].mode == LampMode::Dim); // not triggered
+    CHECK(f[Control::Pad5].mode == LampMode::Off); // inactive
 
     r.tap(Control::PadModeMute);
     CHECK(lamps(true)[Control::Pad3].mode == LampMode::Flash);

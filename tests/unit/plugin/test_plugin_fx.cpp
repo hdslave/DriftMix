@@ -37,7 +37,7 @@ using P = ClapFixtureProbe;
 
 namespace
 {
-constexpr int kTrack = 4;
+constexpr int kTrack = 2;
 constexpr clap_id kGain = 42;
 const int kFx1 = engine::fxbank::insertSlot(kTrack, 0), kFx2 = engine::fxbank::insertSlot(kTrack, 1);
 constexpr int kMaster = engine::fxbank::kMasterSlot;

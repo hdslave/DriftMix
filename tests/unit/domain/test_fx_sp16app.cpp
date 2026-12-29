@@ -20,7 +20,7 @@ TEST_CASE("domain: the SP-16 APP effects in all FX slots", "[domain][fx]")
                    model::EffectType::PlateReverb})
     {
         INFO("type " << static_cast<int>(t));
-        edit::CommandBus bus;
+        edit::CommandBus bus {model::newSamplerProject()};
         for (int slot = 0; slot < base::kFxSlotCount; ++slot)
         {
             CHECK(domain::fxTypeAllowed(slot, t));

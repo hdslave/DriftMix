@@ -100,16 +100,16 @@ TEST_CASE("mute memory: the performer's mutes and solos follow the memory; witho
     CHECK_FALSE(scene0(bus).tracks[1].mute);
     CHECK(scene0(bus).patterns[0].trackMutes[1]);
     CHECK(perf.track(0, 1).muted);
-    CHECK(perf.toggleSolo(0, 4));
-    CHECK(scene0(bus).patterns[0].trackSolos[4]);
+    CHECK(perf.toggleSolo(0, 2));
+    CHECK(scene0(bus).patterns[0].trackSolos[2]);
     CHECK(perf.anySolo(0));
     perf.observe(true, 0, 1, 2); // pattern 2 plays: its own mutes and solos (none)
     CHECK_FALSE(perf.track(0, 1).muted);
-    CHECK_FALSE(perf.track(0, 4).soloed);
+    CHECK_FALSE(perf.track(0, 2).soloed);
     CHECK_FALSE(perf.anySolo(0));
-    CHECK(perf.muteOthers(0, 7)); // pattern 2: every track but 8
+    CHECK(perf.muteOthers(0, 3)); // pattern 2: every track but 4
     for (int t = 0; t < base::kTracks; ++t)
-        CHECK(scene0(bus).patterns[1].trackMutes[static_cast<std::size_t>(t)] == (t != 7));
+        CHECK(scene0(bus).patterns[1].trackMutes[static_cast<std::size_t>(t)] == (base::deckIndex(t) && t != 3));
     CHECK(scene0(bus).patterns[0].trackMutes[1]); // pattern 1 kept its own
     CHECK_FALSE(scene0(bus).patterns[0].trackMutes[0]);
     perf.observe(true, 0, 0, 3);

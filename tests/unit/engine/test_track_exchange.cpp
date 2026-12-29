@@ -60,7 +60,7 @@ struct Rig
         return x;
     }();
     std::unique_ptr<EngineBridge> b = std::make_unique<EngineBridge>(*e);
-    std::unique_ptr<model::Project> p = model::newProject();
+    std::unique_ptr<model::Project> p = model::newSamplerProject();
     dsp::SampleBuffer* bufA = dc(0.25f);
     dsp::SampleBuffer* bufB = dc(0.5f);
 

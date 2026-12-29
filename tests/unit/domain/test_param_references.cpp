@@ -19,7 +19,7 @@ namespace
 using domain::plugins::PluginPlace;
 constexpr const char* kSynth = "org.example.synth";
 constexpr const char* kGain = "org.example.gain";
-constexpr int kScene = 1, kTrack = 6, kPattern = 3;
+constexpr int kScene = 1, kTrack = 2, kPattern = 3;
 constexpr std::uint32_t kGone = 10, kKept = 11;
 
 model::MidiLearn link(const char* param, const char* plugin, std::uint32_t id, int track)

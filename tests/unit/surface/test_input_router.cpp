@@ -124,7 +124,7 @@ struct Rig
         return e;
     }();
     engine::bridge::EngineBridge bridge {*engine};
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::Performer perf {bus, &bridge};
     FakeShell shell;
     surface::InputRouter router {perf, shell};
@@ -417,16 +417,16 @@ TEST_CASE("PLAY mode: a pad plays its track and the selection stays, as on the s
     Rig r;
     r.shell.selected = 2; // track 3, selected on the screen
     r.router.frame(r.now);
-    r.press(Control::Pad5, 90);
+    r.press(Control::Pad4, 90);
     CHECK(r.shell.selected == 2);
-    CHECK(r.playedTracks() == std::vector<int> {4});
-    CHECK(r.shell.hits == std::vector<int> {4}); // the HOME flash still marks the pad's track
-    r.release(Control::Pad5);
+    CHECK(r.playedTracks() == std::vector<int> {3});
+    CHECK(r.shell.hits == std::vector<int> {3}); // the HOME flash still marks the pad's track
+    r.release(Control::Pad4);
     CHECK(r.bridge.dropped() == 0);
     CHECK(r.shell.forwarded.empty()); // the pads are the surface's
-    r.ev(Kind::Press, Control::Pad9, 100, hal::kSourceMidi); // a MIDI controller's pad: the same
-    CHECK(r.playedTracks() == std::vector<int> {8});
-    r.ev(Kind::Release, Control::Pad9, 0, hal::kSourceMidi);
+    r.ev(Kind::Press, Control::Pad2, 100, hal::kSourceMidi); // a MIDI controller's pad: the same
+    CHECK(r.playedTracks() == std::vector<int> {1});
+    r.ev(Kind::Release, Control::Pad2, 0, hal::kSourceMidi);
     CHECK(r.shell.selected == 2);
     runBlocks(*r.engine, 1);
     CHECK(r.engine->router().padState().selected == 2);
@@ -440,20 +440,20 @@ TEST_CASE("Only TRACK mode's pads select: PLAY, SCALE and MUTE keep the selected
         CAPTURE(silent);
         Rig r;
         r.silent(silent);
-        r.shell.selected = 5;
+        r.shell.selected = 0;
         r.router.frame(r.now);
         r.tap(Control::Pad2); // PLAY
-        CHECK(r.shell.selected == 5);
+        CHECK(r.shell.selected == 0);
         r.tap(Control::PadModeScale);
         REQUIRE(r.router.pads().mode() == PadMode::Scale);
-        r.tap(Control::Pad11);
-        CHECK(r.shell.selected == 5);
+        r.tap(Control::Pad3);
+        CHECK(r.shell.selected == 0);
         r.tap(Control::PadModeScale); // off
         r.tap(Control::PadModeMute);
         REQUIRE(r.router.pads().mode() == PadMode::Mute);
-        r.tap(Control::Pad12);
-        CHECK(r.track(11).mute);
-        CHECK(r.shell.selected == 5);
+        r.tap(Control::Pad4);
+        CHECK(r.track(3).mute);
+        CHECK(r.shell.selected == 0);
         r.tap(Control::PadModeMute); // off
         r.tap(Control::PadModeTrack);
         REQUIRE(r.router.pads().mode() == PadMode::Track);
@@ -461,7 +461,7 @@ TEST_CASE("Only TRACK mode's pads select: PLAY, SCALE and MUTE keep the selected
         CHECK(r.shell.selected == 2); // TRACK mode selects (and at SILENT makes no sound)
         r.tap(Control::PadModeTrack); // off: PLAY
         REQUIRE(r.router.pads().mode() == PadMode::Play);
-        r.tap(Control::Pad8);
+        r.tap(Control::Pad1);
         CHECK(r.shell.selected == 2);
         CHECK(r.shell.forwarded.empty());
     }
@@ -496,14 +496,14 @@ TEST_CASE("TRACK selects without playing and MUTE affects only mixer channels", 
     CHECK(r.engine->router().padState().mode == engine::notes::PadMode::Play);
 }
 
-TEST_CASE("MUTE held: the pads toggle solos and the release restores the mode the press found")
+TEST_CASE("MUTE held: the pads toggle mutes and the release restores the mode the press found")
 {
     Rig r;
     r.tap(Control::PadModeTrack);
     r.press(Control::PadModeMute);
     CHECK(r.router.pads().muteHeld());
     r.tap(Control::Pad4);
-    CHECK(r.track(3).solo);
+    CHECK(r.track(3).mute);
     CHECK(r.playedTracks().empty());
     r.release(Control::PadModeMute);
     CHECK(r.router.pads().mode() == PadMode::Track);
@@ -512,11 +512,12 @@ TEST_CASE("MUTE held: the pads toggle solos and the release restores the mode th
     CHECK(r.router.pads().mode() == PadMode::Mute);
 }
 
-TEST_CASE("SLICE is refused on a MIDI track and ends when one becomes selected (manual p.49)")
+TEST_CASE("SLICE is refused on a plug-in track and ends when one becomes selected")
 {
     Rig r;
     r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                   base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {2}), 2.0));
+                                                   base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {2}),
+                                                   static_cast<double>(model::TrackType::Plugin)));
     r.shell.selected = 2;
     r.tap(Control::PadModeSlice);
     CHECK(r.router.pads().mode() == PadMode::Play);
@@ -527,10 +528,10 @@ TEST_CASE("SLICE is refused on a MIDI track and ends when one becomes selected (
     // frame tick posts the selection made on the screen long before a hit in practice).
     r.router.frame(r.now);
     runBlocks(*r.engine, 1);
-    r.press(Control::Pad9); // SLICE: the pad plays the selected track, the selection stays
+    r.press(Control::Pad4); // SLICE: the pad plays the selected track, the selection stays
     CHECK(r.shell.selected == 0);
     CHECK(r.playedTracks() == std::vector<int> {0});
-    r.release(Control::Pad9);
+    r.release(Control::Pad4);
     r.shell.selected = 2; // selected on the screen
     r.router.frame(r.now);
     CHECK(r.router.pads().mode() == PadMode::Play);
@@ -586,14 +587,14 @@ TEST_CASE("TRACK + pad selects that track silently and keeps the pad mode, in ev
     r.press(Control::PadModeTrack);
     CHECK(r.router.pads().trackHeld());
     CHECK(r.router.pads().mode() == start); // nothing switches on the press
-    r.press(Control::Pad6, 120);
-    CHECK(r.shell.selected == 5);
+    r.press(Control::Pad2, 120);
+    CHECK(r.shell.selected == 1);
     CHECK(padEvents(r) == 0); // no note (PLAY, TRACK, SCALE; MUTE and SLICE by the checks below)
     CHECK(r.shell.hits.empty()); // no HOME flash
     CHECK(r.shell.slices.empty());
-    r.release(Control::Pad6);
-    r.tap(Control::Pad11);
-    CHECK(r.shell.selected == 10);
+    r.release(Control::Pad2);
+    r.tap(Control::Pad4);
+    CHECK(r.shell.selected == 3);
     r.release(Control::PadModeTrack);
     CHECK_FALSE(r.router.pads().trackHeld());
     CHECK(r.router.pads().mode() == start); // the release after a pad is not the mode key
@@ -601,12 +602,12 @@ TEST_CASE("TRACK + pad selects that track silently and keeps the pad mode, in ev
     for (int t = 0; t < 16; ++t)
         CHECK_FALSE(r.track(t).mute); // MUTE mode: TRACK + pad does not toggle a mute
     runBlocks(*r.engine, 1);
-    CHECK(r.engine->router().padState().selected == 10);
+    CHECK(r.engine->router().padState().selected == 3);
     CHECK(static_cast<int>(r.engine->router().padState().mode) == static_cast<int>(start));
 
     // Let go: the pads are the mode's again (only TRACK mode's select; PLAY keeps the selection, as on the unit).
     r.press(Control::Pad3);
-    CHECK(r.shell.selected == (start == PadMode::Track ? 2 : 10));
+    CHECK(r.shell.selected == (start == PadMode::Track ? 2 : 3));
     r.release(Control::Pad3);
 }
 
@@ -648,7 +649,7 @@ TEST_CASE("TRACK alone is still the mode key, on its release; another mode key i
     CHECK(r.router.pads().mode() == PadMode::Scale);
 }
 
-TEST_CASE("TRACK + pad: SHIFT, PATTERN and MUTE held with it; SLICE still ends on a MIDI track (manual p.49)",
+TEST_CASE("TRACK + pad: SHIFT, PATTERN and MUTE held with it; SLICE still ends on a plug-in track",
           "[track-select]")
 {
     Rig r;
@@ -663,35 +664,36 @@ TEST_CASE("TRACK + pad: SHIFT, PATTERN and MUTE held with it; SLICE still ends o
     r.release(Control::PadModeTrack);
     CHECK(r.router.pads().mode() == PadMode::Play);
 
-    r.perf.toggleStep(0, 0, 6, 0);
-    REQUIRE(r.perf.stepTrig(0, 0, 6, 0) == 1);
+    r.perf.toggleStep(0, 0, 1, 0);
+    REQUIRE(r.perf.stepTrig(0, 0, 1, 0) == 1);
     r.press(Control::Pattern);
     r.press(Control::PadModeTrack);
-    r.tap(Control::Pad7); // PATTERN + pad clears, and TRACK stays a modifier
+    r.tap(Control::Pad2); // PATTERN + pad clears, and TRACK stays a modifier
     r.release(Control::PadModeTrack);
     r.release(Control::Pattern);
-    CHECK(r.perf.stepTrig(0, 0, 6, 0) == 0);
+    CHECK(r.perf.stepTrig(0, 0, 1, 0) == 0);
     CHECK(r.router.pads().mode() == PadMode::Play);
     CHECK(r.shell.selected == 3);
 
     r.press(Control::PadModeTrack);
     r.press(Control::PadModeMute);
-    r.tap(Control::Pad5); // MUTE held: the pad solos (the MUTE row comes first)
+    r.tap(Control::Pad3); // MUTE held: the pad mutes (the MUTE row comes first)
     r.release(Control::PadModeMute);
     r.release(Control::PadModeTrack);
-    CHECK(r.track(4).solo);
+    CHECK(r.track(2).mute);
     CHECK(r.shell.selected == 3);
     CHECK(r.router.pads().mode() == PadMode::Play); // the mute gesture puts back the mode; TRACK's release is no tap
 
     r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                   base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {8}), 2.0));
+                                                   base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}),
+                                                   static_cast<double>(model::TrackType::Plugin)));
     r.tap(Control::PadModeSlice);
     REQUIRE(r.router.pads().mode() == PadMode::Slice);
     r.press(Control::PadModeTrack);
     r.tap(Control::Pad2); // an audio track: SLICE stays
     CHECK(r.router.pads().mode() == PadMode::Slice);
-    r.tap(Control::Pad9); // the MIDI track: SLICE cannot be used there
-    CHECK(r.shell.selected == 8);
+    r.tap(Control::Pad1); // the plug-in track: SLICE cannot be used there
+    CHECK(r.shell.selected == 0);
     CHECK(r.router.pads().mode() == PadMode::Play);
     r.release(Control::PadModeTrack);
     CHECK(r.router.pads().mode() == PadMode::Play);
@@ -726,8 +728,8 @@ TEST_CASE("TRACK + pad under OVER 1sec: a pad cancels the pending switch, and un
     r.now += 1000;
     r.router.frame(r.now);
     CHECK(r.router.pads().mode() == PadMode::Track); // held long enough: the mode key
-    r.tap(Control::Pad5);
-    CHECK(r.shell.selected == 4);
+    r.tap(Control::Pad4);
+    CHECK(r.shell.selected == 3);
     CHECK(r.router.pads().mode() == PadMode::Scale); // a pad after it: back to the mode the press found
     CHECK(padEvents(r) == 0);
     r.release(Control::PadModeTrack);
@@ -749,7 +751,7 @@ TEST_CASE("TRACK + pad under OVER 1sec: a pad cancels the pending switch, and un
     r.router.frame(r.now);
     r.release(Control::PadModeSlice);
     REQUIRE(r.router.pads().mode() == PadMode::Slice);
-    r.tap(Control::Pad6); // SLICE switched after TRACK did: the pad does not undo it
+    r.tap(Control::Pad2); // SLICE switched after TRACK did: the pad does not undo it
     r.release(Control::PadModeTrack);
     CHECK(r.router.pads().mode() == PadMode::Slice);
 }
@@ -761,18 +763,18 @@ TEST_CASE("TRACK + pad while a popup takes the pads selects without the popup's 
     r.silent();
     r.shell.capture = surface::kCapturePads; // TO PAD: its pad would send the slice
     r.press(Control::PadModeTrack);
-    r.tap(Control::Pad12);
-    CHECK(r.shell.selected == 11);
+    r.tap(Control::Pad1);
+    CHECK(r.shell.selected == 0);
     r.press(Control::Pattern); // PATTERN + pad and MUTE + pad leave a pad-taking popup its pad: TRACK still selects
-    r.tap(Control::Pad13);
+    r.tap(Control::Pad3);
     r.release(Control::Pattern);
-    CHECK(r.shell.selected == 12);
+    CHECK(r.shell.selected == 2);
     CHECK(r.router.steps().mode() == surface::KeyMode::Off); // the pad was the PATTERN hold's too: no mode change
     r.press(Control::PadModeMute);
-    r.tap(Control::Pad14);
+    r.tap(Control::Pad4);
     r.release(Control::PadModeMute);
-    CHECK(r.shell.selected == 13);
-    CHECK_FALSE(r.track(13).solo);
+    CHECK(r.shell.selected == 3);
+    CHECK_FALSE(r.track(3).solo);
     CHECK(r.router.pads().mode() == PadMode::Play); // the same for MUTE: its release is not the mode key
     for (const auto& e : r.shell.forwarded)
         CHECK(e.kind != Kind::Press); // the popup gets the releases only (it ends nothing of its own)
@@ -802,7 +804,7 @@ TEST_CASE("a screen without TRACK mode (SAMPLING/EDIT): TRACK mode ends on entry
     r.silent(silent);
     const auto enter = [&r] { r.shell.capture = surface::kCaptureRec | surface::kNoTrackMode; };
     const auto mode = [&r] { return r.router.pads().mode(); };
-    r.shell.selected = 8;
+    r.shell.selected = 0;
     r.tap(Control::PadModeTrack);
     REQUIRE(mode() == PadMode::Track);
     enter(); // the event that opened the screen, with no frame in between
@@ -810,32 +812,32 @@ TEST_CASE("a screen without TRACK mode (SAMPLING/EDIT): TRACK mode ends on entry
     CHECK(mode() == PadMode::Play);
     CHECK(r.perf.padMode() == PadMode::Play);
 
-    r.press(Control::Pad5);
-    CHECK(r.playedTracks() == std::vector<int> {4}); // its own track, not the selected one
-    r.release(Control::Pad5);
-    CHECK(r.shell.selected == 8);
+    r.press(Control::Pad4);
+    CHECK(r.playedTracks() == std::vector<int> {3}); // its own track, not the selected one
+    r.release(Control::Pad4);
+    CHECK(r.shell.selected == 0);
     r.tap(Control::PadModeTrack);
     CHECK(mode() == PadMode::Play);
     r.press(Control::PadModeTrack); // TRACK held: no TRACK + pad here, at SILENT either
-    r.press(Control::Pad6);
-    CHECK(r.playedTracks() == std::vector<int> {5});
-    r.release(Control::Pad6);
+    r.press(Control::Pad2);
+    CHECK(r.playedTracks() == std::vector<int> {1});
+    r.release(Control::Pad2);
     r.release(Control::PadModeTrack);
     CHECK(mode() == PadMode::Play);
-    CHECK(r.shell.selected == 8);
+    CHECK(r.shell.selected == 0);
     for (const auto& e : r.shell.forwarded)
         CHECK_FALSE(hal::isPad(e.control)); // the screen never sees them
 
     r.tap(Control::PadModeMute); // the other modes work as on any screen
     CHECK(mode() == PadMode::Mute);
-    r.tap(Control::Pad7);
-    CHECK(r.track(6).mute);
-    CHECK(r.shell.selected == 8);
+    r.tap(Control::Pad3);
+    CHECK(r.track(2).mute);
+    CHECK(r.shell.selected == 0);
     r.tap(Control::PadModeScale);
     CHECK(mode() == PadMode::Scale);
     runBlocks(*r.engine, 1); // the mode reaches the engine before the pad
     r.press(Control::Pad3);
-    CHECK(r.playedTracks() == std::vector<int> {8}); // the selected track's scale
+    CHECK(r.playedTracks() == std::vector<int> {0}); // the selected track's scale
     r.release(Control::Pad3);
     r.tap(Control::PadModeSlice);
     CHECK(mode() == PadMode::Slice);
@@ -914,7 +916,7 @@ TEST_CASE("a screen without TRACK mode: nothing begun before it brings TRACK bac
         enter();
         r.tap(Control::Pad3);
         r.release(Control::PadModeMute);
-        CHECK(r.track(2).solo);
+        CHECK(r.track(2).mute);
         CHECK(mode() == PadMode::Play);
         CHECK(r.perf.padMode() == PadMode::Play);
     }
@@ -1045,7 +1047,7 @@ TEST_CASE("a screen that shows slices: SLICE mode while it is open, then the mod
         r.press(Control::PadModeMute);
         r.tap(Control::Pad3);
         r.release(Control::PadModeMute);
-        CHECK(r.track(2).solo);
+        CHECK(r.track(2).mute);
         check(PadMode::Slice);
         show(false);
         check(PadMode::Scale);
@@ -1093,12 +1095,12 @@ TEST_CASE("a screen without TRACK mode: the fast path's pads sound there, once, 
     r.router.frame(r.now);
     runBlocks(*r.engine, 1);
     CHECK_FALSE(r.perf.padsSilent());
-    triggers.padHit(base::PadIndex::fromNumber(5), 100, 0);
-    r.ev(Kind::Press, Control::Pad5, 100, hal::kSourcePanel);
-    CHECK(r.playedTracks() == std::vector<int> {4});
+    triggers.padHit(base::PadIndex::fromNumber(4), 100, 0);
+    r.ev(Kind::Press, Control::Pad4, 100, hal::kSourcePanel);
+    CHECK(r.playedTracks() == std::vector<int> {3});
     CHECK(r.shell.selected == 0);
-    triggers.padRelease(base::PadIndex::fromNumber(5), 0);
-    r.ev(Kind::Release, Control::Pad5, 0, hal::kSourcePanel);
+    triggers.padRelease(base::PadIndex::fromNumber(4), 0);
+    r.ev(Kind::Release, Control::Pad4, 0, hal::kSourcePanel);
 }
 
 TEST_CASE("pads: LIVE SAMPLING sees a pad only while it is a track's (PLAY, TRACK), not in MUTE, SLICE or SCALE",
@@ -1725,12 +1727,12 @@ TEST_CASE("PATTERN mode selects patterns; PATTERN + pad clears a track and keeps
     r.tap(Control::Pattern);
     CHECK(r.router.steps().mode() == surface::KeyMode::Off);
 
-    r.perf.toggleStep(0, 3, 5, 0);
-    REQUIRE(r.perf.stepTrig(0, 3, 5, 0) == 1);
+    r.perf.toggleStep(0, 3, 3, 0);
+    REQUIRE(r.perf.stepTrig(0, 3, 3, 0) == 1);
     r.press(Control::Pattern);
-    r.tap(Control::Pad6);
+    r.tap(Control::Pad4);
     r.release(Control::Pattern);
-    CHECK(r.perf.stepTrig(0, 3, 5, 0) == 0);
+    CHECK(r.perf.stepTrig(0, 3, 3, 0) == 0);
     CHECK(r.router.steps().mode() == surface::KeyMode::Off); // a clear gesture, not a mode change
     CHECK(r.playedTracks().empty());
 }
@@ -2220,21 +2222,21 @@ TEST_CASE("SLICE pads that a held step takes sound and stay out of the recording
         runBlocks(*r.engine, 1);
         return heard;
     };
-    CHECK(pad(5) == Heard {1, 1});
+    CHECK(pad(1) == Heard {1, 1});
     r.shell.takesSlices = true;
     r.press(Control::Step3);
     runBlocks(*r.engine, 1);
-    CHECK(pad(6) == Heard {1, 0});
+    CHECK(pad(2) == Heard {1, 0});
     r.shell.takesSlices = false;
     r.release(Control::Step3);
     runBlocks(*r.engine, 1);
-    CHECK(pad(7) == Heard {1, 1});
+    CHECK(pad(3) == Heard {1, 1});
 
     r.shell.takesSlices = true; // a pad that plays its own track is recorded as ever
     r.tap(Control::PadModeSlice);
     r.press(Control::Step4);
     runBlocks(*r.engine, 1);
-    CHECK(pad(8) == Heard {1, 1});
+    CHECK(pad(4) == Heard {1, 1});
 }
 
 TEST_CASE("SHIFT + step copies once and replaces each destination with the cell and its locks", "[step-copy]")
@@ -2270,25 +2272,25 @@ TEST_CASE("SHIFT + step copies once and replaces each destination with the cell 
     REQUIRE(pat.lock(6, 2, model::LockSlot::Volume));
     CHECK(pat.lock(6, 2, model::LockSlot::Volume)->change == model::LockChange::Hold);
 
-    r.shell.selected = 5;
+    r.shell.selected = 1;
     r.tap(Control::Bar4); // SHIFT + BAR 4 reaches bar 8
     r.press(Control::Step16);
     r.release(Control::Shift);
     r.release(Control::Step16);
     CHECK_FALSE(r.shell.forwardedControl(Control::Step16));
-    CHECK(pat.cells[5][127] == before.cells[2][4]);
-    REQUIRE(pat.lock(127, 5, model::LockSlot::Fx1P1));
-    CHECK(*pat.lock(127, 5, model::LockSlot::Fx1P1) ==
-          model::StepLock {127, 5, model::LockSlot::Fx1P1, 55, model::LockChange::Ring});
+    CHECK(pat.cells[1][127] == before.cells[2][4]);
+    REQUIRE(pat.lock(127, 1, model::LockSlot::Fx1P1));
+    CHECK(*pat.lock(127, 1, model::LockSlot::Fx1P1) ==
+          model::StepLock {127, 1, model::LockSlot::Fx1P1, 55, model::LockChange::Ring});
     CHECK(sync.stats().patterns == 2);
     CHECK(sync.stats().scenes == 0);
     runBlocks(*r.engine, 1);
     const auto* installed = r.engine->sequencer().installed(0, 0);
     REQUIRE(installed);
-    CHECK(installed->cells[127][5].kind == engine::notes::NoteKind::Half);
-    CHECK(installed->lockOf(installed->cells[127][5]) != nullptr);
+    CHECK(installed->cells[127][1].kind == engine::notes::NoteKind::Half);
+    CHECK(installed->lockOf(installed->cells[127][1]) != nullptr);
     REQUIRE(r.perf.undo());
-    CHECK(pat.cells[5][127].empty());
+    CHECK(pat.cells[1][127].empty());
     CHECK(pat.cells[2][6] == before.cells[2][4]);
     REQUIRE(r.perf.undo());
     CHECK(pat == before);
@@ -2396,7 +2398,7 @@ TEST_CASE("step entry in SCALE mode puts the pitch of the pad hit last on the st
 {
     using model::LockSlot;
     using model::TrackType;
-    const auto type = GENERATE(TrackType::Sample, TrackType::Plugin, TrackType::Midi, TrackType::As1);
+    const auto type = GENERATE(TrackType::Sample, TrackType::Plugin);
     const bool defer = GENERATE(false, true); // a plug-in strip is open: entry waits for the release
     const int entry = GENERATE(0, 1);         // FULL, HALF
     CAPTURE(static_cast<int>(type), defer, entry);
@@ -2411,14 +2413,14 @@ TEST_CASE("step entry in SCALE mode puts the pitch of the pad hit last on the st
 
     r.tap(Control::PadModeScale);
     REQUIRE(r.perf.padMode() == PadMode::Scale);
-    r.tap(Control::Pad8);
-    r.tap(Control::Pad5);
+    r.tap(Control::Pad4);
+    r.tap(Control::Pad3);
     CHECK(pat == before); // the pad alone writes nothing
     r.tap(Control::Step9);
     CHECK(pat.cells[2][8].trig == (entry == 0 ? model::Trig::Full : model::Trig::Half));
     const auto slot = type == TrackType::Sample ? LockSlot::Pitch : LockSlot::MidiNote;
     REQUIRE(pat.lock(8, 2, slot) != nullptr);
-    CHECK(pat.lock(8, 2, slot)->value == (type == TrackType::Sample ? 4.0 : 64.0));
+    CHECK(pat.lock(8, 2, slot)->value == (type == TrackType::Sample ? 2.0 : 62.0));
     CHECK(pat.locks.size() == 1); // the pad's own note: the track's NOTE2–8 and STRUM are the track's
     const auto entered = pat;
     r.tap(Control::Step10); // the pad stays in hand
@@ -2440,7 +2442,7 @@ TEST_CASE("step entry forgets the SCALE pad when the mode, the track, the scene 
     Rig r;
     scaleTrack(r, 2, model::TrackType::Plugin);
     r.tap(Control::PadModeScale);
-    r.tap(Control::Pad5);
+    r.tap(Control::Pad3);
     int scene = 0;
     SECTION("the pad mode")
     {
@@ -2502,8 +2504,8 @@ TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the relea
     };
 
     r.press(Control::Step4); // lit
-    r.tap(Control::Pad5);
-    CHECK(value(3, LockSlot::MidiNote) == 64.0);
+    r.tap(Control::Pad3);
+    CHECK(value(3, LockSlot::MidiNote) == 62.0);
     r.release(Control::Step4);
     CHECK(pat.cells[2][3] == lit); // still lit, its own trigger, velocity and timing
     CHECK(locksOf(pat, 3).size() == 1);
@@ -2516,9 +2518,9 @@ TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the relea
     r.press(Control::Step8);
     r.tap(Control::Pad2);
     CHECK(value(5, LockSlot::MidiNote) == 61.0);
-    for (const auto pad : {Control::Pad8, Control::Pad1, Control::Pad5})
+    for (const auto pad : {Control::Pad4, Control::Pad1, Control::Pad3})
         r.press(pad);
-    for (const auto pad : {Control::Pad8, Control::Pad1, Control::Pad5})
+    for (const auto pad : {Control::Pad4, Control::Pad1, Control::Pad3})
         r.release(pad);
     r.release(Control::Step6);
     r.release(Control::Step8);
@@ -2526,18 +2528,18 @@ TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the relea
     {
         CHECK(pat.cells[2][static_cast<std::size_t>(step)].trig == model::Trig::Full);
         CHECK(value(step, LockSlot::MidiNote) == 60.0);
-        CHECK(value(step, LockSlot::Note2) == 4.0);
-        CHECK(value(step, LockSlot::Note3) == 7.0);
+        CHECK(value(step, LockSlot::Note2) == 2.0);
+        CHECK(value(step, LockSlot::Note3) == 3.0);
         CHECK(value(step, LockSlot::Note4) == 0.0);
     }
     // A pad held since before the step is part of the chord.
     r.press(Control::Pad1);
     r.press(Control::Step10);
-    r.tap(Control::Pad5);
+    r.tap(Control::Pad3);
     r.release(Control::Step10);
     r.release(Control::Pad1);
     CHECK(value(9, LockSlot::MidiNote) == 60.0);
-    CHECK(value(9, LockSlot::Note2) == 4.0);
+    CHECK(value(9, LockSlot::Note2) == 2.0);
     // The next hold starts over.
     r.press(Control::Step6);
     r.tap(Control::Pad3);
@@ -2545,12 +2547,12 @@ TEST_CASE("a SCALE pad hit under a held step puts its pitch there, and the relea
     CHECK(pat.cells[2][5].trig == model::Trig::Full);
     CHECK(value(5, LockSlot::MidiNote) == 62.0);
     CHECK(value(5, LockSlot::Note2) == -1.0);
-    CHECK(value(7, LockSlot::Note2) == 4.0);
+    CHECK(value(7, LockSlot::Note2) == 2.0);
 
     r.press(Control::Shift); // SHIFT + pad pauses the track: no note for the step
     const auto now = pat;
     r.shell.held[5] = true;
-    r.tap(Control::Pad9);
+    r.tap(Control::Pad1);
     r.shell.held[5] = false;
     r.release(Control::Shift);
     CHECK(pat == now);
@@ -2560,20 +2562,20 @@ TEST_CASE("SCALE pads held together put their chord on the next step; one after 
 {
     using model::LockSlot;
     using model::TrackType;
-    const auto type = GENERATE(TrackType::Midi, TrackType::As1, TrackType::Sample);
+    const auto type = GENERATE(TrackType::Plugin, TrackType::Sample);
     CAPTURE(static_cast<int>(type));
     Rig r;
     scaleTrack(r, 2, type);
     const auto& pat = r.bus.project().scenes[0].patterns[0];
     r.tap(Control::PadModeScale);
-    for (const auto pad : {Control::Pad8, Control::Pad5})
+    for (const auto pad : {Control::Pad4, Control::Pad3})
         r.press(pad);
-    for (const auto pad : {Control::Pad8, Control::Pad5})
+    for (const auto pad : {Control::Pad4, Control::Pad3})
         r.release(pad);
     r.tap(Control::Step1);
-    r.press(Control::Pad8);
-    r.release(Control::Pad8);
-    r.tap(Control::Pad5);
+    r.press(Control::Pad4);
+    r.release(Control::Pad4);
+    r.tap(Control::Pad3);
     r.tap(Control::Step2);
     const auto value = [&](int step, LockSlot slot) {
         const auto* lock = pat.lock(step, 2, slot);
@@ -2581,14 +2583,14 @@ TEST_CASE("SCALE pads held together put their chord on the next step; one after 
     };
     if (type == TrackType::Sample)
     {
-        CHECK(value(0, LockSlot::Pitch) == 4.0); // one voice: the pad hit last
-        CHECK(value(1, LockSlot::Pitch) == 4.0);
+        CHECK(value(0, LockSlot::Pitch) == 2.0); // one voice: the pad hit last
+        CHECK(value(1, LockSlot::Pitch) == 2.0);
         CHECK(pat.locks.size() == 2);
         return;
     }
-    CHECK(value(0, LockSlot::MidiNote) == 64.0);
-    CHECK(value(0, LockSlot::Note2) == (type == TrackType::Midi ? 3.0 : -1.0)); // the AS-1 plays one note
-    CHECK(value(1, LockSlot::MidiNote) == 64.0);
+    CHECK(value(0, LockSlot::MidiNote) == 62.0);
+    CHECK(value(0, LockSlot::Note2) == 1.0);
+    CHECK(value(1, LockSlot::MidiNote) == 62.0);
     CHECK(locksOf(pat, 1).size() == 1);
 }
 
@@ -2601,7 +2603,7 @@ TEST_CASE("steps of a DRUM MAP track take the pad's drum, and pad 1's before any
     track.type = model::TrackType::Plugin;
     track.plugin.id = "com.hdslave.foundry";
     track.midiScale = model::drums::foundryPadMap();
-    track.midiScale.drumNotes[8] = model::scales::kDrumOff;
+    track.midiScale.drumNotes[2] = model::scales::kDrumOff;
     r.bus.replaceProject(std::move(p));
     r.shell.selected = 2;
     r.router.frame(r.now);
@@ -2638,7 +2640,7 @@ TEST_CASE("steps of a DRUM MAP track take the pad's drum, and pad 1's before any
     CHECK(note(5) == 36.0);
     CHECK(note(6) == 43.0);
     CHECK(pat.cells[2][6].trig == model::Trig::Full);
-    r.tap(Control::Pad9); // OFF: silent, and no drum for the step
+    r.tap(Control::Pad3); // OFF: silent, and no drum for the step
     r.tap(Control::Step3);
     CHECK(note(2) == 36.0);
     r.tap(Control::Pad4);
@@ -2664,21 +2666,21 @@ TEST_CASE("steps of a DRUM MAP track take the pad's drum, and pad 1's before any
     const bool defer = GENERATE(false, true);
     r.shell.deferEntry = defer;
     r.press(Control::Step5);
-    r.tap(Control::Pad9);
+    r.tap(Control::Pad3);
     r.release(Control::Step5);
     CHECK(note(4) == 37.0);
     CHECK(pat.cells[2][4].trig == model::Trig::Full);
     r.press(Control::Step10);
-    r.tap(Control::Pad9);
+    r.tap(Control::Pad3);
     r.release(Control::Step10);
     CHECK(pat.cells[2][9].trig == model::Trig::Full);
     // Two drums tapped one after the other under a hold both play.
     r.press(Control::Step11);
-    r.tap(Control::Pad3);
+    r.tap(Control::Pad4);
     r.tap(Control::Pad1);
     r.release(Control::Step11);
     CHECK(note(10) == 36.0);
-    CHECK(second(10) == 2.0);
+    CHECK(second(10) == 3.0);
 }
 
 TEST_CASE("a step of a DRUM MAP track keeps the track's NOTE while that is one of the drums", "[step-scale]")
@@ -2688,7 +2690,7 @@ TEST_CASE("a step of a DRUM MAP track keeps the track's NOTE while that is one o
     Rig r;
     auto p = model::newProject();
     auto& track = p->scenes[0].tracks[2];
-    track.type = model::TrackType::Midi;
+    track.type = model::TrackType::Plugin;
     track.midi.notes[0] = static_cast<std::uint8_t>(own);
     track.midiScale = model::drums::foundryPadMap();
     r.bus.replaceProject(std::move(p));
@@ -2748,23 +2750,23 @@ TEST_CASE("SCALE pads that a held step takes sound and stay out of the recording
         runBlocks(*r.engine, 1);
         return heard;
     };
-    CHECK(pad(5) == Heard {1, 1});
+    CHECK(pad(1) == Heard {1, 1});
     r.shell.takesPitch = true;
     r.press(Control::Step3);
     runBlocks(*r.engine, 1);
-    CHECK(pad(6) == Heard {1, 0});
+    CHECK(pad(2) == Heard {1, 0});
     REQUIRE(r.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Pitch) != nullptr);
-    CHECK(r.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Pitch)->value == 5.0);
+    CHECK(r.bus.project().scenes[0].patterns[0].lock(2, 0, model::LockSlot::Pitch)->value == 1.0);
     r.shell.takesPitch = false;
     r.release(Control::Step3);
     runBlocks(*r.engine, 1);
-    CHECK(pad(7) == Heard {1, 1});
+    CHECK(pad(3) == Heard {1, 1});
 
     r.shell.takesPitch = true;
     r.tap(Control::PadModeScale); // PLAY: a pad that plays its own track is recorded as ever
     r.press(Control::Step4);
     runBlocks(*r.engine, 1);
-    CHECK(pad(8) == Heard {1, 1});
+    CHECK(pad(4) == Heard {1, 1});
 }
 
 TEST_CASE("encoders: the panel's fast turns accelerate, capped by the column; other sources never")
@@ -2884,7 +2886,6 @@ TEST_CASE("ext keys: undo / redo, TAP, NUDGE")
 TEST_CASE("pads released after screen capture still stop ribbon repeats", "[ribbon]")
 {
     Rig r;
-    r.tap(Control::PadModeTrack);
     r.tap(Control::StripMode); // from PITCH to REPEAT
     r.tap(Control::StripHold);
     r.ev(Kind::Touch, Control::Strip, 112);
@@ -2910,7 +2911,6 @@ TEST_CASE("direct pads: the fast path sounds the pad, the surface only selects; 
     Rig r;
     domain::PadTriggers triggers(r.bridge);
     r.router.setDirectPads(true);
-    r.tap(Control::PadModeTrack);
     // A panel pad: the reader thread's hit first, then the event through the UI loop.
     const auto pad = [&](int n, bool down) {
         if (down)
@@ -2919,17 +2919,17 @@ TEST_CASE("direct pads: the fast path sounds the pad, the surface only selects; 
             triggers.padRelease(base::PadIndex::fromNumber(n), 0);
         r.ev(down ? Kind::Press : Kind::Release, hal::pad(n), down ? 100 : 0, hal::kSourcePanel);
     };
-    pad(5, true);
-    CHECK(r.playedTracks() == std::vector<int> {4}); // once: the surface posted nothing of its own
-    CHECK(r.shell.selected == 4);
-    CHECK(r.shell.hits == std::vector<int> {4}); // the HOME flash still comes from the surface
-    pad(5, false);
+    pad(4, true);
+    CHECK(r.playedTracks() == std::vector<int> {3}); // once: the surface posted nothing of its own
+    CHECK(r.shell.selected == 0); // PLAY keeps the current channel
+    CHECK(r.shell.hits == std::vector<int> {3}); // the HOME flash still comes from the surface
+    pad(4, false);
     CHECK(r.playedTracks().empty());
 
     r.press(Control::Pattern);
     runBlocks(*r.engine, 1); // the silence reaches the engine before the next pad
     CHECK(r.perf.padsSilent());
-    CHECK(r.perf.padMode() == PadMode::Track);
+    CHECK(r.perf.padMode() == PadMode::Play);
     pad(2, true);
     CHECK(r.playedTracks().empty());
     pad(2, false);
@@ -2948,14 +2948,14 @@ TEST_CASE("direct pads: the fast path sounds the pad, the surface only selects; 
     runBlocks(*r.engine, 1);
 
     // A MIDI controller's pad never takes the fast path: the surface posts its note.
-    r.ev(Kind::Press, Control::Pad7, 100, hal::kSourceMidi);
-    CHECK(r.playedTracks() == std::vector<int> {6});
-    r.ev(Kind::Release, Control::Pad7, 0, hal::kSourceMidi);
+    r.ev(Kind::Press, Control::Pad2, 100, hal::kSourceMidi);
+    CHECK(r.playedTracks() == std::vector<int> {1});
+    r.ev(Kind::Release, Control::Pad2, 0, hal::kSourceMidi);
 
     r.router.setDirectPads(false);
-    r.press(Control::Pad8);
-    CHECK(r.playedTracks() == std::vector<int> {7});
-    r.release(Control::Pad8);
+    r.press(Control::Pad3);
+    CHECK(r.playedTracks() == std::vector<int> {2});
+    r.release(Control::Pad3);
 }
 
 TEST_CASE("touch strip: MODE cycles and cancels HOLD, the strip reaches the engine's ribbon, HOLD keeps the LEDs "
@@ -3178,26 +3178,26 @@ TEST_CASE("mute latch: MUTE released first ends the gesture with TRACK; playing,
     runBlocks(*r.engine, 20);
     r.press(Control::PadModeMute);
     r.press(Control::PadModeTrack);
-    r.tap(Control::Pad8);
+    r.tap(Control::Pad3);
     r.release(Control::PadModeMute);
     CHECK(r.router.pads().latching());
-    r.tap(Control::Pad9); // still picking while TRACK is held
+    r.tap(Control::Pad4); // still picking while TRACK is held
     r.release(Control::PadModeTrack);
     CHECK_FALSE(r.router.pads().latching());
-    CHECK(r.perf.armedToMute() == ((1u << 7) | (1u << 8)));
-    CHECK_FALSE(r.track(7).mute); // waits for the pass end
+    CHECK(r.perf.armedToMute() == ((1u << 2) | (1u << 3)));
+    CHECK_FALSE(r.track(2).mute); // waits for the pass end
     surface::LampFrame f;
     r.router.lamps(f, {}, r.now);
-    CHECK(f[Control::Pad8].mode == surface::LampMode::BlinkSlow);
+    CHECK(f[Control::Pad3].mode == surface::LampMode::BlinkSlow);
     CHECK(f[Control::Pad1].mode != surface::LampMode::BlinkSlow);
-    // A new gesture starts from the armed set: tapping pad 8 drops it.
+    // A new gesture starts from the armed set: tapping pad 3 drops it.
     r.press(Control::PadModeMute);
     r.press(Control::PadModeTrack);
-    CHECK(r.router.pads().latchPicked() == ((1u << 7) | (1u << 8)));
-    r.tap(Control::Pad8);
+    CHECK(r.router.pads().latchPicked() == ((1u << 2) | (1u << 3)));
+    r.tap(Control::Pad3);
     r.release(Control::PadModeTrack);
     r.release(Control::PadModeMute);
-    CHECK(r.perf.armedToMute() == (1u << 8));
+    CHECK(r.perf.armedToMute() == (1u << 3));
 }
 
 TEST_CASE("SHIFT + PATTERN twice: TRACK LENGTH sets the selected track's loop; BACK leaves", "[polymeter]")

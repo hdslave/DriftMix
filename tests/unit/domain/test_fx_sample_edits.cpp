@@ -83,7 +83,7 @@ TEST_CASE("domain: SYNC moves the delay time to the sync grid and back", "[domai
 
 TEST_CASE("a device can move in the rack while keeping its stable parameter address", "[device-rack]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     constexpr int fx1 = static_cast<int>(base::FxSlot::Fx1), fx6 = static_cast<int>(base::FxSlot::Fx6);
     REQUIRE(domain::selectFxType(bus, fx1, 0, 0, EffectType::Chorus));
     REQUIRE(domain::selectFxType(bus, fx6, 0, 0, EffectType::InsertDelay));
@@ -129,7 +129,7 @@ TEST_CASE("a placed device closes up the empty places it passes", "[device-rack]
 
 TEST_CASE("a DECK track's chain takes three devices", "[device-rack][deck]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     const auto slot = [](int unit) { return static_cast<int>(base::insertFxSlot(unit)); };
     const auto type = [&](int unit) { return domain::fxSlotOf(bus.project(), slot(unit), 0, 1).type; };
     for (int unit = 1; unit < 6; ++unit) // FX1 stays empty: five devices
@@ -163,7 +163,7 @@ TEST_CASE("a DECK track's chain takes three devices", "[device-rack][deck]")
 TEST_CASE("SEND's and MASTER's devices move as a track's do, each on its own chain", "[device-rack][bus-order]")
 {
     using base::FxSlot;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     const auto device = [&](FxSlot slot, EffectType type) {
         REQUIRE(domain::selectFxType(bus, static_cast<int>(slot), 2, 0, type));
     };
@@ -171,7 +171,7 @@ TEST_CASE("SEND's and MASTER's devices move as a track's do, each on its own cha
     device(FxSlot::Send2, EffectType::SendDelay);
     device(FxSlot::Master, EffectType::Compressor);
     device(FxSlot::Master3, EffectType::Distortion); // MASTER 2 stays empty
-    device(FxSlot::Master6, EffectType::Limiter);
+    device(FxSlot::Master4, EffectType::Limiter);
     device(FxSlot::Fx1, EffectType::Chorus);
     REQUIRE(domain::setFxKnob(bus, static_cast<int>(FxSlot::Master3), 2, 0, 1, 0.3));
     const auto before = bus.project();
@@ -189,9 +189,9 @@ TEST_CASE("SEND's and MASTER's devices move as a track's do, each on its own cha
     CHECK_FALSE(domain::placeFxDevice(bus, 2, 0, FxSlot::Master3, FxSlot::Master3)); // its own place: the gap stays too
     // Past the empty MASTER 2, which goes behind the devices.
     REQUIRE(domain::moveFxDevice(bus, 2, 0, FxSlot::Master3, -1));
-    CHECK(scene.masterOrder == base::MasterOrder{2, 0, 5, 1, 3, 4});
-    REQUIRE(domain::placeFxDevice(bus, 2, 0, FxSlot::Master6, FxSlot::Master3));
-    CHECK(scene.masterOrder == base::MasterOrder{5, 2, 0, 1, 3, 4});
+    CHECK(scene.masterOrder == base::MasterOrder{2, 0, 3, 1, 4, 5});
+    REQUIRE(domain::placeFxDevice(bus, 2, 0, FxSlot::Master4, FxSlot::Master3));
+    CHECK(scene.masterOrder == base::MasterOrder{3, 2, 0, 1, 4, 5});
     CHECK(sameDevices());
     CHECK(scene.tracks[0].insertOrder == base::kDefaultInsertOrder);
     CHECK(bus.project().scenes[0].masterOrder == base::kDefaultMasterOrder);
@@ -202,14 +202,14 @@ TEST_CASE("SEND's and MASTER's devices move as a track's do, each on its own cha
     CHECK_FALSE(domain::moveFxDevice(bus, 2, 0, FxSlot::Master2, -1)); // an empty place does not move
 
     REQUIRE(bus.undo());
-    CHECK(scene.masterOrder == base::MasterOrder{2, 0, 5, 1, 3, 4});
+    CHECK(scene.masterOrder == base::MasterOrder{2, 0, 3, 1, 4, 5});
     REQUIRE(bus.undo());
     REQUIRE(bus.undo());
     CHECK(bus.project() == before);
     REQUIRE(bus.redo());
     REQUIRE(bus.redo());
     CHECK(scene.sendOrder == base::SendOrder{1, 0, 2, 3});
-    CHECK(scene.masterOrder == base::MasterOrder{2, 0, 5, 1, 3, 4});
+    CHECK(scene.masterOrder == base::MasterOrder{2, 0, 3, 1, 4, 5});
 }
 
 TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")
@@ -244,18 +244,18 @@ TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")
 
 TEST_CASE("domain: a DECK track's song is one undo step, and only a DECK track takes one", "[domain][deck]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     const model::SampleRef a {"song:a", "$Lib/Samples/a.mp3", "a", {}}, b {"song:b", "$Lib/Samples/b.flac", "b", {}};
-    CHECK_FALSE(domain::assignSong(bus, 0, 5, a)); // a SAMPLE track
-    auto& track = const_cast<model::Project&>(bus.project()).scenes[0].tracks[5];
+    CHECK_FALSE(domain::assignSong(bus, 0, 3, a)); // a SAMPLE track
+    auto& track = const_cast<model::Project&>(bus.project()).scenes[0].tracks[3];
     track.type = model::TrackType::Deck;
-    REQUIRE(domain::assignSong(bus, 0, 5, a));
+    REQUIRE(domain::assignSong(bus, 0, 3, a));
     CHECK(track.deck.song == "song:a");
     CHECK(bus.project().samples.size() == 1);
-    CHECK_FALSE(domain::assignSong(bus, 0, 5, a)); // already so
-    REQUIRE(domain::assignSong(bus, 0, 5, b));
+    CHECK_FALSE(domain::assignSong(bus, 0, 3, a)); // already so
+    REQUIRE(domain::assignSong(bus, 0, 3, b));
     CHECK(bus.project().samples.size() == 2);
-    REQUIRE(domain::assignSong(bus, 0, 5, {})); // off the deck; the pool keeps it, as for samples
+    REQUIRE(domain::assignSong(bus, 0, 3, {})); // off the deck; the pool keeps it, as for samples
     CHECK(track.deck.song.empty());
     REQUIRE(bus.undo());
     CHECK(track.deck.song == "song:b");
@@ -266,10 +266,10 @@ TEST_CASE("domain: a DECK track's song is one undo step, and only a DECK track t
     CHECK_FALSE(bus.canUndo());
 
     // The same song from another place: only the place changes, for every track that has it.
-    REQUIRE(domain::assignSong(bus, 0, 5, a));
+    REQUIRE(domain::assignSong(bus, 0, 3, a));
     track.deck.cue = 700, track.deck.tempo = 2;
     const auto deck = track.deck;
-    REQUIRE(domain::assignSong(bus, 0, 5, {"song:a", "$USB/a.mp3", "a", {}}));
+    REQUIRE(domain::assignSong(bus, 0, 3, {"song:a", "$USB/a.mp3", "a", {}}));
     CHECK(track.deck == deck);
     REQUIRE(bus.project().samples.size() == 1);
     CHECK(bus.project().samples[0].path == "$USB/a.mp3");
@@ -409,7 +409,7 @@ TEST_CASE("domain: an edited sample keeps the region; DISCARD restores playback 
 
 TEST_CASE("domain: a region goes to other tracks without copying the sample, in one undo step", "[domain][sample][chop]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::SampleLoad load;
     load.ref = {.id = "loop", .path = "$Lib/loop.wav", .name = "loop"};
     load.frames = 48000;
@@ -418,37 +418,37 @@ TEST_CASE("domain: a region goes to other tracks without copying the sample, in 
     tracks[0].playback.pitchCents = 300;
     tracks[0].playback.reverse = true;
     tracks[0].playback.loop = true;
-    tracks[4].slices.gridCount = 8;
-    tracks[5].type = model::TrackType::Midi;
-    const auto before = tracks[4];
+    tracks[1].slices.gridCount = 8;
+    tracks[2].type = model::TrackType::Plugin;
+    const auto before = tracks[1];
 
-    const domain::RegionSend send {4, 1000, 2500};
+    const domain::RegionSend send {1, 1000, 2500};
     REQUIRE(domain::sendRegions(bus, 0, 0, {&send, 1}, "SLICE TO PAD"));
-    const auto& got = tracks[4].playback;
+    const auto& got = tracks[1].playback;
     CHECK(got.sample == "loop");
     CHECK(got.start == 1000);
     CHECK(got.length == 2500);
     CHECK(got.pitchCents == 300);
     CHECK(got.reverse);
     CHECK_FALSE(got.loop); // a slice is a one-shot
-    CHECK(tracks[4].slices.gridCount == 16);
+    CHECK(tracks[1].slices.gridCount == 16);
     CHECK(bus.project().samples.size() == 1); // the same pool sample
     REQUIRE(bus.undo());
-    CHECK(tracks[4].playback == before.playback);
-    CHECK(tracks[4].slices == before.slices);
+    CHECK(tracks[1].playback == before.playback);
+    CHECK(tracks[1].slices == before.slices);
 
-    const domain::RegionSend onMidi {5, 0, 100}, onItself {0, 0, 100};
-    CHECK_FALSE(domain::sendRegions(bus, 0, 0, {&onMidi, 1}, "SLICE TO PAD"));
+    const domain::RegionSend onPlugin {2, 0, 100}, onItself {0, 0, 100};
+    CHECK_FALSE(domain::sendRegions(bus, 0, 0, {&onPlugin, 1}, "SLICE TO PAD"));
     CHECK_FALSE(domain::sendRegions(bus, 0, 0, {&onItself, 1}, "SLICE TO PAD"));
-    const std::array<domain::RegionSend, 2> partly {{{6, 0, 100}, {5, 100, 100}}};
+    const std::array<domain::RegionSend, 2> partly {{{3, 0, 100}, {2, 100, 100}}};
     CHECK_FALSE(domain::sendRegions(bus, 0, 0, partly, "SLICES TO PADS")); // all of them or none
-    CHECK(tracks[6].playback.sample.empty());
+    CHECK(tracks[3].playback.sample.empty());
     CHECK_FALSE(domain::sendRegions(bus, 0, 9, {&send, 1}, "SLICE TO PAD")); // no sample there to send
 }
 
 TEST_CASE("domain: a slice copied to a pad takes its own sound along", "[domain][sample][chop][slice-sound]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::SampleLoad load;
     load.ref = {.id = "loop", .path = "$Lib/loop.wav", .name = "loop"};
     load.frames = 48000;

@@ -105,7 +105,7 @@ TEST_CASE("fx.bank: one mixer hook per rack and one stretch charge per active in
     REQUIRE(reverb >= 0);
     REQUIRE(master >= 0);
     auto scene = std::make_unique<FxSlotState>();
-    constexpr int last = base::kTracks - 1;
+    constexpr int last = base::kDecks - 1;
     scene->slot[insertSlot(0, 0)].type = static_cast<std::int8_t>(gain);
     scene->slot[insertSlot(0, kInsertUnits - 1)].type = static_cast<std::int8_t>(gain);
     scene->slot[insertSlot(1, 0)].type = static_cast<std::int8_t>(controller);
@@ -210,7 +210,7 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
     auto p = std::make_unique<model::Project>();
     auto& sc = p->scenes[3];
     sc.routing.fxMode = model::FxMode::Master;
-    auto& ins = sc.tracks[5].insertFx[1];
+    auto& ins = sc.tracks[2].insertFx[1];
     ins.type = model::EffectType::Compressor;
     ins.params = {0.1, 0.2, 0.3, 0.4, 0.5, 1.5}; // k order; out of range → clamped
     ins.type1 = 1;
@@ -225,7 +225,7 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
     CHECK(st.scene == 3);
     CHECK(st.fxMode == static_cast<std::uint8_t>(FxMode::Master));
     CHECK(st.quirkMask == kQuirkProfileReference);
-    const auto& a = st.slot[static_cast<std::size_t>(insertSlot(5, 1))];
+    const auto& a = st.slot[static_cast<std::size_t>(insertSlot(2, 1))];
     CHECK(a.type == typeIndexOf(bank.types(SlotKind::Insert), "compressor"));
     CHECK(a.bypass == 1);
     CHECK(a.params[0] == 0.1f);
@@ -245,9 +245,9 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
         base::rt::ScopedRealtimeThread rt;
         bank.applyScene(st);
     }
-    CHECK(bank.slot(insertSlot(5, 1)).pending() == a.type);
-    CHECK(bank.slot(insertSlot(5, 1)).bypassed());
-    CHECK(bank.stored(insertSlot(5, 1), a.type, 3) == 0.4f);
+    CHECK(bank.slot(insertSlot(2, 1)).pending() == a.type);
+    CHECK(bank.slot(insertSlot(2, 1)).bypassed());
+    CHECK(bank.stored(insertSlot(2, 1), a.type, 3) == 0.4f);
     CHECK(bank.fxMode() == FxMode::Master);
 }
 
@@ -631,31 +631,31 @@ TEST_CASE("fx.bank: MIDI tracks disable both inserts; tails keep a silent track 
     FxSlotBank bank;
     banktest::build(bank);
     const int gt = gainTestType(bank);
-    banktest::post(bank, "fx1.type", static_cast<float>(gt + 1), 9);
+    banktest::post(bank, "fx1.type", static_cast<float>(gt + 1), 3);
     auto ctx = bank.beginBlock(banktest::context(), false);
     auto b = std::make_unique<engine::BlockBuffers>();
     b->activeTracks = 0;
-    CHECK(bank.claimTailTracks(*b) == (1u << 9)); // FX1 of track 9 is starting: it runs although the source is silent
+    CHECK(bank.claimTailTracks(*b) == (1u << 3)); // FX1 of track 3 is starting: it runs although the source is silent
     engine::mix::Hooks h;
     bank.fillHooks(h);
-    CHECK(h.insert[9] != nullptr);
+    CHECK(h.insert[3] != nullptr);
     CHECK(h.insert[8] == nullptr);
     {
         base::rt::ScopedRealtimeThread rt;
         for (int k = 0; k < 4; ++k)
-            h.insert[9]->process(b->track[9].l, b->track[9].r);
+            h.insert[3]->process(b->track[3].l, b->track[3].r);
     }
-    ctx = bank.beginBlock(banktest::context(44100.0, 120.0, false, static_cast<std::uint16_t>(1u << 9)), false);
-    CHECK(ctx.midiTrackMask == (1u << 9));
-    CHECK(bank.slot(insertSlot(9, 0)).disabled());
-    CHECK(bank.slot(insertSlot(9, 1)).disabled());
+    ctx = bank.beginBlock(banktest::context(44100.0, 120.0, false, static_cast<std::uint16_t>(1u << 3)), false);
+    CHECK(ctx.midiTrackMask == (1u << 3));
+    CHECK(bank.slot(insertSlot(3, 0)).disabled());
+    CHECK(bank.slot(insertSlot(3, 1)).disabled());
     Block blk;
     blk.fill(0.5f, 0.5f);
     for (int k = 0; k < 4; ++k)
-        bank.processInsert(9, blk.l, blk.r);
-    CHECK(bank.insertIdle(9));
+        bank.processInsert(3, blk.l, blk.r);
+    CHECK(bank.insertIdle(3));
     bank.beginBlock(banktest::context(), false);
-    CHECK_FALSE(bank.slot(insertSlot(9, 0)).disabled());
+    CHECK_FALSE(bank.slot(insertSlot(3, 0)).disabled());
 }
 
 namespace
@@ -982,26 +982,26 @@ TEST_CASE("fx.bank: the activity feed follows direct requests, rack swaps, disab
             REQUIRE(feed.running[s] == ! bank.slot(s).idle());
         }
         for (int t = 0; t < base::kTracks; ++t)
-            REQUIRE((hooks.insert[t] == nullptr) == bank.insertIdle(t));
+            REQUIRE((hooks.insert[t] == nullptr) == (! base::deckIndex(t) || bank.insertIdle(t)));
     };
     verify();
     const int gain = gainTestType(bank);
     REQUIRE(gain >= 0);
     bank.slot(insertSlot(0, 5)).requestType(gain);
     verify();
-    bank.exchangeInserts(0, 15);
+    bank.exchangeInserts(0, 3);
     verify();
     for (int block = 0; block < 32; ++block)
     {
         if (block == 12)
-            bank.setType(insertSlot(15, 5), -1);
-        const auto midi = static_cast<std::uint16_t>(block >= 4 && block < 9 ? 1u << 15 : 0u);
+            bank.setType(insertSlot(3, 5), -1);
+        const auto midi = static_cast<std::uint16_t>(block >= 4 && block < 9 ? 1u << 3 : 0u);
         bank.beginBlock(banktest::context(44100.0, 120.0, false, midi), false);
         Block b {};
-        bank.processInsert(15, b.l, b.r);
+        bank.processInsert(3, b.l, b.r);
         verify();
     }
-    CHECK(bank.insertIdle(15));
+    CHECK(bank.insertIdle(3));
 }
 
 namespace

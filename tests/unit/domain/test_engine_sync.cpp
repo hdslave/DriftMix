@@ -192,7 +192,7 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
 {
     Rig r;
     auto p = model::newProject();
-    p->scenes[3].tracks[5].volume = 42;
+    p->scenes[3].tracks[2].volume = 42;
     p->scenes[3].patterns[2].cells[1][0].trig = model::Trig::Full;
     p->settings.currentScene = 3;
     p->arrangement.sections.push_back({6, 0, 1, {}, {}});
@@ -203,12 +203,12 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     CHECK(r.sync.stats().failed == 0);
     CHECK(r.sync.stats().scenes == static_cast<std::uint64_t>(base::kScenes));
     CHECK(r.sync.stats().patterns == static_cast<std::uint64_t>(base::kScenes * base::kPatterns));
-    CHECK(r.sampleCalls.size() == static_cast<std::size_t>(base::kScenes * base::kTracks));
-    REQUIRE(r.sampleCalls.size() >= static_cast<std::size_t>(base::kTracks + 1));
+    CHECK(r.sampleCalls.size() == static_cast<std::size_t>(base::kScenes * base::kDecks));
+    REQUIRE(r.sampleCalls.size() >= static_cast<std::size_t>(base::kDecks + 1));
     CHECK(r.sampleCalls.front() == std::pair<int, int> {3, 0});
-    CHECK(r.sampleCalls[base::kTracks] == std::pair<int, int> {6, 0});
+    CHECK(r.sampleCalls[base::kDecks] == std::pair<int, int> {0, 0});
     r.settle(8);
-    CHECK(r.engine->mixer().strip(3, 5).volume == 42);
+    CHECK(r.engine->mixer().strip(3, 2).volume == 42);
     CHECK(r.engine->transport().bpm() == Catch::Approx(133.0));
     CHECK(r.engine->sequencer().installed(3, 2) != nullptr);
 }
@@ -217,7 +217,7 @@ TEST_CASE("domain.sync: a track switched from SAMPLE to PLUGIN plays its steps w
           "[domain]")
 {
     Rig r;
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     auto& sc = p->scenes[0];
     sc.patterns[0].length = 16;
     // Track 2 starts as the default SAMPLE track (no gate). Its step carries a recorded short hold.
@@ -257,7 +257,9 @@ TEST_CASE("domain.sync: a track switched from SAMPLE to PLUGIN plays its steps w
                                                            static_cast<double>(model::TrackType::Midi),
                                                            edit::Coalesce::No)));
     r.settle(4);
-    CHECK(r.engine->sequencer().gateSteps(0, 2) == Catch::Approx(1.0));
+    // Standalone MIDI is normalized to a deck, which has no note gate.
+    CHECK(r.bus.project().scenes[0].tracks[2].type == model::TrackType::Deck);
+    CHECK(r.engine->sequencer().gateSteps(0, 2) == 0.0f);
 }
 
 TEST_CASE("domain.sync: a step switched off while its plug-in note sounds still ends at its LENGTH", "[domain]")
@@ -327,21 +329,21 @@ TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain]
 {
     Rig r;
     auto p = model::newProject();
-    p->scenes[3].tracks[5].volume = 42;
+    p->scenes[3].tracks[2].volume = 42;
     auto& scene = p->scenes[3];
     auto& pat = scene.patterns[2];
-    scene.tracks[5].mute = true;
+    scene.tracks[2].mute = true;
     scene.tracks[1].solo = true;
     scene.follow.action = model::FollowAction::Next;
     pat.follow.action = model::FollowAction::Next;
     pat.length = 128;
-    pat.trackMutes[5] = true;
+    pat.trackMutes[2] = true;
     pat.trackSolos[1] = true;
     pat.cells[1][0].trig = model::Trig::Full;
     p->settings.playArrangement = true;
     p->arrangement.sections.push_back({6, 0, 1, {}, {}});
     r.sync.startMaxPatternSteps(64);
-    r.sync.installPrintScene(*p, 3, 2, 5, 137.5);
+    r.sync.installPrintScene(*p, 3, 2, 2, 137.5);
     const auto& stats = r.sync.stats();
     CHECK(stats.failed == 0);
     CHECK(stats.scenes == 1);
@@ -349,30 +351,30 @@ TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain]
     CHECK(stats.motions == 1);
     CHECK(r.sampleCalls.empty());
     r.settle();
-    CHECK(r.engine->mixer().strip(3, 5).volume == 42);
+    CHECK(r.engine->mixer().strip(3, 2).volume == 42);
     CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
-    CHECK_FALSE(r.engine->mixer().strip(3, 5).mute);
-    CHECK(r.engine->mixer().strip(3, 5).solo);
+    CHECK_FALSE(r.engine->mixer().strip(3, 2).mute);
+    CHECK(r.engine->mixer().strip(3, 2).solo);
     const auto* data = r.engine->sequencer().installed(3, 2);
     REQUIRE(data);
     CHECK(data->length == 64);
     CHECK_FALSE(data->follow.on());
     CHECK(data->trackMutes == 0);
-    CHECK(data->trackSolos == ((1u << 1) | (1u << 5)));
+    CHECK(data->trackSolos == ((1u << 1) | (1u << 2)));
     CHECK(data->trackSolos == r.engine->switcher().patternSolo(3, 2));
     CHECK(data->stepTracks[0] == (1u << 1));
     CHECK(r.engine->sequencer().installed(3, 1) == nullptr);
     CHECK(r.engine->sequencer().installed(6, 2) == nullptr);
     CHECK(pat.length == 128);
-    CHECK(pat.trackMutes[5]);
-    CHECK_FALSE(pat.trackSolos[5]);
+    CHECK(pat.trackMutes[2]);
+    CHECK_FALSE(pat.trackSolos[2]);
     CHECK(pat.follow.on());
-    CHECK(scene.tracks[5].mute);
+    CHECK(scene.tracks[2].mute);
     CHECK(p->settings.playArrangement);
 
     // The switch to the pattern does not take the scene's own tempo: the print has the one it was given.
     scene.bpm = 60.0;
-    r.sync.installPrintScene(*p, 3, 2, 5, 137.5);
+    r.sync.installPrintScene(*p, 3, 2, 2, 137.5);
     engine::bridge::SwitchMsg m;
     m.op = engine::bridge::SwitchOp::Request;
     m.scene = 3;
@@ -450,14 +452,14 @@ TEST_CASE("domain.sync: an edit and its undo reach the engine as parameter messa
     r.bus.replaceProject(model::newProject());
     r.settle(16);
     const auto before = r.sync.stats();
-    r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackVolume, trackScope(0, 7), 64.0));
+    r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackVolume, trackScope(0, 3), 64.0));
     CHECK(r.sync.stats().params == before.params + 1);
     CHECK(r.sync.stats().scenes == before.scenes); // a parameter is a message, not an image
     r.settle();
-    CHECK(r.engine->mixer().strip(0, 7).volume == 64);
+    CHECK(r.engine->mixer().strip(0, 3).volume == 64);
     REQUIRE(r.bus.undo());
     r.settle();
-    CHECK(r.engine->mixer().strip(0, 7).volume == 100);
+    CHECK(r.engine->mixer().strip(0, 3).volume == 100);
 }
 
 TEST_CASE("domain.sync: a track that leaves Generic MIDI never plays as the AS-1 on the way", "[domain][external-midi]")
@@ -597,9 +599,9 @@ TEST_CASE("domain.sync: a SEND or MASTER device's move is one message, not the s
     r.settle(16);
     const auto before = r.sync.stats();
     // A live value belongs to the engine. Any reactivation of this scene would restore the model's level.
-    auto live = r.engine->mixer().strip(0, 12);
+    auto live = r.engine->mixer().strip(0, 3);
     live.volume = 39;
-    r.engine->mixer().setStrip(0, 12, live, 0);
+    r.engine->mixer().setStrip(0, 3, live, 0);
     REQUIRE(domain::moveFxDevice(r.bus, 0, 0, FxSlot::Send, 1));
     REQUIRE(domain::moveFxDevice(r.bus, 0, 0, FxSlot::Master2, -1));
     REQUIRE(domain::moveFxDevice(r.bus, 5, 0, FxSlot::Master, 1)); // a scene that does not play
@@ -607,7 +609,7 @@ TEST_CASE("domain.sync: a SEND or MASTER device's move is one message, not the s
     CHECK(r.sync.stats().controls == before.controls + 3);
     CHECK(r.sync.stats().scenes == before.scenes);
     CHECK(r.sync.stats().failed == 0);
-    CHECK(r.engine->mixer().strip(0, 12).volume == 39);
+    CHECK(r.engine->mixer().strip(0, 3).volume == 39);
     CHECK(r.engine->fxScene(0).sendOrder == base::SendOrder{1, 0, 2, 3});
     CHECK(r.engine->fxScene(0).masterOrder == base::MasterOrder{1, 0, 2, 3, 4, 5});
     CHECK(r.engine->fxScene(5).sendOrder == base::kDefaultSendOrder);
@@ -626,7 +628,6 @@ TEST_CASE("domain.sync: a SEND or MASTER device moved while the engine plays is 
     CAPTURE(send);
     auto p = model::newProject();
     auto& scene = p->scenes[0];
-    scene.tracks[0].type = model::TrackType::Thru;
     scene.tracks[0].send.amount = send ? 127 : 0;
     auto& first = send ? scene.sendFx : scene.masterFx;
     auto& second = send ? scene.sendFxExtra[0] : scene.masterFxExtra[0];
@@ -639,6 +640,8 @@ TEST_CASE("domain.sync: a SEND or MASTER device moved while the engine plays is 
     other->scenes[0].sendOrder = {1, 0, 2, 3};
     other->scenes[0].masterOrder = {1, 0, 2, 3, 4, 5};
     Rig moved, opened; // opened with the order the other one is moved to
+    moved.engine->setLineInput({.route = 1});
+    opened.engine->setLineInput({.route = 1});
     moved.bus.replaceProject(std::move(p));
     opened.bus.replaceProject(std::move(other));
     const auto apart = [&] {
@@ -660,7 +663,7 @@ TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and T
           "and stretched), and so does putting the old sample back", "[domain]")
 {
     Rig r;
-    r.bus.replaceProject(model::newProject());
+    r.bus.replaceProject(model::newSamplerProject());
     r.settle(16);
     domain::SampleLoad l;
     l.ref = {"sha256:take", "$Lib/Recordings/take.wav", "take", {}};
@@ -687,14 +690,14 @@ TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and T
 TEST_CASE("domain.sync: restoring an unresolved sample also updates other users on undo", "[domain][local-controls]")
 {
     Rig r;
-    auto p = model::newProject();
-    p->scenes[2].tracks[12].playback.sample = "missing";
+    auto p = model::newSamplerProject();
+    p->scenes[2].tracks[1].playback.sample = "missing";
     r.bus.replaceProject(std::move(p));
     r.settle(16);
     domain::SampleLoad sample;
     sample.ref = {"missing", "$Lib/Recovered.wav", "Recovered", {}};
     sample.frames = 44100;
-    const auto other = std::make_pair(2, 12);
+    const auto other = std::make_pair(2, 1);
     r.sampleCalls.clear();
     REQUIRE(domain::assignSample(r.bus, 0, 3, sample));
     CHECK(std::count(r.sampleCalls.begin(), r.sampleCalls.end(), other) == 1);
@@ -873,12 +876,12 @@ TEST_CASE("domain.sync: a PATTERN memory mute or solo reaches the engine as the 
     r.bus.replaceProject(model::newProject());
     r.settle(16);
     const auto before = r.sync.stats();
-    r.bus.execute(mutes::set(r.bus.project(), mutes::Memory::Pattern, mutes::Flag::Mute, 0, 0, 5, true));
+    r.bus.execute(mutes::set(r.bus.project(), mutes::Memory::Pattern, mutes::Flag::Mute, 0, 0, 3, true));
     r.bus.execute(mutes::set(r.bus.project(), mutes::Memory::Pattern, mutes::Flag::Solo, 0, 0, 2, true));
     CHECK(r.sync.stats().scenes == before.scenes); // the playing scene's FX locks and voices go on
     CHECK(r.sync.stats().failed == 0);
     r.settle();
-    CHECK(r.engine->switcher().patternMute(0, 0) == 1u << 5);
+    CHECK(r.engine->switcher().patternMute(0, 0) == 1u << 3);
     CHECK(r.engine->switcher().patternSolo(0, 0) == 1u << 2);
     CHECK(r.engine->mixer().audibleMask() == 1u << 2); // the playing pattern: track 2 soloed
     REQUIRE(r.bus.undo());
@@ -886,7 +889,7 @@ TEST_CASE("domain.sync: a PATTERN memory mute or solo reaches the engine as the 
     r.settle();
     CHECK(r.engine->switcher().patternMute(0, 0) == 0);
     CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
-    CHECK(r.engine->mixer().audibleMask() == 0xFFFF);
+    CHECK(r.engine->mixer().audibleMask() == base::kDeckMask);
     CHECK(r.sync.stats().scenes == before.scenes);
 }
 
@@ -895,7 +898,7 @@ TEST_CASE("domain.sync: a frozen track's PITCH, TRIG and ENV BYPASS stay as its 
 {
     // The image plays a frozen track as a one-shot of its print, without the sample's playback values or envelope.
     // The model keeps the track's own for when it thaws; an edit of them reaches the engine only for a live track.
-    constexpr int kFrozen = 4, kLive = 5;
+    constexpr int kFrozen = 1, kLive = 2;
     Rig r;
     auto p = model::newProject();
     auto& track = p->scenes[0].tracks[kFrozen];
@@ -948,7 +951,7 @@ TEST_CASE("domain.sync: the notes held at UNFREEZE go on in the plug-in with the
           "live track's, until their Offs",
           "[domain][pluginfreeze]")
 {
-    constexpr int kFrozen = 4, kLive = 5, kOther = 6;
+    constexpr int kFrozen = 1, kLive = 2, kOther = 3;
     enum class Case
     {
         Locks,
@@ -1074,7 +1077,7 @@ TEST_CASE("domain.sync: a live track pasted over a frozen one while playing play
           "with the same plug-in, as a live track pasted with it keeps its notes",
           "[domain][pluginfreeze]")
 {
-    constexpr int kFrozen = 4, kLive = 5, kSource = 7;
+    constexpr int kFrozen = 1, kLive = 2, kSource = 3;
     bool same = false;
     SECTION("another plug-in starts on none") { same = false; }
     SECTION("the same plug-in and state play on") { same = true; }
@@ -1137,7 +1140,7 @@ TEST_CASE("domain.sync: linked generators follow the assigned sample, GEN, role 
 {
     using namespace model::kit;
     Rig r;
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->samples.push_back({"h1", "$Lib/CH_01.wav", "CH_01", {}});
     auto& tracks = project->scenes[0].tracks;
     tracks[0].playback.sample = "h1";
@@ -1183,7 +1186,7 @@ TEST_CASE("domain.sync: programmed drums supply a role without enabling or linki
           "[domain][generative][kit]")
 {
     Rig r;
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->samples.push_back({"s1", "$Lib/SD01.wav", "SD01", {}});
     project->scenes[0].tracks[1].playback.sample = "s1";
     r.bus.replaceProject(std::move(project));

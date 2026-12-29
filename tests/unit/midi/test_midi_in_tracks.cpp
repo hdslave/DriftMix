@@ -291,11 +291,11 @@ TEST_CASE("MIDI IN TO MIDI TRACKS off: keys on a MIDI track's channel are ignore
     r.blocks(1);
     r.clear();
     noteIn(r, 0, 64);
-    noteIn(r, 0, 5, 100, 2); // note 5, any channel → track 6
+    noteIn(r, 0, 2, 100, 2); // note 2, any channel → track 3
     r.blocks(2);
     CHECK(r.sent(0x90).empty());
     CHECK(ons(r, 0).empty());
-    CHECK(ons(r, 5).size() == 1);
+    CHECK(ons(r, 2).size() == 1);
 }
 
 TEST_CASE("MIDI IN TO MIDI TRACKS follows CHANNEL MAPPING (MIDI IN); a sample track on the channel keeps its range",
@@ -358,16 +358,16 @@ TEST_CASE("MIDI IN leaves a frozen PLUGIN track alone: it takes no keys, and its
     CHECK(std::any_of(live.begin(), live.end(), [](const auto& h) { return h.e.semitones == 16; }));
     CHECK(std::any_of(live.begin(), live.end(), [](const auto& h) { return h.e.semitones == 0; }));
     // On its channel the low keys trigger no pads, as on a live PLUGIN track's; on another channel they do.
-    r.setType(5, TrackType::Sample);
+    r.setType(1, TrackType::Sample);
     r.clear();
-    noteIn(r, 4, 5);
+    noteIn(r, 4, 1);
     r.blocks(2);
-    CHECK(ons(r, 5).empty());
-    noteIn(r, 4, 5, 0);
-    noteIn(r, 0, 5);
+    CHECK(ons(r, 1).empty());
+    noteIn(r, 4, 1, 0);
+    noteIn(r, 0, 1);
     r.blocks(2);
-    CHECK(ons(r, 5).size() == 1);
-    noteIn(r, 0, 5, 0);
+    CHECK(ons(r, 1).size() == 1);
+    noteIn(r, 0, 1, 0);
     r.blocks(1);
     // Unfrozen (a SAMPLE track again): the same keys reach it.
     frozen.printed = false;
@@ -966,8 +966,8 @@ TEST_CASE("feedback guard: a sustain pedal's lift the unit also sent still reach
     tx.ccNumber[0] = 64;
     tx.ccValue[0] = static_cast<std::uint8_t>(value);
     midiTrack(r, 1, tx);
-    r.setType(5, TrackType::Plugin);
-    r.midi().setInChannel(5, 2); // a PLUGIN track listening where track 2 sends
+    r.setType(2, TrackType::Plugin);
+    r.midi().setInChannel(2, 2); // a PLUGIN track listening where track 2 sends
     r.press(1);
     r.blocks(2);
     const auto out = r.sent(0xB0); // with the track's bank select
@@ -977,7 +977,7 @@ TEST_CASE("feedback guard: a sustain pedal's lift the unit also sent still reach
     cc(r, 1, 64, value); // the same message comes back in (a synth's soft THRU), or the keyboard's pedal sends it
     r.blocks(2);
     CHECK(r.midi().stats().echoes == 1);
-    const auto got = r.heard(5);
+    const auto got = r.heard(2);
     if (value == 0) // a lift only ends sound: taken
     {
         REQUIRE(got.size() == 1);
