@@ -12,6 +12,7 @@
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
 #include "gui/widgets/BarCounter.h"
+#include "gui/widgets/DeckIndicator.h"
 #include "gui/widgets/NoirNumber.h"
 
 #include <array>
@@ -61,7 +62,8 @@ struct ContextBarModel
     struct Player
     {
         int colour = 0;
-        bool loaded = false, playing = false, waiting = false, muted = false;
+        bool loaded = false, muted = false;
+        DeckIndicator status {};
     };
     std::array<Player, base::kDecks> decks {};
 };

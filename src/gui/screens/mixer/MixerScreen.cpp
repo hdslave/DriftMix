@@ -12,6 +12,7 @@
 #include "gui/screens/xfader/XfaderView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/DeckIndicator.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
@@ -183,32 +184,6 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, int colu
             {start + timeWidth + 4, start + span});
 }
 
-void deckStatus(DrawList& dl, const UiContext& ctx, const DeckView& d, float x, float cy)
-{
-    if (! d.ready())
-        return;
-    const auto& p = ctx.palette;
-    if (d.playing || d.waiting)
-    {
-        // Snap the 12 columns to the panel. Fractional heights smooth the slopes
-        // without blending neighbouring columns into one another.
-        constexpr float px = grid::px;
-        const auto ink = d.waiting || d.cueing ? p.warn : p.play;
-        const float left = std::round(x / px) - 6;
-        const float middle = std::floor(cy / px) + 0.5f;
-        const DrawList::Together triangle(dl);
-        for (int i = 0; i < 12; ++i)
-        {
-            const auto col = static_cast<float>(i);
-            const float height = 12.5f - col;
-            dl.fill({(left + col) * px, (middle - height / 2) * px, px, height * px}, ink);
-        }
-        return;
-    }
-    for (float offset : {-9.0f, 3.0f})
-        dl.fill({x + offset, cy - 11, 6, 22}, p.text2, 1);
-}
-
 void xyBadge(DrawList& dl, const tokens::Palette& p, bool side, float cx, float cy, bool deck, bool master)
 {
     const auto colour = deck ? p.play : p.warn;
@@ -316,7 +291,8 @@ public:
             {
                 label.format("%d", t);
                 dl.text(left + 12, CapMid {r.y + 18}, Align::Left, TextStyleId::Value, p.text1, label.view());
-                deckStatus(dl, controls, d, left + 46, r.y + 18);
+                if (d.ready() || d.waiting)
+                    DeckIndicator {d.playing, d.waiting, d.cueing}.draw(dl, p, left + 46, r.y + 18);
             }
             const auto bit = 1u << (t - 1);
             const bool pfl = (phones.pads & bit) != 0;

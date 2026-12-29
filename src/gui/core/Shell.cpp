@@ -1038,8 +1038,9 @@ void Shell::updateFrameModels(double nowMs)
             const auto index = static_cast<std::size_t>(i);
             const auto* player = players ? &(*players)[index] : nullptr;
             cb.decks[index] = {values_ ? screens::padColour(*this, i + 1) : i + 1,
-                               player && (player->ready() || player->line), player && (player->playing || player->line),
-                               player && player->waiting, state_.tracks[index].muted};
+                               player && (player->ready() || player->line), state_.tracks[index].muted,
+                               {player && (player->playing || player->line), player && player->waiting,
+                                player && player->cueing}};
         }
     }
     cb.presetKey = {};

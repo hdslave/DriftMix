@@ -186,6 +186,75 @@ TEST_CASE("snapshot.theme: NOIR follows the selector and reverses only the selec
     CHECK_FALSE(hasFillColour(next, gui::theme::trackColour(1)));
 }
 
+TEST_CASE("snapshot.theme: the top four keys show each player's current transport", "[snapshot][theme]")
+{
+    gui::screens::DeckOverview decks;
+    snapshot::ShellFixture fx;
+    fx.views[std::string(gui::screens::kDeckOverview)] = &decks;
+    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir);
+    fx.shell->state().skin = skin;
+    const auto& p = gui::theme::palette(skin);
+    using State = gui::screens::DeckView::State;
+    decks[0].state = decks[1].state = decks[2].state = State::Ready;
+    decks[0].playing = true;
+    decks[2].waiting = true;
+
+    // Only look inside the space to the right of each number, in native display pixels.
+    const auto check = [](const gui::DrawList& dl, int key, int triangles, int bars, std::uint32_t colour) {
+        CAPTURE(key);
+        constexpr auto px = gui::touch::kToCanvas;
+        const float right = (506 + 71 * (key - 1)) * px;
+        int play = 0, pause = 0;
+        for (const auto& c : dl.commands())
+        {
+            if (c.rect.x < right - 24 * px || c.rect.x >= right || c.rect.y < 43 * px || c.rect.y > 69 * px)
+                continue;
+            if (c.op == DrawCmd::Op::Fills)
+            {
+                const auto columns = dl.barsOf(c);
+                REQUIRE(columns.size() == 12);
+                CHECK(std::ranges::all_of(columns, [&](const auto& col) { return col.argb == colour; }));
+                CHECK(c.rect.w == Catch::Approx(12 * px));
+                ++play;
+            }
+            else if (c.op == DrawCmd::Op::Fill)
+            {
+                CHECK(c.rect.w == 6);
+                CHECK(c.rect.h == 22);
+                CHECK(c.argb == colour);
+                ++pause;
+            }
+        }
+        CHECK(play == triangles);
+        CHECK(pause == bars);
+    };
+
+    // Classic dims secondary text on HOME only. Other performance pages use the normal palette.
+    const auto secondary = skin == Skin::Classic ? p.text3 : p.text2;
+    const auto& first = fx.settle();
+    check(first, 1, 1, 0, p.play);
+    check(first, 2, 0, 2, secondary);
+    check(first, 3, 1, 0, p.warn);
+    check(first, 4, 0, 0, 0);
+    decks[0].playing = false;
+    decks[1].playing = decks[1].cueing = true;
+    decks[2].waiting = false;
+    decks[2].playing = true;
+    decks[3].state = State::Ready;
+    fx.shell->state().tracks[2].muted = fx.shell->state().tracks[3].muted = true;
+    const auto& next = fx.settle();
+    check(next, 1, 0, 2, secondary);
+    check(next, 2, 1, 0, p.warn);
+    check(next, 3, 1, 0, secondary);
+    check(next, 4, 0, 2, p.text3);
+    REQUIRE(fx.shell->open("waves.four"));
+    const auto& waves = fx.settle();
+    check(waves, 1, 0, 2, p.text2);
+    check(waves, 2, 1, 0, p.warn);
+    check(waves, 3, 1, 0, p.text2);
+    check(waves, 4, 0, 2, p.text3);
+}
+
 TEST_CASE("snapshot.theme: mute greys just the affected channel and releases the original artwork", "[snapshot][theme]")
 {
     gui::screens::DeckOverview decks;

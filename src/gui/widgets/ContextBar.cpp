@@ -414,8 +414,8 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
         dl.fill({r.x + 10, r.y + 12, 7, r.h - 24}, ink, 3);
         dl.text(r.x + r.w / 2, CapMid{midY}, Align::Centre, TextStyleId::Value,
                 deck.loaded && ! deck.muted ? p.text1 : p.text3, std::string_view("1234").substr(i, 1));
-        const auto led = deck.waiting ? p.warn : deck.playing ? (deck.muted ? p.text2 : p.play) : p.borderStrong;
-        dl.fill({r.right() - 27, midY - 7, 14, 14}, led, 7);
+        if (deck.loaded || deck.status.waiting)
+            deck.status.draw(dl, p, r.right() - 22, midY, deck.muted);
     }
     const auto setup = performanceMenu(4);
     face(setup, ContextBar::Menu4);
