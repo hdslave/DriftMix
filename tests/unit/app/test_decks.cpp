@@ -1559,7 +1559,8 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
         else if (cmd.textClip.active())
         {
             const float x = 16 + 314 * static_cast<float>(titles);
-            CHECK(gui::baseTextStyle(cmd.style) == gui::TextStyleId::Title);
+            const auto style = dl.textOf(cmd) == "Northern Lights" ? gui::TextStyleId::ValueS : gui::TextStyleId::Title;
+            CHECK(gui::baseTextStyle(cmd.style) == style);
             CHECK(cmd.textClip.left == x + (titles < 3 ? 77 : 8));
             CHECK(cmd.textClip.right < x + 218);
             ++titles;
@@ -2484,6 +2485,7 @@ TEST_CASE("DriftMix console restarts only the selected long title and follows th
             if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == title)
             {
                 ++count;
+                CHECK(gui::baseTextStyle(c.style) == gui::TextStyleId::ValueS);
                 CHECK(c.textClip.active());
                 CHECK(c.marquee == (count == selected));
                 CHECK((c.scrollPixels > 0) == (moving && count == selected));

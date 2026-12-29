@@ -72,7 +72,9 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
 {
     const auto& p = ctx.palette;
     const auto wave = waveBounds(x);
-    dl.fill(wave, p.bg, 4);
+    // Overlap the rounded backgrounds behind the meters, keeping the touch targets separate.
+    constexpr float radius = 4, join = kGap + 2 * radius;
+    dl.fill({wave.x - join, wave.y, wave.w + join, wave.h}, p.bg, radius);
     if (! song.ready())
     {
         const auto text = song.plugin ? "INSTRUMENT" : song.sample ? "SAMPLE" : song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
@@ -204,14 +206,15 @@ public:
             const auto title = d.song && ! d.song->info.title.empty() ? std::string_view(d.song->info.title)
                                                                       : d.name.empty() ? emptyName : d.name;
             const float room = right - left;
-            constexpr auto style = TextStyleId::Title;
+            const bool longName = ctx.measure && ctx.measure(TextStyleId::Title, title) > room;
+            const auto style = longName ? TextStyleId::ValueS : TextStyleId::Title;
             if (selected && ctx.scrollNames)
                 TrackTile::drawName(dl, ctx, left, 202, room, style, p.text1, title);
             else
                 dl.text(left, 202, Align::Left, style, p.text1, title, 0, {left, right});
             Button::draw(dl, ctx, load, {d.line ? "IN 1-2" : d.plugin ? "PICK" : "LOAD", ButtonStyle::Plain});
-            strip(dl, ctx, t, x, selected, ink);
             timeline(dl, ctx, d, x, ink);
+            strip(dl, ctx, t, x, selected, ink);
             const auto key = [&](Key which, std::string_view text, bool on, std::uint32_t colour) {
                 const auto b = button(x, which);
                 draw::controlFace(dl, p, b, on ? colour : p.surface2, tokens::radiusS);
