@@ -514,7 +514,8 @@ TEST_CASE("DriftMix crossfades moving returns around one master FX call per bloc
         CAPTURE(block);
         // Reverse the route mid-fade, then let it settle. Move both returns at different sample offsets.
         const float serial = block < 3 || block >= 8 ? 1.0f : 0.0f;
-        const int volA = (block * 37) % 128, volB = 127 - volA;
+        // Hold the last settings long enough to check both in-place and separate steady gain paths.
+        const int volA = (std::min(block, 10) * 37) % 128, volB = 127 - volA;
         mix.mixer.setGlobal(GlobalParam::SendIntoMaster, serial, 7);
         mix.mixer.setGlobal(GlobalParam::SendReturnVolume, static_cast<float>(volA), 63);
         mix.mixer.setGlobal(GlobalParam::SendBReturnVolume, static_cast<float>(volB), 19);

@@ -59,6 +59,7 @@ StripParams sanitise(StripParams p) noexcept
 // The master, output trim and send B run in place. Keep their common unity path out of the block loops.
 void applyGain(GainRamp& g, float* gainBuf, StereoBlock& dst, const StereoBlock& src) noexcept
 {
+    static_assert(kN % 8 == 0);
     if (g.idle())
     {
         const float v = g.current();
@@ -68,18 +69,31 @@ void applyGain(GainRamp& g, float* gainBuf, StereoBlock& dst, const StereoBlock&
                 std::memcpy(&dst, &src, sizeof(StereoBlock));
             return;
         }
-        dsp::scale(dst.l, src.l, v, kN);
-        dsp::scale(dst.r, src.r, v, kN);
+        const auto gain = base::simd::F32x4::splat(v);
+        const auto scale = [gain](float* out, const float* in) {
+            for (int i = 0; i < kN; i += 8)
+            {
+                const auto x = base::simd::loadNext(in);
+                base::simd::storeNext(out, x.lo() * gain);
+                base::simd::storeNext(out, x.hi() * gain);
+            }
+        };
+        scale(dst.l, src.l);
+        scale(dst.r, src.r);
         return;
     }
     g.fill(gainBuf, kN);
-    using base::simd::F32x4;
-    static_assert(kN % 4 == 0);
-    for (int i = 0; i < kN; i += 4)
+    // Read both inputs before writing either channel. Each ramp value serves both channels.
+    const float *gains = gainBuf, *left = src.l, *right = src.r;
+    float *outL = dst.l, *outR = dst.r;
+    for (int i = 0; i < kN; i += 8)
     {
-        const auto gain = F32x4::load(gainBuf + i);
-        (F32x4::load(src.l + i) * gain).store(dst.l + i);
-        (F32x4::load(src.r + i) * gain).store(dst.r + i);
+        const auto gain = base::simd::loadNext(gains);
+        const auto l = base::simd::loadNext(left), r = base::simd::loadNext(right);
+        base::simd::storeNext(outL, l.lo() * gain.lo());
+        base::simd::storeNext(outR, r.lo() * gain.lo());
+        base::simd::storeNext(outL, l.hi() * gain.hi());
+        base::simd::storeNext(outR, r.hi() * gain.hi());
     }
 }
 
@@ -1077,12 +1091,16 @@ void processBusFx(BusInsert& effect, StereoBlock& block, std::uint64_t& invalid)
         invalid += repaired;
 }
 
-APP_NOINLINE void crossfadeReturn(StereoBlock& m, const StereoBlock& dry, const StereoBlock& wet, const float* ramp,
-                                  BusInsert& effect, std::uint64_t& invalid) noexcept
+void crossfadeReturn(StereoBlock& m, const StereoBlock& dry, const StereoBlock& wet, const float* ramp,
+                     BusInsert& effect, std::uint64_t& invalid) noexcept
 {
     // Split the return around one live master processor so delay lines and other FX tails keep advancing once.
+    // On ARMv7 keep both passes compact. Full unrolling spills addresses and crowds the instruction cache.
     using base::simd::F32x4;
     static_assert(kN % 4 == 0);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+#pragma GCC unroll 1
+#endif
     for (int i = 0; i < kN; i += 4)
     {
         const auto gain = F32x4::load(ramp + i);
@@ -1090,6 +1108,9 @@ APP_NOINLINE void crossfadeReturn(StereoBlock& m, const StereoBlock& dry, const 
         addProduct(F32x4::load(dry.r + i), F32x4::load(wet.r + i), gain).store(m.r + i);
     }
     processBusFx(effect, m, invalid);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+#pragma GCC unroll 1
+#endif
     for (int i = 0; i < kN; i += 4)
     {
         const auto gain = F32x4::splat(1.0f) - F32x4::load(ramp + i);
@@ -1186,7 +1207,7 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     if (! returnRoute_.idle() && h.masterFx != nullptr && wet != nullptr)
     {
         returnRoute_.fill(busGain_, kN);
-        crossfadeReturn(b.master, b.mainBus, *wet, busGain_, *h.masterFx, invalidMaster_);
+        crossfadeReturn(m, b.mainBus, *wet, busGain_, *h.masterFx, invalidMaster_);
     }
     else
     {
