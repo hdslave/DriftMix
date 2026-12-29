@@ -204,7 +204,7 @@ struct Rig
         return domain::assignSample(bus(), scene, t, l);
     }
 
-    edit::CommandBus own;
+    edit::CommandBus own {model::newSamplerProject()};
     app::SampleHost samples;
     app::AppContext ctx;
     app::UiRouter router;
@@ -304,16 +304,16 @@ TEST_CASE("live take: a take finished in the engine holds its slot before the ne
 TEST_CASE("live take: takes that finish between two frames are all built, oldest first, each with its own channels")
 {
     Rig r(scratch("two-finished"));
-    r.arm(0, 3); // the ring: 16,384 frames
-    r.finished(2000, 4000, 3, 1); // a mono input's
-    r.finished(8000, 4000, 4, 2); // another track's, a stereo input's, finished too before the app's next frame
+    r.arm(0, 1); // the ring: 16,384 frames
+    r.finished(2000, 4000, 1, 1); // a mono input's
+    r.finished(8000, 4000, 2, 2); // another track's, a stereo input's, finished too before the app's next frame
     r.status().ringChannels = 2;
     r.settle();
-    CHECK(r.view().liveTrack == 4); // the newest is the live take now
-    CHECK((r.view().unsaved >> 3 & 1u) == 1u);
-    CHECK((r.view().unsaved >> 4 & 1u) == 1u);
-    const auto* first = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
-    const auto* second = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {4});
+    CHECK(r.view().liveTrack == 2); // the newest is the live take now
+    CHECK((r.view().unsaved >> 1 & 1u) == 1u);
+    CHECK((r.view().unsaved >> 2 & 1u) == 1u);
+    const auto* first = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+    const auto* second = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {2});
     REQUIRE(first != nullptr);
     REQUIRE(second != nullptr);
     CHECK(first->frames == 4000 + 2 * 500);
@@ -341,35 +341,35 @@ TEST_CASE("live take: with the sample host on an engine, takes built in one fram
         }
     } detach {r};
     host.sync().installProject(r.bus().project());
-    r.arm(0, 3); // the ring: 16,384 frames
-    r.finished(2000, 4000, 3, 1);
-    r.finished(8000, 4000, 4, 2);
+    r.arm(0, 1); // the ring: 16,384 frames
+    r.finished(2000, 4000, 1, 1);
+    r.finished(8000, 4000, 2, 2);
     r.settle();
-    for (const int t : {3, 4})
+    for (const int t : {1, 2})
     {
         CAPTURE(t);
         const auto& id = r.track(0, t).playback.sample;
         REQUIRE_FALSE(id.empty());
         const auto* ref = r.bus().project().sample(id);
         REQUIRE(ref != nullptr);
-        CHECK(fs::path(ref->path).filename().string() == "bpm120_" + std::to_string(t - 3) + ".wav"); // built in order
+        CHECK(fs::path(ref->path).filename().string() == "bpm120_" + std::to_string(t - 1) + ".wav"); // built in order
         const auto* buffer = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {t});
         REQUIRE(buffer != nullptr);
         CHECK(buffer->frames == 4000 + 2 * 500);
     }
-    // Track 6's take is built and decoding when a BROWSE load lands there: its load never arrives.
-    r.finished(12000, 2000, 5, 2);
+    // Track 4's take is built and decoding when a BROWSE load lands there: its load never arrives.
+    r.finished(12000, 2000, 3, 2);
     r.router.frame(0);
-    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5}));
-    CHECK((r.view().unsaved >> 5 & 1u) == 1u); // on its way
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {3}));
+    CHECK((r.view().unsaved >> 3 & 1u) == 1u); // on its way
     CHECK_FALSE(r.ctx.projectChangeBlocked().empty());
-    REQUIRE(r.load(0, 5, "other"));
-    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5})); // other.wav now
-    CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    REQUIRE(r.load(0, 3, "other"));
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {3})); // other.wav now
+    CHECK((r.view().unsaved >> 3 & 1u) == 0u);
     CHECK(r.ctx.projectChangeBlocked().empty()); // the two takes that landed do not hold it either
     r.settle();
-    CHECK(r.track(0, 5).playback.sample == "other");
-    CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    CHECK(r.track(0, 3).playback.sample == "other");
+    CHECK((r.view().unsaved >> 3 & 1u) == 0u);
 }
 
 TEST_CASE("live take: a take lands on its track looped, with TIME STRETCH on (the track's own, else MASTER TEMPO) and "
@@ -590,7 +590,7 @@ TEST_CASE("live take: a new project forgets a finished take that is not built ye
     r.settle();
     REQUIRE(r.view().liveTrack == -1);
     REQUIRE_FALSE(r.cmd("track.delete", 0, 3, 1)); // on its way
-    static_cast<void>(r.bus().replaceProject(model::newProject()));
+    static_cast<void>(r.bus().replaceProject(model::newSamplerProject()));
     r.bus().flush();
     r.fillRing(); // 32,768 frames: the take's end and its beat are in the ring now
     r.settle();
@@ -2049,6 +2049,7 @@ TEST_CASE("live take: the stored region, engine and reopened project play just t
     config.autosave = false;
     app::Document doc(config);
     (void) doc.start(0);
+    doc.bus().replaceProject(model::newSamplerProject());
     Rig r(dir, &doc.bus(), &doc);
     app::EngineHost host {2, 0, 44100.0};
     r.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
@@ -2492,7 +2493,7 @@ TEST_CASE("live take: SAMPLING/EDIT and LIVE SAMPLING get LINE IN's level for th
 TEST_CASE("live take: recordings and named sample copies go in the sampler's folder on the boot stick", "[usb-folders]")
 {
     const auto stick = scratch("boot-usb-recording");
-    const auto lib = stick / "data" / "driftos";
+    const auto lib = stick / "data" / "driftmix";
     app::Document::Config cfg;
     cfg.dataDir = lib;
     cfg.bootUsbRoot = stick;
@@ -2500,6 +2501,7 @@ TEST_CASE("live take: recordings and named sample copies go in the sampler's fol
     cfg.autosave = false;
     app::Document doc(cfg);
     (void) doc.start(0);
+    doc.bus().replaceProject(model::newSamplerProject());
     Rig r(lib, &doc.bus(), &doc);
     r.sampleTake(0, 1);
     const auto recording = stick / "PIONEER DJ SAMPLER" / "Samples" / "Recordings" / "REC S01 T02 001.wav";
@@ -2531,13 +2533,14 @@ struct InsideRig
             return all;
         }, [this] { return internal; }, stick);
         app::Document::Config cfg;
-        cfg.dataDir = inside / "data" / "driftos";
+        cfg.dataDir = inside / "data" / "driftmix";
         cfg.bootUsbRoot = inside;
         cfg.place = place;
         cfg.resume = false;
         cfg.autosave = false;
         doc.emplace(cfg);
         (void) doc->start(0);
+        doc->bus().replaceProject(model::newSamplerProject());
         rig.emplace(cfg.dataDir, &doc->bus(), &*doc, place);
     }
     static fs::path recordings(const fs::path& disk) { return disk / "PIONEER DJ SAMPLER" / "Samples" / "Recordings"; }
@@ -3028,7 +3031,7 @@ TEST_CASE("live take: discard and project replacement revisit a lower free recor
     SECTION("a new project resets the cache and preserves kept recordings")
     {
         REQUIRE(r.cmd("sampling.keep", 1, 0));
-        static_cast<void>(r.bus().replaceProject(model::newProject()));
+        static_cast<void>(r.bus().replaceProject(model::newSamplerProject()));
         r.bus().flush();
         REQUIRE(fs::exists(second));
     }

@@ -15,6 +15,8 @@
 #include "services/store/AtomicWriter.h"
 #include "../services/CompressedFixtures.h"
 
+#include "unit/services/LibraryTestAudio.h"
+
 #include <catch_amalgamated.hpp>
 
 #include <array>
@@ -43,12 +45,11 @@ std::vector<float> floatsOf(const dsp::SampleBuffer& b, int c, std::int64_t coun
 
 struct Recording
 {
-    fs::path directory = fs::path(APP_ARTIFACT_DIR) / "chop-fixture";
+    libtest::TempDir scratch {"chop-fixture"};
+    fs::path directory = scratch.dir();
     fs::path input = directory / "Take.wav";
     Recording()
     {
-        fs::remove_all(directory);
-        fs::create_directories(directory);
         platform::shared::WavWriter wav;
         REQUIRE(wav.open(input.string(), 8000, 1, platform::shared::WavSampleFormat::Float32));
         std::array<float, 8000> samples;
@@ -56,7 +57,6 @@ struct Recording
         REQUIRE(wav.write(samples));
         REQUIRE(wav.close());
     }
-    ~Recording() { fs::remove_all(directory); }
 };
 } // namespace
 
@@ -948,8 +948,8 @@ TEST_CASE("CHOP confirms track replacement and loads a persistent chain or kit i
     const bool kit = trial != Trial::Chain;
     Recording recording;
     app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
-    auto initial = std::make_unique<model::Project>(document.bus().project());
-    initial->scenes[1].tracks[1].type = model::TrackType::Midi;
+    auto initial = model::newSamplerProject();
+    initial->scenes[1].tracks[1].type = model::TrackType::Plugin;
     document.bus().replaceProject(std::move(initial));
     app::SampleHost samples(base::threads::ThreadMap {}, recording.directory, [&] { return document.bundle(); });
     app::AppContext context;
@@ -1032,7 +1032,7 @@ TEST_CASE("CHOP confirms track replacement and loads a persistent chain or kit i
     const auto* ref = project.sample(track.playback.sample);
     REQUIRE(ref);
     CHECK(ref->path.starts_with("$Lib/Samples/Take chops/"));
-    CHECK(scene.tracks[1].type == model::TrackType::Midi);
+    CHECK(scene.tracks[1].type == model::TrackType::Plugin);
     CHECK(scene.tracks[1].playback.sample.empty());
     CHECK(project.scenes[0].tracks[0].playback.sample.empty());
     if (kit)
@@ -1081,6 +1081,7 @@ TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter tha
         REQUIRE(wav.close());
     }
     app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
+    document.bus().replaceProject(model::newSamplerProject());
     app::SampleHost samples(base::threads::ThreadMap {}, recording.directory, [&] { return document.bundle(); });
     app::AppContext context;
     context.document = &document;
@@ -1230,6 +1231,7 @@ TEST_CASE("CHOP in place, ZERO SNAP and TO PAD put a file's cuts on tracks witho
     REQUIRE(wav.write(input));
     REQUIRE(wav.close());
     app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
+    document.bus().replaceProject(model::newSamplerProject());
     app::SampleHost samples(base::threads::ThreadMap {}, recording.directory, [&] { return document.bundle(); });
     app::AppContext context;
     context.document = &document;
@@ -1291,12 +1293,12 @@ TEST_CASE("CHOP in place, ZERO SNAP and TO PAD put a file's cuts on tracks witho
         host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, -1}, ++now);
         REQUIRE(wait([&] { return visible(label(11500 - 100 * i)); }));
     }
-    // TO PAD, then hit pad 7: the slice is a file of its own there, the editor still open.
+    // TO PAD, then hit pad 4: the slice is a file of its own there, the editor still open.
     shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 658, 369}, ++now);
     REQUIRE(visible("SLICE 2 TO PAD"));
-    host.control({hal::ControlEvent::Kind::Press, hal::Control::Pad7, 100}, ++now);
-    REQUIRE(wait([&] { return ! tracks[6].playback.sample.empty(); }));
-    CHECK(tracks[6].playback.length == 22050 - 11400);
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::Pad4, 100}, ++now);
+    REQUIRE(wait([&] { return ! tracks[3].playback.sample.empty(); }));
+    CHECK(tracks[3].playback.length == 22050 - 11400);
     CHECK(visible("CHOP \xE2\x80\xBA WAVEFORM"));
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
     REQUIRE(visible("CHOP IN PLACE ON TRACK 3"));
@@ -1314,7 +1316,7 @@ TEST_CASE("CHOP in place, ZERO SNAP and TO PAD put a file's cuts on tracks witho
     CHECK(grid.start(2) == 22050);
     REQUIRE(document.bus().undo());
     CHECK(tracks[2].playback.sample.empty());
-    CHECK_FALSE(tracks[6].playback.sample.empty());
+    CHECK_FALSE(tracks[3].playback.sample.empty());
 }
 
 TEST_CASE("CHOP AUTO SLICE cuts only between a kept first start and end", "[chop]")

@@ -94,7 +94,7 @@ struct PlaceRig
         place = std::make_shared<const app::SavePlace>(session, [this] { return platform->storage().volumes(); },
                                                        [this] { return internal; }, stick);
         app::Document::Config dc;
-        dc.dataDir = session / "data" / "driftos";
+        dc.dataDir = session / "data" / "driftmix";
         dc.autosave = false;
         dc.resume = resume;
         dc.bootUsbRoot = session;
@@ -1042,7 +1042,7 @@ TEST_CASE("SAVE TO: another stick's recording of the same name is loaded and nam
     if (different)
         writeWav(take, 882);
     rig.start(startedInside);
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     const auto path = services::library::modelPathOf(take, rig.samples->library().roots());
     CHECK(path.starts_with("$Ext:"));
     CHECK(path.starts_with("$Ext:DriftOSSamples/") == own);
@@ -1107,7 +1107,7 @@ TEST_CASE("SAVE TO: a stock project opens as a copy in the chosen place, and wit
     rig.insert({});
     rig.open("House");
     REQUIRE(rig.ok);
-    CHECK(rig.why.starts_with("House is open, but DriftOS could not save its copy."));
+    CHECK(rig.why.starts_with("House is open, but DriftMix could not save its copy."));
     CHECK(rig.doc->bundle().empty());
     CHECK_FALSE(fs::exists(rig.inside / kPlayer));
     rig.internal = true;

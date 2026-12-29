@@ -441,21 +441,25 @@ TEST_CASE("A.2 v2 additions: SysEx atomic, incoming realtime filtered while our 
 
 // ============================================================================ A.3 Receive
 
-TEST_CASE("A.3 Note 0-15, any channel: trigger TRACK n+1")
+TEST_CASE("A.3 Notes 0-3 trigger the four tracks on any channel, higher pads stay silent")
 {
     Rig r;
-    noteIn(r, 7, 4);  // CH8, note 4 → track 5
-    noteIn(r, 0, 15); // CH1, note 15 → track 16
+    noteIn(r, 7, 0);
+    noteIn(r, 0, 3);
+    noteIn(r, 7, 4);
+    noteIn(r, 0, 15);
     r.blocks(2);
-    REQUIRE(ons(r, 4).size() == 1);
-    CHECK(ons(r, 4)[0].e.semitones == 0);
-    CHECK(ons(r, 15).size() == 1);
+    REQUIRE(ons(r, 0).size() == 1);
+    CHECK(ons(r, 0)[0].e.semitones == 0);
+    CHECK(ons(r, 3).size() == 1);
+    CHECK(ons(r, 4).empty());
+    CHECK(ons(r, 15).empty());
     CHECK(countMidiOns(r) == 2);
     Rig m; // MIDI / AS-1 tracks never receive notes
-    m.setType(4, TrackType::Midi);
-    noteIn(m, 0, 4);
+    m.setType(2, TrackType::Midi);
+    noteIn(m, 0, 2);
     m.blocks(2);
-    CHECK(ons(m, 4).empty());
+    CHECK(ons(m, 2).empty());
 }
 
 TEST_CASE("A.3 Note 24-72, mapped channel: PITCH = note - 48 (+/-24, M.TMP and TWO BAND +/-12)")
@@ -671,13 +675,13 @@ TEST_CASE("A.3 CC 0 then CC 32, any channel: select scene / pattern")
         Rig r; // other MIDI is ignored while the CC0 waits; ending notes pass
         cc(r, 0, 0, 2);
         r.blocks(1);
-        noteIn(r, 0, 5);
+        noteIn(r, 0, 2);
         r.blocks(2);
         CHECK(countMidiOns(r) == 0);
         cc(r, 0, 32, 1);
         r.blocks(2);
         CHECK(r.e->switcher().state().scene == 1);
-        noteIn(r, 0, 5);
+        noteIn(r, 0, 2);
         r.blocks(2);
         CHECK(countMidiOns(r) == 1);
     }
@@ -685,7 +689,7 @@ TEST_CASE("A.3 CC 0 then CC 32, any channel: select scene / pattern")
         Rig r; // a pending CC0 times out after 1 s
         cc(r, 0, 0, 2);
         r.blocks(static_cast<int>(1.1 * kRate / kBlock));
-        noteIn(r, 0, 5);
+        noteIn(r, 0, 2);
         r.blocks(2);
         CHECK(countMidiOns(r) == 1);
     }
@@ -2580,7 +2584,7 @@ TEST_CASE("External keyboard plays every pitch and pairs eight independent gates
           "[midi][keyboard]")
 {
     Rig r;
-    constexpr int track = 4;
+    constexpr int track = 1;
     r.setType(track, TrackType::Plugin);
     r.e->router().setTrackParam(0, track, engine::notes::TrackField::TriggerMode,
                                 static_cast<float>(model::TriggerMode::Toggle)); // a pad preference
@@ -2719,19 +2723,19 @@ TEST_CASE("A MIDI track on a PLUGIN track's channel still plays every key", "[mi
 {
     Rig r;
     r.setType(3, TrackType::Plugin);
-    midiTrack(r, 7);
-    r.midi().setInChannel(7, 4); // the MIDI track listens on CH4 with the plug-in
-    noteIn(r, 3, 5, 100, 0, 1);   // below the sampler's pitched range
+    midiTrack(r, 2);
+    r.midi().setInChannel(2, 4); // the MIDI track listens on CH4 with the plug-in
+    noteIn(r, 3, 1, 100, 0, 1);   // below the sampler's pitched range
     noteIn(r, 3, 100, 100, 0, 2); // above it
     r.blocks(1);
     CHECK(ons(r, 3).size() == 2);
-    CHECK(ons(r, 7).size() == 2);
-    CHECK(countMidiOns(r) == 4); // and key 5 did not trigger SAMPLE track 6
+    CHECK(ons(r, 2).size() == 2);
+    CHECK(countMidiOns(r) == 4); // and key 1 did not trigger SAMPLE track 2
     r.clear();
-    noteIn(r, 3, 5, 0);
+    noteIn(r, 3, 1, 0);
     noteIn(r, 3, 100, 0);
     r.blocks(1);
-    for (const int track : {3, 7})
+    for (const int track : {3, 2})
     {
         const auto ended = r.heard(track);
         REQUIRE(ended.size() == 2);
@@ -2858,8 +2862,8 @@ TEST_CASE("Controllers on a PLUGIN track's channel: a bunched stream keeps its l
     r.setType(3, TrackType::Plugin);
     SECTION("a continuous controller's later values replace its earlier one in the block, per port and track")
     {
-        r.setType(8, TrackType::Plugin);
-        r.midi().setInChannel(8, 4); // a second PLUGIN track on CH4: it gets its own copy
+        r.setType(1, TrackType::Plugin);
+        r.midi().setInChannel(1, 4); // a second PLUGIN track on CH4: it gets its own copy
         for (int i = 0; i < 100; ++i)
         {
             r.in(r.frame() + 1 + i / 4, {0xB3, 1, static_cast<std::uint8_t>(i)}, 0);       // the mod wheel
@@ -2868,7 +2872,7 @@ TEST_CASE("Controllers on a PLUGIN track's channel: a bunched stream keeps its l
         r.in(r.frame() + 30, {0xB3, 7, 99}, 0); // another controller keeps its own
         r.in(r.frame() + 31, {0xB3, 1, 5}, 1);  // the same wheel from another port: not merged with port 0's
         r.blocks(1);
-        for (const int track : {3, 8})
+        for (const int track : {3, 1})
         {
             const auto got = r.heard(track);
             REQUIRE(got.size() == 4);
@@ -2919,16 +2923,16 @@ TEST_CASE("A track exchange takes a PLUGIN track's held key and pedal along", "[
 {
     Rig r;
     r.setType(3, TrackType::Plugin); // CH4
-    r.setType(5, TrackType::Plugin); // CH6
+    r.setType(1, TrackType::Plugin); // CH2
     noteIn(r, 3, 60);
     cc(r, 3, 64, 127);
     r.blocks(1);
     const auto on = ons(r, 3);
     REQUIRE(on.size() == 1);
     r.clear();
-    r.e->exchangeTracks(0, 3, 5); // the track with the key and the pedal is now track 6
+    r.e->exchangeTracks(0, 3, 1); // the track with the key and the pedal is now track 2
     r.blocks(1);
-    const auto lift = r.heard(5); // CH4's pedal lift would no longer reach it: lifted now, on its old channel
+    const auto lift = r.heard(1); // CH4's pedal lift would no longer reach it: lifted now, on its old channel
     REQUIRE(lift.size() == 1);
     CHECK(lift[0].e.kind == NoteKind::Cc);
     CHECK(lift[0].e.key == 64);
@@ -2938,7 +2942,7 @@ TEST_CASE("A track exchange takes a PLUGIN track's held key and pedal along", "[
     r.clear();
     noteIn(r, 3, 60, 0); // the key-up still ends the note it started, where it went
     r.blocks(1);
-    const auto off = r.heard(5);
+    const auto off = r.heard(1);
     REQUIRE(off.size() == 1);
     CHECK(off[0].e.kind == NoteKind::Off);
     CHECK(off[0].e.noteId == on[0].e.noteId);

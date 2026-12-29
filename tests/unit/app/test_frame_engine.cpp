@@ -690,21 +690,21 @@ TEST_CASE("Frame area + engine: CUE sends a playing pad only to PHONES with its 
     REQUIRE(tone);
     std::fill_n(dsp::writableChannel(tone.get(), 0), 44100, 0.25f);
     std::fill_n(dsp::writableChannel(tone.get(), 1), 44100, 0.125f);
-    Rig r(nullptr, true);
+    Rig r(model::newSamplerProject(), true);
     r.run(16);
-    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {15});
-    REQUIRE(r.host.bridge().installSample(0, 15, tone.get()));
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {3});
+    REQUIRE(r.host.bridge().installSample(0, 3, tone.get()));
     r.host.bridge().setParam(params::ParamId::TrackVolume, scope, 0.0f);
     r.run(8);
     constexpr int phones = 2 * static_cast<int>(engine::OutPort::Phones);
-    REQUIRE(r.cmd("mixer.setCue", 0x8000));
+    REQUIRE(r.cmd("mixer.setCue", 0x0008));
     r.run(8);
     REQUIRE(r.bufs[phones].back() == 0.0f); // selecting does not play the sample
-    REQUIRE(r.host.bridge().postNote({.pad = 15, .track = 15, .velocity = 127}));
+    REQUIRE(r.host.bridge().postNote({.pad = 3, .track = 3, .velocity = 127}));
     r.run(12);
     const auto* view = static_cast<const gui::screens::MixerView*>(r.router.view("mixer"));
     REQUIRE(view != nullptr);
-    CHECK(view->cue.pads == 0x8000);
+    CHECK(view->cue.pads == 0x0008);
     CHECK_FALSE(r.bus.dirty());
     CHECK(r.bufs[0].back() == 0.0f);
     CHECK(r.bufs[1].back() == 0.0f);

@@ -249,7 +249,7 @@ TEST_CASE("peak carry: the engine's bars miss no peak between two UI frames", "[
     dsp::freeSampleBuffer(buf);
 }
 
-TEST_CASE("ui feed: a block in which half the rack starts a note leaves its feed to the next one, and loses nothing",
+TEST_CASE("ui feed: simultaneous starts on all mixer channels publish their peaks and hits immediately",
           "[peakhold]")
 {
     auto e = std::make_unique<engine::Engine>();
@@ -293,39 +293,32 @@ TEST_CASE("ui feed: a block in which half the rack starts a note leaves its feed
     const auto quiet = e->uiFeed();
     e->peaksTaken(quiet);
 
-    const float loud = period(8);
+    // The eight simultaneous starts that defer publication in the sampler cannot
+    // occur on the mixer. Even a full rack must reach the very next snapshot.
+    const float loud = period(base::kDecks);
     REQUIRE(loud > 0.1f);
-    CHECK(e->uiFeed().publishes == quiet.publishes); // held
-    CHECK(e->uiFeed().blocks == quiet.blocks);
-    const float after = period(0);
-    REQUIRE(after < loud);
-    const auto both = e->uiFeed();
-    CHECK(both.publishes == quiet.publishes + 1);
-    CHECK(both.blocks == quiet.blocks + 2);
-    CHECK(both.peak[engine::mix::kMeterMaster][0] == Catch::Approx(loud).margin(1e-6f));
+    const auto hit = e->uiFeed();
+    CHECK(hit.publishes == quiet.publishes + 1);
+    CHECK(hit.blocks == quiet.blocks + 1);
+    CHECK(hit.peak[engine::mix::kMeterMaster][0] == Catch::Approx(loud).margin(1e-6f));
     for (int t = 0; t < engine::kTracks; ++t)
-        CHECK(static_cast<std::uint16_t>(both.trackHits[static_cast<std::size_t>(t)] -
-                                         quiet.trackHits[static_cast<std::size_t>(t)]) == (t < 8 ? 1 : 0));
+        CHECK(static_cast<std::uint16_t>(hit.trackHits[static_cast<std::size_t>(t)] -
+                                         quiet.trackHits[static_cast<std::size_t>(t)]) == (base::deckIndex(t) ? 1 : 0));
+    REQUIRE(period(0) < loud);
+    const auto both = e->uiFeed();
+    CHECK(both.publishes == hit.publishes + 1);
+    CHECK(both.blocks == hit.blocks + 1);
+    CHECK(both.peak[engine::mix::kMeterMaster][0] == Catch::Approx(loud).margin(1e-6f));
 
-    period(7); // not half the rack
-    CHECK(e->uiFeed().publishes == both.publishes + 1);
-    for (int i = 0; i < 6; ++i) // crowded blocks in a row: every other one publishes
+    for (int frames : {engine::kBlockFrames, 4 * engine::kBlockFrames, engine::kBlockFrames / 2})
     {
-        const auto before = e->uiFeed().publishes;
-        period(engine::kTracks);
-        CHECK(e->uiFeed().publishes == before + (i % 2 == 0 ? 0u : 1u));
+        for (int i = 0; i < 6; ++i)
+        {
+            const auto before = e->uiFeed().publishes;
+            period(base::kDecks, frames);
+            CHECK(e->uiFeed().publishes == before + 1);
+        }
     }
-    const auto longer = e->uiFeed().publishes;
-    period(engine::kTracks, 4 * engine::kBlockFrames); // a longer device period always publishes
-    CHECK(e->uiFeed().publishes == longer + 1);
-    // Half a block at a time: the call that renders the crowded block holds, the next one publishes without a block.
-    period(0, engine::kBlockFrames / 2);
-    period(0, engine::kBlockFrames / 2);
-    const auto half = e->uiFeed().publishes;
-    period(engine::kTracks, engine::kBlockFrames / 2);
-    CHECK(e->uiFeed().publishes == half);
-    period(0, engine::kBlockFrames / 2);
-    CHECK(e->uiFeed().publishes == half + 1);
     b.reset();
     e.reset();
     dsp::freeSampleBuffer(buf);

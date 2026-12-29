@@ -106,15 +106,15 @@ TEST_CASE("perf.stage: an On of a choke-group member cuts the others' repeats fr
     router.setChoke(0, 2, 3);
     Block b(kFastBpm);
     s.setRetrig(0, 1, 16, 0);
-    s.setRetrig(0, 4, 16, 0);
+    s.setRetrig(0, 3, 16, 0);
     REQUIRE(router.push(stepEvent(1, 0)));
-    REQUIRE(router.push(stepEvent(4, 0)));
+    REQUIRE(router.push(stepEvent(3, 0)));
     s.process(b.ctx, b.timing, router);
     router.process();
     s.afterRouter(router);
     CHECK(retrigFrames(router, 1).size() == 6u);
 
-    // A pad hit on track 2 (same group) at frame 0 of the next block: track 1's repeats end; track 4 keeps going.
+    // A pad hit on track 2 (same group) at frame 0 of the next block: track 1's repeats end; track 3 keeps going.
     NoteEvent pad {};
     pad.track = 2;
     pad.velocity = 100;
@@ -125,19 +125,19 @@ TEST_CASE("perf.stage: an On of a choke-group member cuts the others' repeats fr
     s.process(b.ctx, b.timing, router);
     router.process();
     CHECK(retrigFrames(router, 1) == std::vector<int> {});
-    CHECK(retrigFrames(router, 4) == std::vector<int> {6, 16, 26, 36, 46, 56});
+    CHECK(retrigFrames(router, 3) == std::vector<int> {6, 16, 26, 36, 46, 56});
     CHECK_FALSE(s.retrig.pending(1));
 
-    // A Choke event of track 4 at frame 30: its repeats before 30 fire, the rest are cancelled.
+    // A Choke event of track 3 at frame 30: its repeats before 30 fire, the rest are cancelled.
     NoteEvent choke {};
-    choke.track = 4;
+    choke.track = 3;
     choke.kind = NoteKind::Choke;
     choke.source = NoteSource::Pad;
     choke.frame = 30;
     REQUIRE(router.push(choke));
     s.process(b.ctx, b.timing, router);
     router.process();
-    CHECK(retrigFrames(router, 4) == std::vector<int> {2, 12, 22});
+    CHECK(retrigFrames(router, 3) == std::vector<int> {2, 12, 22});
     CHECK(s.retrig.pendingMask() == 0);
 }
 
@@ -146,32 +146,32 @@ TEST_CASE("perf.stage: a repeat that chokes another group member cancels that tr
     seq::PerfStage s;
     engine::notes::NoteRouter router;
     router.prepare();
-    router.setChoke(0, 6, 1);
-    router.setChoke(0, 7, 1);
+    router.setChoke(0, 2, 1);
+    router.setChoke(0, 3, 1);
     Block b(kFastBpm);
-    s.setRetrig(0, 6, 16, 0); // repeats every 10 frames
-    s.setRetrig(0, 7, 16, 5); // repeats every 80 frames
-    REQUIRE(router.push(stepEvent(7, 0)));
+    s.setRetrig(0, 2, 16, 0); // repeats every 10 frames
+    s.setRetrig(0, 3, 16, 5); // repeats every 80 frames
+    REQUIRE(router.push(stepEvent(3, 0)));
     s.process(b.ctx, b.timing, router);
     router.process();
     s.afterRouter(router);
-    REQUIRE(router.push(stepEvent(6, 0))); // the On cuts track 7 at once
+    REQUIRE(router.push(stepEvent(2, 0))); // the On cuts track 3 at once
     s.process(b.ctx, b.timing, router);
     router.process();
     s.afterRouter(router);
-    CHECK_FALSE(s.retrig.pending(7));
-    CHECK(s.retrig.pending(6));
-    // Track 7 re-armed by a HALF step (no cut of its own): track 6's next repeat (an On of the group) cancels it from
+    CHECK_FALSE(s.retrig.pending(3));
+    CHECK(s.retrig.pending(2));
+    // Track 3 re-armed by a HALF step (no cut of its own): track 2's next repeat (an On of the group) cancels it from
     // the next block on.
-    REQUIRE(router.push(stepEvent(7, 63, NoteKind::Half)));
+    REQUIRE(router.push(stepEvent(3, 63, NoteKind::Half)));
     s.process(b.ctx, b.timing, router);
     router.process();
     s.afterRouter(router);
-    CHECK(s.retrig.pending(7)); // armed at 63, after track 6's repeats of this block
+    CHECK(s.retrig.pending(3)); // armed at 63, after track 2's repeats of this block
     s.process(b.ctx, b.timing, router);
     router.process();
     s.afterRouter(router);
-    CHECK_FALSE(s.retrig.pending(7));
+    CHECK_FALSE(s.retrig.pending(3));
 }
 
 TEST_CASE("perf.stage: STOP, pause and a start edge drop every ratchet; a scene switch cuts at its boundary",

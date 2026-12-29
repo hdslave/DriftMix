@@ -1,4 +1,4 @@
-// Step 9 with the fork-join (engine/mix/TrackSlot + engine/parallel/ForkJoin, plan §7.3): sixteen sample tracks
+// Step 9 with the fork-join (engine/mix/TrackSlot + engine/parallel/ForkJoin, plan §7.3): four sample tracks
 // rendered with a helper thread give the bit-identical buses, track blocks and active mask of the single-threaded
 // render (dsp_threads = 1 ≡ dsp_threads = 0), for the default and a custom partition; without a helper the fork-join
 // runs both parts itself; a stopped helper hands its part back. Under the adaptive split the plug-ins of one binary
@@ -48,6 +48,19 @@ std::vector<float> noise(int frames, std::uint32_t seed)
     }
     return v;
 }
+
+// A four-channel rack can finish below the adaptive dispatch threshold on a
+// fast host. Add a fixed amount of insert work without changing the samples.
+struct BusyInsert final : engine::mix::BusInsert
+{
+    void process(float*, float*) noexcept override
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(20);
+        while (std::chrono::steady_clock::now() < until)
+        {
+        }
+    }
+};
 
 struct Side
 {
@@ -143,7 +156,7 @@ TEST_CASE("forkjoin.tracks: silent racks follow this block's inserts and analog 
         return buffers->activeTracks;
     };
 
-    constexpr int last = engine::kTracks - 1;
+    constexpr int last = base::kDecks - 1;
     constexpr int slot = engine::fxbank::insertSlot(last, engine::fxbank::kInsertUnits - 1);
     CHECK(block(0) == 0);
     CHECK(hooks.insert[last] == nullptr);
@@ -293,6 +306,9 @@ TEST_CASE("tracks: taken in pairs through the crossfader's high-pass, the output
     std::thread helper([&] { fj.workerLoop(); });
     while (! fj.hasWorker())
         std::this_thread::yield();
+    BusyInsert insert;
+    for (auto* side : sides)
+        side->hooks.insert.fill(&insert);
     split.slots.setForkJoin(&fj);
     split.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
 
@@ -570,7 +586,7 @@ TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across activ
     } instrument;
     voicetest::TestBuffer buf(noise(32768, 7u), noise(32768, 13u));
     Side one(buf), two(buf);
-    constexpr int kHostedTrack = engine::kTracks - 1;
+    constexpr int kHostedTrack = base::kDecks - 1;
     for (auto* side : {&one, &two})
         side->rig->sources.setType(kHostedTrack, engine::notes::TrackType::Plugin);
     two.rig->sources.setInstrument(kHostedTrack, &instrument, false);
@@ -580,7 +596,10 @@ TEST_CASE("forkjoin.tracks: adaptive dispatch keeps the same output across activ
         std::this_thread::yield();
     two.slots.setForkJoin(&fj);
     two.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
-    two.slots.setSerialTracks(0xFFu);
+    BusyInsert insert;
+    for (auto* side : {&one, &two})
+        side->hooks.insert.fill(&insert);
+    two.slots.setSerialTracks(1u << kHostedTrack);
     bool identical = true;
     for (int block = 0; block < 128; ++block)
     {
@@ -723,6 +742,9 @@ TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, 
 {
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
     Side one(buf), two(buf);
+    BusyInsert insert;
+    for (auto* side : {&one, &two})
+        side->hooks.insert.fill(&insert);
     ForkJoin fj;
     std::thread helper([&] { fj.workerLoop(); });
     while (! fj.hasWorker())
@@ -755,36 +777,33 @@ TEST_CASE("forkjoin.tracks: a block in which many notes start calls the helper, 
         identical &= same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus);
         return fj.forks() != before;
     };
-    run(engine::kTracks);
+    run(base::kDecks);
     for (int pass = 0; pass < 8; ++pass)
     {
-        for (int block = 0; block < 4 * engine::kTracks; ++block) // every track's cost is known, and steady
+        for (int block = 0; block < 4 * base::kDecks; ++block) // every track's cost is known, and steady
         {
             run(0);
             CHECK_FALSE(asked); // no note, no early wake for one
         }
         CAPTURE(pass);
-        CHECK(run(engine::kTracks));
+        CHECK(run(base::kDecks));
         CHECK(asked);
-        // The notes cut off above still fade. Sixteen of them alone are nearly enough for a fork.
-        static_assert(engine::kTracks * TrackSlots::kNoteFadeUs + engine::kTracks > 70);
-        CHECK(run(0));
+        CHECK(run(0)); // the cut notes still fade through the inserts
     }
-    // Eight notes out of silence: their allowance alone falls short of a fork, with the tracks' own cost they reach it.
-    static_assert(8 * TrackSlots::kNoteStartUs < 70 && 8 * TrackSlots::kNoteStartUs + 8 >= 70);
+    // The four measured inserts also count on the first start from silence.
     for (int pass = 0; pass < 4; ++pass)
     {
-        run(engine::kTracks, engine::notes::NoteKind::Choke);
+        run(base::kDecks, engine::notes::NoteKind::Choke);
         for (int block = 0; block < 64; ++block)
             run(0);
-        for (int t = 0; t < engine::kTracks; ++t)
+        for (int t = 0; t < base::kDecks; ++t)
             REQUIRE_FALSE(two.rig->src(t).sounding());
         CAPTURE(pass);
-        CHECK(run(8));
+        CHECK(run(base::kDecks));
         CHECK(asked);
     }
     for (int block = 0; block < 256; ++block) // some notes over whatever still plays
-        run((block * 7) % 5 == 0 ? (block * 11) % (engine::kTracks + 1) : 0);
+        run((block * 7) % 5 == 0 ? (block * 11) % (base::kDecks + 1) : 0);
     fj.stop();
     helper.join();
     CHECK(agree);
@@ -810,7 +829,7 @@ TEST_CASE("forkjoin.tracks: a fixed partition still keeps a hosted instrument on
     } instrument;
     voicetest::TestBuffer buf(noise(32768, 5u), noise(32768, 11u));
     Side one(buf), two(buf);
-    constexpr int kHostedTrack = engine::kTracks - 1; // in the default helper partition (tracks 9-16)
+    constexpr int kHostedTrack = base::kDecks - 1; // in the default helper partition (decks 3–4)
     REQUIRE(((TrackSlots::kDefaultHelperTracks >> kHostedTrack) & 1u) != 0);
     for (auto* side : {&one, &two})
         side->rig->sources.setType(kHostedTrack, engine::notes::TrackType::Plugin);
@@ -1108,7 +1127,7 @@ unsigned homeOf(const TrackSlots& slots, int t) { return (slots.helperHomes() >>
 TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binary's moves to the helper",
           "[engine][forkjoin]")
 {
-    // Track 13 runs binary A (600 µs), track 14 binary B (200 µs), and track 15 runs C (light) with A's second
+    // Track 1 runs binary A (600 µs), track 2 binary B (200 µs), and track 3 runs C (light) with A's second
     // instance still fading on it (300 µs). A's two instances are one unit (900 µs) on the audio thread; B's unit is
     // worth moving (the block shortens from about 1.1 ms to 0.9 ms), so it renders on the helper. Without the joined
     // unit A's fading instance would go to the helper beside B and run while A's first one does.
@@ -1118,17 +1137,17 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
     TimedInstrument a1(binA, 600, 0.25f), b(binB, 200, 0.125f), a2(binA, 300, 0.0625f), c(binC, 5, 0.03125f);
     TimedInstrument oa1(oneA, 600, 0.25f), ob(oneB, 200, 0.125f), oa2(oneA, 300, 0.0625f), oc(oneC, 5, 0.03125f);
     for (auto* side : {&one, &two})
-        for (int t = 13; t < engine::kTracks; ++t)
+        for (int t = 1; t < base::kDecks; ++t)
             side->rig->sources.setType(t, engine::notes::TrackType::Plugin);
-    two.rig->sources.setInstrument(13, &a1, false);
-    two.rig->sources.setInstrument(14, &b, false);
-    two.rig->sources.setInstrument(15, &a2, false);
-    two.rig->sources.setInstrument(15, &c, true); // a2 fades on track 15
-    one.rig->sources.setInstrument(13, &oa1, false);
-    one.rig->sources.setInstrument(14, &ob, false);
-    one.rig->sources.setInstrument(15, &oa2, false);
-    one.rig->sources.setInstrument(15, &oc, true);
-    REQUIRE(two.rig->sources.fadingInstruments(15) == 1);
+    two.rig->sources.setInstrument(1, &a1, false);
+    two.rig->sources.setInstrument(2, &b, false);
+    two.rig->sources.setInstrument(3, &a2, false);
+    two.rig->sources.setInstrument(3, &c, true); // a2 fades on track 3
+    one.rig->sources.setInstrument(1, &oa1, false);
+    one.rig->sources.setInstrument(2, &ob, false);
+    one.rig->sources.setInstrument(3, &oa2, false);
+    one.rig->sources.setInstrument(3, &oc, true);
+    REQUIRE(two.rig->sources.fadingInstruments(3) == 1);
 
     ForkJoin fj;
     std::thread helper([&] { fj.workerLoop(); });
@@ -1152,8 +1171,8 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
                              sizeof(engine::StereoBlock)));
         if (block >= 10)
         {
-            apart += homeOf(two.slots, 13) != homeOf(two.slots, 14) ? 1 : 0;
-            aTogether += homeOf(two.slots, 13) == homeOf(two.slots, 15) ? 1 : 0;
+            apart += homeOf(two.slots, 1) != homeOf(two.slots, 2) ? 1 : 0;
+            aTogether += homeOf(two.slots, 1) == homeOf(two.slots, 3) ? 1 : 0;
             together += a1.lastThread.load() == a2.lastThread.load() ? 1 : 0;
         }
     }
@@ -1180,6 +1199,9 @@ TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
     Side side(buf);
     Binary bin;
+    BusyInsert insert;
+    for (int t = 1; t < base::kDecks; ++t)
+        side.hooks.insert[static_cast<std::size_t>(t)] = &insert;
     TimedInstrument quiet(bin, 2, 0.25f);
     constexpr int kHostedTrack = 0;
     side.rig->sources.setType(kHostedTrack, engine::notes::TrackType::Plugin);
@@ -1196,13 +1218,13 @@ TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-
         side.block(block);
     }
     const auto busy = static_cast<unsigned>(std::popcount(side.b->activeTracks & ~(1u << kHostedTrack)));
-    REQUIRE(busy >= 8);
     const auto forks = fj.forks(), rendered = fj.renderedTracks(), taken = fj.takebacks();
     quiet.cost.store(5000);
     side.slots.wakeHelper();
     side.block(300);
     fj.stop();
     helper.join();
+    REQUIRE(busy == base::kDecks - 1); // every other channel was rendering
     CHECK(fj.forks() == forks + 1);
     CHECK(fj.takebacks() == taken);                // the audio thread rendered no shared track …
     CHECK(fj.renderedTracks() - rendered >= busy); // … the helper all of them
@@ -1211,8 +1233,8 @@ TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-
 
 TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine][forkjoin]")
 {
-    // Track 13 runs binary A (600 µs), track 14 binary B (200 µs), and track 15 a light instrument C with an insert
-    // of binary A. The insert joins track 15 to A's unit, so C renders where A does (usually the audio thread);
+    // Track 1 runs binary A (600 µs), track 2 binary B (200 µs), and track 3 a light instrument C with an insert
+    // of binary A. The insert joins track 3 to A's unit, so C renders where A does (usually the audio thread);
     // without the insert's key, C would be a unit of its own and follow B to the other thread.
     struct Insert final : fx::HostedEffect
     {
@@ -1233,8 +1255,8 @@ TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine
     bank.setPlugin(engine::fxbank::insertSlot(2, engine::fxbank::kInsertUnits - 1), &last);
     bank.setPlugin(engine::fxbank::insertSlot(2, 0), nullptr);
     CHECK(bank.hostedInserts() == (1u << 2));
-    bank.exchangeInserts(2, 15);
-    CHECK(bank.hostedInserts() == (1u << 15));
+    bank.exchangeInserts(2, 3);
+    CHECK(bank.hostedInserts() == (1u << 3));
     bank.clearPlugins();
     CHECK(bank.hostedInserts() == 0);
 
@@ -1250,16 +1272,16 @@ TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine
     TimedInstrument oa(oneA, 600, 0.25f), ob(oneB, 200, 0.125f), oc(oneC, 5, 0.0625f);
     Insert insertTwo(&binA), insertOne(&oneA);
     for (auto* side : {&one, &two})
-        for (int t = 13; t < engine::kTracks; ++t)
+        for (int t = 1; t < base::kDecks; ++t)
             side->rig->sources.setType(t, engine::notes::TrackType::Plugin);
-    two.rig->sources.setInstrument(13, &a, false);
-    two.rig->sources.setInstrument(14, &b, false);
-    two.rig->sources.setInstrument(15, &c, false);
-    bankTwo.setPlugin(engine::fxbank::insertSlot(15, 0), &insertTwo);
-    one.rig->sources.setInstrument(13, &oa, false);
-    one.rig->sources.setInstrument(14, &ob, false);
-    one.rig->sources.setInstrument(15, &oc, false);
-    bankOne.setPlugin(engine::fxbank::insertSlot(15, 0), &insertOne);
+    two.rig->sources.setInstrument(1, &a, false);
+    two.rig->sources.setInstrument(2, &b, false);
+    two.rig->sources.setInstrument(3, &c, false);
+    bankTwo.setPlugin(engine::fxbank::insertSlot(3, 0), &insertTwo);
+    one.rig->sources.setInstrument(1, &oa, false);
+    one.rig->sources.setInstrument(2, &ob, false);
+    one.rig->sources.setInstrument(3, &oc, false);
+    bankOne.setPlugin(engine::fxbank::insertSlot(3, 0), &insertOne);
 
     ForkJoin fj;
     std::thread helper([&] { fj.workerLoop(); });
@@ -1279,9 +1301,9 @@ TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine
         REQUIRE(same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus));
         if (block >= 10)
         {
-            const bool sameHome = homeOf(two.slots, 15) == homeOf(two.slots, 13);
+            const bool sameHome = homeOf(two.slots, 3) == homeOf(two.slots, 1);
             cWithA += c.lastThread.load() == a.lastThread.load() && sameHome ? 1 : 0;
-            apart += homeOf(two.slots, 13) != homeOf(two.slots, 14) ? 1 : 0;
+            apart += homeOf(two.slots, 1) != homeOf(two.slots, 2) ? 1 : 0;
         }
     }
     fj.stop();
@@ -1370,33 +1392,32 @@ TEST_CASE("tracks: a plug-in's peak cost holds for seconds after it goes quiet",
 TEST_CASE("tracks: the shared tracks are handed out heaviest first", "[engine][forkjoin]")
 {
     std::array<unsigned, engine::kTracks> weight {};
+    weight[0] = 5;
+    weight[1] = 9;
     weight[2] = 5;
-    weight[5] = 9;
-    weight[7] = 5;
-    weight[9] = 1;
+    weight[4] = 15; // an inactive track cannot enter the dispatch order
     std::array<std::uint8_t, engine::kTracks> order {};
-    const int n = TrackSlots::heaviestFirst(0x0002'0AA4u, weight.data(), order.data()); // 2, 5, 7, 9, 11 and bit 17
-    REQUIRE(n == 5);
-    CHECK(order[0] == 5);
-    CHECK(order[1] == 2); // the lower of two equal weights first
-    CHECK(order[2] == 7);
-    CHECK(order[3] == 9);
-    CHECK(order[4] == 11);
+    const int n = TrackSlots::heaviestFirst(0x0002'001fu, weight.data(), order.data());
+    REQUIRE(n == base::kDecks);
+    CHECK(order[0] == 1);
+    CHECK(order[1] == 0); // the lower of two equal weights first
+    CHECK(order[2] == 2);
+    CHECK(order[3] == 3);
     CHECK(TrackSlots::heaviestFirst(0, weight.data(), order.data()) == 0);
 
     for (const bool equal : {false, true})
     {
         for (unsigned i = 0; i < weight.size(); ++i)
             weight[i] = equal ? 10u : i;
-        REQUIRE(TrackSlots::heaviestFirst(TrackSlots::kAllTracks, weight.data(), order.data()) == engine::kTracks);
-        for (unsigned i = 0; i < order.size(); ++i)
-            CHECK(order[i] == (equal ? i : order.size() - i - 1));
+        REQUIRE(TrackSlots::heaviestFirst(TrackSlots::kAllTracks, weight.data(), order.data()) == base::kDecks);
+        for (unsigned i = 0; i < base::kDecks; ++i)
+            CHECK(order[i] == (equal ? i : base::kDecks - i - 1));
     }
 }
 
 namespace
 {
-// Two plug-in tracks, 13 and 14, with the adaptive split and a helper thread, on top of Side's sample tracks.
+// Two plug-in tracks, 1 and 2, with the adaptive split and a helper thread, on top of Side's sample tracks.
 struct Hosted
 {
     voicetest::TestBuffer buf {noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u)};
@@ -1405,12 +1426,12 @@ struct Hosted
     std::thread helper;
     int block = 0;
 
-    Hosted(engine::sources::InstrumentSource* on13, engine::sources::InstrumentSource* on14)
+    Hosted(engine::sources::InstrumentSource* on1, engine::sources::InstrumentSource* on2)
     {
-        for (int t = 13; t < 15; ++t)
+        for (int t = 1; t < 3; ++t)
             side.rig->sources.setType(t, engine::notes::TrackType::Plugin);
-        side.rig->sources.setInstrument(13, on13, false);
-        side.rig->sources.setInstrument(14, on14, false);
+        side.rig->sources.setInstrument(1, on1, false);
+        side.rig->sources.setInstrument(2, on2, false);
         helper = std::thread([this] { fj.workerLoop(); });
         while (! fj.hasWorker())
             std::this_thread::yield();
@@ -1438,42 +1459,42 @@ TEST_CASE("forkjoin.tracks: peak sampling follows shared and independent plug-in
     Binary shared, other;
     TimedInstrument a(shared, 0, 0.25f), b(shared, 0, 0.125f), c(other, 0, 0.125f);
     Hosted h(&a, &b);
-    // One binary on tracks 13 and 14. Only the track whose turn it is gets timed.
-    h.run(13);
+    // One binary on tracks 1 and 2. Only the track whose turn it is gets timed.
+    h.run(1);
     auto& slots = h.side.slots;
-    CHECK(slots.peakNs(13) == 0);
-    CHECK(slots.peakNs(14) == 0);
+    CHECK(slots.peakNs(1) == 0);
+    CHECK(slots.peakNs(2) == 0);
     h.run(1);
-    CHECK(slots.peakNs(13) > 0);
-    CHECK(slots.peakNs(14) == 0);
+    CHECK(slots.peakNs(1) > 0);
+    CHECK(slots.peakNs(2) == 0);
 
-    // A second binary starts on track 14. Both tracks are sampled even as the rotation wraps.
-    h.side.rig->sources.setInstrument(14, &c, false);
+    // A second binary starts on track 2. Both tracks are sampled even as the rotation wraps.
+    h.side.rig->sources.setInstrument(2, &c, false);
     h.run(2);
-    CHECK(slots.peakNs(14) > 0);
-    h.side.rig->sources.setInstrument(14, &b, false);
+    CHECK(slots.peakNs(2) > 0);
+    h.side.rig->sources.setInstrument(2, &b, false);
     h.run(1);
-    CHECK(slots.peakNs(14) == 0); // new instance, one binary again, rotation now on track zero
-    h.side.rig->sources.setInstrument(14, &c, false);
+    CHECK(slots.peakNs(2) == 0); // new instance, one binary again, rotation now on track zero
+    h.side.rig->sources.setInstrument(2, &c, false);
     h.run(1);
-    CHECK(slots.peakNs(14) > 0);
+    CHECK(slots.peakNs(2) > 0);
     CHECK_FALSE(shared.overlapped.load());
 }
 
 TEST_CASE("forkjoin.tracks: a serial track's plug-in stays on the audio thread", "[engine][forkjoin]")
 {
-    // B (200 µs, track 14) would move to the helper beside A (600 µs), but its track runs through the analog filter
+    // B (200 µs, track 2) would move to the helper beside A (600 µs), but its track runs through the analog filter
     // (a serial track), so its unit stays on the audio thread.
     Binary binA, binB;
     TimedInstrument a(binA, 600, 0.25f), b(binB, 200, 0.125f);
     Hosted h(&a, &b);
-    h.side.slots.setSerialTracks(1u << 14);
+    h.side.slots.setSerialTracks(1u << 2);
     const auto caller = std::this_thread::get_id();
     int bAway = 0;
     for (int i = 0; i < 60; ++i)
     {
         h.run(1);
-        bAway += homeOf(h.side.slots, 14) != 0 || b.lastThread.load() != caller ? 1 : 0;
+        bAway += homeOf(h.side.slots, 2) != 0 || b.lastThread.load() != caller ? 1 : 0;
     }
     CHECK(bAway == 0);
     CHECK(b.calls.load() == 60);
@@ -1493,7 +1514,7 @@ TEST_CASE("forkjoin.tracks: plug-ins without a key are one unit", "[engine][fork
     {
         h.run(1);
         together += a.lastThread.load() == b.lastThread.load() &&
-                            homeOf(h.side.slots, 13) == homeOf(h.side.slots, 14)
+                            homeOf(h.side.slots, 1) == homeOf(h.side.slots, 2)
                         ? 1
                         : 0;
     }
@@ -1510,14 +1531,14 @@ TEST_CASE("forkjoin.tracks: a unit on the helper stays there until another home 
     TimedInstrument a(binA, 1000, 0.25f), b(binB, 300, 0.125f);
     Hosted h(&a, &b);
     h.run(40);
-    if (homeOf(h.side.slots, 14) == 0)
+    if (homeOf(h.side.slots, 2) == 0)
         SKIP("a timing spike made B look the heavier: nothing to test on this machine now");
     b.cost.store(1100);
     int stayed = 0;
     for (int i = 0; i < 40; ++i)
     {
         h.run(1);
-        stayed += homeOf(h.side.slots, 14) != 0 && homeOf(h.side.slots, 13) == 0 ? 1 : 0;
+        stayed += homeOf(h.side.slots, 2) != 0 && homeOf(h.side.slots, 1) == 0 ? 1 : 0;
     }
     CHECK(stayed == 40);
 }
@@ -1529,48 +1550,48 @@ TEST_CASE("forkjoin.tracks: an exchange of two tracks carries their costs and ho
     Hosted h(&a, &b);
     h.run(40);
     auto& slots = h.side.slots;
-    const auto peak13 = slots.peakNs(13), peak14 = slots.peakNs(14);
-    const auto home13 = homeOf(slots, 13), home14 = homeOf(slots, 14);
-    REQUIRE(peak13 > 0);
-    REQUIRE(peak14 > 0);
-    REQUIRE(peak13 != peak14);
-    REQUIRE(home13 != home14);
-    slots.exchangeTracks(13, 14);
-    CHECK(slots.peakNs(13) == peak14);
-    CHECK(slots.peakNs(14) == peak13);
-    CHECK(homeOf(slots, 13) == home14);
-    CHECK(homeOf(slots, 14) == home13);
+    const auto peak1 = slots.peakNs(1), peak2 = slots.peakNs(2);
+    const auto home1 = homeOf(slots, 1), home2 = homeOf(slots, 2);
+    REQUIRE(peak1 > 0);
+    REQUIRE(peak2 > 0);
+    REQUIRE(peak1 != peak2);
+    REQUIRE(home1 != home2);
+    slots.exchangeTracks(1, 2);
+    CHECK(slots.peakNs(1) == peak2);
+    CHECK(slots.peakNs(2) == peak1);
+    CHECK(homeOf(slots, 1) == home2);
+    CHECK(homeOf(slots, 2) == home1);
     // The instruments follow their tracks (as Engine::exchangeTracks moves them): nothing is measured anew.
-    h.side.rig->sources.setInstrument(13, &b, false);
-    h.side.rig->sources.setInstrument(14, &a, false);
+    h.side.rig->sources.setInstrument(1, &b, false);
+    h.side.rig->sources.setInstrument(2, &a, false);
     h.run(1);
-    CHECK(slots.peakNs(14) >= peak13 - peak13 / 1000);
+    CHECK(slots.peakNs(2) >= peak1 - peak1 / 1000);
 }
 
 TEST_CASE("tracks: a plug-in that replaces another starts with its own peak", "[engine][forkjoin]")
 {
-    // Track 13's 2 ms instrument is replaced by a 5 µs one: its weight is the new one's from the next block on, not
+    // Track 1's 2 ms instrument is replaced by a 5 µs one: its weight is the new one's from the next block on, not
     // the old peak decaying for seconds.
     Binary binA, binB, binL;
     TimedInstrument heavy(binA, 2000, 0.25f), b(binB, 200, 0.125f), light(binL, 5, 0.5f);
     Hosted h(&heavy, &b);
     h.run(20);
-    REQUIRE(h.side.slots.peakNs(13) > 1'500'000);
-    h.side.rig->sources.setInstrument(13, &light, false);
+    REQUIRE(h.side.slots.peakNs(1) > 1'500'000);
+    h.side.rig->sources.setInstrument(1, &light, false);
     h.run(5);
-    CHECK(h.side.slots.peakNs(13) < 1'000'000);
+    CHECK(h.side.slots.peakNs(1) < 1'000'000);
     CHECK(light.calls.load() == 5);
     // With two units every plug-in track is timed in every block, so a cost that rises shows at once.
     b.cost.store(2000);
     h.run(1);
-    CHECK(h.side.slots.peakNs(14) > 1'500'000);
+    CHECK(h.side.slots.peakNs(2) > 1'500'000);
 }
 
 TEST_CASE("tracks: settled silence and the first note match rendering every strip", "[engine][forkjoin][idle]")
 {
     voicetest::TestBuffer buf(noise(1024, 7u), noise(1024, 13u));
     Side reference(buf), fast(buf);
-    constexpr int t = 15;
+    constexpr int t = base::kDecks - 1;
     constexpr unsigned bit = 1u << t;
     int shortcuts = 0;
     for (int i = 0; i < 42; ++i)

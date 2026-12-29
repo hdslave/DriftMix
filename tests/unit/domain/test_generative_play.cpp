@@ -634,7 +634,7 @@ TEST_CASE("WRITE STEPS prints every GROOVE style and its rolls once in every mod
     for (const auto& [react, style, roll, sample, role] : cases)
     {
         CAPTURE(react, style, sample);
-        edit::CommandBus bus;
+        edit::CommandBus bus {model::newSamplerProject()};
         auto& project = const_cast<model::Project&>(bus.project());
         auto& scene = project.scenes[0];
         auto& p = scene.patterns[0];
@@ -1033,7 +1033,7 @@ TEST_CASE("FUNKY ROLL follows swing across odd track loops in playback and WRITE
 TEST_CASE("The preview and WRITE STEPS know a groove's other voices by their samples", "[domain][generative][groove]")
 {
     using namespace model::kit;
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->samples.push_back({"h1", "$Lib/CH_01.wav", "CH_01", {}});
     project->samples.push_back({"h2", "$Lib/Perc_02.wav", "Perc_02", {}});
     auto& scene = project->scenes[0];

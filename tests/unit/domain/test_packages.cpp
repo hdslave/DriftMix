@@ -189,12 +189,12 @@ TEST_CASE("packages: a stock scene retains its envelope timing in a native proje
 
 TEST_CASE("packages: scene import preserves the project's aftertouch ranges on conflict")
 {
-    auto incoming = model::newProject();
+    auto incoming = model::newSamplerProject();
     incoming->scenes[0].tracks[2].lfo.useAftertouchMappings = true;
     incoming->scenes[0].tracks[2].ampEnv.decay = 28;
     incoming->ribbon.aftertouch[7] = {"track.pan", 0.2, 0.8};
 
-    edit::CommandBus empty(model::newProject());
+    edit::CommandBus empty(model::newSamplerProject());
     bool conflict = false;
     REQUIRE(domain::packages::importScene(empty, 7, *incoming, &conflict));
     CHECK_FALSE(conflict);
@@ -203,7 +203,7 @@ TEST_CASE("packages: scene import preserves the project's aftertouch ranges on c
     empty.undo();
     CHECK(empty.project().ribbon.aftertouch[7].target.empty());
 
-    auto other = model::newProject();
+    auto other = model::newSamplerProject();
     other->ribbon.aftertouch[0] = {"track.volume", 0.9, 0.2};
     other->scenes[0].tracks[0].lfo.useAftertouchMappings = true;
     edit::CommandBus existing(std::move(other));

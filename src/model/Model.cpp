@@ -63,7 +63,7 @@ const SampleRef* Project::sample(std::string_view id) const noexcept
     return nullptr;
 }
 
-std::unique_ptr<Project> newProject()
+std::unique_ptr<Project> newSamplerProject()
 {
     auto p = std::make_unique<Project>();
     p->settings.retriggerSwing = true;
@@ -71,15 +71,32 @@ std::unique_ptr<Project> newProject()
     {
         auto& scene = p->scenes[static_cast<std::size_t>(s)];
         scene.colour = s % kPaletteColours;
-        constexpr std::array<int, base::kDecks> colours {1, 9, 4, 12};
         for (int t = 0; t < base::kTracks; ++t)
-        {
-            const auto index = static_cast<std::size_t>(t);
-            if (base::deckIndex(t))
-                scene.tracks[index].type = TrackType::Deck;
-            scene.tracks[index].colour = base::deckIndex(t) ? colours[index] : t % kPaletteColours;
-        }
+            scene.tracks[static_cast<std::size_t>(t)].colour = t % kPaletteColours;
     }
+    return p;
+}
+
+Track newTrack(int index)
+{
+    constexpr std::array<int, base::kDecks> colours {1, 9, 4, 12};
+    Track track;
+    if (base::deckIndex(index))
+    {
+        track.type = TrackType::Deck;
+        track.colour = colours[static_cast<std::size_t>(index)];
+    }
+    else
+        track.colour = index % kPaletteColours;
+    return track;
+}
+
+std::unique_ptr<Project> newProject()
+{
+    auto p = newSamplerProject();
+    for (auto& scene : p->scenes)
+        for (int t = 0; t < base::kDecks; ++t)
+            scene.tracks[static_cast<std::size_t>(t)] = newTrack(t);
     return p;
 }
 } // namespace model

@@ -324,7 +324,7 @@ TEST_CASE("GROOVE and the gestures keep every hit through the sequencer", "[seq]
     std::array<std::vector<int>, 8> levels; // of the plain run, in time order
     const auto run = [&](int action, int value)
     {
-        Rig r;
+        Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
         r.setPattern(0, 0, pattern(16, 0, {}));
         for (int i = 0; i < 8; ++i)
             r.seq.setGenerative(0, i, tracks[static_cast<std::size_t>(i)]);
@@ -371,7 +371,7 @@ TEST_CASE("Every kit's rolls sound through the sequencer at the level they were 
     for (int style = style::Hats; style < style::Count; ++style)
     {
         const auto tracks = wholeKit({.feel = 100, .style = style, .roll = 100});
-        Rig r;
+        Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
         r.setPattern(0, 0, pattern(16, 0, {}));
         for (int i = 0; i < 8; ++i)
             r.seq.setGenerative(0, i, tracks[static_cast<std::size_t>(i)]);

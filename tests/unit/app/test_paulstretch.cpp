@@ -199,7 +199,7 @@ TEST_CASE("SAMPLING Paul Stretch confirms, names, streams and assigns only to th
     std::fill(tone.begin() + 8800, tone.begin() + 9001, 0.0f);
     REQUIRE(writer.write(tone));
     REQUIRE(writer.close());
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     auto& project = const_cast<model::Project&>(bus.project());
     project.samples.push_back({"original", "$Lib/Samples/tone.wav", "tone", {}});
     auto& pb = project.scenes[0].tracks[0].playback;
@@ -315,7 +315,7 @@ TEST_CASE("SAMPLING Paul Stretch confirms, names, streams and assigns only to th
     }
     SECTION("a project replacement cannot assign to a new track or leave editing stuck")
     {
-        auto replacement = model::newProject();
+        auto replacement = model::newSamplerProject();
         replacement->samples = project.samples;
         replacement->scenes[0].tracks[0].playback = before;
         auto old = bus.replaceProject(std::move(replacement));

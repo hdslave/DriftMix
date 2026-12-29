@@ -40,10 +40,10 @@ TEST_CASE("notes.ids: every On gets a fresh noteId; a pad's Off carries its pres
     r->block();
     CHECK(r->router.blockEvents()[0].noteId == own.noteId);
     // Pad press and lift: one id.
-    r->router.pushLive(live(5, 100, 60, 5));
+    r->router.pushLive(live(3, 100, 60, 3));
     r->block();
     const auto id = r->router.blockEvents()[0].noteId;
-    r->router.pushLive(live(5, 0, 60, 5));
+    r->router.pushLive(live(3, 0, 60, 3));
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
     CHECK(r->router.blockEvents()[0].kind == NoteKind::Off);
@@ -83,13 +83,13 @@ TEST_CASE("notes.midi: note offs pair by port, channel and key; an unknown note 
 {
     auto r = makeRig();
     LiveNote a;
-    a.track = 4;
+    a.track = 2;
     a.key = 62;
     a.velocity = 90;
     a.channel = 2;
     LiveNote b = a;
     b.channel = 3; // the same key on another channel: another note
-    b.track = 5;
+    b.track = 3;
     r->router.pushLive(a);
     r->router.pushLive(b);
     r->block();
@@ -102,7 +102,7 @@ TEST_CASE("notes.midi: note offs pair by port, channel and key; an unknown note 
     r->router.pushLive(offB);
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
-    CHECK(r->router.blockEvents()[0].track == 5);
+    CHECK(r->router.blockEvents()[0].track == 3);
     CHECK(r->router.blockEvents()[0].noteId == idB);
     r->router.pushLive(offB); // already released
     r->block();
@@ -211,8 +211,8 @@ TEST_CASE("notes.gate: GATE live notes are gated, ONE SHOT ones and sequencer st
     CHECK_FALSE(r->router.blockEvents()[0].gate);
 }
 
-TEST_CASE("notes.shift: SHIFT + pad pauses the pad's track (PLAY, TRACK) or the selected one (SLICE, SCALE); "
-          "MUTE mode leaves it to the surface",
+TEST_CASE("notes.shift: SHIFT + pad pauses the pad's track (PLAY) or the selected one (SLICE, SCALE); "
+          "TRACK and MUTE leave it to the surface",
           "[notes]")
 {
     TestBuffer buf(dc(100000));
@@ -229,19 +229,18 @@ TEST_CASE("notes.shift: SHIFT + pad pauses the pad's track (PLAY, TRACK) or the 
     r->block();
     CHECK(r->router.blockEvents().empty());
     r->router.setPadMode(PadMode::Scale);
-    r->router.setSelected(9);
-    r->router.pushLive(live(4, 100, 60, 4));
+    r->router.setSelected(1);
+    r->router.pushLive(live(3, 100, 60, 3));
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
-    CHECK(r->router.blockEvents()[0].track == 9);
+    CHECK(r->router.blockEvents()[0].track == 1);
     CHECK(r->router.blockEvents()[0].kind == NoteKind::Choke);
     r->router.setPadMode(PadMode::Track);
-    r->router.pushLive(live(4, 100, 60, 4));
+    r->router.pushLive(live(3, 100, 60, 3));
     r->block();
-    REQUIRE(r->router.blockEvents().size() == 1);
-    CHECK(r->router.blockEvents()[0].track == 4);
+    CHECK(r->router.blockEvents().empty());
     r->router.setPadMode(PadMode::Mute);
-    r->router.pushLive(live(4, 100, 60, 4));
+    r->router.pushLive(live(3, 100, 60, 3));
     r->block();
     CHECK(r->router.blockEvents().empty());
 }
@@ -249,11 +248,11 @@ TEST_CASE("notes.shift: SHIFT + pad pauses the pad's track (PLAY, TRACK) or the 
 TEST_CASE("notes.transpose: seq.transpose moves the track's sequencer notes, not its live notes", "[notes]")
 {
     auto r = makeRig();
-    r->router.setTrackParam(0, 6, trackFieldOf(params::ParamId::SeqTranspose), -5.0f);
-    auto step = Rig::event(6, NoteKind::On, 0, NoteSource::Sequencer);
+    r->router.setTrackParam(0, 3, trackFieldOf(params::ParamId::SeqTranspose), -5.0f);
+    auto step = Rig::event(3, NoteKind::On, 0, NoteSource::Sequencer);
     step.semitones = 2;
     r->router.push(step);
-    r->router.pushLive(live(6, 100, 60, 6));
+    r->router.pushLive(live(3, 100, 60, 3));
     r->block();
     REQUIRE(r->router.blockEvents().size() == 2);
     CHECK(r->router.blockEvents()[0].semitones == -3);
@@ -264,16 +263,16 @@ TEST_CASE("notes.plugin: a plug-in track's step plays its PITCH lock as semitone
           "[notes]")
 {
     auto r = makeRig();
-    r->param(5, TrackField::Type, static_cast<float>(TrackType::Plugin));
-    r->router.setTrackParam(0, 5, trackFieldOf(params::ParamId::SeqTranspose), 2.0f);
+    r->param(2, TrackField::Type, static_cast<float>(TrackType::Plugin));
+    r->router.setTrackParam(0, 2, trackFieldOf(params::ParamId::SeqTranspose), 2.0f);
     std::array<float, model::kLockSlotCount> values{};
     values[static_cast<std::size_t>(kLockSlotPitch)] = 6.0f;
     const LockSet pitch{std::uint64_t{1} << kLockSlotPitch, values.data()};
-    auto step = Rig::event(5, NoteKind::On, 0, NoteSource::Sequencer);
+    auto step = Rig::event(2, NoteKind::On, 0, NoteSource::Sequencer);
     step.locks = &pitch;
     r->router.push(step);
-    r->router.push(Rig::event(5, NoteKind::On, 1, NoteSource::Sequencer));
-    auto sample = Rig::event(6, NoteKind::On, 2, NoteSource::Sequencer);
+    r->router.push(Rig::event(2, NoteKind::On, 1, NoteSource::Sequencer));
+    auto sample = Rig::event(3, NoteKind::On, 2, NoteSource::Sequencer);
     sample.locks = &pitch;
     r->router.push(sample);
     r->block();
@@ -287,23 +286,23 @@ TEST_CASE("notes.plugin: a plug-in track's step plays its PITCH lock as semitone
 TEST_CASE("notes.plugin: a sequencer note's Off gets its On's semitones (the key a plug-in releases)", "[notes]")
 {
     auto r = makeRig();
-    r->param(5, TrackField::Type, static_cast<float>(TrackType::Plugin));
-    r->router.setTrackParam(0, 5, trackFieldOf(params::ParamId::SeqTranspose), 2.0f);
+    r->param(2, TrackField::Type, static_cast<float>(TrackType::Plugin));
+    r->router.setTrackParam(0, 2, trackFieldOf(params::ParamId::SeqTranspose), 2.0f);
     std::array<float, model::kLockSlotCount> values{};
     values[static_cast<std::size_t>(kLockSlotPitch)] = 6.0f;
     const LockSet pitch{std::uint64_t{1} << kLockSlotPitch, values.data()};
-    auto on = Rig::event(5, NoteKind::On, 0, NoteSource::Sequencer);
+    auto on = Rig::event(2, NoteKind::On, 0, NoteSource::Sequencer);
     on.locks = &pitch;
     on.noteId = 77;
     r->router.push(on);
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
     CHECK(r->router.blockEvents()[0].semitones == 8);
-    r->param(5, TrackField::Transpose, -2.0f); // an edit while the note is held leaves its key alone
-    auto off = Rig::event(5, NoteKind::Off, 4, NoteSource::Sequencer);
+    r->param(2, TrackField::Transpose, -2.0f); // an edit while the note is held leaves its key alone
+    auto off = Rig::event(2, NoteKind::Off, 4, NoteSource::Sequencer);
     off.noteId = 77;
     r->router.push(off);
-    auto stray = Rig::event(5, NoteKind::Off, 5, NoteSource::Sequencer); // an Off whose On is gone: as it is
+    auto stray = Rig::event(2, NoteKind::Off, 5, NoteSource::Sequencer); // an Off whose On is gone: as it is
     stray.noteId = 78;
     r->router.push(stray);
     stray.frame = 3; // a miss before the matching Off leaves its pitch entry intact
@@ -322,8 +321,8 @@ TEST_CASE("notes.slice: SLICE pads carry their slice as a lock; the lock banks f
     auto r = makeRig();
     engine::voice::SlicePadLocks pads;
     r->router.setSlicePads(&pads);
-    r->src(7).setSample(buf.get());
-    r->router.setSelected(7);
+    r->src(2).setSample(buf.get());
+    r->router.setSelected(2);
     r->router.setPadMode(PadMode::Slice);
     r->router.pushLive(live(3, 100, 60, 3));
     r->block();
@@ -333,13 +332,13 @@ TEST_CASE("notes.slice: SLICE pads carry their slice as a lock; the lock banks f
     float slice = -1.0f;
     REQUIRE(locks->get(engine::voice::kLockSlotSlice, slice));
     CHECK(slice == 3.0f);
-    CHECK(r->src(7).playingSlice() == 3);
-    r->router.pushLive(live(5, 100, 60, 5));
+    CHECK(r->src(2).playingSlice() == 3);
+    r->router.pushLive(live(1, 100, 60, 1));
     r->block();
     float again = -1.0f;
     REQUIRE(locks->get(engine::voice::kLockSlotSlice, again)); // block N's lock outlives block N + 1
     CHECK(again == 3.0f);
-    CHECK(r->src(7).playingSlice() == 5);
+    CHECK(r->src(2).playingSlice() == 1);
 }
 
 TEST_CASE("notes.params: the router's catalogue rows map to their fields", "[notes][params]")

@@ -58,7 +58,7 @@ const model::StepCell& cell(const edit::CommandBus& bus, int s, int p, int t, in
 
 TEST_CASE("recorded hits and erased steps land in the pattern; a pass is one undo step")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::Recorder rec(bus);
     domain::Performer perf(bus, nullptr);
     CHECK(rec.onEvent(hit(2, 4, 90, 60), 1, 3));
@@ -115,7 +115,7 @@ TEST_CASE("motion gestures record into one pattern and undo together", "[motion]
 
 TEST_CASE("a pitched hit on a sample track locks PITCH to what was heard (SEQ-041)")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::Recorder rec(bus);
     bus.execute(std::make_unique<edit::SetParam>(params::ParamId::PlaybackPitch,
                                                  base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}), 2.0));
@@ -130,7 +130,7 @@ TEST_CASE("a pitched hit on a sample track locks PITCH to what was heard (SEQ-04
 
 TEST_CASE("a SLICE-mode pad's hit locks SLICE to the slice it played; a plain hit leaves SLICE alone")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::Recorder rec(bus);
     auto e = hit(0, 4, 100);
     e.slice = 9; // slice 10
@@ -156,7 +156,7 @@ struct LiveRig
         return e;
     }();
     engine::bridge::EngineBridge bridge {*eng};
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::Performer perf {bus, &bridge};
     domain::Recorder rec {bus};
     std::vector<std::vector<float>> bufs = std::vector<std::vector<float>>(
@@ -213,7 +213,7 @@ TEST_CASE("end to end: REC armed + PLAY, a pad hit is recorded into the current 
     auto eng = std::make_unique<engine::Engine>();
     eng->prepare(engine::EngineConfig {});
     engine::bridge::EngineBridge bridge(*eng);
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::Performer perf(bus, &bridge);
     domain::Recorder rec(bus);
     std::vector<std::vector<float>> bufs(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
@@ -242,14 +242,14 @@ TEST_CASE("end to end: REC armed + PLAY, a pad hit is recorded into the current 
     perf.play();
     run(8);
     REQUIRE(eng->transport().playing());
-    perf.padPress(6, 100);
+    perf.padPress(3, 100);
     run(2);
-    perf.padRelease(6);
+    perf.padRelease(3);
     run(2);
     CHECK(rec.recorded() == 1);
     int found = 0;
     for (int s = 0; s < base::kStepsPerPattern; ++s)
-        found += cell(bus, 0, 0, 6, s).trig == model::Trig::Full ? 1 : 0;
+        found += cell(bus, 0, 0, 3, s).trig == model::Trig::Full ? 1 : 0;
     CHECK(found == 1);
     perf.stop();
     run(1);
@@ -657,7 +657,7 @@ TEST_CASE("eraseMotionSpan: the points in a span go and come back in their place
 
 TEST_CASE("MOTION RECORD: the touch strip records PITCH and USER items, HOLD included, and where they return", "[motion]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::Recorder rec(bus);
     armMotion(bus, 3);
     armMotion(bus, 5);
@@ -704,7 +704,7 @@ TEST_CASE("MOTION RECORD: the touch strip records PITCH and USER items, HOLD inc
 
 TEST_CASE("MOTION RECORD: the touch strip records PITCH in UP mode from 0 to +RANGE", "[motion]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     domain::Recorder rec(bus);
     armMotion(bus, 3);
     constexpr int kPitch = 0;
@@ -1504,27 +1504,27 @@ TEST_CASE("SCALE pads on a PLUGIN track: the pads of one step are its chord, the
           "[midi-in-tracks][scale-pads]")
 {
     using model::LockSlot;
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     auto& scene = project->scenes[0];
-    scene.tracks[6].type = model::TrackType::Plugin;
-    scene.tracks[6].midi.notes[0] = 60;
+    scene.tracks[3].type = model::TrackType::Plugin;
+    scene.tracks[3].midi.notes[0] = 60;
     edit::CommandBus bus(std::move(project));
     domain::Recorder rec(bus);
-    REQUIRE(rec.onEvent(scalePad(6, 0, 70, 0), 0, 0));
-    REQUIRE(rec.onEvent(scalePad(6, 0, 100, 4), 0, 0));
-    REQUIRE(rec.onEvent(scalePad(6, 0, 90, 7), 0, 0));
-    CHECK(cell(bus, 0, 0, 6, 0).velocity == 100);
-    CHECK(lockValue(bus, 6, 0, LockSlot::MidiNote) == 60.0);
-    CHECK(lockValue(bus, 6, 0, LockSlot::Note2) == 4.0);
-    CHECK(lockValue(bus, 6, 0, LockSlot::Note3) == 7.0);
-    CHECK(lockValue(bus, 6, 0, LockSlot::Note4) == 0.0);
-    CHECK(lockOf(bus, 6, 0, LockSlot::MidiVelocity) == nullptr); // a PLUGIN step plays at the cell's velocity
-    auto release = released(6, 0, 1.6f);
+    REQUIRE(rec.onEvent(scalePad(3, 0, 70, 0), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(3, 0, 100, 4), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(3, 0, 90, 7), 0, 0));
+    CHECK(cell(bus, 0, 0, 3, 0).velocity == 100);
+    CHECK(lockValue(bus, 3, 0, LockSlot::MidiNote) == 60.0);
+    CHECK(lockValue(bus, 3, 0, LockSlot::Note2) == 4.0);
+    CHECK(lockValue(bus, 3, 0, LockSlot::Note3) == 7.0);
+    CHECK(lockValue(bus, 3, 0, LockSlot::Note4) == 0.0);
+    CHECK(lockOf(bus, 3, 0, LockSlot::MidiVelocity) == nullptr); // a PLUGIN step plays at the cell's velocity
+    auto release = released(3, 0, 1.6f);
     release.origin = engine::EngineEvent::kOriginLive;
     REQUIRE(rec.onEvent(release, 0, 0));
     release.amount = 2.2f;
     REQUIRE(rec.onEvent(release, 0, 0));
-    CHECK(lockValue(bus, 6, 0, LockSlot::MidiLength) == 2.2); // the longest hold
+    CHECK(lockValue(bus, 3, 0, LockSlot::MidiLength) == 2.2); // the longest hold
 }
 
 TEST_CASE("Foundry drum overdubs keep the hits of previous recording passes", "[foundry][midi-in-tracks][scale-pads]")
@@ -1945,7 +1945,7 @@ TEST_CASE("end to end: three SCALE pads of one step record their own velocities 
     const bool takes = GENERATE(false, true); // the plug-in adds TRANSPOSE itself
     CAPTURE(takes);
     LiveRig r;
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     auto& track = project->scenes[0].tracks[3];
     track.type = model::TrackType::Plugin;
     track.seq.transpose = 5;
@@ -1959,7 +1959,7 @@ TEST_CASE("end to end: three SCALE pads of one step record their own velocities 
     r.perf.toggleRecArm();
     r.perf.play();
     r.run(8);
-    const std::array<std::pair<int, int>, 3> pads {{{0, 50}, {4, 110}, {7, 80}}};
+    const std::array<std::pair<int, int>, 3> pads {{{0, 50}, {1, 110}, {3, 80}}};
     for (const auto& [pad, velocity] : pads)
         r.perf.padPress(pad, velocity);
     for (const auto& [pad, velocity] : pads) // one step (125 ms at 44.1 kHz) more for each
@@ -1997,7 +1997,7 @@ TEST_CASE("end to end: a plug-in that adds TRANSPOSE itself records its keys as 
     const bool midi = GENERATE(true, false); // a MIDI IN key, or a SCALE pad
     CAPTURE(takes, midi);
     LiveRig r;
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     auto& track = project->scenes[0].tracks[3];
     track.type = model::TrackType::Plugin;
     track.midi.notes[0] = 60;
@@ -2017,8 +2017,8 @@ TEST_CASE("end to end: a plug-in that adds TRANSPOSE itself records its keys as 
         REQUIRE(r.eng->router().pushMidi(3, 0, 67, 0, 0, 100, 7));
     else
     {
-        r.perf.padPress(4, 100);
-        played = engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), 4);
+        r.perf.padPress(2, 100);
+        played = engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), 2);
     }
     r.run(4);
     r.perf.stop();
@@ -2326,7 +2326,7 @@ TEST_CASE(
 
 TEST_CASE("A hit on a SAMPLE track keeps the nearest OFF SET", "[roll]")
 {
-    edit::CommandBus bus(model::newProject());
+    edit::CommandBus bus(model::newSamplerProject());
     domain::Recorder rec(bus);
     auto e = hit(1, 4, 90, 8);
     e.plays = e.played = 7.6f / 48.0f;

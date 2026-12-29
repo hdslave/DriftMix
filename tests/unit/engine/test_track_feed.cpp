@@ -126,7 +126,7 @@ struct Rig
 {
     std::unique_ptr<Engine> e = std::make_unique<Engine>();
     std::unique_ptr<engine::bridge::EngineBridge> bridge;
-    std::unique_ptr<model::Project> project = model::newProject();
+    std::unique_ptr<model::Project> project = model::newSamplerProject();
     std::uint32_t seed = 1;
     Pair input; // of the next block; random unless `quiet`
     bool quiet = false;
@@ -149,7 +149,7 @@ struct Rig
         bridge.reset();
     }
     model::Track& track(int t) { return project->scenes[0].tracks[static_cast<std::size_t>(t)]; }
-    void line(int t) { track(t).type = model::TrackType::Thru; } // LINE IN on the track
+    void line(int t) { e->setLineInput({.route = static_cast<std::uint8_t>(t + 1)}); }
     void scene()
     {
         REQUIRE(bridge->install(InstallKind::Scene, 0, 0, engine::scene::buildSceneImage(*project, 0, e->fx())));
@@ -198,7 +198,7 @@ struct Rig
         bridge->collect();
     }
 };
-constexpr int kSource = 6, kListener = 2; // the listener renders before the track it hears
+constexpr int kSource = 3, kListener = 2; // the listener renders before the track it hears
 } // namespace
 
 TEST_CASE("track feed: asked in one block, copied in the next, heard in the one after", "[engine][track-input]")
@@ -256,7 +256,7 @@ TEST_CASE("track feed: a track is heard one block late, after its pan and mute, 
         rigs[i]->line(kSource);
         insert[i].ear.wants = instrument[i].ear.wants = kSource;
         rigs[i]->mount(engine::fxbank::insertSlot(kListener, 0), insert[i]);
-        rigs[i]->mount(kListener + 8, instrument[i]);
+        rigs[i]->mount(kListener - 1, instrument[i]);
         rigs[i]->scene();
     }
     Pair last;
@@ -329,30 +329,26 @@ TEST_CASE("track feed: the same bits however the tracks are shared out", "[engin
         EarEffect c, d, send, master;
         Side()
         {
-            rig.line(0);
-            rig.line(3);
-            rig.line(11);
-            rig.line(12);
+            rig.line(kSource);
             rig.track(0).pan = -20;
             rig.track(0).send.amount = 60;
-            rig.track(11).pan = 35;
+            rig.track(kSource).pan = 35;
             const auto wire = [](Ear& ear, int wants)
             {
                 ear.wants = wants;
                 ear.gain = 0.4f;
             };
-            wire(a.ear, 11);
-            wire(b.ear, 10); // the feedback loop: 10 hears 1
-            wire(c.ear, 1);
-            wire(d.ear, 12);
-            d.ear.busy = std::chrono::microseconds(100); // the first track: the helper's are done before it listens
-            wire(send.ear, 11);
-            wire(master.ear, 5);
-            rig.mount(5, a);
+            wire(a.ear, kSource);
+            wire(b.ear, 0);
+            wire(c.ear, 1); // channel 1's insert feeds channel 2 and listens to it
+            wire(d.ear, kSource);
+            d.ear.busy = std::chrono::microseconds(100);
+            wire(send.ear, kSource);
+            wire(master.ear, 2);
+            rig.mount(0, a);
             rig.mount(1, b);
-            rig.mount(engine::fxbank::insertSlot(10, 1), c);
-            rig.line(10);
-            rig.mount(engine::fxbank::insertSlot(0, 0), d);
+            rig.mount(engine::fxbank::insertSlot(0, 1), c);
+            rig.mount(engine::fxbank::insertSlot(2, 0), d);
             rig.mount(engine::fxbank::kSendSlot, send);
             rig.mount(engine::fxbank::kMasterSlot, master);
             rig.scene();
@@ -402,7 +398,6 @@ TEST_CASE("track feed: nothing is copied while no plug-in asks, and only what is
     Rig rig;
     EarEffect effect;
     rig.line(kSource);
-    rig.line(kSource + 1);
     rig.mount(engine::fxbank::insertSlot(kListener, 0), effect);
     rig.scene();
     const auto copied = [&]

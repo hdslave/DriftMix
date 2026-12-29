@@ -128,7 +128,7 @@ struct Rig
     }
     app::SampleHost samples; // before the engine: the pool outlives the engine's references
     app::EngineHost engine;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
 };
 } // namespace
 
@@ -292,7 +292,7 @@ TEST_CASE("app: the RENDER AUDIO screen plays the tables the live engine has", "
     plugin::clap::DsoRegistry libraries; // outlives the engine
     Rig rig(lib);
     app::WaveTables waves(rig.samples.workers(), rig.samples.tracks(), rig.engine.bridge());
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     const model::SampleRef ref {"sha256:tone", "$Lib/Samples/tone.wav", "tone", {}};
     project->samples.push_back(ref);
     auto& scene = project->scenes[0];

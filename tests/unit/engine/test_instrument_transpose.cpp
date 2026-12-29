@@ -48,7 +48,7 @@ struct Hits final : LiveHitSink
 TEST_CASE("notes.transpose: a plug-in that adds it itself gets each step's key without it, any other one with it",
           "[notes][plugin][transpose]")
 {
-    constexpr int kOwn = 4, kPlain = 5;
+    constexpr int kOwn = 2, kPlain = 3;
     auto r = makeRig();
     Hits hits;
     r->router.setLiveHitSink(&hits);

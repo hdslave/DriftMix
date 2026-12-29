@@ -1659,7 +1659,7 @@ TEST_CASE("surface in the app: four adjacent SAMPLE steps each play a fresh atta
     for (int i = 0; i < frames; ++i)
         data[i] = (i < 500 ? 0.7f : 0.01f) * std::sin(static_cast<float>(i) * 0.1f);
 
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->settings.tempo = 120.0;
     if (oldLocks)
     {

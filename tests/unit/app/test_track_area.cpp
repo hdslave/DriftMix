@@ -68,7 +68,7 @@ namespace
 {
 struct Area
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::AppContext ctx;
     app::UiRouter router;
     explicit Area(app::SampleHost* samples = nullptr)
@@ -2300,7 +2300,7 @@ TEST_CASE("track area: SAVE SAMPLE keeps the chosen name across edits and number
     fs::remove_all(lib);
     fs::create_directories(lib / "Samples");
     writeWav(lib / "Samples" / "Break 2.wav", 8000);
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     auto& project = const_cast<model::Project&>(bus.project());
     project.samples.push_back({"source", "$Lib/Samples/Break 2.wav", "Break 2", {}});
     auto& pb = project.scenes[0].tracks[0].playback;

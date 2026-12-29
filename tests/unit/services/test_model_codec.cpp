@@ -209,10 +209,13 @@ TEST_CASE("model codec: a new project is almost empty on disk", "[services][code
     // Every value at its member's default: an empty map.
     const auto empty = std::make_unique<model::Project>();
     CHECK(cbor::encode(toCbor(*empty)).size() == 1);
-    // A new project differs only by the palette colours of its 16 scenes and 256 tracks.
+    // A sample-only project stores just its indexed colours. The mixer also stores
+    // four deck types per scene. Both should stay compact when the rest is empty.
+    const auto sampler = cbor::encode(toCbor(*model::newSamplerProject()));
+    CHECK(sampler.size() < 1200);
     const auto p = model::newProject();
     const auto bytes = cbor::encode(toCbor(*p));
-    CHECK(bytes.size() < 1200);
+    CHECK(bytes.size() <= sampler.size() + 4 * base::kDecks * base::kScenes);
     auto back = std::make_unique<model::Project>();
     DecodeReport report;
     fromCbor(cbor::decode(bytes).value(), *back, report, "project");

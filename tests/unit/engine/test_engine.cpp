@@ -274,7 +274,7 @@ TEST_CASE("engine.direct: whole aligned blocks written straight to the device eq
                 heardDirect |= c >= engine::kDirectFirst && channelHeard;
             }
             CHECK(heard);
-            CHECK(heardDirect == (numOut == Engine::kOutputs));
+            CHECK_FALSE(heardDirect); // Saved DIRECT assignments cannot take a mixer channel off the master.
         }
 }
 

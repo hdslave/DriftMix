@@ -47,6 +47,24 @@ const model::Pattern& pattern(const edit::CommandBus& b, int s, int p)
 }
 } // namespace
 
+TEST_CASE("Fresh and cleared mixer slots agree, and a song alone populates a scene", "[scene][driftmix]")
+{
+    auto project = model::newProject();
+    auto& scene = project->scenes[1];
+    CHECK(scene == defaultScene(1));
+    CHECK_FALSE(hasContent(scene));
+    scene.tracks[3].deck.song = "song:89ab";
+    CHECK(hasContent(scene));
+    edit::CommandBus bus {std::move(project)};
+    REQUIRE(run(bus, resetTrack(bus.project(), 1, 3, true)));
+    CHECK_FALSE(hasContent(bus.project(), 1));
+    CHECK(bus.project().scenes[1] == defaultScene(1));
+    REQUIRE(bus.undo());
+    CHECK(hasContent(bus.project(), 1));
+    REQUIRE(run(bus, resetScene(bus.project(), 1)));
+    CHECK(bus.project().scenes[1] == defaultScene(1));
+}
+
 TEST_CASE("scenes: scene copy / paste / swap / delete and undo")
 {
     edit::CommandBus bus(sample());

@@ -41,7 +41,7 @@ using P = ClapFixtureProbe;
 namespace
 {
 constexpr clap_id kGain = 42;
-constexpr int kTrack = 5;
+constexpr int kTrack = 2;
 
 // The test's own handle on the fixture library keeps it, and its probe, loaded for the whole test.
 class Fixture

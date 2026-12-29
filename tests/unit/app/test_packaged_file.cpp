@@ -1,4 +1,4 @@
-// The tables that come with DriftOS: the user's own copy, the one in its own folder, and copies from earlier ZIPs.
+// The tables that come with DriftMix: the user's own copy, the one in its own folder, and copies from earlier ZIPs.
 #include "app/PackagedFile.h"
 #include "unit/services/LibraryTestAudio.h"
 
@@ -14,7 +14,7 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
 {
     libtest::TempDir temp("packaged-file");
     const fs::path stick = temp / "stick";
-    const auto library = stick / "data" / "driftos";
+    const auto library = stick / "data" / "driftmix";
     const auto older = stick / "hdslaveos-sp16-data" / "hdslaveos-sp16";
     const auto put = [](const fs::path& path, const fs::path& source, const char* extra = "")
     {
@@ -31,18 +31,18 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
     {
         CAPTURE(name);
         fs::remove_all(stick);
-        const auto packaged = stick / "apps/driftos" / name;
+        const auto packaged = stick / "apps/driftmix" / name;
         CHECK(app::packagedFile(library, stick, name).empty());
         CHECK(app::packagedFile({}, {}, name).empty());
 
-        // A stick of 0.0.7: its copy is read until there is an apps/driftos, also beside an older app's library.
+        // A stick of 0.0.7: its copy is read until there is an apps/driftmix, also beside an older app's library.
         put(library / name, source);
         CHECK(app::packagedFile(library, stick, name) == library / name);
         CHECK(app::packagedFile(older, stick, name) == library / name);
         put(packaged, {}, "newer table");
-        CHECK(app::packagedFile(library, stick, name) == library / name); // a folder without its list is not DriftOS's
-        // DriftOS's own launcher puts the list there. A folder copied by hand has the other launchers' app.ini.
-        for (const auto* marker : {"apps/driftos/app.ini", "apps/driftos/package.txt"})
+        CHECK(app::packagedFile(library, stick, name) == library / name); // a folder without its list is not DriftMix's
+        // DriftMix's own launcher puts the list there. A folder copied by hand has the other launchers' app.ini.
+        for (const auto* marker : {"apps/driftmix/app.ini", "apps/driftmix/package.txt"})
         {
             CAPTURE(marker);
             put(stick / marker, {}, "end\n");
@@ -50,11 +50,11 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
             fs::remove(stick / marker);
             CHECK(app::packagedFile(library, stick, name) == library / name);
         }
-        put(stick / "apps/driftos/package.txt", {}, "end\n");
+        put(stick / "apps/driftmix/package.txt", {}, "end\n");
         CHECK(app::packagedFile(older, stick, name) == packaged);
 
         // An older launcher's data folder is read too, after the new one.
-        const auto before = stick / "driftos-data" / "driftos";
+        const auto before = stick / "driftos-data" / "driftmix";
         put(before / name, source, "older line\n");
         CHECK(app::packagedFile(before, stick, name) == before / name);
         CHECK(app::packagedFile(older, stick, name) == before / name);
@@ -74,11 +74,11 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
         CHECK(app::packagedFile(library, stick, name) == packaged);
 
         // The launcher says where it started the program, also when that is a folder of another name.
-        ::setenv("BOOTMENU_APP_DIR", (stick / "apps/driftos-test").c_str(), 1);
+        ::setenv("BOOTMENU_APP_DIR", (stick / "apps/driftmix-test").c_str(), 1);
         CHECK(app::packagedFile(library, stick, name).empty());
-        put(stick / "apps/driftos-test/package.txt", {}, "end\n");
-        put(stick / "apps/driftos-test" / name, {}, "newest table");
-        CHECK(app::packagedFile(library, stick, name) == stick / "apps/driftos-test" / name);
+        put(stick / "apps/driftmix-test/package.txt", {}, "end\n");
+        put(stick / "apps/driftmix-test" / name, {}, "newest table");
+        CHECK(app::packagedFile(library, stick, name) == stick / "apps/driftmix-test" / name);
         CHECK(app::packagedFile(library, {}, name).empty());
         ::unsetenv("BOOTMENU_APP_DIR");
     }
@@ -87,7 +87,7 @@ TEST_CASE("a table in the library wins only when the user made or edited it", "[
 TEST_CASE("the boot film is the one of the program's own folder, on the stick or in the unit", "[app][package][boot-film]")
 {
     libtest::TempDir temp("packaged-resource");
-    const fs::path name = "film/driftos-boot.film", stick = temp / "stick", unit = temp / "unit/sp16boot",
+    const fs::path name = "film/driftmix-boot.film", stick = temp / "stick", unit = temp / "unit/sp16boot",
                    resources = temp / "resources";
     const auto put = [](const fs::path& path)
     {
@@ -98,16 +98,16 @@ TEST_CASE("the boot film is the one of the program's own folder, on the stick or
     CHECK(app::packagedResource({}, {}, name).empty());
     put(resources / name);
     CHECK(app::packagedResource(stick, resources, name) == resources / name);
-    put(stick / "apps/driftos" / name);
+    put(stick / "apps/driftmix" / name);
     CHECK(app::packagedResource(stick, resources, name) == resources / name); // no folder that a start menu made
-    put(stick / "apps/driftos/app.ini");
-    CHECK(app::packagedResource(stick, resources, name) == stick / "apps/driftos" / name);
+    put(stick / "apps/driftmix/app.ini");
+    CHECK(app::packagedResource(stick, resources, name) == stick / "apps/driftmix" / name);
     CHECK(app::packagedResource({}, resources, name) == resources / name); // on a computer
     // Installed in the unit: the start menu gives the program both.
-    put(unit / "apps/driftos/package.txt");
-    ::setenv("BOOTMENU_APP_DIR", (unit / "apps/driftos").c_str(), 1);
+    put(unit / "apps/driftmix/package.txt");
+    ::setenv("BOOTMENU_APP_DIR", (unit / "apps/driftmix").c_str(), 1);
     CHECK(app::packagedResource(unit, {}, name).empty()); // a ZIP from before the film
-    put(unit / "apps/driftos" / name);
-    CHECK(app::packagedResource(unit, resources, name) == unit / "apps/driftos" / name);
+    put(unit / "apps/driftmix" / name);
+    CHECK(app::packagedResource(unit, resources, name) == unit / "apps/driftmix" / name);
     ::unsetenv("BOOTMENU_APP_DIR");
 }

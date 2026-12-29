@@ -177,7 +177,7 @@ TEST_CASE("app: an FX slot's user presets: save, replace, rename, delete", "[app
     REQUIRE(rig.source.info(info));
     CHECK(info.name == "Big Room");
     CHECK(info.origin == Kind::User);
-    CHECK(info.chip == "SEND");
+    CHECK(info.chip == "SEND A");
     CHECK_FALSE(info.modified);
     CHECK(rig.bus.undoLabel() == "SAVE PRESET");
 

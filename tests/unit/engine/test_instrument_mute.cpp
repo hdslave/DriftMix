@@ -90,7 +90,7 @@ private:
     int left_ = 0;
 };
 
-constexpr int kTrack = 3;
+constexpr int kTrack = 2;
 
 struct Rig
 {

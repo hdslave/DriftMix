@@ -445,7 +445,7 @@ TEST_CASE("ModelParamSource: LENGTH on held steps keeps the shape of a chord who
 TEST_CASE("ModelParamSource: setting a sample track to LOOP turns its VELOCITY OFF, back to one-shot ON",
           "[velocity]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     int pattern = 0;
     app::ModelParamSource src(bus, &pattern);
     const std::uint16_t track3 = 2, track4 = 3; // scene 1
@@ -478,7 +478,7 @@ TEST_CASE("ModelParamSource: setting a sample track to LOOP turns its VELOCITY O
 
 TEST_CASE("ModelParamSource: changing a loop to PLUGIN enables velocity in the same undo step", "[velocity]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     int pattern = 0;
     app::ModelParamSource src(bus, &pattern);
     constexpr auto plugin = static_cast<float>(model::TrackType::Plugin);
@@ -552,7 +552,7 @@ TEST_CASE("MIDI Program Change mode edits the current pattern or scene", "[midi-
 
 TEST_CASE("fillUiState: HOME summaries from the model")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     gui::UiState st;
     app::fillUiState(st, bus.project(), nullptr);
     CHECK(st.tracks[0].typeBadge == "SMPL");
@@ -758,7 +758,7 @@ TEST_CASE("UTILITY AUDIO: Sound Mode edits one project choice on commit", "[stoc
 TEST_CASE("2000 SAMPLE: AMP encoders edit each held step in MPC units and preserve the base values",
           "[mode2000]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::GuiHost host(bus, nullptr, "");
     auto& shell = host.shell();
     const int pattern = 0;

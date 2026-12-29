@@ -612,15 +612,15 @@ TEST_CASE("seq.record: the grid of every PAD QUANTIZE unit", "[seq][record]")
 TEST_CASE("seq.record: ERASE held removes the track's triggers as the playhead passes", "[seq][record]")
 {
     Rig r;
-    r.setPattern(0, 0, pattern(16, 5, {0, 4, 8})); // lint-ok: steps
+    r.setPattern(0, 0, pattern(16, 2, {0, 4, 8})); // lint-ok: steps
     r.seq.setRecordArmed(true);
     r.clock.play();
     r.runUntilPpq(0.5);
-    r.seq.setErase(5, true);
+    r.seq.setErase(2, true);
     r.runUntilPpq(2.5);
-    r.seq.setErase(5, false);
+    r.seq.setErase(2, false);
     r.runUntilPpq(3.9);
-    CHECK(r.of(NoteKind::On, 5).size() == 1); // step 1 only
+    CHECK(r.of(NoteKind::On, 2).size() == 1); // step 1 only
     const auto erased = r.events.of(EngineEvent::Kind::ErasedStep);
     REQUIRE(erased.size() == 2);
     CHECK(erased[0].step == 4);
@@ -716,13 +716,13 @@ TEST_CASE("seq.record: a pad's start that never comes leaves step 1 to the next 
 TEST_CASE("seq.gate: a gated track pairs every On with an Off of its noteId LENGTH steps later", "[seq][gate]")
 {
     Rig r;
-    r.setPattern(0, 0, pattern(16, 4, {0, 2, 3})); // lint-ok: steps
-    r.seq.setGateSteps(0, 4, 1.0f);
-    r.seq.setGateSteps(0, 5, 0.0f);
+    r.setPattern(0, 0, pattern(16, 2, {0, 2, 3})); // lint-ok: steps
+    r.seq.setGateSteps(0, 2, 1.0f);
+    r.seq.setGateSteps(0, 3, 0.0f);
     r.clock.play();
     r.runUntilPpq(1.5);
-    const auto ons = r.of(NoteKind::On, 4);
-    const auto offs = r.of(NoteKind::Off, 4);
+    const auto ons = r.of(NoteKind::On, 2);
+    const auto offs = r.of(NoteKind::Off, 2);
     REQUIRE(ons.size() == 3);
     REQUIRE(offs.size() == 3);
     const auto gate = frameOf(0.25); // a step's frames, rounded down as its start is
@@ -740,11 +740,11 @@ TEST_CASE("seq.gate: a gated track pairs every On with an Off of its noteId LENG
     CHECK(it3 < it4);
     CHECK(it3->frame == it4->frame);
     CHECK(r.seq.pendingOffs() == 0);
-    CHECK(r.seq.gateSteps(0, 4) == 1.0f);
-    r.seq.setGateSteps(0, 4, 500.0f);
-    CHECK(r.seq.gateSteps(0, 4) == 64.0f);
-    r.seq.setGateSteps(0, 4, 0.1f);
-    CHECK(r.seq.gateSteps(0, 4) == 0.25f);
+    CHECK(r.seq.gateSteps(0, 2) == 1.0f);
+    r.seq.setGateSteps(0, 2, 500.0f);
+    CHECK(r.seq.gateSteps(0, 2) == 64.0f);
+    r.seq.setGateSteps(0, 2, 0.1f);
+    CHECK(r.seq.gateSteps(0, 2) == 0.25f);
 }
 
 TEST_CASE("seq.gate: a one-step note ends no later than the next step starts, at every tempo and on either grid",
@@ -1020,8 +1020,9 @@ TEST_CASE("seq.gate: a full Off heap sends its earliest Off early; every On stil
     Rig r;
     model::Pattern p;
     p.length = 64; // lint-ok: steps
-    for (int t = 0; t < engine::kTracks; ++t)
+    for (int t = 0; t < base::kDecks; ++t)
     {
+        p.loops.rate[static_cast<std::size_t>(t)] = model::TrackRate::ThirtySecond;
         for (int s = 0; s < p.length; ++s)
             p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(s)].trig = model::Trig::Full;
         r.seq.setGateSteps(0, t, 64.0f); // lint-ok: steps
@@ -1029,7 +1030,7 @@ TEST_CASE("seq.gate: a full Off heap sends its earliest Off early; every On stil
     r.setPattern(0, 0, p);
     r.clock.bpm = 300.0;
     r.clock.play();
-    r.runUntilPpq(12.0); // 48 steps × 16 tracks = 768 overlapping notes
+    r.runUntilPpq(12.0); // 96 steps × 4 channels before the first scheduled Off
     CHECK(r.seq.offsForced() > 0);
     CHECK(r.seq.pendingOffs() <= engine::seq::Sequencer::kMaxPendingOffs);
     r.clock.stop();
@@ -1054,8 +1055,9 @@ TEST_CASE("seq.gate: a full Off heap beside a full router loses no Off", "[seq][
     Rig r;
     model::Pattern p;
     p.length = 64; // lint-ok: steps
-    for (int t = 0; t < engine::kTracks; ++t)
+    for (int t = 0; t < base::kDecks; ++t)
     {
+        p.loops.rate[static_cast<std::size_t>(t)] = model::TrackRate::ThirtySecond;
         for (int s = 0; s < p.length; ++s)
             p.cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(s)].trig = model::Trig::Full;
         r.seq.setGateSteps(0, t, 64.0f); // lint-ok: steps
@@ -1068,7 +1070,7 @@ TEST_CASE("seq.gate: a full Off heap beside a full router loses no Off", "[seq][
     int most = 0;
     const auto crowded = [&]
     {
-        for (int k = 0; k <= engine::notes::NoteRouter::kMaxEvents - engine::kTracks; ++k)
+        for (int k = 0; k <= engine::notes::NoteRouter::kMaxEvents - base::kDecks; ++k)
         {
             NoteEvent e;
             e.kind = NoteKind::Expr;
@@ -1077,7 +1079,7 @@ TEST_CASE("seq.gate: a full Off heap beside a full router loses no Off", "[seq][
         r.step();
         most = std::max(most, r.seq.pendingOffs());
     };
-    while (r.clock.ppqAt(r.clock.block) < 12.0) // 48 steps x 16 tracks = 768 overlapping notes
+    while (r.clock.ppqAt(r.clock.block) < 12.0) // 96 steps with room for three events per block
         crowded();
     CHECK(most > engine::seq::Sequencer::kMaxPendingOffs);
     CHECK(most <= engine::seq::Sequencer::kMaxPendingOffs + engine::seq::Sequencer::kSpareOffs);
@@ -1135,7 +1137,7 @@ TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
     const auto* d = engine::seq::buildPattern(p);
     CHECK(d->length == base::kStepsPerPattern);
     CHECK(d->trackMutes == 0x0008);
-    CHECK(d->trackSolos == 0x8001);
+    CHECK(d->trackSolos == 1); // the stored solo on track 16 stays inactive
     CHECK(d->stepTracks[5] == (1u << 2));
     CHECK(d->stepTracks[6] == (1u << 2));
     CHECK(d->stepTracks[7] == (1u << 2));
@@ -1317,12 +1319,12 @@ TEST_CASE("seq.chance: 50 % repeats from a fresh start (a render), rolls anew on
     Rig a, b;
     for (Rig* r : {&a, &b})
     {
-        r->setPattern(0, 0, pattern(16, 5, all)); // lint-ok: 16 steps
-        r->seq.setTrackProbability(0, 5, 50);
+        r->setPattern(0, 0, pattern(16, 2, all)); // lint-ok: 16 steps
+        r->seq.setTrackProbability(0, 2, 50);
         play(*r);
     }
-    const auto first = onSteps(a, 5);
-    CHECK(first == onSteps(b, 5)); // two fresh engines: the same steps
+    const auto first = onSteps(a, 2);
+    CHECK(first == onSteps(b, 2)); // two fresh engines: the same steps
     CHECK(first.size() > 256 * 35 / 100);
     CHECK(first.size() < 256 * 65 / 100);
     CHECK(a.seq.chanceSkipped() == 256 - first.size());
@@ -1333,18 +1335,18 @@ TEST_CASE("seq.chance: 50 % repeats from a fresh start (a render), rolls anew on
     a.hits.clear();
     const std::int64_t origin = a.clock.block * engine::kBlockFrames;
     play(a);
-    const auto again = onSteps(a, 5, origin);
+    const auto again = onSteps(a, 2, origin);
     REQUIRE_FALSE(again.empty());
     CHECK(again.front() >= 0);
     CHECK(again != first);
 
     // Another seed: another roll.
     Rig c;
-    c.setPattern(0, 0, pattern(16, 5, all)); // lint-ok: 16 steps
-    c.seq.setTrackProbability(0, 5, 50);
+    c.setPattern(0, 0, pattern(16, 2, all)); // lint-ok: 16 steps
+    c.seq.setTrackProbability(0, 2, 50);
     c.seq.setChanceSeed(0x5EEDu);
     play(c);
-    CHECK(onSteps(c, 5) != first);
+    CHECK(onSteps(c, 2) != first);
 }
 
 TEST_CASE("seq.chance: the roll is stateless: the same inputs always give the same answer; 0 and 100 are certain",

@@ -129,13 +129,13 @@ TEST_CASE("routing.headphones: invalid line samples leave the other cue sources 
     CHECK(h.l[0] == 0.625f); // half of IN 2 plus the click
     CHECK(h.r[0] == -0.25f);
 
-    // The sampler monitor can be listening to the same bad channel when a pad is cued.
+    // Deck cue keeps the click and excludes both channels of the sampler monitor.
     h.mon.inputL = line.l;
     h.mon.inputR = line.r;
     h.hp.beginCue({1, Input::Off});
     h.settle();
     CHECK(h.l[0] == 0.5f);
-    CHECK(h.r[0] == -0.25f);
+    CHECK(h.r[0] == -0.5f);
 
     // The invalid sample may also arrive on the outgoing or returning MASTER bus.
     h.pairs[0].l[0] = line.l[0];

@@ -505,7 +505,7 @@ TEST_CASE("PluginHost: a track exchange moves the mounted plug-in with its track
     rig.engine.engine().processBlock();
     REQUIRE(rig.engine.engine().instrument(0, kTrack) == node);
 
-    constexpr int kOther = kTrack + 3;
+    constexpr int kOther = kTrack + 1;
     auto swap = domain::scenes::exchangeTracks(rig.bus.project(), 0, kTrack, kOther);
     REQUIRE(swap != nullptr);
     rig.bus.execute(std::move(swap));
@@ -1014,7 +1014,7 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
     host->frame(now, 0, -1);
     auto& fx = host->fx();
     const int from = engine::fxbank::insertSlot(kTrack, 0);
-    constexpr int kOther = kTrack + 3;
+    constexpr int kOther = kTrack + 1;
     const int to = engine::fxbank::insertSlot(kOther, 0);
     rig.block();
     auto* node = fx.node(0, from);
@@ -2221,10 +2221,11 @@ TEST_CASE("PluginHost: paced loading opens a binary in the background; its slots
           "[plugin][loader]")
 {
     Rig rig;
-    auto p = withPlugin(rig.bus.project(), 0, kTrack, "test.synth.clap");
-    p = withPlugin(*p, 0, kTrack + 1, "test.synth.clap");
-    p = withPlugin(*p, 0, kTrack + 2, "test.synth.clap");
-    p = withPlugin(*p, 3, kTrack, "test.synth.clap"); // outside the window: mounted as stored state
+    constexpr int firstTrack = 1;
+    auto p = withPlugin(rig.bus.project(), 0, firstTrack, "test.synth.clap");
+    p = withPlugin(*p, 0, firstTrack + 1, "test.synth.clap");
+    p = withPlugin(*p, 0, firstTrack + 2, "test.synth.clap");
+    p = withPlugin(*p, 3, firstTrack, "test.synth.clap"); // outside the window: mounted as stored state
     rig.bus.replaceProject(std::move(p));
     const auto binary = (rig.clapDir / "synth.clap").string();
     auto options = rig.options();
@@ -2234,7 +2235,8 @@ TEST_CASE("PluginHost: paced loading opens a binary in the background; its slots
     app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
                          std::move(options));
     const auto liveCount = [&] {
-        return host.tracks().live(0, kTrack) + host.tracks().live(0, kTrack + 1) + host.tracks().live(0, kTrack + 2);
+        return host.tracks().live(0, firstTrack) + host.tracks().live(0, firstTrack + 1) +
+               host.tracks().live(0, firstTrack + 2);
     };
     std::uint32_t now = 1;
     host.frame(now, 0, -1);
@@ -2242,7 +2244,7 @@ TEST_CASE("PluginHost: paced loading opens a binary in the background; its slots
     REQUIRE(host.loader() != nullptr);
     CHECK(liveCount() == 0); // its binary is being read
     CHECK_FALSE(host.projectReady());
-    CHECK_FALSE(host.tracks().mounted(3, kTrack));
+    CHECK_FALSE(host.tracks().mounted(3, firstTrack));
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (liveCount() == 0 && std::chrono::steady_clock::now() < until)
     {
@@ -2256,7 +2258,7 @@ TEST_CASE("PluginHost: paced loading opens a binary in the background; its slots
     CHECK(load->readMs + 1 >= load->plannedMs);
     CHECK_FALSE(host.projectReady());
     CHECK(liveCount() == 2); // Options::mountsPerFrame of the window's slots on the frame it is ready
-    CHECK(host.tracks().mounted(3, kTrack)); // stored state costs no instance: not counted
+    CHECK(host.tracks().mounted(3, firstTrack)); // stored state costs no instance: not counted
     host.frame(now += 16, 0, -1);
     CHECK(liveCount() == 3);
     CHECK(host.projectReady());

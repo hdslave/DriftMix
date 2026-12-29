@@ -516,7 +516,7 @@ TEST_CASE("OPEN lists a sample as missing only when a SAMPLE track plays it and 
     services::library::SampleRoots roots;
     roots.library = root;
 
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->samples.push_back({"sha256:kick", "$Lib/Samples/kick.wav", "kick.wav", {}});      // played, on disk
     p->samples.push_back({"sha256:snare", "$Lib/Samples/snare.wav", "snare.wav", {}});   // played in scene 3
     p->samples.push_back({"sha256:old", "$Lib/Samples/deleted.wav", "deleted.wav", {}}); // loaded once, replaced

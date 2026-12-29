@@ -438,7 +438,7 @@ TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after 
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.setLoopAfterRec(true);
-    live.arm(0, 6);
+    live.arm(0, 3);
     rig.run(3);
     CHECK(live.state() == LiveState::Armed); // stopped: no boundary
     rig.playing = true;
@@ -453,9 +453,9 @@ TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after 
     CHECK(live.state() == LiveState::Done);
     CHECK(rig.head() >= live.take().start + live.take().length);
 
-    live.takeReady(6, live.seq() + 1); // another take: ignored
+    live.takeReady(3, live.seq() + 1); // another take: ignored
     CHECK(live.state() == LiveState::Done);
-    live.takeReady(6, live.seq());
+    live.takeReady(3, live.seq());
     CHECK(live.state() == LiveState::LoopPending);
     // The next boundary: the pass end (PATTERN QUANTIZE).
     while (live.state() == LiveState::LoopPending)
@@ -467,7 +467,7 @@ TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after 
     const auto pending = rig.notes->router.pendingEvents();
     REQUIRE(pending.size() == 1);
     const auto& e = pending[0];
-    CHECK(e.track == 6);
+    CHECK(e.track == 3);
     CHECK(e.kind == engine::notes::NoteKind::On);
     REQUIRE(e.locks != nullptr);
     namespace ls = engine::voice::lockslot;
@@ -480,7 +480,7 @@ TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after 
     CHECK(v == 1.0f);
     CHECK((rig.playFrames - kBlockFrames + e.frame) % kPassFrames <= 1); // on the pass end (frame rounding)
 
-    live.takeReady(6, live.seq()); // a normalized replacement arrived while the original loop was sounding
+    live.takeReady(3, live.seq()); // a normalized replacement arrived while the original loop was sounding
     CHECK(live.state() == LiveState::LoopPending);
     while (live.state() == LiveState::LoopPending)
     {
@@ -494,7 +494,7 @@ TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after 
     live.setNudge(-100);
     CHECK(live.state() == LiveState::LoopPending);
     CHECK(live.take().nudge == -100);
-    live.unload(6);
+    live.unload(3);
     CHECK(live.state() == LiveState::Done);
 }
 
@@ -506,11 +506,11 @@ TEST_CASE("taps.live: a STOP that cut the loop (stopPlayback) starts it again on
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.setLoopAfterRec(true);
-    live.arm(0, 6);
+    live.arm(0, 3);
     rig.playing = true;
     while (live.state() != LiveState::Done)
         rig.step();
-    live.takeReady(6, live.seq());
+    live.takeReady(3, live.seq());
     while (live.state() == LiveState::LoopPending)
     {
         rig.notes->router.process();
@@ -538,7 +538,7 @@ TEST_CASE("taps.live: a STOP that cut the loop (stopPlayback) starts it again on
     CHECK(live.state() == LiveState::Looping);
     const auto pending = rig.notes->router.pendingEvents();
     REQUIRE(pending.size() == 1);
-    CHECK(pending[0].track == 6);
+    CHECK(pending[0].track == 3);
     CHECK(pending[0].kind == engine::notes::NoteKind::On);
 }
 
@@ -553,11 +553,11 @@ TEST_CASE("taps.live: a loop that played on through a STOP that cut no loops sta
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.setLoopAfterRec(true);
-    live.arm(0, 6);
+    live.arm(0, 3);
     rig.playing = true;
     while (live.state() != LiveState::Done)
         rig.step();
-    live.takeReady(6, live.seq());
+    live.takeReady(3, live.seq());
     while (live.state() != LiveState::Looping)
     {
         rig.notes->router.process();
@@ -567,7 +567,7 @@ TEST_CASE("taps.live: a loop that played on through a STOP that cut no loops sta
     const auto loopsOnce = [&](int frame) {
         const auto pending = rig.notes->router.pendingEvents();
         REQUIRE(pending.size() == 1);
-        CHECK(pending[0].track == 6);
+        CHECK(pending[0].track == 3);
         CHECK(pending[0].kind == engine::notes::NoteKind::On);
         CHECK(pending[0].frame == frame);
         REQUIRE(pending[0].locks != nullptr);
@@ -620,7 +620,7 @@ TEST_CASE("taps.live: a loop that played on through a STOP that cut no loops sta
     rig.run(2);
     using base::capture::OverdubState;
     const auto overdubState = [&] { return static_cast<OverdubState>(rig.hub->status.lane(live.track).overdubState.load()); };
-    live.setOverdub(true, 0, 6); // one loop from its next wrap, then Done: STOP leaves that for the app to build
+    live.setOverdub(true, 0, 3); // one loop from its next wrap, then Done: STOP leaves that for the app to build
     for (int b = 0; b < 1000 && overdubState() != OverdubState::Done; ++b)
         rig.step();
     REQUIRE(overdubState() == OverdubState::Done);
@@ -634,7 +634,7 @@ TEST_CASE("taps.live: a loop that played on through a STOP that cut no loops sta
     rig.step();
     REQUIRE(live.state() == LiveState::Looping);
 
-    live.setOverdub(true, 0, 6); // armed (capturing): STOP cancels it
+    live.setOverdub(true, 0, 3); // armed (capturing): STOP cancels it
     rig.step(); // published
     REQUIRE(live.capturingOverdub());
     REQUIRE(rig.hub->status.lane(live.track).overdubState.load() != static_cast<int>(base::capture::OverdubState::Idle));
@@ -685,14 +685,14 @@ TEST_CASE("taps.live: a loop plays as recorded at the take's tempo; at another b
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.setLoopAfterRec(true);
-    live.arm(0, 6);
+    live.arm(0, 3);
     rig.playing = true;
     while (live.state() != LiveState::Done)
         rig.step();
     base::capture::FinishedTake f;
     REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
     CHECK(f.bpm == 120.0f); // the take's tempo: its sidecar's BPM
-    live.takeReady(6, live.seq());
+    live.takeReady(3, live.seq());
     engine::notes::NoteEvent e;
     std::int64_t first = 0, at = 0;
     REQUIRE(nextLoopNote(rig, 2 * kPassFrames / kBlockFrames, e, first));
@@ -715,7 +715,7 @@ TEST_CASE("taps.live: a loop plays as recorded at the take's tempo; at another b
     rig.notes->router.process();
     rig.step();
     CHECK(rig.hub->status.lane(live.track).liveStretched.load() == 1);
-    live.setOverdub(true, 0, 6);
+    live.setOverdub(true, 0, 3);
     CHECK_FALSE(live.capturingOverdub()); // the take buffer's frames are not what plays
 
     // Another tempo again: the voice's TIME STRETCH follows it, with no new note.
@@ -733,11 +733,11 @@ TEST_CASE("taps.live: a loop plays as recorded at the take's tempo; at another b
     rig.notes->router.process();
     rig.step();
     CHECK(rig.hub->status.lane(live.track).liveStretched.load() == 0);
-    live.setOverdub(true, 0, 6);
+    live.setOverdub(true, 0, 3);
     CHECK(live.capturingOverdub());
 
     // A followed clock's estimate a hundredth of a BPM off the take's is another tempo: stretched from the next pass.
-    live.setOverdub(false, 0, 6);
+    live.setOverdub(false, 0, 3);
     rig.barBpm = 120.01;
     REQUIRE(nextLoopNote(rig, 2 * kBeat / kBlockFrames, e, at));
     CHECK(wholeFrom(at, first, kBeat));
@@ -755,11 +755,11 @@ TEST_CASE("taps.live: a loop of two bars in one-bar patterns starts again for a 
     live.setMode(true);
     live.setLengthIndex(5); // 8 beats: two passes of the 16-step pattern
     live.setLoopAfterRec(true);
-    live.arm(0, 6);
+    live.arm(0, 3);
     rig.playing = true;
     while (live.state() != LiveState::Done)
         rig.step();
-    live.takeReady(6, live.seq());
+    live.takeReady(3, live.seq());
     engine::notes::NoteEvent e;
     std::int64_t first = 0, at = 0;
     REQUIRE(nextLoopNote(rig, 2 * kPassFrames / kBlockFrames, e, first));
@@ -771,7 +771,7 @@ TEST_CASE("taps.live: a loop of two bars in one-bar patterns starts again for a 
     };
     rig.notes->router.process();
     rig.step();
-    live.setOverdub(true, 0, 6); // from the loop's wrap
+    live.setOverdub(true, 0, 3); // from the loop's wrap
     REQUIRE(live.capturingOverdub());
 
     // In the loop's first bar the tempo goes to 90 (the transport too): the next pattern starts in a bar, the loop's
@@ -790,7 +790,7 @@ TEST_CASE("taps.live: a loop of two bars in one-bar patterns starts again for a 
     // take's 8 beats at 120.
     rig.notes->router.process();
     rig.step();
-    live.takeReady(6, live.seq(), true);
+    live.takeReady(3, live.seq(), true);
     REQUIRE(live.state() == LiveState::LoopPending);
     REQUIRE(nextLoopNote(rig, 8 * kBeat90 / kBlockFrames + 4, e, at));
     CHECK(passesFrom(at, 8.0) == 2);
@@ -832,7 +832,7 @@ engine::notes::NoteEvent pauseAndContinue(Rig& rig, Live& live, std::int64_t& pa
     rig.step();
     const auto pending = rig.notes->router.pendingEvents();
     REQUIRE(pending.size() == 1);
-    CHECK(pending[0].track == 6);
+    CHECK(pending[0].track == 3);
     CHECK(pending[0].kind == engine::notes::NoteKind::On);
     return pending[0];
 }
@@ -851,11 +851,11 @@ TEST_CASE("taps.live: a Continue rejoins a loop that played on through a pause a
     live.setMode(true);
     live.setLengthIndex(5); // 8 beats: two passes of the 16-step pattern
     live.setLoopAfterRec(true);
-    live.arm(0, 6);
+    live.arm(0, 3);
     rig.playing = true;
     while (live.state() != LiveState::Done)
         rig.step();
-    live.takeReady(6, live.seq());
+    live.takeReady(3, live.seq());
     engine::notes::NoteEvent e;
     std::int64_t first = 0, at = 0, paused = 0;
     REQUIRE(nextLoopNote(rig, 2 * kPassFrames / kBlockFrames, e, first));
@@ -902,7 +902,7 @@ TEST_CASE("taps.live: a Continue rejoins a loop that played on through a pause a
     rig.st->setLiveInput(live.track, model::input::kCodeLineL);
     rig.notes->router.process();
     rig.step();
-    rig.st->overdub(true, 0, 6);
+    rig.st->overdub(true, 0, 3);
     REQUIRE(nextLoopNote(rig, length / kBlockFrames + 2, e, at));
     CHECK(at == first + length);
     CHECK(ringOf(e) == rest1 + length - skip);
@@ -1004,11 +1004,11 @@ TEST_CASE("taps.live: a Continue whose block holds the loop's next pass starts i
     live.setMode(true);
     live.setLengthIndex(3); // 2 beats
     live.setLoopAfterRec(true);
-    live.arm(0, 6);
+    live.arm(0, 3);
     rig.playing = true;
     while (live.state() != LiveState::Done)
         rig.step();
-    live.takeReady(6, live.seq());
+    live.takeReady(3, live.seq());
     engine::notes::NoteEvent e;
     std::int64_t first = 0, at = 0, paused = 0;
     REQUIRE(nextLoopNote(rig, 2 * kPassFrames / kBlockFrames, e, first));
@@ -1037,11 +1037,11 @@ TEST_CASE("taps.live: a stretched loop rejoins after a pause with the rest of it
     live.setMode(true);
     live.setLengthIndex(5); // 8 beats
     live.setLoopAfterRec(true);
-    live.arm(0, 6);
+    live.arm(0, 3);
     rig.playing = true;
     while (live.state() != LiveState::Done)
         rig.step();
-    live.takeReady(6, live.seq());
+    live.takeReady(3, live.seq());
     engine::notes::NoteEvent e;
     std::int64_t first = 0, at = 0, paused = 0;
     REQUIRE(nextLoopNote(rig, 2 * kPassFrames / kBlockFrames, e, first));
@@ -1931,7 +1931,7 @@ TEST_CASE("live overdub records exactly one loop from its own boundary and compe
     REQUIRE(live.state() == LiveState::Looping);
     const auto loop = live.lastLoopFrame();
     rig.st->setLiveInput(6, model::input::kCodeLineR); // the track's input for its OVERDUB: LINE IN R alone
-    rig.st->overdub(true, 0, 6);
+    rig.st->overdub(true, 0, live.track);
     do { rig.step(); }
     while (rig.hub->status.lane(live.track).overdubState.load() != static_cast<int>(OverdubState::Done) &&
            rig.head() < loop + 3 * kBeat);
@@ -1953,7 +1953,7 @@ TEST_CASE("live overdub records exactly one loop from its own boundary and compe
     REQUIRE(live.state() == LiveState::Looping);
     CHECK((live.lastLoopFrame() - loop) % kBeat == 0);
 
-    rig.st->overdub(true, 0, 6);
+    rig.st->overdub(true, 0, live.track);
     rig.step();
     rig.playing = false;
     rig.step();

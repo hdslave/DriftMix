@@ -1,6 +1,6 @@
 // SOURCE TRACK 1 … 16 (model/InputCodes.h kCodeTrackFirst) through the whole engine: one track recorded while the
-// whole song plays. Track 5 (the part to keep) and track 1 (the song) play from the pattern, the microphone is on LINE
-// IN with the input monitor on. A take of track 5 is that track alone, sample for sample what it is with nothing else
+// whole song plays. Track 2 (the part to keep) and track 1 (the song) play from the pattern, the microphone is on LINE
+// IN with the input monitor on. A take of track 2 is that track alone, sample for sample what it is with nothing else
 // playing, from the bar's first frame, also with an insert FX that looks ahead; LIVE SAMPLING starts and ends it on the
 // PATTERN QUANTIZE lines, RETRO takes the bar before, a muted track gives silence.
 #include "base/rt/RealtimeContract.h"
@@ -30,8 +30,8 @@ namespace
 {
 constexpr std::int64_t kBar = 88200; // 120 BPM at 44.1 kHz: 1378.125 blocks, so bar 2 begins mid-block
 constexpr int kHit = 4000;           // the samples: shorter than a step pair, so each onset follows silence
-constexpr int kPart = 4, kSong = 0;  // tracks 5 and 1
-constexpr int kInto = 8;             // the take goes to track 9
+constexpr int kPart = 1, kSong = 0;  // tracks 2 and 1
+constexpr int kInto = 3;             // the take goes to track 4
 constexpr int kPartCode = model::input::kCodeTrackFirst + kPart;
 
 struct Session
@@ -154,7 +154,7 @@ std::int64_t onset(const std::vector<float>& x)
 constexpr int kOneBar = 4; // kLiveBeats: 4 beats
 } // namespace
 
-TEST_CASE("track take: SOURCE TRACK 5 records that track alone while the song and the microphone play",
+TEST_CASE("track take: SOURCE TRACK 2 records that track alone while the song and the microphone play",
           "[engine][taps][track-source]")
 {
     const bool lookAhead = GENERATE(false, true);
@@ -244,7 +244,7 @@ TEST_CASE("track take: a muted track records silence, not its last block", "[eng
     Session s(true);
     const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kPart});
     s.play();
-    s.to(1.02); // inside track 5's sample
+    s.to(1.02); // inside track 2's sample
     REQUIRE(s.bridge->setParam(params::ParamId::TrackMute, scope, 1.0f));
     s.arm(kPartCode, kOneBar);
     s.to(3.1);

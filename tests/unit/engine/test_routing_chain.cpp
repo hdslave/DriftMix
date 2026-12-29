@@ -8,6 +8,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
+
 #include <limits>
 #include <utility>
 
@@ -77,14 +79,21 @@ TEST_CASE("routing.chain: a reverb-only send gives silence on OUT 3-4; Send/Mast
         c.dc(1);
     CHECK(c.peak(OutPort::Out34) == 0.0f);
     CHECK(c.peak(OutPort::Main) > 0.29f); // the return (0.3) is in the master
-    // Fader up: OUT 3-4 = the post-fader track exactly, without the Master FX's doubling or the return.
+    // Internal mode keeps the track and return together. A saved assignment cannot split them.
     p.volume = 100;
     c.mixer->setStrip(0, 0, p, 0);
     for (int b = 0; b < 4; ++b)
         c.dc(1);
-    REQUIRE(c.port(OutPort::Out34, 0) != nullptr);
-    CHECK(c.port(OutPort::Out34, 0)[9] == 0.5f);
+    CHECK(c.peak(OutPort::Out34) == 0.0f);
+    REQUIRE(c.port(OutPort::Main, 0) != nullptr);
     CHECK(c.port(OutPort::Main, 0)[9] == 0.5f * 2.0f + 0.3f);
+    // External mode carries deck one dry on its own pair.
+    c.stage->set(RoutingParam::AssignMode, sceneScope(0), 1.0f);
+    for (int b = 0; b < 5; ++b)
+        c.dc(1);
+    REQUIRE(c.port(OutPort::Main, 0) != nullptr);
+    CHECK(c.port(OutPort::Main, 0)[9] == 0.5f);
+    CHECK(c.b->master.l[9] == 0.5f * 2.0f + 0.3f);
 }
 
 TEST_CASE("routing.chain: the assign feed is post-pan and post-fader; a muted track feeds nothing (MIX-031)", "[routing]")
@@ -95,21 +104,21 @@ TEST_CASE("routing.chain: the assign feed is post-pan and post-fader; a muted tr
     p.volume = 50;
     c.mixer->setStrip(0, 3, p, 0);
     c.mixer->prepare(44100.0, kN);
-    assign(c, 3, 3); // OUT 5-6
+    c.stage->set(RoutingParam::AssignMode, sceneScope(0), 1.0f); // deck four uses OUT 7-8
     for (int b = 0; b < 5; ++b)
         c.dc(1u << 3);
     const float g = dsp::GainLaw::gain(50);
-    REQUIRE(c.port(OutPort::Out56, 0) != nullptr);
-    CHECK(c.port(OutPort::Out56, 0)[0] == (0.5f * 0.5f) * g); // pan +32: L = 32/64
-    CHECK(c.port(OutPort::Out56, 1)[0] == 0.5f * g);
+    REQUIRE(c.port(OutPort::Out78, 0) != nullptr);
+    CHECK(c.port(OutPort::Out78, 0)[0] == (0.5f * 0.5f) * g); // pan +32: L = 32/64
+    CHECK(c.port(OutPort::Out78, 1)[0] == 0.5f * g);
     p.mute = true;
     c.mixer->setStrip(0, 3, p, 0);
     for (int b = 0; b < 3; ++b)
         c.dc(1u << 3);
-    CHECK(c.peak(OutPort::Out56) == 0.0f);
+    CHECK(c.peak(OutPort::Out78) == 0.0f);
 }
 
-TEST_CASE("routing.chain: 8CH — OUT 1-2 carries only its tracks; M + 6CH — the master plus a copy on the pair",
+TEST_CASE("routing.chain: external sends each deck to its pair and internal restores the master",
           "[routing]")
 {
     ChainRig c;
@@ -117,11 +126,12 @@ TEST_CASE("routing.chain: 8CH — OUT 1-2 carries only its tracks; M + 6CH — t
     for (int b = 0; b < 5; ++b)
         c.dc(0b11); // tracks 1 and 2
     CHECK(c.port(OutPort::Main, 0)[0] == 1.0f); // both in the master (M + 6CH)
-    CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f);
+    CHECK(c.peak(OutPort::Out34) == 0.0f);
     c.stage->set(RoutingParam::AssignMode, routingtest::sceneScope(0), 1.0f);
     for (int b = 0; b < 5; ++b)
         c.dc(0b11);
-    CHECK(c.port(OutPort::Main, 0)[0] == 0.5f); // only track 2 ("--" = OUT 1-2 in 8CH)
+    REQUIRE(c.port(OutPort::Out34, 0) != nullptr);
+    CHECK(c.port(OutPort::Main, 0)[0] == 0.5f); // only deck one
     CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f);
     c.stage->set(RoutingParam::AssignMode, routingtest::sceneScope(1), 0.0f); // scene 2: not the current scene
     c.dc(0b11);
@@ -148,10 +158,15 @@ TEST_CASE("routing.chain: the output trim reaches every output incl. headphones,
         c.dc(1);
     const float t = engine::mix::outputTrimGain(512);
     CHECK(c.port(OutPort::Main, 0)[0] == 0.5f * t);
-    CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f * t);
+    CHECK(c.peak(OutPort::Out34) == 0.0f);
     CHECK(c.port(OutPort::Phones, 0)[0] == 0.5f * t);
     CHECK(c.stage->resampleTap(0)[0] == 0.5f);
-    CHECK(c.port(OutPort::FilterSend, 0) == nullptr); // existing semantics: silent unless the AFS slot writes it
+    CHECK(c.port(OutPort::FilterSend, 0) == nullptr); // silent unless the AFS slot writes it
+    c.stage->set(RoutingParam::AssignMode, sceneScope(0), 1.0f);
+    for (int b = 0; b < 5; ++b)
+        c.dc(2);
+    REQUIRE(c.port(OutPort::Out34, 0) != nullptr);
+    CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f * t);
 }
 
 TEST_CASE("routing.chain: the MAIN pot follows the measured PHONES taper", "[routing]")
@@ -171,7 +186,7 @@ TEST_CASE("routing.chain: the MAIN pot follows the measured PHONES taper", "[rou
             c.dc(1);
         const float expected = 0.5f * static_cast<float>(gain) / 32767.0f;
         CHECK(c.peak(OutPort::Phones) == Catch::Approx(expected).margin(1.0e-7));
-        CHECK(c.peak(OutPort::Out34) == Catch::Approx(expected).margin(1.0e-7));
+        CHECK(c.peak(OutPort::Out34) == 0.0f); // internal mode
         CHECK(c.peak(OutPort::Main) == (gain == 0 ? 0.0f : 0.5f));
     }
 }
@@ -184,17 +199,17 @@ TEST_CASE("routing.chain: the SP16 resample level follows the selected MAIN pair
     CHECK(c.stage->resampleTap(0)[0] == 0.25f);
     CHECK(c.port(OutPort::Main, 0)[0] == 0.5f);
     c.stage->set(RoutingParam::AssignMode, routingtest::sceneScope(0), 1.0f);
-    assign(c, 1, 1); // the second track reaches OUT 1-2 in 8CH
+    // Deck one is always OUT 1-2 in external mode.
     for (int i = 0; i < 6; ++i)
-        c.dc(2);
+        c.dc(1);
     REQUIRE(c.port(OutPort::Main, 0) != nullptr);
     CHECK(c.stage->resampleTap(0)[0] == 0.5f * c.port(OutPort::Main, 0)[0]);
     c.stage->set(RoutingParam::MainKnob, base::Scope::project(), 0.0f);
     for (int i = 0; i < 3; ++i)
-        c.dc(2);
+        c.dc(1);
     CHECK(c.stage->resampleTap(0)[0] == 0.0f);
     c.stage->setStockPlayback(false);
-    c.dc(2);
+    c.dc(1);
     CHECK(c.stage->resampleTap(0) == c.b->master.l);
 }
 
@@ -276,7 +291,7 @@ TEST_CASE("routing.chain: Thru BYPASS is kept per scene and track and reported o
     CHECK(c.stage->thruBypassChanged());
 }
 
-TEST_CASE("routing.chain: a direct output takes a track off every other output while a device plays it, faded",
+TEST_CASE("routing.chain: legacy direct outputs cannot take a deck away from the mixer",
           "[routing][direct]")
 {
     ChainRig c;
@@ -288,46 +303,37 @@ TEST_CASE("routing.chain: a direct output takes a track off every other output w
     direct(1, 7);    // track 2 → direct 3 (mono)
     for (int b = 0; b < 5; ++b)
         c.dc(0b111);
-    // No device plays the direct outputs: the tracks keep their OUT ASSIGN (track 1 on OUT 3-4, all three in the
-    // master).
-    CHECK(directChannel(2) == nullptr);
-    CHECK(c.port(OutPort::Main, 0)[0] == 1.5f);
-    CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f);
-
-    c.stage->setTopology(
-        {.outputs = 0x1F, .direct = 0b0000'0100}); // only direct 3: track 2 (mono 3) moves, track 1 (3-4) waits for 4
-    CHECK(c.stage->directTracks() == 0b10u);
-    c.stage->setTopology({.outputs = 0x1F, .direct = 0xFF});
-    CHECK(c.stage->directTracks() == 0b11u);
-    c.dc(0b111); // the first block: the master share fades out (64 of 128 frames)
-    CHECK(c.port(OutPort::Main, 0)[kN - 1] > 0.5f);
-    for (int b = 0; b < 5; ++b)
-        c.dc(0b111);
-    CHECK(c.port(OutPort::Main, 0)[0] == 0.5f); // only track 3 is left in the master
-    CHECK(c.peak(OutPort::Out34) == 0.0f);      // track 1 left OUT 3-4 too
-    REQUIRE(directChannel(2) != nullptr);
-    CHECK(directChannel(2)[0] == 0.5f + 0.5f); // direct 3: track 1's left + track 2's mono (L + R) / 2
-    CHECK(directChannel(3)[0] == 0.5f);        // direct 4: track 1's right
-    CHECK(directChannel(0) == nullptr);
-    // The same in 8CH: direct outputs do not follow the mode.
-    c.stage->set(RoutingParam::AssignMode, routingtest::sceneScope(0), 1.0f);
-    for (int b = 0; b < 5; ++b)
-        c.dc(0b111);
-    CHECK(directChannel(2)[0] == 1.0f);
-    CHECK(c.port(OutPort::Main, 0)[0] == 0.5f); // track 3 ("--" = OUT 1-2)
-    // The device goes away: back on their OUT ASSIGN.
-    c.stage->setTopology({.outputs = 0x1F});
-    for (int b = 0; b < 6; ++b)
-        c.dc(0b111);
-    CHECK(directChannel(2) == nullptr);
-    CHECK(c.port(OutPort::Out34, 0)[0] == 0.5f);
-    CHECK(c.stage->directTracks() == 0u);
+    // Connect a partial device, then all USB outputs. The saved mono and
+    // stereo assignments must leave every deck in the internal master.
+    for (auto ports : std::array<std::uint8_t, 3> {0, 4, 255})
+    {
+        c.stage->setTopology({.outputs = 0x1F, .direct = ports});
+        for (int b = 0; b < 5; ++b)
+            c.dc(0b111);
+        CHECK(c.stage->directTracks() == 0u);
+        CHECK(directChannel(2) == nullptr);
+        CHECK(directChannel(3) == nullptr);
+        CHECK(c.peak(OutPort::Main) == 1.5f);
+        CHECK(c.peak(OutPort::Out34) == 0.0f);
+    }
+    c.stage->set(RoutingParam::AssignMode, sceneScope(0), 1.0f);
+    for (auto ports : std::array<std::uint8_t, 2> {255, 0})
+    {
+        c.stage->setTopology({.outputs = 0x1F, .direct = ports});
+        for (int b = 0; b < 6; ++b)
+            c.dc(0b111);
+        CHECK(directChannel(2) == nullptr);
+        CHECK(c.stage->directTracks() == 0u);
+        CHECK(c.peak(OutPort::Main) == 0.5f);
+        CHECK(c.peak(OutPort::Out34) == 0.5f);
+        CHECK(c.peak(OutPort::Out56) == 0.5f);
+    }
 }
 
 TEST_CASE("routing.chain: pad cues fade independently and restore the scene bus", "[cue][routing]")
 {
     ChainRig c;
-    assign(c, 2, 2); // track 3 on OUT 3-4 and MAIN
+    c.stage->set(RoutingParam::AssignMode, sceneScope(0), 1.0f); // cue deck two on OUT 3-4
     c.stage->set(RoutingParam::HeadphoneCue, sceneScope(0), 2.0f);
     c.stage->setHeadphoneVolume(127);
     engine::mix::StripParams strip;
@@ -335,18 +341,18 @@ TEST_CASE("routing.chain: pad cues fade independently and restore the scene bus"
     c.mixer->setStrip(0, 0, strip, 0);
     strip.mute = false;
     strip.volume = 0;
-    c.mixer->setStrip(0, 15, strip, 0);
+    c.mixer->setStrip(0, 3, strip, 0);
     c.mixer->prepare(44100.0, kN);
-    // Let the initial OUT ASSIGN and HP CUE fades settle before checking the pad selection.
-    const auto source = [](int t, int) { return t == 0 ? 0.25f : t == 15 ? 0.125f : 0.0625f; };
+    // Let the initial external mode and HP CUE fades settle before checking the pad selection.
+    const auto source = [](int t, int) { return t == 0 ? 0.25f : t == 3 ? 0.125f : 0.0625f; };
     for (int i = 0; i < 6; ++i)
-        c.block(0x8007u, source);
-    const auto run = [&](std::uint16_t pads, int blocks, std::uint32_t active = 0x8007u) {
+        c.block(0xFu, source);
+    const auto run = [&](std::uint16_t pads, int blocks, std::uint32_t active = 0xFu) {
         for (int i = 0; i < blocks; ++i)
         {
             c.b->cueCapture = c.stage->headphones().beginCue({pads});
             c.block(active, source);
-            CHECK(c.peak(OutPort::Main) == 0.125f);
+            CHECK(c.peak(OutPort::Main) == 0.0f); // muted deck one
             CHECK(c.peak(OutPort::Out34) == 0.0625f);
             REQUIRE(c.stage->resampleTap(0) != nullptr);
             CHECK(c.stage->resampleTap(0)[0] == 0.125f);
@@ -358,15 +364,15 @@ TEST_CASE("routing.chain: pad cues fade independently and restore the scene bus"
     CHECK(run(1, 1) == 0.0625f);
     CHECK(run(1, 1) == 0.15625f);
     CHECK(run(1, 1) == 0.25f);
-    CHECK(run(0x8001, 3) == 0.375f);
-    CHECK(run(0x8000, 3) == 0.125f);
-    CHECK(run(0x8000, 1, 0x7u) == 0.0f); // idle tap never repeats the last playing block
+    CHECK(run(0x9, 3) == 0.375f);
+    CHECK(run(0x8, 3) == 0.125f);
+    CHECK(run(0x8, 1, 0x7u) == 0.0f); // idle tap never repeats the last playing block
     CHECK(run(0, 3) == 0.0625f);
     CHECK(c.b->cueCapture == 0);
     CHECK(c.stage->headphones().requested() == engine::mix::Cue::Out34);
 }
 
-TEST_CASE("routing.chain: pad cue keeps the monitors once and follows the headphone level", "[cue][routing]")
+TEST_CASE("routing.chain: deck cue fades the sampler monitor out and follows the headphone level", "[cue][routing]")
 {
     ChainRig c;
     c.stage->setHeadphoneVolume(127);
@@ -386,13 +392,23 @@ TEST_CASE("routing.chain: pad cue keeps the monitors once and follows the headph
     };
     for (int i = 0; i < 6; ++i)
         block(0);
+    // The cue and master carry the same deck and auxiliary signal. Only the
+    // input monitor fades, starting from its current level on a mid-fade switch.
+    float monitor = 1.0f;
+    float delta = 0.0f;
+    int previous = 0;
     for (auto mask : {1, 1, 0, 1, 1, 1})
     {
         block(static_cast<std::uint16_t>(mask));
+        if (mask != previous)
+            delta = ((mask ? 0.0f : 1.0f) - monitor) / 128.0f;
+        previous = mask;
         for (int i = 0; i < kN; ++i)
         {
-            CHECK(c.port(OutPort::Phones, 0)[i] == 0.5f);
-            CHECK(c.port(OutPort::Phones, 1)[i] == 0.375f);
+            CHECK(c.port(OutPort::Phones, 0)[i] == 0.375f + 0.125f * monitor);
+            CHECK(c.port(OutPort::Phones, 1)[i] == 0.3125f + 0.0625f * monitor);
+            if (monitor != (mask ? 0.0f : 1.0f))
+                monitor += delta;
         }
     }
     c.stage->setHeadphoneVolume(0);
@@ -409,7 +425,7 @@ TEST_CASE("routing.chain: pad cue keeps the monitors once and follows the headph
     c.stage->router().setMuteAll(false);
     for (int i = 0; i < 3; ++i)
         block(1);
-    CHECK(c.peak(OutPort::Phones) == 0.5f);
+    CHECK(c.peak(OutPort::Phones) == 0.375f);
 }
 
 TEST_CASE("routing.chain: line cue is independent of sampler source, monitor and main", "[cue][routing]")
@@ -458,7 +474,7 @@ TEST_CASE("routing.chain: line cue is independent of sampler source, monitor and
     render({1, Input::Stereo}, 3);
     check(0.375f, 0.0f);
     render({1, Input::Off}, 3);
-    check(0.1875f, 0.1875f);
+    check(0.125f, 0.125f); // Deck cue alone, with no line selected
     c.b->inputs[model::input::kInLineL] = nullptr;
     render({1, Input::In1}, 3);
     check(0.125f, 0.125f);

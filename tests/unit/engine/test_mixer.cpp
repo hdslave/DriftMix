@@ -389,7 +389,7 @@ TEST_CASE("mixer.solo: truth table of the MIX-003 / SCN-012 rule (OQ-11: either 
 TEST_CASE("mixer.gates: mute locks survive strip edits and release at the pattern boundary", "[mixer]")
 {
     using namespace engine::mix;
-    constexpr int t = engine::kTracks - 1;
+    constexpr int t = base::kDecks - 1;
     constexpr std::uint16_t bit = 1u << t;
     for (int bits = 0; bits < 128; ++bits)
     {
@@ -452,13 +452,13 @@ TEST_CASE("mixer.strip: mixed edits keep the original ramp offsets and update bo
     p.solo = false;
     m.setStrip(0, 0, p, 0);
     CHECK_FALSE(m.stepsMuted(1));
-    CHECK(m.audibleMask() == 0xffffu);
+    CHECK(m.audibleMask() == base::kDeckMask);
     other.mute = true;
     m.setStrip(1, 1, other, 0);
     CHECK_FALSE(m.stepsMuted(1));
     m.setScene(1, 0);
     CHECK(m.stepsMuted(1));
-    CHECK(m.audibleMask() == 0xffffu);
+    CHECK(m.audibleMask() == base::kDeckMask);
 }
 
 TEST_CASE("mixer.send: pre-fader, post-mute tap; Send FX Off returns silence; the return is added after the master FX",
@@ -757,7 +757,7 @@ TEST_CASE("mixer.realtime: 16 strips with ramps, hooks, limiter and meters never
 TEST_CASE("mixer: groups of unity strips add in track order across gaps and sends", "[engine][mixer]")
 {
     mixertest::Rig rig;
-    rig.m().setStrip(0, 6, strip(100, 0, 127), 0);
+    rig.m().setStrip(0, 2, strip(100, 0, 127), 0);
     rig.m().prepare(44100.0, kN);
     mixertest::Noise noise;
     for (const unsigned mask : {0xffffu, 0x7ff6u, 0xbfffu, 0xffffu})
@@ -765,13 +765,13 @@ TEST_CASE("mixer: groups of unity strips add in track order across gaps and send
         float expected[kN] {};
         rig.block(mask, [&](int t, int i) {
             const float x = noise.next(0.5f);
-            if ((mask >> t) & 1u)
+            if (base::deckIndex(t) && ((mask >> t) & 1u))
                 expected[i] += x;
             return x;
         });
         CHECK(std::memcmp(expected, rig.b->mainBus.l, sizeof(expected)) == 0);
         CHECK(std::memcmp(expected, rig.b->mainBus.r, sizeof(expected)) == 0);
-        CHECK(rig.m().stripOutputMask() == mask);
+        CHECK(rig.m().stripOutputMask() == (mask & base::kDeckMask));
         CHECK(rig.m().sendBusUsed());
     }
 }
@@ -892,7 +892,7 @@ TEST_CASE("mixer: each bus adds its strips in track order, whatever run of neigh
         engine::StereoBlock main {}, assigned {};
         for (std::size_t t = 0; t < dry.size(); ++t)
         {
-            if (((route.active & ~route.direct) >> t & 1u) == 0)
+            if (((route.active & base::kDeckMask & ~route.direct) >> t & 1u) == 0)
                 continue;
             auto& bus = (route.xy >> t & 1u) != 0 ? assigned : main;
             for (int i = 0; i < kN; ++i)

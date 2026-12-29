@@ -157,11 +157,11 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
     CHECK(v.get("xy.output", 0) == 0.0f);  // default: MASTER
     CHECK(v.get("xy.limiter", 0) == 1.0f); // the safety limiter is on by default
     CHECK(v.get("xy.tracks", 0) == -1.0f); // default: the complete output
-    v.set("xy.tracks", 0, 32769.0f);
+    v.set("xy.tracks", 0, 9.0f); // decks 1 and 4
     CHECK(v.get("xy.bypass", 0) == 0.0f);
     v.set("xy.bypass", 0, 1.0f);
     CHECK(r.settings.text("xy.bypass") == "1");
-    CHECK(r.settings.text("xy.tracks") == "32769");
+    CHECK(r.settings.text("xy.tracks") == "9");
     v.set("xy.bypass", 0, 0.0f);
     v.set("xy.tracks", 0, -2.0f);
     CHECK(r.settings.text("xy.tracks") == "-2");
@@ -180,7 +180,7 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
     Rig again("3"); // a new start reads the preferences back
     CHECK(again.router.values().get("xy.effect", 0) == 3.0f);
     CHECK(again.router.values().get("xy.output", 0) == 2.0f);
-    CHECK(again.router.values().get("xy.tracks", 0) == 32769.0f);
+    CHECK(again.router.values().get("xy.tracks", 0) == 1.0f); // the saved pad 16 bit is inactive
     CHECK(again.router.values().get("xy.bypass", 0) == 1.0f);
 
     const auto* view = static_cast<const gui::screens::XyFxView*>(r.router.view(gui::screens::kXyFxView));

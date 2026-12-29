@@ -15,18 +15,18 @@ namespace
 // Two identically configured mixers, ramps running (volume / pan / send moves mid-run), some tracks muted.
 void configure(engine::mix::Mixer& m, int block)
 {
-    for (int t = 0; t < engine::kTracks; ++t)
+    for (int t = 0; t < base::kDecks; ++t)
     {
         const int vol = (t * 7 + block * 13) % 128;
         const int pan = ((t * 11 + block * 5) % 129) - 64;
         const int send = t % 3 == 0 ? (t * 5 + block) % 128 : 0;
-        m.setStrip(0, t, strip(vol, pan, send, t == 5 && block % 4 < 2), (t * 3 + block) % kN);
+        m.setStrip(0, t, strip(vol, pan, send, t == 2 && block % 4 < 2), (t * 3 + block) % kN);
     }
 }
 
 void fill(engine::BlockBuffers& b, mixertest::Noise& n)
 {
-    b.activeTracks = 0xBEEFu;
+    b.activeTracks = 0xBEEFu & base::kDeckMask;
     for (auto& blk : b.track)
         for (int i = 0; i < kN; ++i)
         {
@@ -55,16 +55,16 @@ TEST_CASE("mixer.split: any track order and two threads equal processTracks bit 
         par.m().beginTracks(*par.b);
         if (block % 2 == 0)
         {
-            for (int t = engine::kTracks - 1; t >= 0; --t) // reversed order
+            for (int t = base::kDecks - 1; t >= 0; --t) // reversed order
                 par.m().stripTrack(t, *par.b, par.hooks);
         }
         else
         {
             std::thread other([&] {
-                for (int t = engine::kTracks / 2; t < engine::kTracks; ++t)
+                for (int t = base::kDecks / 2; t < base::kDecks; ++t)
                     par.m().stripTrack(t, *par.b, par.hooks);
             });
-            for (int t = 0; t < engine::kTracks / 2; ++t)
+            for (int t = 0; t < base::kDecks / 2; ++t)
                 par.m().stripTrack(t, *par.b, par.hooks);
             other.join();
         }

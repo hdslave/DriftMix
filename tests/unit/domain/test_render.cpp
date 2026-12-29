@@ -48,7 +48,7 @@ struct Burst
 
 std::unique_ptr<model::Project> project()
 {
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->settings.tempo = 120.0;
     auto& pat = p->scenes[0].patterns[0];
     pat.length = 16;
@@ -160,7 +160,7 @@ TEST_CASE("render: a step plays the slice its track has, as the pads do", "[slic
     auto* samples = dsp::writableChannel(b.buffer, 0);
     for (int i = 0; i < kFrames; ++i)
         samples[i] = levelAt(i);
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->settings.tempo = 120.0;
     auto& scene = p->scenes[0];
     scene.patterns[0].length = 16;
@@ -234,7 +234,7 @@ TEST_CASE("render: TIME STRETCH WAVE plays the region its track has, as the pads
         }
         return r.take();
     };
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->settings.tempo = 120.0;
     auto& scene = p->scenes[0];
     scene.patterns[0].length = 16;
@@ -266,8 +266,8 @@ TEST_CASE("render: TIME STRETCH WAVE plays the region its track has, as the pads
     SECTION("two tracks that share a region")
     {
         play(track, 5);
-        play(scene.tracks[7], 5);
-        scene.patterns[0].cells[7][8].trig = model::Trig::Full;
+        play(scene.tracks[2], 5);
+        scene.patterns[0].cells[2][8].trig = model::Trig::Full;
         const auto mix = render(*p, job);
         CHECK(cyclesAt(mix, 0) == 6.0);
         CHECK(cyclesAt(mix, 44100) == 6.0);
@@ -277,9 +277,9 @@ TEST_CASE("render: TIME STRETCH WAVE plays the region its track has, as the pads
         namespace ew = engine::voice::wave;
         play(track, 2);
         play(scene.tracks[3], 2);
-        play(scene.tracks[7], 5);
+        play(scene.tracks[2], 5);
         scene.patterns[0].cells[3][4].trig = model::Trig::Full;
-        scene.patterns[0].cells[7][8].trig = model::Trig::Full;
+        scene.patterns[0].cells[2][8].trig = model::Trig::Full;
         // Built from another segment, so that its pitch tells it from one the render would have built.
         const std::shared_ptr<const ew::WaveTable> live = ew::build(b.buffer, 6 * kSegment, kSegment, 0);
         OfflineRender r(*p, job, [&](int, int) { return RenderSample {b.buffer}; }, {},
@@ -297,14 +297,14 @@ TEST_CASE("render: TIME STRETCH WAVE plays the region its track has, as the pads
         CHECK(cyclesAt(mix, 22050) == 7.0);
         CHECK(cyclesAt(mix, 44100) == 6.0);
     }
-    // Scene 2 plays its own region on track 6.
+    // Scene 2 plays its own region on track 2.
     auto& second = p->scenes[1];
     second.patterns[0].length = 16;
-    second.patterns[0].cells[5][0].trig = model::Trig::Full;
+    second.patterns[0].cells[1][0].trig = model::Trig::Full;
     SECTION("a FOLLOW ACTION to another scene")
     {
         play(track, 1);
-        play(second.tracks[5], 6);
+        play(second.tracks[1], 6);
         scene.follow.action = model::FollowAction::Next;
         job.repeats = 2;
         const auto mix = render(*p, job);
@@ -316,7 +316,7 @@ TEST_CASE("render: TIME STRETCH WAVE plays the region its track has, as the pads
 TEST_CASE("render: WAVE tables are built for what the job plays, one a region, one a step", "[wave]")
 {
     Burst b(8192);
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     const auto play = [&](int scene, int track, std::int64_t start) {
         auto& playback = p->scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].playback;
         playback.stretch = model::StretchMode::Wave;
@@ -361,11 +361,17 @@ TEST_CASE("render: a physical output stem follows the scene's routing")
     auto p = project();
     auto& scene = p->scenes[0];
     scene.routing.assignMode = model::AssignMode::EightChannel;
-    scene.tracks[0].output = model::OutputAssign::Out56;
+    scene.tracks[0].output = model::OutputAssign::Out56; // a saved sampler assignment cannot redirect deck one
     Job job;
-    CHECK(peak(run(*p, job, b).left, 0, 3000) == 0.0f);
-    job.output = Output::Out56;
     CHECK(peak(run(*p, job, b).left, 0, 3000) > 0.05f);
+    job.output = Output::Out56;
+    CHECK(peak(run(*p, job, b).left, 0, 3000) == 0.0f);
+    scene.patterns[0].cells[2][0].trig = model::Trig::Full;
+    OfflineRender stem(*p, job, [&](int, int t) { return RenderSample {t == 2 ? b.buffer : nullptr}; });
+    while (stem.step(256))
+    {
+    }
+    CHECK(peak(stem.take().left, 0, 3000) > 0.05f); // deck three plays on pair 5–6
     CHECK(fileFor(".", "Kit", job).filename() == "Kit_01_01_OUT5-6_1.wav");
     job.output = Output::Out78;
     CHECK(peak(run(*p, job, b).left, 0, 3000) == 0.0f);
@@ -375,7 +381,7 @@ TEST_CASE("render: a physical output stem follows the scene's routing")
 // has no deadline: were it held to that, a track would start later in the mix than alone, or sound different.
 TEST_CASE("render: stretched tracks add up to the pattern mix", "[render][stretch]")
 {
-    constexpr int kFirst = 9, kLast = 11; // the tracks to hear; the silent ones before them take the first starts
+    constexpr int kFirst = 1, kLast = 3; // a silent track takes the first start
     Burst tone(33075), silent(33075);
     float* wave = dsp::writableChannel(tone.buffer, 0);
     for (int i = 0; i < tone.buffer->frames; ++i)
@@ -384,7 +390,7 @@ TEST_CASE("render: stretched tracks add up to the pattern mix", "[render][stretc
     const auto lookup = [&](int, int t) {
         return RenderSample {t < kFirst ? silent.buffer : t <= kLast ? tone.buffer : nullptr, 150.0f};
     };
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->settings.tempo = 120.0;
     for (int s = 0; s < 2; ++s)
     {
@@ -400,10 +406,10 @@ TEST_CASE("render: stretched tracks add up to the pattern mix", "[render][stretc
                     pattern->cells[static_cast<std::size_t>(t)][step].trig = model::Trig::Full;
         }
         scene.patterns[0].length = scene.patterns[1].length = 8;
-        scene.tracks[9].lfo.destination = "track.pan";
-        scene.tracks[9].playback.pitchCents = 300;
-        scene.tracks[10].seq.probability = 50;
-        scene.tracks[11].seq.retriggerCount = 3;
+        scene.tracks[1].lfo.destination = "track.pan";
+        scene.tracks[1].playback.pitchCents = 300;
+        scene.tracks[2].seq.probability = 50;
+        scene.tracks[3].seq.retriggerCount = 3;
     }
     const auto render = [&](Source source, int track) {
         Job job;
@@ -501,7 +507,7 @@ TEST_CASE("render: a pattern's stem hears only its track after a FOLLOW ACTION t
 
 TEST_CASE("render: the tracks whose samples a job plays", "[render][song]")
 {
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     for (const auto& [s, t] : {std::pair {0, 0}, std::pair {0, 5}, std::pair {2, 1}, std::pair {7, 3}})
         p->scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)].playback.sample = "sha256:x";
     p->samples.push_back({"sha256:x", "$Lib/x.wav", "x", {}});
@@ -645,15 +651,15 @@ TEST_CASE("render: WAV encoding and file names")
 
 TEST_CASE("render: TO TRACK puts the files on the free SAMPLE tracks, one undo step")
 {
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->samples.push_back(model::SampleRef {"sha256:kick", "$Lib/Samples/kick.wav", "kick", {}});
     p->scenes[1].tracks[0].playback.sample = "sha256:kick";
-    p->scenes[1].tracks[1].type = model::TrackType::Midi;
+    p->scenes[1].tracks[1].type = model::TrackType::Deck;
     edit::CommandBus bus(std::move(p));
     const auto original = bus.project();
 
     const auto free = freeTracks(bus.project(), 1);
-    REQUIRE(free.size() == static_cast<std::size_t>(base::kTracks - 2));
+    REQUIRE(free.size() == static_cast<std::size_t>(base::kDecks - 2));
     CHECK(free.front() == 2);
     CHECK(freeTracks(bus.project(), -1).empty());
 
@@ -698,11 +704,9 @@ TEST_CASE("render: TO TRACK puts the files on the free SAMPLE tracks, one undo s
     auto stepped = std::make_unique<model::Project>(bus.project());
     stepped->scenes[1].patterns[6].cells[2][5].trig = model::Trig::Full;
     stepped->scenes[0].patterns[0].cells[3][0].trig = model::Trig::Full; // another scene's
-    stepped->scenes[1].tracks[4].seq.gen.enabled = true;
-    const auto after = freeTracks(*stepped, 1);
-    CHECK(after.size() == free.size() - 2);
-    CHECK(after.front() == 3);
-    CHECK(std::ranges::count(after, 4) == 0);
+    CHECK(freeTracks(*stepped, 1) == std::vector<int> {3});
+    stepped->scenes[1].tracks[3].seq.gen.enabled = true;
+    CHECK(freeTracks(*stepped, 1).empty());
 
     // Not enough free tracks: refused.
     std::vector<model::SampleRef> many(free.size() + 1, refs[0]);
@@ -717,13 +721,11 @@ TEST_CASE("render: a song plays the same after its render went TO TRACK", "[rend
     auto& scene = p->scenes[0];
     p->samples.push_back(model::SampleRef {"sha256:hit", "$Lib/Samples/hit.wav", "hit", {}});
     scene.tracks[0].playback.sample = "sha256:hit";
-    scene.tracks[0].chokeGroup = scene.tracks[5].chokeGroup = 3;
-    for (int t = 1; t < base::kTracks; ++t)
-        if (t != 5 && t != 8)
-            scene.tracks[static_cast<std::size_t>(t)].type = model::TrackType::Midi; // tracks 6 and 9 are empty
+    scene.tracks[0].chokeGroup = scene.tracks[1].chokeGroup = 3;
+    scene.tracks[2].type = model::TrackType::Deck;
     for (int s = 0; s < 16; ++s)
         scene.patterns[0].cells[0][static_cast<std::size_t>(s)].trig = s % 8 == 0 ? model::Trig::Full : model::Trig::Off;
-    scene.patterns[0].cells[5][2].trig = model::Trig::Full;
+    scene.patterns[0].cells[1][2].trig = model::Trig::Full;
     edit::CommandBus bus(std::move(p));
     Job job;
     job.repeats = 2;
@@ -743,12 +745,12 @@ TEST_CASE("render: a song plays the same after its render went TO TRACK", "[rend
     CHECK(peak(first.left, kStep, 2 * kStep) > 0.05f);
     CHECK(peak(first.left, 3 * kStep, 7 * kStep) < 0.001f); // the silent step cut it off
 
-    CHECK(freeTracks(bus.project(), 0) == std::vector<int> {8});
+    CHECK(freeTracks(bus.project(), 0) == std::vector<int> {3});
     const model::SampleRef song {"sha256:song", "$Lib/RenderedAudio/song_1.wav", "song_1", {}};
     CHECK_FALSE(placeOnTracks(bus.project(), 0, {song, song}));
     bus.execute(placeOnTracks(bus.project(), 0, {song}));
-    CHECK(bus.project().scenes[0].tracks[5].playback.sample.empty());
-    CHECK(bus.project().scenes[0].tracks[8].playback.sample == "sha256:song");
+    CHECK(bus.project().scenes[0].tracks[1].playback.sample.empty());
+    CHECK(bus.project().scenes[0].tracks[3].playback.sample == "sha256:song");
     const auto second = play(bus.project());
     CHECK(second.left == first.left);
     CHECK(second.right == first.right);

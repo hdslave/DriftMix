@@ -896,7 +896,7 @@ TEST_CASE("TRACK MENU's chain follows a swipe from where it became one, and a dr
     using base::FxSlot;
     using model::EffectType;
     using TouchKind = hal::TouchEvent::Kind;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     // Five devices and + ADD: the chain is 6 x 126 - 8 = 748 lpx in a 496 lpx window, so it scrolls up to 252.
     for (auto [slot, type] : {std::pair{FxSlot::Fx1, EffectType::Chorus}, std::pair{FxSlot::Fx2, EffectType::Compressor},
                               std::pair{FxSlot::Fx3, EffectType::Flanger}, std::pair{FxSlot::Fx4, EffectType::Phaser},

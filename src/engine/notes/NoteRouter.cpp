@@ -33,7 +33,9 @@ bool isHit(NoteKind k) noexcept { return k == NoteKind::On || k == NoteKind::Hal
 bool isLive(NoteSource s) noexcept { return s == NoteSource::Pad || s == NoteSource::Midi; }
 } // namespace
 
-NoteRouter::NoteRouter() noexcept = default;
+NoteRouter::NoteRouter() noexcept : NoteRouter(Lanes::Mixer) {}
+
+NoteRouter::NoteRouter(Lanes lanes) noexcept : trackLimit_(lanes == Lanes::DrumParts ? kTracks : base::kDecks) {}
 
 void NoteRouter::prepare()
 {
@@ -67,7 +69,7 @@ std::int32_t NoteRouter::newNoteId() noexcept
 
 bool NoteRouter::push(const NoteEvent& e) noexcept
 {
-    if (e.track >= base::kDecks)
+    if (e.track >= trackLimit_)
         return true; // nothing to route: consumed
     if (numEvents_ == kMaxEvents)
     {

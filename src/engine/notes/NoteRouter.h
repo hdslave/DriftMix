@@ -100,7 +100,11 @@ public:
     static constexpr int kMaxLiveEvents = 48; // live notes per block; the other 16 are kept for producers
     static constexpr int kMaxHeldMidi = 64;   // MIDI notes held at once (further note-ons play unpaired: one shot)
 
+    // The drum machine sequences individual parts and their written notes on
+    // private lanes, then sends the assembled kit to a single mixer channel.
+    enum class Lanes { Mixer, DrumParts };
     NoteRouter() noexcept;
+    explicit NoteRouter(Lanes) noexcept;
     NoteRouter(const NoteRouter&) = delete;
     NoteRouter& operator= (const NoteRouter&) = delete;
 
@@ -293,6 +297,7 @@ private:
     bool padsToStep_ = false;
     bool changedPreview_ = false;
     bool retryMidiOffs_ = false;
+    const int trackLimit_;
     int numEvents_ = 0, numApplied_ = 0;
     std::size_t performanceCount_ = 0;
     std::uint16_t duckMask_ = 0;
