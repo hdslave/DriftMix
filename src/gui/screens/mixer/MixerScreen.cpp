@@ -44,12 +44,6 @@ constexpr RectF card(int t)
 {
     return grid::rect(t - 1, 0, grid::width, kDeckTop, kEnd);
 }
-constexpr RectF action(int i)
-{
-    constexpr int width = (grid::width - 3) / 2;
-    const int left = i % 2 ? grid::width - width : 0;
-    return grid::rect(i / 2, left, left + width, kActionTop, layout::contentBottom);
-}
 constexpr RectF stripBounds(float x) { return {x, kBody, kControls * grid::px - kGap, kEnd - kBody}; }
 constexpr RectF waveBounds(int column)
 {
@@ -243,7 +237,7 @@ public:
     RectF bounds() const noexcept override
     {
         constexpr auto area = layout::bodyRects(BodyTemplate::Full).content;
-        return {area.x, kDeckTop, area.w, layout::contentBottom - kDeckTop};
+        return {area.x, kDeckTop, area.w, grid::actionBottom - kDeckTop};
     }
     bool dirty(double now) const override { return now < painted_ || now - painted_ >= 40; }
 
@@ -369,11 +363,11 @@ public:
             const bool fifth = input && line == base::LineInput::kThru;
             const auto text = fifth ? "5 THRU" : i == kWavesKey && openPair() ? "2 WAVES" : kActions[i];
             const bool lit = input && line != 0;
-            Button::draw(dl, ctx, action(i), {text, lit ? ButtonStyle::Primary : ButtonStyle::Plain});
-            if (fifth)
-                meter(dl, ctx, host_->feeds().track(line), {action(i).x + 7, 613, action(i).w - 14, 18});
-            if (i == 4)
-                meter(dl, ctx, host_->feeds().master(), {action(i).x + 7, 613, action(i).w - 14, 18});
+            const auto key = action(i);
+            Button::draw(dl, ctx, key, {text, lit ? ButtonStyle::Primary : ButtonStyle::Plain});
+            if (fifth || i == 4)
+                meter(dl, ctx, fifth ? host_->feeds().track(line) : host_->feeds().master(),
+                      {key.x + 7, key.bottom() - 22, key.w - 14, 19});
         }
     }
 
@@ -480,6 +474,14 @@ public:
     }
 
 private:
+    RectF action(int i) const
+    {
+        const int left = i % 2 ? grid::width - grid::actionWidth : 0;
+        const bool compact = i == 0 || (host_->midiMap && host_->midiMap->active());
+        return grid::rect(i / 2, left, left + grid::actionWidth, kActionTop,
+                          compact ? layout::contentBottom : grid::actionBottom);
+    }
+
     base::CueSelection cue() const
     {
         const auto* view = host_->viewAs<MixerView>("mixer");

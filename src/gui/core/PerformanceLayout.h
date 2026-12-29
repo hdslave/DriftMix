@@ -16,6 +16,11 @@ inline constexpr int narrow = 53;
 inline constexpr int split = width - narrow;
 inline constexpr float px = touch::kToCanvas;
 
+// Keep the deck tab under SOURCE. The remaining keys can reach three pixels above the Classic divider.
+inline constexpr int actionWidth = (width - 3) / 2;
+inline constexpr float tabRight = (left.front() + actionWidth) * px;
+inline constexpr float actionBottom = 412 * px;
+
 // Convert each absolute edge once so adjacent touch targets agree even on the last deck.
 constexpr RectF bounds(int from, int to, float top, float bottom) noexcept
 {

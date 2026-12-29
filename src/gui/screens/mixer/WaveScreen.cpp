@@ -1,5 +1,6 @@
 // A common beat scale for two or four independent players. Changing the visible pair never changes routing.
 #include "gui/core/Layout.h"
+#include "gui/core/PerformanceLayout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
@@ -41,7 +42,6 @@ constexpr RectF key(RectF r, int i)
         return {x[i], r.y + 8, width[i], 94};
     return {x[i % 3], r.y + (i < 3 ? 8 : 108), width[i % 3], h};
 }
-constexpr RectF action(int i) { return {16 + static_cast<float>(i) * 179, 566, 174, 66}; }
 
 class Waves final : public Widget
 {
@@ -54,7 +54,12 @@ public:
         if (two)
             focusPair();
     }
-    RectF bounds() const noexcept override { return layout::bodyRects(BodyTemplate::Full).content; }
+    RectF bounds() const noexcept override
+    {
+        auto area = layout::bodyRects(BodyTemplate::Full).content;
+        area.h = layout::performance::actionBottom - area.y;
+        return area;
+    }
     bool dirty(double now) const override { return now < painted_ || now - painted_ >= 32; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -176,6 +181,13 @@ public:
     }
 
 private:
+    RectF action(int i) const
+    {
+        const bool compact = i == 0 || (host_->midiMap && host_->midiMap->active());
+        const float bottom = compact ? layout::contentBottom : layout::performance::actionBottom;
+        return {16 + static_cast<float>(i) * 179, 566, 174, bottom - 566};
+    }
+
     static ButtonStyle active(bool on) { return on ? ButtonStyle::Primary : ButtonStyle::Plain; }
     int count() const { return two_ ? 2 : base::kDecks; }
     int track(int i) const { return two_ ? kPairs[host_->state().wavePair][i] : i + 1; }

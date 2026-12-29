@@ -22,6 +22,7 @@ struct KnobStripModel
     int stepHeld = 0;           // > 0: tab "STEP n" on mod (UID-166)
     std::uint8_t groupMask = 0; // bit n set = separator before column n (1…5), e.g. MIXER 1–3 | 4–6 = bit 3
     bool browse = false;
+    bool performance = false; // the action row shares the band beside the deck tab
     bool borderBelowTab = false; // SP-16 CLASSIC lifts the tab onto the strip's top border
     std::array<ParamColumnModel, base::kKnobs> columns{};
 };

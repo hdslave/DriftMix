@@ -529,7 +529,10 @@ TEST_CASE("snapshot.theme: DRIFTOS's art goes to the GPU once, not on every redr
     REQUIRE(art.size() >= 2); // the flare and the wash at least
     REQUIRE(art.size() <= 8); // every one keeps its texture
     CHECK(imageAt(dl, L::canvas)->persistent);
-    CHECK(imageAt(dl, L::knobStrip)->persistent);
+    const gui::RectF columns{0, L::columnTop, L::canvasW, L::columnH};
+    const auto* wash = imageAt(dl, screen == "home" ? columns : L::knobStrip);
+    REQUIRE(wash != nullptr);
+    CHECK(wash->persistent);
 
     fakegles::Surface surface({800, 480});
     std::string error;
@@ -682,7 +685,8 @@ TEST_CASE("snapshot.theme: Classic HOME joins the deck tab to the knob strip's t
     snapshot::ShellFixture fx;
     fx.shell->state().skin = Skin::Classic;
     const auto& dl = fx.settle();
-    constexpr gui::RectF tab{0, L::stripY - 5 * gui::touch::kToCanvas, L::tabTopW, L::tabH};
+    constexpr float px = gui::touch::kToCanvas;
+    constexpr gui::RectF tab{0, L::stripY - 5 * px, 104 * px - L::tabH, L::tabH};
     constexpr gui::RectF originalBorder{0, L::stripY - 0.5f, L::canvasW, 1};
     CHECK(hasFill(dl, tab, gui::tokens::classic.surface2));
     CHECK(hasFill(dl, {0, tab.bottom() - 0.5f, L::canvasW, 1}, gui::tokens::classic.surface2));
@@ -694,7 +698,7 @@ TEST_CASE("snapshot.theme: Classic HOME joins the deck tab to the knob strip's t
     CHECK(track->rect.y == tab.y + tab.h / 2 + gui::capMidAboveCentre(gui::baseTextStyle(track->style)));
 
     fx.shell->state().skin = Skin::Dark;
-    CHECK(hasFill(fx.settle(), originalBorder, gui::tokens::dark.border));
+    CHECK(hasFill(fx.settle(), {0, L::columnTop - 0.5f, L::canvasW, 1}, gui::tokens::dark.border));
 }
 
 TEST_CASE("snapshot.theme: Classic HOME centers each deck caption on its knob", "[snapshot][theme]")

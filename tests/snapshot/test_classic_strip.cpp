@@ -71,8 +71,9 @@ TEST_CASE("snapshot.classic strip: every screen's tab joins the strip's divider,
             const float y = lifted ? tabY : L::stripY;
             // The song list uses the space alongside the shorter browser tab through its last row.
             const bool browse = spec.id == "track.browse" || spec.id == "plugin.browse";
-            const float width = browse ? 168.0f : L::tabTopW;
-            const float dividerY = browse ? L::columnTop : lifted ? y + L::tabH : y;
+            const bool deck = spec.id == "home" || spec.id == "mixer" || spec.id == "waves.two" || spec.id == "waves.four";
+            const float width = deck ? 104 * gui::touch::kToCanvas - L::tabH : browse ? 168.0f : L::tabTopW;
+            const float dividerY = browse ? L::columnTop : (deck || lifted) ? y + L::tabH : y;
             const bool tab = hasFill(dl, {0, y, width, L::tabH}, p.surface2);
             const bool divider = hasFill(dl, {0, dividerY - 0.5f, L::canvasW, 1},
                                          lifted ? p.surface2 : p.border);

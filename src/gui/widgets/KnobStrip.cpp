@@ -3,6 +3,7 @@
 #include "base/Limits.h"
 
 #include "gui/core/Layout.h"
+#include "gui/core/PerformanceLayout.h"
 #include "gui/core/Timing.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Noir.h"
@@ -30,19 +31,21 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
     const float tabY = bounds().y;
-    const float tabWidth = model_.browse ? 168.0f : L::tabTopW;
-    const RectF strip = model_.browse ? RectF{0, L::columnTop, L::canvasW, L::columnH} : L::knobStrip;
+    const float tabWidth = model_.performance ? L::performance::tabRight - L::tabH
+                                             : model_.browse ? 168.0f : L::tabTopW;
+    const float stripTop = model_.performance ? tabY + L::tabH : model_.browse ? L::columnTop : L::stripY;
+    const RectF strip{0, stripTop, L::canvasW, L::canvasH - stripTop};
     if (p.driftos) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, strip);
     else
         dl.fill(strip, p.noir || (p.classic && ! p.outlined) ? p.bg : p.surface1);
     if (! p.noir)
-        draw::hline(dl, 0, L::canvasW, model_.browse ? L::columnTop : model_.borderBelowTab ? tabY + L::tabH : tabY,
+        draw::hline(dl, 0, L::canvasW, model_.borderBelowTab && ! model_.browse ? tabY + L::tabH : stripTop,
                     model_.borderBelowTab ? p.surface2 : p.border);
 
     const bool step = model_.stepHeld > 0;
     const bool plain = p.driftos || p.noir;
-    if (! plain) // StripTab: trapezoid, top edge 0–224, bottom 0–248 (slanted right edge), drawn as 2 lpx bands
+    if (! plain) // The right edge extends by the tab height, drawn as 2 lpx bands.
     {
         const auto fill = step ? p.mod : p.surface2;
         dl.fill({0, tabY, tabWidth, L::tabH}, fill);
@@ -70,7 +73,7 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         // The caption and the rule share one axis, inset equally from both display edges.
         const float width = ctx.measure ? spacedTextWidth(ctx.measure, style, label, tracking) : room;
         const float left = label.empty() ? x0 : x0 + width + tk::space[4];
-        const float right = model_.browse ? tabWidth : L::canvasW - x0;
+        const float right = model_.browse || model_.performance ? tabWidth : L::canvasW - x0;
         if (left < right)
             dl.fill({left, mid - 0.8f, right - left, 1.6f}, p.border);
     }

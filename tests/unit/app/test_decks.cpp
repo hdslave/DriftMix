@@ -142,6 +142,13 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
     headerKey(345, 434);
     for (int i = 0; i < 5; ++i)
         headerKey(440 + 71 * i, 505 + 71 * i); // decks 1–4 and Utility
+    // SOURCE leaves room for the deck tab. The other seven keys reach row 411.
+    for (int left : {107, 206, 303, 403, 500, 599, 696})
+    {
+        CAPTURE(left);
+        CHECK(screen.pixel(left + 12, 410) != screen.pixel(left - 1, 410));
+        CHECK(screen.pixel(left + 12, 412) == screen.pixel(left - 1, 412));
+    }
     // Decks and the action keys below them have matching physical edges.
     for (int left : {10, 206, 403, 599})
     {
@@ -3018,6 +3025,16 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     xf->toggle(1);
     draw();
     const auto tapRow = [&](float x, int row) { tap(x, static_cast<float>(row) * gui::touch::kToCanvas); };
+    tapRow(100, 410); // the DECK tab remains outside SOURCE
+    REQUIRE(shell.current().id == "home");
+    tapRow(186, 411); // MIDI SEQ now uses the space beside the tab
+    REQUIRE(shell.current().id == "track.sequence");
+    REQUIRE(shell.open("home"));
+    draw();
+    tapRow(1235, 411);
+    REQUIRE(shell.current().id == "mixer.sync");
+    REQUIRE(shell.open("home"));
+    draw();
     // The performance keys occupy rows 31 through 82. Both margins are inert.
     tapRow(485, 30);
     REQUIRE(shell.current().id == "home");
@@ -3269,7 +3286,9 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     shell.values().set("xy.output", 0, 1);
     shell.values().set("xy.tracks", 0, 3);
     shell.values().set("xy.bypass", 0, 1);
-    tap(874, 595);
+    tapRow(874, 412); // clear margin between the keys and the knob divider
+    REQUIRE(shell.current().id == "home");
+    tapRow(874, 411);
     REQUIRE(shell.current().id == "xyfx");
     CHECK(shell.values().get("xy.output", 0) == 1);
     CHECK(shell.values().get("xy.tracks", 0) == 3);
@@ -3279,7 +3298,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK_FALSE(drew("SCENE"));
     REQUIRE(shell.open("mixer"));
     draw();
-    tap(874, 595);
+    tapRow(874, 410);
     REQUIRE(shell.current().id == "xyfx");
     CHECK(shell.values().get("xy.output", 0) == 1);
     CHECK(shell.values().get("xy.tracks", 0) == 3);
@@ -3763,7 +3782,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     tap(995, 600);
     CHECK(shell.state().waveBeats == 8);
     const auto before = rig.status(2).position;
-    tap(460, 600);
+    tap(460, 411 * gui::touch::kToCanvas);
     REQUIRE(shell.current().id == "waves.two");
     CHECK(shell.state().wavePair == 0);
     CHECK(shell.state().selectedTrack == 1);
@@ -3773,7 +3792,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     CHECK(rig.status(2).position > before);
     CHECK(rig.status(3).position == held);
     CHECK(rig.engine.engine().cueSelection().pads == 2);
-    tap(630, 600); // 1 + 3
+    tap(630, 410 * gui::touch::kToCanvas); // 1 + 3
     CHECK(shell.state().wavePair == 1);
     tap(990, 408);
     CHECK(shell.state().selectedTrack == 3);
@@ -3814,7 +3833,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     REQUIRE(shell.current().id == "waves.two");
     tap(90, 600);
     REQUIRE(shell.current().id == "home");
-    tap(1030, 600); // remember the layout and pair across HOME
+    tap(1030, 411 * gui::touch::kToCanvas); // remember the layout and pair across HOME
     REQUIRE(shell.current().id == "waves.two");
     CHECK(shell.state().wavePair == 1);
     tap(980, 295);
@@ -3859,7 +3878,7 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     CHECK(rig.left.back() == 0);
     CHECK_FALSE(shell.command({"mixer.line", 6, 100}));
     CHECK_FALSE(shell.command({"mixer.line", 5, 128}));
-    tap(560, 600);
+    tap(560, 411 * gui::touch::kToCanvas);
     REQUIRE(shell.current().id == "mixer.line");
     tap(1150, 295);
     REQUIRE(engine.lineInput().route == 5);
