@@ -3866,11 +3866,18 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     for (int i = 0; i < 6; ++i)
         draw();
     REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-art-player.ppm"));
+
+    // Playback advances while we wait for artwork. Park the paused deck where all six loops fit.
+    constexpr int cue = 4 * periods[2];
+    rig.decks->seek(0, 2, cue);
+    REQUIRE(rig.wait([&] { return ! rig.status(2).waiting && rig.status(2).position == cue; }));
     for (int i = 0; i < 6; ++i)
     {
         tap(92 + 159.0f * static_cast<float>(i), 606);
         const auto loop = rig.status(2).loop;
         REQUIRE(loop.active);
+        CHECK(loop.error == base::LoopError::None);
+        CHECK(loop.in == cue);
         CHECK(loop.out - loop.in == (periods[2] << i));
     }
     shell.back();
