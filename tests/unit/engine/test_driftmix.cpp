@@ -374,6 +374,62 @@ TEST_CASE("DriftMix send B matches the scalar mix across ramps, steady levels an
     }
 }
 
+TEST_CASE("DriftMix sums stereo returns on the right side of master FX and keeps both taps", "[driftmix][bus-order]")
+{
+    using engine::mix::GlobalParam;
+    for (bool serial : {false, true})
+    {
+        FourDecks mix;
+        ReturnProbe a, b, master;
+        a.gain = 0.375f;
+        b.gain = -0.5f;
+        master.gain = 0.625f;
+        mix.hooks.masterFx = &master;
+        auto strip = mix.mixer.strip(0, 0);
+        strip.send = 93;
+        strip.sendB = 119;
+        mix.mixer.setStrip(0, 0, strip, 0);
+        mix.mixer.setGlobal(GlobalParam::SendIntoMaster, serial ? 1.0f : 0.0f);
+        mix.mixer.prepare(base::kEngineRate, base::kBlockFrames);
+        mix.b.activeTracks = 1;
+        for (int mask : {1, 2, 3, 0})
+        {
+            CAPTURE(serial, mask);
+            mix.hooks.sendFx = (mask & 1) ? &a : nullptr;
+            mix.hooks.sendBFx = (mask & 2) ? &b : nullptr;
+            for (int i = 0; i < base::kBlockFrames; ++i)
+            {
+                mix.b.track[0].l[i] = static_cast<float>(i - 31) / 59.0f;
+                mix.b.track[0].r[i] = static_cast<float>(19 - i) / 83.0f;
+            }
+            mix.mixer.processTracks(mix.b, mix.hooks);
+            mix.mixer.processSend(mix.b, mix.hooks);
+            const auto wet = mix.mixer.sendReturn();
+            auto dry = mix.b.mainBus;
+            engine::StereoBlock expected {};
+            const auto sum = [&](float& main, float fx) {
+                if (! serial)
+                    main *= master.gain;
+                const float combined = mask ? main + fx : main;
+                return serial ? combined * master.gain : combined;
+            };
+            for (int i = 0; i < base::kBlockFrames; ++i)
+            {
+                expected.l[i] = sum(dry.l[i], wet.l[i]);
+                expected.r[i] = sum(dry.r[i], wet.r[i]);
+            }
+            mix.mixer.processMaster(mix.b, mix.hooks);
+            const auto same = [](const engine::StereoBlock& x, const engine::StereoBlock& y) {
+                return std::memcmp(x.l, y.l, sizeof x.l) == 0 && std::memcmp(x.r, y.r, sizeof x.r) == 0;
+            };
+            CHECK(same(expected, mix.b.master));
+            CHECK(same(dry, mix.b.mainBus));
+            CHECK(same(wet, mix.mixer.sendReturn()));
+        }
+        CHECK(master.calls == 4);
+    }
+}
+
 TEST_CASE("DriftMix sends have independent input, gain, off state and tails", "[driftmix]")
 {
     using engine::mix::GlobalParam;

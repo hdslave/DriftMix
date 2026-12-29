@@ -1190,12 +1190,19 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
         const bool serial = h.masterFx != nullptr && global(GlobalParam::SendIntoMaster) != 0;
         if (h.masterFx != nullptr && ! serial)
             processBusFx(*h.masterFx, b.mainBus, invalidMaster_);
-        std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
         if (wet != nullptr)
         {
-            dsp::add(m.l, wet->l, kN);
-            dsp::add(m.r, wet->r, kN);
+            // Sum into the master in one pass, leaving the main bus and return available to other taps.
+            using base::simd::F32x4;
+            static_assert(kN % 4 == 0);
+            for (int i = 0; i < kN; i += 4)
+            {
+                (F32x4::load(b.mainBus.l + i) + F32x4::load(wet->l + i)).store(m.l + i);
+                (F32x4::load(b.mainBus.r + i) + F32x4::load(wet->r + i)).store(m.r + i);
+            }
         }
+        else
+            std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
         if (serial)
             processBusFx(*h.masterFx, m, invalidMaster_);
     }
