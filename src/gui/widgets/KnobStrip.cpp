@@ -8,6 +8,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/theme/Noir.h"
 
+#include <cmath>
 #include <cstdio>
 
 namespace gui
@@ -16,6 +17,13 @@ namespace
 {
 namespace tk = ::gui::tokens;
 namespace L = layout;
+constexpr float px = L::performance::px;
+
+// Each native row advances both edges one pixel. Leave three clear pixels between tab and key.
+constexpr float buttonEdge(float tabWidth, int row) noexcept
+{
+    return tabWidth + static_cast<float>(row + 4) * px;
+}
 } // namespace
 
 KnobStrip::KnobStrip() noexcept = default;
@@ -27,13 +35,22 @@ RectF KnobStrip::bounds() const noexcept
     return {0, L::stripY - lift, L::canvasW, L::stripH + lift};
 }
 
+bool KnobStrip::inDeckCorner(float x, float y, const tokens::Palette& p) const noexcept
+{
+    const float top = bounds().y;
+    if (p.noir || p.driftos || y < top || y >= L::performance::actionBottom || model_.deckTabWidth == 0)
+        return false;
+    const int row = static_cast<int>(std::round((y - top) / px));
+    return x < buttonEdge(model_.deckTabWidth, row);
+}
+
 void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
     const float tabY = bounds().y;
-    const float tabWidth = model_.performance ? L::performance::tabRight - L::tabH
-                                             : model_.browse ? 168.0f : L::tabTopW;
-    const float stripTop = model_.performance ? tabY + L::tabH : model_.browse ? L::columnTop : L::stripY;
+    const bool deck = model_.deckTabWidth > 0;
+    const float tabWidth = deck ? model_.deckTabWidth : model_.browse ? 168.0f : L::tabTopW;
+    const float stripTop = deck ? tabY + L::tabH : model_.browse ? L::columnTop : L::stripY;
     const RectF strip{0, stripTop, L::canvasW, L::canvasH - stripTop};
     if (p.driftos) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, strip);
@@ -45,13 +62,30 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 
     const bool step = model_.stepHeld > 0;
     const bool plain = p.driftos || p.noir;
-    if (! plain) // The right edge extends by the tab height, drawn as 2 lpx bands.
+    if (! plain)
     {
         const auto fill = step ? p.mod : p.surface2;
         dl.fill({0, tabY, tabWidth, L::tabH}, fill);
-        for (int k = 0; k < static_cast<int>(L::tabH) / 2; ++k)
-            dl.fill({tabWidth, tabY + 2.0f * static_cast<float>(k), 2.0f * static_cast<float>(k) + 1.0f, 2},
-                    fill);
+        if (deck)
+        {
+            // The strip is drawn after the buttons. Cut the neighbouring key's corner and join its border.
+            const DrawList::Together slope(dl);
+            for (int row = 0; row < static_cast<int>(L::tabH / px); ++row)
+            {
+                const float y = tabY + static_cast<float>(row) * px;
+                const float edge = buttonEdge(tabWidth, row);
+                dl.fill({tabWidth, y, edge - 3 * px - tabWidth, px}, fill);
+                if (y < L::performance::actionBottom)
+                {
+                    dl.fill({edge - 3 * px, y, 3 * px, px}, p.bg);
+                    dl.fill({edge, y, px, px}, p.border);
+                }
+            }
+        }
+        else
+            for (int k = 0; k < static_cast<int>(L::tabH) / 2; ++k)
+                dl.fill({tabWidth, tabY + 2.0f * static_cast<float>(k), 2.0f * static_cast<float>(k) + 1.0f, 2},
+                        fill);
     }
     char tab[16]; // lint-ok: a text buffer ("STEP 16")
     std::string_view label = model_.tab;
@@ -73,7 +107,7 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         // The caption and the rule share one axis, inset equally from both display edges.
         const float width = ctx.measure ? spacedTextWidth(ctx.measure, style, label, tracking) : room;
         const float left = label.empty() ? x0 : x0 + width + tk::space[4];
-        const float right = model_.browse || model_.performance ? tabWidth : L::canvasW - x0;
+        const float right = model_.browse || deck ? tabWidth : L::canvasW - x0;
         if (left < right)
             dl.fill({left, mid - 0.8f, right - left, 1.6f}, p.border);
     }

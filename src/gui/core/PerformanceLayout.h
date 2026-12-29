@@ -16,9 +16,11 @@ inline constexpr int narrow = 53;
 inline constexpr int split = width - narrow;
 inline constexpr float px = touch::kToCanvas;
 
-// Keep the deck tab under SOURCE. The remaining keys can reach three pixels above the Classic divider.
+// Align the top of the DECK tab with the right edge of SOURCE or HOME.
 inline constexpr int actionWidth = (width - 3) / 2;
-inline constexpr float tabRight = (left.front() + actionWidth) * px;
+inline constexpr float consoleTabWidth = (left.front() + actionWidth) * px;
+inline constexpr float waveActionWidth = 174;
+inline constexpr float waveTabWidth = 16 + waveActionWidth;
 inline constexpr float actionBottom = 412 * px;
 
 // Convert each absolute edge once so adjacent touch targets agree even on the last deck.

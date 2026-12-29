@@ -22,7 +22,7 @@ struct KnobStripModel
     int stepHeld = 0;           // > 0: tab "STEP n" on mod (UID-166)
     std::uint8_t groupMask = 0; // bit n set = separator before column n (1…5), e.g. MIXER 1–3 | 4–6 = bit 3
     bool browse = false;
-    bool performance = false; // the action row shares the band beside the deck tab
+    float deckTabWidth = 0; // nonzero when the action row shares the space beside the tab
     bool borderBelowTab = false; // SP-16 CLASSIC lifts the tab onto the strip's top border
     std::array<ParamColumnModel, base::kKnobs> columns{};
 };
@@ -35,6 +35,7 @@ public:
     const KnobStripModel& model() const noexcept { return model_; }
     void enableNumberMotion(bool enabled, std::uint16_t scope);
     RectF bounds() const noexcept override;
+    bool inDeckCorner(float x, float y, const tokens::Palette& p) const noexcept;
     void build(DrawList&, const UiContext&) const override;
     bool dirty(double nowMs) const override;
     int columnAt(float x, float y) const noexcept; // 0–5, -1 outside the columns

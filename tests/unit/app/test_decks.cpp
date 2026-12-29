@@ -146,8 +146,20 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
     for (int left : {107, 206, 303, 403, 500, 599, 696})
     {
         CAPTURE(left);
-        CHECK(screen.pixel(left + 12, 410) != screen.pixel(left - 1, 410));
-        CHECK(screen.pixel(left + 12, 412) == screen.pixel(left - 1, 412));
+        const auto bg = screen.pixel(205, 410);
+        CHECK(screen.pixel(left + 18, 410) != bg);
+        CHECK(screen.pixel(left + 18, 412) == bg);
+    }
+    // The two diagonals advance together, with three black pixels between them.
+    for (int row = 0; row < 12; ++row)
+    {
+        CAPTURE(row);
+        const int x = 108 + row, y = 400 + row;
+        const auto bg = screen.pixel(205, y);
+        CHECK(screen.pixel(x - 4, y) != bg);
+        for (int i = 1; i <= 3; ++i)
+            CHECK(screen.pixel(x - i, y) == bg);
+        CHECK(screen.pixel(x, y) != bg);
     }
     // Decks and the action keys below them have matching physical edges.
     for (int left : {10, 206, 403, 599})
@@ -162,9 +174,15 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
             CHECK(screen.pixel(left + 190, y) != background);
             CHECK(screen.pixel(left + 191, y) == background);
         }
+        // The waveform, meters and EQ share a background right up to the first key row.
+        const auto bg = screen.pixel(left + 61, 195);
+        for (int x : {58, 60, 100, 160, 187})
+            CHECK(screen.pixel(left + x, 193) == bg);
+        for (int y : {194, 202, 214, 221})
+            CHECK(screen.pixel(left + 58, y) == bg);
         // Both rows divide the 132-pixel lane equally, without a dot at the crossing.
-        const auto rule = screen.pixel(left + 100, 282);
-        for (int y : {224, 281, 282, 330})
+        const auto rule = screen.pixel(left + 100, 285);
+        for (int y : {224, 284, 285, 330})
         {
             CAPTURE(y);
             CHECK(screen.pixel(left + 124, y) == rule);
@@ -1801,8 +1819,14 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
     REQUIRE(rig.status(0).playing);
     REQUIRE(rig.status(2).playing);
     capture("console-eq");
-    constexpr int eqY = 212;
-    const auto rail = display.pixel(80, eqY); // neutral portion of deck 1 LOW
+    constexpr int eqY = 214;
+    const auto activeRail = display.pixel(80, eqY); // unlit portion of deck 1 LOW
+    const auto flatRail = display.pixel(320, eqY);  // deck 2 MID
+    const auto activeCentre = display.pixel(91, eqY);
+    const auto flatCentre = display.pixel(331, eqY);
+    const auto green = [](std::uint32_t pixel) { return (pixel >> 8) & 255u; };
+    CHECK(green(flatRail) < green(activeRail));
+    CHECK(green(flatCentre) < green(activeCentre));
     constexpr int widths[4][3] = {{-7, 2, 3}, {-17, 0, 0}, {0, 1, 0}, {0, 0, 17}};
     for (int t = 0; t < base::kDecks; ++t)
         for (int band = 0; band < 3; ++band)
@@ -1810,16 +1834,38 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
             CAPTURE(t, band);
             const int x = static_cast<int>(deckLeft[t]) + 81 + 44 * band;
             const int width = widths[t][band];
+            const auto rail = width ? activeRail : flatRail;
             const auto centre = display.pixel(x, eqY);
+            CHECK(centre == (width ? activeCentre : flatCentre));
             CHECK(centre != rail);
-            CHECK(display.pixel(x, eqY - 4) == centre);
-            CHECK(display.pixel(x, eqY + 3) == centre);
+            CHECK(display.pixel(x, eqY - 5) == centre);
+            CHECK(display.pixel(x, eqY + 4) == centre);
+            if (width)
+            {
+                const int first = x + (width < 0 ? -2 : 1);
+                CHECK(display.pixel(first, eqY - 4) == display.pixel(first, eqY));
+                CHECK(display.pixel(first, eqY + 3) == display.pixel(first, eqY));
+            }
             for (int n = 1; n <= 17; ++n)
             {
                 CHECK((display.pixel(x - 1 - n, eqY) != rail) == (n <= -width));
                 CHECK((display.pixel(x + n, eqY) != rail) == (n <= width));
             }
         }
+    // Deck 3 MID should stand out at +0.5 dB, then fade as soon as it returns to zero.
+    const auto midLabel = [&] {
+        unsigned peak = 0;
+        for (int y = 196; y < 209; ++y)
+            for (int x = 515; x < 542; ++x)
+                peak = std::max(peak, green(display.pixel(x, y)));
+        return peak;
+    };
+    const auto raised = midLabel();
+    shell.values().set(keys[1], shell.state().trackScope(3), 0);
+    capture("console-eq-flat");
+    CHECK(midLabel() < raised);
+    CHECK(display.pixel(528, eqY) == flatCentre);
+    CHECK(display.pixel(529, eqY) == flatRail);
 }
 
 TEST_CASE("DriftMix console recalls the filter group and ignores a legacy arrangement", "[driftmix]")
@@ -3027,7 +3073,9 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     const auto tapRow = [&](float x, int row) { tap(x, static_cast<float>(row) * gui::touch::kToCanvas); };
     tapRow(100, 410); // the DECK tab remains outside SOURCE
     REQUIRE(shell.current().id == "home");
-    tapRow(186, 411); // MIDI SEQ now uses the space beside the tab
+    tapRow(118 * gui::touch::kToCanvas, 411); // gap above the DECK tab
+    REQUIRE(shell.current().id == "home");
+    tapRow(119 * gui::touch::kToCanvas, 411); // first pixel of MIDI SEQ's diagonal
     REQUIRE(shell.current().id == "track.sequence");
     REQUIRE(shell.open("home"));
     draw();
@@ -3079,29 +3127,29 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     for (int i = 0; i < base::kDecks; ++i)
         REQUIRE(rig.ready(i));
     draw();
-    // All eight meters start two pixels below the waveform peaks and keep their lower edge.
+    // All eight meters start two pixels below the waveform peaks and end two above the keys' baseline.
     CHECK(std::ranges::count_if(dl.commands(), [](const auto& c) {
-        return c.op == gui::DrawCmd::Op::Fill && c.rect.w == 7 && c.rect.h == Catch::Approx(321.0f) &&
-               c.rect.y == Catch::Approx(227.8f) && c.rect.bottom() == Catch::Approx(548.8f);
+        return c.op == gui::DrawCmd::Op::Fill && c.rect.w == 7 && c.rect.h == Catch::Approx(325.8f) &&
+               c.rect.y == Catch::Approx(227.8f) && c.rect.bottom() == Catch::Approx(346 * gui::touch::kToCanvas);
     }) == 2 * base::kDecks);
     // Check the adjacent pixels on both sides of each shared button edge.
-    tapRow(165, 218); // EQ is a readout, not part of HP CUE
+    tapRow(165, 221); // EQ is a readout, not part of HP CUE
     CHECK(rig.engine.engine().cueSelection().pads == 0);
-    tapRow(165, 219);
+    tapRow(165, 222);
     CHECK(rig.engine.engine().cueSelection().pads == 1);
-    tapRow(134 * gui::touch::kToCanvas, 281); // bottom right of HP CUE
+    tapRow(134 * gui::touch::kToCanvas, 284); // bottom right of HP CUE
     CHECK(rig.engine.engine().cueSelection().pads == 0);
-    tapRow(134 * gui::touch::kToCanvas, 282); // top right of FX
+    tapRow(134 * gui::touch::kToCanvas, 285); // top right of FX
     REQUIRE(shell.current().id == "mixer.busFx");
     REQUIRE(shell.open("home"));
     draw();
     CHECK_FALSE(rig.status(0).playing);
-    tapRow(319, 282); // top right of SYNC
+    tapRow(319, 285); // top right of SYNC
     CHECK(rig.track(0, 0).deck.sync);
     CHECK_FALSE(rig.status(0).playing);
-    tapRow(135 * gui::touch::kToCanvas, 344); // bottom left of SYNC
+    tapRow(135 * gui::touch::kToCanvas, 347); // bottom left of SYNC
     CHECK_FALSE(rig.track(0, 0).deck.sync);
-    tapRow(163, 344); // former PLAY key now belongs to FX
+    tapRow(163, 347); // former PLAY key now belongs to FX
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK_FALSE(rig.status(0).playing);
     REQUIRE(shell.open("home"));
@@ -3150,7 +3198,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
         finger(hal::TouchEvent::Kind::Up, x, b);
         draw();
     };
-    tap(20, 551); // lower-left corner is part of the fader
+    tapRow(20, 347); // lower-left corner is part of the fader
     CHECK(volume(1) == 0);
     tap(56, 233);
     CHECK(volume(1) == 127);
@@ -3216,10 +3264,10 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     REQUIRE(rig.ready(0));
     CHECK(rig.track(0, 0).deck.song == songId);
     draw();
-    tap(80, 557); // previously inside the fader, now clear space above SOURCE
+    tapRow(80, 354); // last pixel of the gap above SOURCE
     CHECK_FALSE(shell.popupOpen());
     CHECK(volume(1) == Catch::Approx(32).margin(1));
-    tap(80, 564); // newly exposed top of SOURCE
+    tapRow(80, 355); // top of SOURCE
     REQUIRE(shell.popupOpen());
     shell.back();
     draw();
@@ -3241,7 +3289,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     const auto& afs = rig.engine.engine().analogFilter();
     CHECK_FALSE(shell.command({"mixer.filter", 16}));
     CHECK(afs.route() == engine::afs::Route::Master);
-    tapRow(135 * gui::touch::kToCanvas, 219); // first column of FILTER
+    tapRow(135 * gui::touch::kToCanvas, 222); // first column of FILTER
     CHECK(rig.engine.engine().cueSelection().pads == 8);
     rig.run(6);
     CHECK(afs.track() == 0);
@@ -3275,7 +3323,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     rig.run(8);
     CHECK_FALSE(afs.active());
     CHECK(afs.route() == engine::afs::Route::Master);
-    tapRow(790, 282); // top of FX on deck 3
+    tapRow(790, 285); // top of FX on deck 3
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Track);
     CHECK(shell.state().selectedTrack == 3);

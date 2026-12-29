@@ -44,7 +44,7 @@ gui::RectF deckCard(int deck)
     constexpr float px = gui::touch::kToCanvas;
     constexpr float left[] = {10, 206, 403, 599};
     const float x = left[deck - 1];
-    return {x * px, 91 * px, (x + 191) * px - x * px, 345 * px - 91 * px};
+    return {x * px, 91 * px, (x + 191) * px - x * px, 348 * px - 91 * px};
 }
 
 void send(snapshot::ShellFixture& fx, Kind kind, hal::Control c, int value = 0)
@@ -322,7 +322,7 @@ TEST_CASE("snapshot.theme: NOIR deck meters follow both channels on selected and
                 const float x = deckCard(1).x + 69 + 10 * ch;
                 const auto& p = gui::tokens::noir;
                 constexpr float top = 91 * gui::touch::kToCanvas + 72 + 47 - 40 + 2 * gui::touch::kToCanvas;
-                constexpr float bottom = 345 * gui::touch::kToCanvas - 2 * gui::touch::kToCanvas;
+                constexpr float bottom = 348 * gui::touch::kToCanvas - 2 * gui::touch::kToCanvas;
                 REQUIRE(hasFill(dl, {x, top, 7, bottom - top}, p.surface2));
                 const auto db = fx.shell->feeds().track(1).db[ch];
                 int lit = 0;
@@ -686,7 +686,7 @@ TEST_CASE("snapshot.theme: Classic HOME joins the deck tab to the knob strip's t
     fx.shell->state().skin = Skin::Classic;
     const auto& dl = fx.settle();
     constexpr float px = gui::touch::kToCanvas;
-    constexpr gui::RectF tab{0, L::stripY - 5 * px, 104 * px - L::tabH, L::tabH};
+    constexpr gui::RectF tab{0, L::stripY - 5 * px, 104 * px, L::tabH};
     constexpr gui::RectF originalBorder{0, L::stripY - 0.5f, L::canvasW, 1};
     CHECK(hasFill(dl, tab, gui::tokens::classic.surface2));
     CHECK(hasFill(dl, {0, tab.bottom() - 0.5f, L::canvasW, 1}, gui::tokens::classic.surface2));

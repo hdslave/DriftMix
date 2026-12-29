@@ -71,8 +71,9 @@ TEST_CASE("snapshot.classic strip: every screen's tab joins the strip's divider,
             const float y = lifted ? tabY : L::stripY;
             // The song list uses the space alongside the shorter browser tab through its last row.
             const bool browse = spec.id == "track.browse" || spec.id == "plugin.browse";
-            const bool deck = spec.id == "home" || spec.id == "mixer" || spec.id == "waves.two" || spec.id == "waves.four";
-            const float width = deck ? 104 * gui::touch::kToCanvas - L::tabH : browse ? 168.0f : L::tabTopW;
+            const bool waves = spec.id == "waves.two" || spec.id == "waves.four";
+            const bool deck = spec.id == "home" || spec.id == "mixer" || waves;
+            const float width = waves ? 190.0f : deck ? 104 * gui::touch::kToCanvas : browse ? 168.0f : L::tabTopW;
             const float dividerY = browse ? L::columnTop : (deck || lifted) ? y + L::tabH : y;
             const bool tab = hasFill(dl, {0, y, width, L::tabH}, p.surface2);
             const bool divider = hasFill(dl, {0, dividerY - 0.5f, L::canvasW, 1},
@@ -167,7 +168,7 @@ TEST_CASE("snapshot.classic strip: the MIXER's selection outline stays clear of 
                 CHECK(d.rect.y == Catch::Approx(92 * px));
                 CHECK(d.rect.x == Catch::Approx((left[deck - 1] + 1) * px));
                 CHECK(d.rect.w == Catch::Approx(189 * px));
-                CHECK(d.rect.bottom() == Catch::Approx(344 * px));
+                CHECK(d.rect.bottom() == Catch::Approx(347 * px));
                 CHECK(d.rect.bottom() < tabY);
             }
         CHECK(outlines == 1);

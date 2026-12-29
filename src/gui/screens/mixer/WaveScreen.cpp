@@ -185,7 +185,8 @@ private:
     {
         const bool compact = i == 0 || (host_->midiMap && host_->midiMap->active());
         const float bottom = compact ? layout::contentBottom : layout::performance::actionBottom;
-        return {16 + static_cast<float>(i) * 179, 566, 174, bottom - 566};
+        constexpr float width = layout::performance::waveActionWidth;
+        return {16 + static_cast<float>(i) * (width + 5), 566, width, bottom - 566};
     }
 
     static ButtonStyle active(bool on) { return on ? ButtonStyle::Primary : ButtonStyle::Plain; }

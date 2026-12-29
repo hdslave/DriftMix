@@ -729,7 +729,8 @@ void Shell::updateStripModel(double nowMs)
     m.borderBelowTab = compact;
     m.browse = ! popupStrip_ && (current().id == "track.browse" || current().id == "plugin.browse");
     const auto body = current().bodyComponent;
-    m.performance = ! popupStrip_ && (body == "DeckConsole" || body == "Waves");
+    m.deckTabWidth = popupStrip_ ? 0 : body == "DeckConsole" ? L::performance::consoleTabWidth
+                                   : body == "Waves" ? L::performance::waveTabWidth : 0;
     const bool mode2000 = values_ != nullptr && screens::amp2000::on(*this, state_.selectedTrack);
     bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
@@ -1770,9 +1771,14 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     }
     // SP-16 CLASSIC lifts the tab above the strip: its top edge answers a tap too.
     const auto& strip = strip_.model();
-    const bool besideTab = (strip.browse && x >= L::tabTopW && y < L::columnTop) ||
-                           (strip.performance && x >= L::performance::tabRight && y < L::performance::actionBottom &&
-                            ! (midiMap && midiMap->active()));
+    const bool deckRow = strip.deckTabWidth > 0 && x >= strip.deckTabWidth && y < L::performance::actionBottom &&
+                         ! (midiMap && midiMap->active());
+    if (deckRow && strip_.inDeckCorner(x, y, ctx.palette))
+    {
+        swallowingTouch_ = true;
+        return;
+    }
+    const bool besideTab = deckRow || (strip.browse && x >= L::tabTopW && y < L::columnTop);
     if (! besideTab && y < L::stripY && y >= strip_.bounds().y && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&
         stripOwner_->activateStripTab())
     {

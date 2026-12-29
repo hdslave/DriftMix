@@ -25,19 +25,21 @@ namespace
 {
 using Kind = hal::ControlEvent::Kind;
 namespace grid = layout::performance;
-constexpr float kActionTop = 352 * grid::px;
-// Balance the space above and below the decks without moving the action row.
 constexpr float kDeckTop = layout::contentTop - 4 * touch::kToCanvas;
 constexpr float kHeader = 72, kGap = 3;
 constexpr int kControls = 59;
 constexpr int kButtonSplit = (kControls + grid::width) / 2;
 constexpr float kBody = kDeckTop + kHeader;
 constexpr float kWaveBase = kBody + 47, kWaveHeight = 40;
-// A 25-pixel EQ readout above four 66 x 63 touch targets.
-constexpr float kEqTop = 194 * grid::px;
-constexpr float kCueTop = 219 * grid::px;
-constexpr float kFxTop = 282 * grid::px;
-constexpr float kEnd = 345 * grid::px;
+// Size the EQ in panel pixels. Keep both button rows 63 pixels tall and the gap below them seven.
+constexpr int kEqRow = 194, kEqHeight = 28, kKeyHeight = 63;
+constexpr int kCueRow = kEqRow + kEqHeight;
+constexpr int kEndRow = kCueRow + 2 * kKeyHeight;
+constexpr float kEqTop = kEqRow * grid::px;
+constexpr float kCueTop = kCueRow * grid::px;
+constexpr float kFxTop = (kCueRow + kKeyHeight) * grid::px;
+constexpr float kEnd = kEndRow * grid::px;
+constexpr float kActionTop = (kEndRow + 7) * grid::px;
 static_assert(kDeckTop > layout::bodyY && kEnd < kActionTop);
 constexpr float kTop = kBody + 16, kBottom = kEnd - 17;
 constexpr RectF card(int t)
@@ -90,9 +92,9 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, int colu
 {
     const auto& p = ctx.palette;
     const auto wave = waveBounds(column);
-    // Overlap the rounded backgrounds behind the meters, keeping the touch targets separate.
-    constexpr float radius = 4, join = kGap + 2 * radius;
-    dl.fill({wave.x - join, wave.y, wave.w + join, wave.h}, p.bg, radius);
+    // One background for the waveform and EQ, tucked under the rounded fader edge.
+    constexpr float join = kGap + 4;
+    dl.fill({wave.x - join, wave.y, wave.w + join, kCueTop - wave.y}, p.bg);
     if (! song.ready())
     {
         const auto text = song.plugin ? "EDIT PLUGIN" : song.sample ? "EDIT SAMPLE" : song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
@@ -212,21 +214,23 @@ void channelEq(DrawList& dl, const UiContext& ctx, ScreenHost& host, int track, 
     constexpr int step = (grid::width - kControls) / 3;
     constexpr int extent = step / 2 - 5; // four pixels of padding and half of the centre mark
     const auto r = grid::rect(track - 1, kControls, grid::width, kEqTop, kCueTop);
+    constexpr float y = (kCueRow - 8) * px;
     const auto& p = ctx.palette;
-    dl.fill(r, p.bg);
+    const auto flatText = theme::mix(p.bg, p.text2, 0.64f);
+    const auto flatRail = theme::mix(p.bg, p.border, 0.55f);
     for (std::size_t i = 0; i < std::size(names); ++i)
     {
         // Keep the EQ visible under SHIFT. Round in panel pixels so even 0.5 dB lights a segment.
         const float db = trackParam(host, kPerformanceStrip.columns[i + 1], track);
         const float gain = std::round(std::clamp(db / 15.0f, -1.0f, 1.0f) * extent) * px;
         const float x = r.x + (static_cast<float>(i) + 0.5f) * step * px;
-        const float y = r.y + 18 * px;
-        dl.text(x, CapMid {r.y + 7.5f * px}, Align::Centre, TextStyleId::BodyStrong,
-                gain == 0 ? p.text2 : p.text1, names[i]);
-        dl.fill({x - (extent + 1) * px, y - 2 * px, 2 * (extent + 1) * px, 4 * px}, p.border);
-        dl.fill({x - px, y - 4 * px, 2 * px, 8 * px}, p.text2);
-        if (gain != 0)
-            dl.fill({gain < 0 ? x - px + gain : x + px, y - 3 * px, std::abs(gain), 6 * px}, ink);
+        const bool active = gain != 0;
+        dl.text(x, CapMid {r.y + 8 * px}, Align::Centre, TextStyleId::BodyStrong,
+                active ? p.text1 : flatText, names[i]);
+        dl.fill({x - (extent + 1) * px, y - 3 * px, 2 * (extent + 1) * px, 6 * px}, active ? p.border : flatRail);
+        dl.fill({x - px, y - 5 * px, 2 * px, 10 * px}, active ? p.text2 : flatText);
+        if (active)
+            dl.fill({gain < 0 ? x - px + gain : x + px, y - 4 * px, std::abs(gain), 8 * px}, ink);
     }
 }
 
