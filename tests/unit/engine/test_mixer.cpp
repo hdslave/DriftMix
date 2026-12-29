@@ -776,6 +776,77 @@ TEST_CASE("mixer: groups of unity strips add in track order across gaps and send
     }
 }
 
+TEST_CASE("mixer: send taps sum in track order across silent gaps and direct outputs", "[engine][mixer]")
+{
+    mixertest::Rig rig;
+    mixertest::Noise noise;
+    for (int t = 0; t < base::kDecks; ++t)
+    {
+        auto p = strip(60, 0, 100);
+        p.sendPostFader = (t & 1) != 0;
+        rig.m().setStrip(0, t, p, 0);
+    }
+    rig.m().prepare(44100.0, kN);
+    rig.m().setMainExcluded(0x0003u);
+    for (const unsigned mask : {0xffffu, 0x5555u, 0xff0eu, 0x8u, 0xfff0u, 0x9u, 0xffffu})
+    {
+        CAPTURE(mask);
+        rig.b->activeTracks = mask;
+        engine::StereoBlock expected {};
+        for (std::size_t t = 0; t < rig.b->track.size(); ++t)
+        {
+            auto& dry = rig.b->track[t];
+            const float gain = (t & 1u) != 0 ? dsp::GainLaw::gain(60) : 1.0f;
+            for (int i = 0; i < kN; ++i)
+            {
+                dry.l[i] = noise.next();
+                dry.r[i] = noise.next();
+                if (t < base::kDecks && (mask >> t & 1u) != 0)
+                {
+                    expected.l[i] += dry.l[i] * gain * 0.5f;
+                    expected.r[i] += dry.r[i] * gain * 0.5f;
+                }
+            }
+        }
+        rig.m().processTracks(*rig.b, rig.hooks);
+        REQUIRE(rig.m().sendBusUsed() == ((mask & base::kDeckMask) != 0));
+        if ((mask & base::kDeckMask) != 0)
+        {
+            CHECK(std::memcmp(expected.l, rig.b->sendBus.l, sizeof expected.l) == 0);
+            CHECK(std::memcmp(expected.r, rig.b->sendBus.r, sizeof expected.r) == 0);
+        }
+    }
+}
+
+TEST_CASE("mixer: the last strip drops stale sends and peaks across a silent ramp", "[engine][mixer]")
+{
+    constexpr int last = base::kDecks - 1;
+    constexpr unsigned active = 1u << last;
+    mixertest::Rig rig;
+    auto& mixer = rig.m();
+    mixer.setStrip(0, last, strip(100, 0, 100), 0);
+    mixer.prepare(44100.0, kN, engine::mix::MeterDetail::Peaks);
+    rig.dc(active, 1.5f);
+    REQUIRE(mixer.sendBusUsed());
+    REQUIRE(mixer.meters().peak[last][0] == 1.5f);
+
+    // Both blocks of the send fade run while the source is silent.
+    mixer.setStrip(0, last, strip(), 0);
+    for (int block = 0; block < 2; ++block)
+    {
+        rig.dc(0u);
+        CHECK_FALSE(mixer.sendBusUsed());
+        CHECK(mixer.meters().peak[last][0] == 0.0f);
+    }
+    rig.dc(active, -0.25f);
+    CHECK_FALSE(mixer.sendBusUsed());
+    CHECK(mixer.meters().peak[last][0] == 0.25f);
+    CHECK(mixer.meters().peak[last][1] == 0.25f);
+    CHECK(mixer.meters().clip == 0);
+    CHECK(rig.b->mainBus.l[0] == -0.25f);
+    CHECK(rig.b->mainBus.r[kN - 1] == -0.25f);
+}
+
 TEST_CASE("mixer: each bus adds its strips in track order, whatever run of neighbours shares it", "[engine][mixer]")
 {
     struct Capture final : engine::mix::BusInsert
