@@ -1,22 +1,12 @@
-// MIDI CC2 against v1's frame (tests/snapshot/v1/track_cc2.dl): opened on the fixture's MIDI track.
-// v2's MIDI parameters are lockable (the firmware's MIDI lock table, catalogue lockSlot MidiNote…Cc2P6), so each
-// column caption has the mod dot v1's frame lacked; the reference is v2's frame since the larger text styles.
+// Exercise the shared knob caption layout directly with long controller labels.
 #include "snapshot/Screens.h"
 
 #include "gui/core/Layout.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
 
-TEST_CASE("snapshot.track_cc2: MIDI CC2 matches the MIDI track reference", "[snapshot]")
-{
-    snapshot::ShellFixture fx;
-    snapshot::selectFixtureTrack(fx, "track.cc2");
-    snapshot::checkScreen(fx, "track.cc2", "track_cc2");
-}
-
 TEST_CASE("snapshot.track_cc2: mapped captions stay readable and scroll inside the strip", "[snapshot]")
 {
     snapshot::ShellFixture fx;
-    snapshot::selectFixtureTrack(fx, "track.cc2");
     const auto scope = fx.shell->state().trackScope();
     fx.values.set("midi.cc2.p4.active", scope, 0);
     fx.values.set("ui.scrollNames", 0, 1);

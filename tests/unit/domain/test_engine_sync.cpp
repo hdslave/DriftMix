@@ -386,50 +386,6 @@ TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain]
     CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
 }
 
-TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")
-{
-    const bool perPattern = GENERATE(false, true);
-    const bool delayedPort = GENERATE(false, true);
-    Rig r;
-    auto& hub = r.engine->midi().hub();
-    r.engine->midi().setAs1SceneProgram(engine::midi_rt::As1SceneProgram::Hold);
-    for (const auto program : {5, 11})
-    {
-        hub.setOutputMask(delayedPort ? 0u : 1u);
-        auto project = model::newProject();
-        // Switch across scenes and patterns during reopen, with a different patch at the previous selection.
-        project->settings.currentScene = program;
-        project->settings.currentPattern = 15;
-        project->midi.output.programPerPattern = perPattern;
-        project->midi.output.channels[0] = 7;
-        for (auto& scene : project->scenes)
-            scene.tracks[0].type = model::TrackType::As1;
-        auto& scene = project->scenes[static_cast<std::size_t>(program)];
-        auto& track = scene.tracks[0];
-        track.type = model::TrackType::As1;
-        track.midi.program = program;
-        scene.patterns[15].midiPrograms[0].program = program + 21;
-        r.bus.replaceProject(std::move(project));
-        r.settle(32);
-        if (delayedPort)
-        {
-            hub.setOutputMask(1);
-            r.settle();
-        }
-        std::vector<int> programs;
-        engine::midi_rt::MidiOutEvent event;
-        while (hub.popOut(0, event))
-            if ((event.bytes[0] & 0xf0) == 0xc0)
-            {
-                CHECK(event.bytes[0] == 0xc6);
-                programs.push_back(event.bytes[1]);
-            }
-        CHECK(r.engine->buffers().timing.scene == program);
-        CHECK(r.engine->buffers().timing.pattern == 15);
-        REQUIRE(programs == std::vector<int>{perPattern ? program + 21 : program});
-    }
-}
-
 TEST_CASE("domain.sync: a project open or a new project ends the pattern chain", "[domain][chain]")
 {
     Rig r;
@@ -460,47 +416,6 @@ TEST_CASE("domain.sync: an edit and its undo reach the engine as parameter messa
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(r.engine->mixer().strip(0, 3).volume == 100);
-}
-
-TEST_CASE("domain.sync: a track that leaves Generic MIDI never plays as the AS-1 on the way", "[domain][external-midi]")
-{
-    // The type goes to the engine one message before the preset: what the engine holds while the track is Generic MIDI
-    // is what it plays by in between.
-    namespace em = domain::externalMidi;
-    Rig r;
-    auto p = model::newProject();
-    p->scenes[0].tracks[1].type = model::TrackType::Midi; // from a file
-    p->scenes[0].tracks[2].type = model::TrackType::Midi;
-    p->scenes[0].tracks[2].midi.synthPreset = model::kAs1SynthPreset; // a key it does not play
-    r.bus.replaceProject(std::move(p));
-    r.settle(16);
-    const auto& project = r.bus.project();
-    const auto as1 = [&](int track) { return r.engine->midi().track(0, track).as1Profile; };
-    int dropped = 0;
-    REQUIRE(r.bus.execute(em::changeType(project, 0, 0, model::TrackType::Midi, dropped))); // SAMPLE before
-    r.settle();
-    for (const int track : {0, 1, 2})
-    {
-        INFO("track " << track + 1);
-        CHECK(project.scenes[0].tracks[static_cast<std::size_t>(track)].type == model::TrackType::Midi);
-        CHECK_FALSE(as1(track));
-        REQUIRE(r.bus.execute(em::setAudioIn(project, 0, track, model::input::kSynthInputStereo)));
-        r.settle();
-        CHECK(r.engine->router().settings(0, track).type == model::TrackType::As1);
-        CHECK_FALSE(as1(track));
-        REQUIRE(r.bus.undo());
-        r.settle();
-        CHECK_FALSE(as1(track));
-        // The AS-1's own preset does bring its profile, and undo takes it back.
-        auto next = project.scenes[0].tracks[static_cast<std::size_t>(track)].midi;
-        next.synthPreset = model::kAs1SynthPreset;
-        REQUIRE(r.bus.execute(em::setPreset(project, 0, track, std::move(next))));
-        r.settle();
-        CHECK(as1(track));
-        REQUIRE(r.bus.undo());
-        r.settle();
-        CHECK_FALSE(as1(track));
-    }
 }
 
 TEST_CASE("domain.sync: track and pattern controls leave unrelated live strips untouched", "[domain][local-controls]")

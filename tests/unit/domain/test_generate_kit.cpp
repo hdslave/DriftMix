@@ -1,10 +1,7 @@
-// DRUM MACHINE from the project to the wire: a MIDI or PLUGIN track plays the whole generated kit, each drum on a note
-// of its own. What the previews show, WRITE STEPS writes and the MIDI output sends is one kit.
+// The kit preview, WRITE STEPS and the notes reaching the instrument should agree.
 #include "domain/EngineSync.h"
-#include "domain/ExternalMidi.h"
 #include "domain/GenerateContext.h"
 #include "domain/GenerateKitSteps.h"
-#include "domain/MidiFxFreeze.h"
 #include "domain/ModelSlots.h"
 #include "domain/PluginState.h"
 #include "domain/SceneOps.h"
@@ -18,6 +15,7 @@
 #include "engine/scene/SceneImage.h"
 #include "model/KitNotes.h"
 #include "model/Project.h"
+#include "engine/sources/InstrumentSource.h"
 #include "params/MidiFx.h"
 
 #include <catch_amalgamated.hpp>
@@ -35,7 +33,7 @@ using params::ParamId;
 
 namespace
 {
-constexpr int kTrack = 5;
+constexpr int kTrack = 1;
 const std::set<int> kGeneralMidi{36, 38, 39, 42, 46, 63, 70, 45};
 
 struct Sent
@@ -45,17 +43,16 @@ struct Sent
     std::int64_t end = -1;
 };
 
-// A project, its engine and the bytes on MIDI output 1.
+// Capture the notes actually delivered to the plug-in, including after a track exchange.
 struct Rig
 {
     explicit Rig(const std::function<void(model::Project&)>& change = [](model::Project&) {})
     {
         engine->prepare(engine::EngineConfig{});
-        engine->midi().hub().setOutputMask(0xff);
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& p) { sync.apply(c, p); });
         auto project = model::newProject();
         auto& track = project->scenes[0].tracks[kTrack];
-        track.type = model::TrackType::Midi;
+        track.type = model::TrackType::Plugin;
         auto& gen = track.seq.gen;
         gen.enabled = gen.groove = gen.drums = true;
         gen.feel = model::kGenFeelStart;
@@ -63,6 +60,8 @@ struct Rig
         change(*project);
         bus.replaceProject(std::move(project));
         run(16);
+        engine->setInstrument(0, kTrack, &first);
+        engine->setInstrument(0, 3, &other);
     }
     void run(int blocks)
     {
@@ -72,30 +71,50 @@ struct Rig
             if (played < 0 && engine->transport().playing())
                 played = blocksRun * engine::kBlockFrames;
             ++blocksRun;
-            engine::midi_rt::MidiOutEvent m;
-            for (int port = 0; port < engine::midi_rt::kMaxPorts; ++port)
-                while (engine->midi().hub().popOut(port, m))
-                    if (port == 0)
-                        take(m);
             if (i % 16 == 0)
                 bridge.collect();
         }
         bridge.collect();
     }
-    void take(const engine::midi_rt::MidiOutEvent& m)
+    // SourceBank resolves each chord member to an offset from C4, with its own note ID.
+    // A repeated key may have several outstanding releases, and each instrument stops independently.
+    struct Instrument final : engine::sources::InstrumentSource
     {
-        const int status = m.bytes[0] & 0xf0, key = m.bytes[1];
-        if (status == 0x90 && m.bytes[2] > 0)
+        explicit Instrument(Rig& owner) : rig(owner) {}
+        Rig& rig;
+        std::map<std::int32_t, std::size_t> open;
+        void push(const engine::notes::NoteEvent& e) noexcept override
         {
-            sounding[key].push_back(notes.size());
-            notes.push_back({m.frame - played, key, m.bytes[2], -1});
+            using engine::notes::NoteKind;
+            if (e.kind == NoteKind::On)
+            {
+                open[e.noteId] = rig.notes.size();
+                rig.notes.push_back({rig.now() + e.frame, 60 + e.semitones, e.velocity});
+            }
+            else if (e.kind == NoteKind::AllOff || (e.kind == NoteKind::Choke && e.noteId == engine::notes::kNoNote))
+                allNotesOff(e.frame);
+            else if (e.kind == NoteKind::Off || e.kind == NoteKind::Choke)
+            {
+                if (const auto it = open.find(e.noteId); it != open.end())
+                {
+                    rig.notes[it->second].end = rig.now() + e.frame;
+                    open.erase(it);
+                }
+            }
         }
-        else if (status == 0x80 || status == 0x90)
+        void allNotesOff(int frame) noexcept override
         {
-            for (const auto n : sounding[key])
-                notes[n].end = m.frame - played;
-            sounding[key].clear();
+            for (const auto& note : open)
+                rig.notes[note.second].end = rig.now() + frame;
+            open.clear();
         }
+        bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+        bool sounding() const noexcept override { return ! open.empty(); }
+    };
+    ~Rig()
+    {
+        engine->setInstrument(0, kTrack, nullptr);
+        engine->setInstrument(0, 3, nullptr);
     }
     void play() { bridge.transport(engine::TransportCmd::Play); }
     void runSteps(double steps)
@@ -125,7 +144,7 @@ struct Rig
         return engine->drumMachines().kit(0, kTrack) == kit &&
                engine->sequencer().generative(0, kTrack).drums == kit.on;
     }
-    std::int64_t now() const { return blocksRun * engine::kBlockFrames - played; }
+    std::int64_t now() const { return played < 0 ? 0 : blocksRun * engine::kBlockFrames - played; }
 
     std::unique_ptr<engine::Engine> engine = std::make_unique<engine::Engine>();
     engine::bridge::EngineBridge bridge{*engine};
@@ -133,7 +152,7 @@ struct Rig
     edit::CommandBus bus;
     std::int64_t blocksRun = 0, played = -1;
     std::vector<Sent> notes;
-    std::map<int, std::vector<std::size_t>> sounding;
+    Instrument first{*this}, other{*this};
 };
 
 struct Hit
@@ -166,7 +185,7 @@ std::vector<Hit> shown(const model::Project& project, int steps, std::uint64_t s
 }
 } // namespace
 
-TEST_CASE("DRUM MACHINE sends the kit to one MIDI track, a note for each drum", "[domain][generative][drums]")
+TEST_CASE("DRUM MACHINE sends the kit to one PLUGIN track, a note for each drum", "[domain][generative][drums]")
 {
     Rig r;
     r.set(ParamId::SeqGenRoll, 0);
@@ -256,12 +275,12 @@ TEST_CASE("DRUM MACHINE follows its switch, drums and notes while it plays, and 
     }
     SECTION("the kit's track trades places with another")
     {
-        r.bus.execute(domain::scenes::exchangeTracks(r.bus.project(), 0, kTrack, 9));
+        r.bus.execute(domain::scenes::exchangeTracks(r.bus.project(), 0, kTrack, 3));
         r.runSteps(24);
         const auto from = r.now();
         r.runSteps(72);
         CHECK(r.keysAfter(from).size() > 3);
-        CHECK(r.bus.project().scenes[0].tracks[9].seq.gen.drums);
+        CHECK(r.bus.project().scenes[0].tracks[3].seq.gen.drums);
         ends();
     }
     SECTION("the kit switched off, and its track traded away while its notes still sound")
@@ -269,10 +288,10 @@ TEST_CASE("DRUM MACHINE follows its switch, drums and notes while it plays, and 
         r.set(ParamId::MidiLength, 32);
         r.runSteps(26);
         r.set(ParamId::SeqGenDrums, 0);
-        r.bus.execute(domain::scenes::exchangeTracks(r.bus.project(), 0, kTrack, 9));
+        r.bus.execute(domain::scenes::exchangeTracks(r.bus.project(), 0, kTrack, 3));
         CHECK((r.engine->drumMachines().players() >> kTrack & 1u) == 1);
-        CHECK((r.engine->drumMachines().players() >> 9 & 1u) == 1);
-        r.set(ParamId::SeqGenOn, 0, 9);
+        CHECK((r.engine->drumMachines().players() >> 3 & 1u) == 1);
+        r.set(ParamId::SeqGenOn, 0, 3);
         r.run(8);
         const auto sounding = std::ranges::count_if(r.notes, [](const Sent& n) { return n.end < 0; });
         CHECK(sounding > 2);
@@ -329,7 +348,7 @@ TEST_CASE("DRUM MACHINE: AUTO's notes follow the instrument while it plays", "[d
         r.set(ParamId::TrackType, static_cast<int>(model::TrackType::Sample));
         CHECK(note(kKick) == engine::seq::drums::Kit{}.notes[kKick]);
         CHECK_FALSE(r.engine->drumMachines().kit(0, kTrack).on);
-        r.set(ParamId::TrackType, static_cast<int>(model::TrackType::Midi));
+        r.set(ParamId::TrackType, static_cast<int>(model::TrackType::Plugin));
         CHECK(note(kKick) == 36);
         const auto from = r.now();
         r.runSteps(60);
@@ -354,97 +373,6 @@ TEST_CASE("DRUM MACHINE: AUTO's notes follow the instrument while it plays", "[d
         REQUIRE(r.bus.undo());
         CHECK(note(kKick) == 36);
     }
-    r.bridge.transport(engine::TransportCmd::Stop);
-    r.run(400);
-    CHECK(std::ranges::none_of(r.notes, [](const Sent& n) { return n.end < 0; }));
-}
-
-TEST_CASE("DRUM MACHINE on an EXTERNAL MIDI track, and its preset changed to the AS-1 while it plays",
-          "[domain][generative][drums]")
-{
-    Rig r(
-        [](model::Project& p)
-        {
-            auto& track = p.scenes[0].tracks[kTrack];
-            track.type = model::TrackType::As1;
-            track.midi.synthPreset = std::string(model::kGenericSynthPreset);
-        });
-    const auto preset = [&](std::string_view key)
-    {
-        auto midi = r.track().midi;
-        midi.synthPreset = std::string(key);
-        REQUIRE(r.bus.execute(edit::makeSetValue("SYNTH", domain::midiControlsValue(0, kTrack), midi)));
-        r.runSteps(static_cast<double>(r.now()) / r.perStep() + 4);
-        CHECK(r.inStep());
-        const auto from = r.now();
-        r.runSteps(static_cast<double>(from) / r.perStep() + 40);
-        return r.keysAfter(from);
-    };
-    r.play();
-    r.runSteps(40);
-    CHECK(r.keysAfter(0).size() > 3);
-    CHECK(preset(model::kAs1SynthPreset).size() < 2); // one voice
-    CHECK(preset(model::kGenericSynthPreset).size() > 3);
-    r.bridge.transport(engine::TransportCmd::Stop);
-    r.run(400);
-    CHECK(std::ranges::none_of(r.notes, [](const Sent& n) { return n.end < 0; }));
-}
-
-// AUDIO IN and SYNTH PRESET move an EXTERNAL MIDI track from one stored type to the other: the kit plays on.
-TEST_CASE("DRUM MACHINE plays on when AUDIO IN moves its track to the other EXTERNAL MIDI type",
-          "[domain][generative][drums]")
-{
-    Rig r, same;
-    const auto both = [&](double steps)
-    {
-        r.runSteps(steps);
-        same.runSteps(steps);
-    };
-    const auto played = [](const Rig& rig, std::int64_t from)
-    {
-        std::vector<std::array<std::int64_t, 3>> out;
-        for (const auto& n : rig.notes)
-            if (n.frame >= from)
-                out.push_back({n.frame, n.key, n.velocity});
-        return out;
-    };
-    const auto change = [&](std::unique_ptr<edit::Command> command)
-    {
-        REQUIRE(command);
-        REQUIRE(r.bus.execute(std::move(command)));
-    };
-    const auto& project = r.bus.project();
-    r.play();
-    same.play();
-    both(20);
-    change(domain::externalMidi::setAudioIn(project, 0, kTrack, 1));
-    REQUIRE(r.track().type == model::TrackType::As1);
-    CHECK(model::drums::canPlayKit(r.track()));
-    CHECK(r.track().seq.gen == same.track().seq.gen);
-    both(24);
-    const auto from = r.now();
-    both(88);
-    CHECK(played(r, from).size() > 20);
-    CHECK(played(r, from) == played(same, from));
-
-    // The AS-1 plays one note at a time. Undone, the kit is back.
-    auto midi = r.track().midi;
-    midi.synthPreset = std::string(model::kAs1SynthPreset);
-    change(domain::externalMidi::setPreset(project, 0, kTrack, midi));
-    CHECK_FALSE(model::drums::canPlayKit(r.track()));
-    both(92);
-    const auto alone = r.now();
-    both(124);
-    CHECK(r.keysAfter(alone).size() < 2);
-    r.bus.undo();
-    r.bus.undo();
-    REQUIRE(r.track().type == model::TrackType::Midi);
-    both(128);
-    const auto back = r.now();
-    both(190);
-    CHECK(played(r, back).size() > 20);
-    CHECK(played(r, back) == played(same, back));
-
     r.bridge.transport(engine::TransportCmd::Stop);
     r.run(400);
     CHECK(std::ranges::none_of(r.notes, [](const Sent& n) { return n.end < 0; }));
@@ -571,7 +499,7 @@ TEST_CASE("DRUM MACHINE: WRITE STEPS writes the rolls too, on the steps around t
                     best = i;
             CAPTURE(style, n.key, n.frame, n.velocity);
             REQUIRE(best < live.notes.size());
-            flat += std::abs(live.notes[best].velocity - n.velocity) > 2; // RETRIG on a MIDI track
+            flat += std::abs(live.notes[best].velocity - n.velocity) > 2; // RETRIG on the plug-in track
             found[best] = true;
         }
         std::map<int, std::int64_t> last;
@@ -600,7 +528,7 @@ TEST_CASE("DRUM MACHINE: WRITE STEPS keeps the player's notes, their locks and P
 {
     auto project = model::newProject();
     auto& track = project->scenes[0].tracks[kTrack];
-    track.type = model::TrackType::Midi;
+    track.type = model::TrackType::Plugin;
     auto& gen = track.seq.gen;
     gen.enabled = gen.groove = gen.drums = gen.mine = true;
     gen.seed = 5;
@@ -608,7 +536,7 @@ TEST_CASE("DRUM MACHINE: WRITE STEPS keeps the player's notes, their locks and P
     auto& cells = pattern.cells[kTrack];
     cells[1].trig = model::Trig::Full; // a cowbell: no drum of the kit
     pattern.setLock({1, kTrack, model::LockSlot::MidiNote, 56.0});
-    pattern.setLock({1, kTrack, model::LockSlot::MidiVelocity, 61.0});
+    cells[1].velocity = 61;
     cells[5].trig = model::Trig::Param;
     pattern.setLock({5, kTrack, model::LockSlot::Volume, 3.0});
     pattern.cells[2][4].trig = model::Trig::Full; // another track
@@ -658,9 +586,9 @@ TEST_CASE("DRUM MACHINE: GATE opens the kit on the written steps, as loud as the
             auto& pattern = p.scenes[0].patterns[0];
             pattern.length = 16;
             for (std::size_t s = 0; s < 16; ++s)
-                pattern.cells[kTrack][s].trig = s % 4 == 1 ? model::Trig::Off : model::Trig::Full;
-            pattern.setLock({0, kTrack, model::LockSlot::MidiVelocity, 44.0});
-            pattern.setLock({4, kTrack, model::LockSlot::MidiVelocity, 0.0}); // OFF
+                pattern.cells[kTrack][s] = {.trig = s % 4 == 1 ? model::Trig::Off : model::Trig::Full, .velocity = 100};
+            pattern.cells[kTrack][0].velocity = 44;
+            pattern.cells[kTrack][4].trig = model::Trig::Off;
         });
     r.play();
     r.runSteps(15.6);
@@ -675,14 +603,15 @@ TEST_CASE("DRUM MACHINE: GATE opens the kit on the written steps, as loud as the
     CHECK(steps.count(0) == 1);
     CHECK(steps.count(4) == 0);
     CHECK(steps.size() > 4);
-    // The track's VELOCITY turned while it plays.
-    r.set(ParamId::MidiVelocity, 71);
+    // VELOCITY OFF plays the plug-in at full level.
+    r.set(ParamId::EnvVelocitySensitive, 0);
     r.runSteps(18);
     const auto from = r.now();
     r.runSteps(32);
+    REQUIRE_FALSE(r.keysAfter(from).empty());
     for (const auto& n : r.notes)
         if (n.frame >= from)
-            CHECK(n.velocity == (std::lround(static_cast<double>(n.frame) / r.perStep()) % 16 == 0 ? 44 : 71));
+            CHECK(n.velocity == 127);
 }
 
 TEST_CASE("DRUM MACHINE: TRANSPOSE moves written notes and never the kit", "[domain][generative][drums]")
@@ -849,7 +778,7 @@ TEST_CASE("DRUM MACHINE plays Foundry's pads from a PLUGIN track", "[domain][gen
         CHECK((key >= model::drums::kFoundryPadRoot && key < model::drums::kFoundryPadRoot + base::kPads));
 }
 
-TEST_CASE("DRUM MACHINE through MIDI FX, played and frozen to a pattern", "[domain][generative][drums][freeze]")
+TEST_CASE("DRUM MACHINE through MIDI FX on a plug-in", "[domain][generative][drums]")
 {
     const auto prepare = [](model::Project& p)
     {
@@ -865,26 +794,6 @@ TEST_CASE("DRUM MACHINE through MIDI FX, played and frozen to a pattern", "[doma
     const auto keys = r.keysAfter(0);
     CHECK(keys.count(48) == 1);
     CHECK(keys.count(54) == 1);
-    auto frozen = domain::midifx::freezeToPattern(r.bus.project(), 0, 0, kTrack);
-    INFO(frozen.why);
-    REQUIRE(frozen.command);
-    const int target = frozen.report.target;
-    r.bus.execute(std::move(frozen.command));
-    const auto& scene = r.bus.project().scenes[0];
-    const auto& p = scene.patterns[static_cast<std::size_t>(target)];
-    std::set<int> printed;
-    int most = 0;
-    for (int s = 0; s < p.length; ++s)
-    {
-        const auto chord = domain::chordOf(p, scene.tracks[kTrack], kTrack, s, 0);
-        most = std::max(most, chord.count);
-        for (int n = 0; n < chord.count; ++n)
-            printed.insert(chord.notes[static_cast<std::size_t>(n)].pitch);
-    }
-    CHECK(most > 1);
-    CHECK(printed.count(48) == 1);
-    CHECK(printed.count(54) == 1);
-    CHECK(std::ranges::includes(std::set<int>{48, 50, 51, 54, 58, 75, 82, 57}, printed));
 }
 
 TEST_CASE("DRUM MACHINE: a tap adds or takes one drum's note and leaves the others' locks",

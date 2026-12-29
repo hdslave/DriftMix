@@ -29,7 +29,7 @@ TEST_CASE("SMF running status imports a chord and undoes only the destination tr
 {
     auto project = model::newProject();
     auto& scene = project->scenes[0];
-    scene.tracks[1].type = model::TrackType::Midi;
+    scene.tracks[1].type = model::TrackType::Plugin;
     scene.patterns[0].cells[0][1].trig = model::Trig::Full;
     scene.patterns[0].cells[1][7].trig = model::Trig::Full;
     scene.patterns[0].setLock({7, 1, model::LockSlot::MidiNote, 34});
@@ -62,7 +62,9 @@ TEST_CASE("SMF running status imports a chord and undoes only the destination tr
 
 TEST_CASE("SMF truncation leaves the destination and undo history intact", "[midi-import]")
 {
-    edit::CommandBus bus(model::newProject());
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    edit::CommandBus bus(std::move(project));
     const auto bytes = std::as_bytes(std::span{kChord}).first(std::size(kChord) - 1);
     CHECK_FALSE(domain::importMidiFile(bus, bytes, 0, 0, 0));
     CHECK_FALSE(bus.undo());
@@ -73,7 +75,7 @@ TEST_CASE("SMF import fills the steps BAR MODE plays: 64 a pattern in 4 BARS", "
     const auto run = [](int maxSteps) {
         auto project = model::newProject();
         auto& scene = project->scenes[0];
-        scene.tracks[1].type = model::TrackType::Midi;
+        scene.tracks[1].type = model::TrackType::Plugin;
         scene.patterns[0].length = base::kStepsPerPattern; // made in 8 BARS
         scene.patterns[1].length = base::kStepsPerPattern;
         edit::CommandBus bus(std::move(project));

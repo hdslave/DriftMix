@@ -267,15 +267,14 @@ TEST_CASE("take elsewhere: REC LENGTH ends the take on its own track, said in on
     CHECK(r.shows("Take finished on track 4"));
     CHECK_FALSE(r.shell().popupOpen());
 
-    // It is not saved yet: the tile says so, and leaving SAMPLING/EDIT on that track asks.
-    CHECK(r.shows("UNSAVED TAKE"));
+    // Leaving SAMPLING/EDIT on the recording channel must still ask before discarding the take.
     r.open(4);
     r.tap(Control::Home);
     CHECK(r.shell().current().id == "sampling.edit");
     CHECK(r.shows("Unsaved recording"));
 }
 
-TEST_CASE("take elsewhere: the status row's chip and the tile show the take, and a tap opens it", "[take]")
+TEST_CASE("take elsewhere: the status row's chip shows the take, and a tap opens it", "[take]")
 {
     Rig r("chip");
     r.play(1.0);
@@ -288,10 +287,10 @@ TEST_CASE("take elsewhere: the status row's chip and the tile show the take, and
     r.shell().selectTrack(1);
     r.play(4.0); // what the screen was showing settles
     CHECK(r.shows("ARMED T04"));
-    CHECK(r.shows("ARMED")); // the tile of an empty track
     r.drew = false;
     r.play(0.2);
-    CHECK_FALSE(r.drew); // nothing moves: no frame is drawn for it
+    CHECK(r.drew); // HOME refreshes its meters periodically
+    r.drew = false;
     REQUIRE(r.command("sampling.stop"));
     r.play(0.2);
     CHECK(r.drew); // but one is when it changes
@@ -304,7 +303,6 @@ TEST_CASE("take elsewhere: the status row's chip and the tile show the take, and
     r.tap(Control::Play);
     r.play(0.5);
     CHECK(r.shows("REC T04"));
-    CHECK(r.shows("RECORDING"));
     r.touch("REC T04");
     CHECK(r.shell().state().selectedTrack == 4);
     CHECK(r.shell().current().id == "sampling.edit");
@@ -325,7 +323,7 @@ TEST_CASE("take elsewhere: the chip opens the take from every page, and BACK ret
     r.record(4, kLineIn, 0);
     r.tap(Control::Home);
     // The plug-in page holds on to a PLUGIN track, and track 4 is not one.
-    for (const std::string_view page : {"home", "track.plugin", "track.playback", "mixer"})
+    for (const std::string_view page : {"home", "track.plugin", "track.playback", "utility"})
     {
         CAPTURE(page);
         r.open(1, page);
@@ -346,7 +344,7 @@ TEST_CASE("take elsewhere: the chip opens the take from every page, and BACK ret
     r.shell().selectTrack(1);
     r.touch("REC T04");
     CHECK(r.shell().current().id == "sampling.edit");
-    for (const std::string_view page : {"utility", "mixer", "home"})
+    for (const std::string_view page : {"utility", "home"})
     {
         r.tap(Control::Back);
         CHECK(r.shell().current().id == page);

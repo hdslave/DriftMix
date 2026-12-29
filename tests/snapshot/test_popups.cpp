@@ -103,7 +103,7 @@ TEST_CASE("snapshot.popup track.type: the picker matches its reference frame", "
     check(popupDiff("track.type"));
 }
 
-TEST_CASE("snapshot.popup track.type: SAMPLE, PLUGIN, EXTERNAL MIDI, THRU, DECK", "[snapshot][popup]")
+TEST_CASE("snapshot.popup track.type: DECK, PLUGIN, SAMPLE", "[snapshot][popup]")
 {
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("track.type"));
@@ -114,9 +114,9 @@ TEST_CASE("snapshot.popup track.type: SAMPLE, PLUGIN, EXTERNAL MIDI, THRU, DECK"
             for (const char* want : {"SAMPLE", "THRU", "MIDI", "EXTERNAL MIDI", "EXTERNAL SYNTH", "PLUGIN", "DECK"})
                 if (mine.textOf(c) == want)
                     rows.emplace_back(want);
-    REQUIRE(rows.size() >= 5); // HOME behind the popup draws type badges too: the popup's rows come last
-    CHECK(std::vector<std::string>(rows.end() - 5, rows.end()) ==
-          std::vector<std::string> {"SAMPLE", "PLUGIN", "EXTERNAL MIDI", "THRU", "DECK"});
+    REQUIRE(rows.size() >= 3); // HOME behind the popup draws type badges too: the popup's rows come last
+    CHECK(std::vector<std::string>(rows.end() - 3, rows.end()) ==
+          std::vector<std::string> {"DECK", "PLUGIN", "SAMPLE"});
     CHECK(std::count(rows.begin(), rows.end(), "PLUGIN") == 1);
 }
 
@@ -134,35 +134,10 @@ TEST_CASE("snapshot.popup track.type: choosing PLUGIN makes the track a PLUGIN t
         fx.shell->dispatch(e, fx.now);
         fx.settle();
     };
-    send(hal::Control::Selector, hal::ControlEvent::Kind::Turn, 1); // SAMPLE → PLUGIN
+    send(hal::Control::Selector, hal::ControlEvent::Kind::Turn, -1); // SAMPLE → PLUGIN
     send(hal::Control::SelectorPush, hal::ControlEvent::Kind::Press, 0);
     CHECK(fx.values.get("track.type", fx.shell->state().trackScope()) == 4.0f);
     CHECK(fx.shell->popupDepth() == 0);
-}
-
-TEST_CASE("snapshot.popup track.midiChannel: v1's frame pixel for pixel", "[snapshot][popup]")
-{
-    check(popupDiff("track.midiChannel"));
-}
-
-TEST_CASE("snapshot.popup as1.bankSelect: v1's frame pixel for pixel (no AS-1 bank chosen)", "[snapshot][popup]")
-{
-    check(popupDiff("as1.bankSelect", [](auto& fx) { fx.values.set("midi.bankMsb", fx.shell->state().trackScope(), 1); }));
-}
-
-TEST_CASE("snapshot.popup as1.progChange: v1's frame pixel for pixel (no AS-1 program chosen)", "[snapshot][popup]")
-{
-    check(popupDiff("as1.progChange", [](auto& fx) { fx.values.set("midi.program", fx.shell->state().trackScope(), 99); }));
-}
-
-TEST_CASE("snapshot.popup midi.bankSelect: v1's frame pixel for pixel", "[snapshot][popup]")
-{
-    check(popupDiff("midi.bankSelect")); // "000", not v1's "---" (plan Appendix A.4)
-}
-
-TEST_CASE("snapshot.popup midi.progChange: v1's frame pixel for pixel", "[snapshot][popup]")
-{
-    check(popupDiff("midi.progChange")); // "000", not v1's "---" (plan Appendix A.4)
 }
 
 TEST_CASE("snapshot.popup utility.touchStrip.pitchRange: v1's frame pixel for pixel", "[snapshot][popup]")
@@ -384,6 +359,7 @@ struct ScrollingPicker
 
     explicit ScrollingPicker(gui::theme::Skin skin = gui::theme::Skin::Classic)
     {
+        REQUIRE(fx.shell->open("utility")); // isolate the picker from the live mixer refresh
         lists.instruments.current = 2; // Mist: the row before the long one
         lists.show(fx);
         fx.shell->state().skin = skin;

@@ -225,7 +225,7 @@ TEST_CASE("ExtAudioHost: UTILITY output map changes reach a running USB interfac
         gui.control({Kind::Release, Control::SelectorPush}, ++now);
     };
     REQUIRE(shell.open("utility.audio"));
-    gui.control({Kind::Turn, Control::Selector, 4}, ++now);
+    gui.control({Kind::Turn, Control::Selector, 1}, ++now);
     push();
     REQUIRE(shell.current().id == "utility.audioDevice");
     gui.control({Kind::Turn, Control::Selector, 2}, ++now);

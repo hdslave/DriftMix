@@ -140,7 +140,7 @@ TEST_CASE("snapshot.utility: UTILITY is a panel of categories; BACK returns to t
     CHECK(fx.shell->current().id == "utility.playback");
     back(fx);
     REQUIRE(fx.shell->current().id == "utility");
-    turn(fx, 3); // PLAYBACK → SYNC → MIDI → PADS & STRIP
+    turn(fx, 4); // DECKS → SYNC → AUDIO → MIDI → PADS & STRIP
     push(fx);
     CHECK(fx.shell->current().id == "utility.pads");
     back(fx);
@@ -258,10 +258,10 @@ TEST_CASE("snapshot.utility: a tap on a tile opens its category", "[snapshot]")
     tap(fx, 16 + 1 * 316 + 150, 216 + 184 + 16 + 92); // second row, second column: DISPLAY
     CHECK(fx.shell->current().id == "utility.display");
     back(fx);
-    tap(fx, 16 + 2 * 316 + 150, 216 + 92); // MIDI
+    tap(fx, 16 + 3 * 316 + 150, 216 + 92); // MIDI
     CHECK(fx.shell->current().id == "utility.midi");
     back(fx);
-    tap(fx, 640, 170); // the title band: nothing
+    tap(fx, 640, 170); // gap between the two middle shortcuts
     CHECK(fx.shell->current().id == "utility");
 }
 
@@ -415,7 +415,10 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     REQUIRE(fx.shell->open("utility.display"));
     fx.settle();
     CHECK(fx.values.get("ui.showCpuTemp", 0) == 0); // OFF by default
-    turn(fx, 3);
+    const auto rows = u::rowLabels("utility.display", fx.values, &view);
+    const auto temp = std::ranges::find(rows, "CPU TEMP");
+    REQUIRE(temp != rows.end());
+    turn(fx, static_cast<int>(temp - rows.begin()));
     push(fx);
     turn(fx, 1);
     push(fx);
@@ -444,8 +447,7 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     view.temperature = false; // no sensor: the row is not offered
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
-          std::vector<std::string> {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
-                                    "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES",
+          std::vector<std::string> {"THEME", "DSP USAGE", "ANIMATED FX ICONS", "SCROLL NAMES",
                                     "TOUCH BUTTON RESPONSE"});
 }
 
@@ -693,7 +695,7 @@ TEST_CASE("snapshot.utility: CHANNEL MAPPING (MIDI IN) names the MIDI / AS-1 tra
     fx.values.set("midi.in.channel", 1, 1); // track 2 listens where track 1 sends
     const auto one = warnings(fx);
     REQUIRE(one.size() == 1);
-    CHECK(one[0] == "TRACK 1 SENDS HERE");
+    CHECK(one[0] == "DECK 1 SENDS HERE");
     fx.values.set("midi.out.channel", 0, 0); // track 1's MIDI OUT off
     CHECK(warnings(fx).empty());
     fx.values.set("midi.out.channel", 0, 1);

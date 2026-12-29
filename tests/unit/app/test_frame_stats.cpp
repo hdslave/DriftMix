@@ -170,10 +170,10 @@ TEST_CASE("GuiHost: a frame sample per drawn frame, an interval only after a dra
     REQUIRE(host.frame(surface, 1000));
     CHECK(stats.drawn() == 1);
     CHECK(stats.interval().count() == 0);
-    REQUIRE_FALSE(host.frame(surface, 2000)); // nothing changed: no sample
+    REQUIRE_FALSE(host.frame(surface, 1016.7)); // nothing changed: no sample
     CHECK(stats.drawn() == 1);
 
-    REQUIRE(host.shell().open("mixer"));
+    REQUIRE(host.shell().open("project"));
     REQUIRE(host.frame(surface, 2016.7)); // drawn, but the tick before did not draw: no interval
     CHECK(stats.drawn() == 2);
     CHECK(stats.interval().count() == 0);
@@ -210,7 +210,7 @@ TEST_CASE("GuiHost: frame diagnostics on the GLES2 backend count its uploads", "
     host.setFrameDiagnostics(true);
     fakegles::record().reset();
     REQUIRE(host.frame(surface, 1000));
-    REQUIRE(host.shell().open("mixer"));
+    REQUIRE(host.shell().open("project"));
     REQUIRE(host.frame(surface, 1016.7));
     const auto& stats = *host.frameStats();
     CHECK(stats.drawn() == 2);

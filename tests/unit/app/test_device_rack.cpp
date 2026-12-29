@@ -105,15 +105,13 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
             cmds, [&](const auto& cmd) { return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label; });
         return it == cmds.end() ? -1 : static_cast<int>(it - cmds.begin());
     };
-    for (auto label : {"TRACK", "SEND", "MASTER"})
+    for (auto label : {"DECK", "SEND A", "SEND B", "MASTER"})
         CHECK(drew(label));
-    CHECK_FALSE(drew("SEND B"));
-    CHECK_FALSE(drew("SEND A"));
     CHECK_FALSE(drew("RACK"));
-    CHECK_FALSE(drew("TRACK 01 SEND"));
+    CHECK_FALSE(drew("D1 SEND A"));
     CHECK(selectedDevice(dl, 2));
     CHECK(drew("BYPASSED"));
-    tap(638, 206); // move earlier near the bottom edge of the taller key
+    tap(717, 206); // move earlier near the bottom edge of the taller key
     const auto view = [&] { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots"); };
     REQUIRE(view()->trackOrder[0] == FxSlot::Fx2);
     CHECK(view()->trackOrder[1] == FxSlot::Fx1);
@@ -165,7 +163,7 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     REQUIRE(inserts[static_cast<std::size_t>(added)].type == EffectType::Chorus); // STOCK's first effect
     CHECK(view()->trackOrder[static_cast<std::size_t>(added)] == base::insertFxSlot(added));
     const auto chain = view()->trackOrder;
-    tap(810, 174); // MOVE > is greyed on the last device: it never moves into the empty places
+    tap(871, 174); // MOVE > is greyed on the last device: it never moves into the empty places
     CHECK(view()->trackOrder == chain);
     using Kind = hal::ControlEvent::Kind;
     // The greyed key took the tap but not the focus: the selector goes on from the new device to the place after it.
@@ -223,12 +221,12 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     REQUIRE(shell.popupDepth() == 0);
     tap(225, 206);
     REQUIRE(shell.state().rackSlot == FxSlot::Send);
-    REQUIRE(drew("TRACK 01 SEND"));
+    REQUIRE(drew("D1 SEND A"));
     tap(1190, 268); // upper end of the send fader
     CHECK(bus.project().scenes[0].tracks[0].send.amount == 127);
     shell.selectTrack(2);
     draw();
-    REQUIRE(drew("TRACK 02 SEND"));
+    REQUIRE(drew("D2 SEND A"));
     CHECK(shell.state().rackSlot == FxSlot::Send);
     tap(1099, 218);
     CHECK(bus.project().scenes[0].tracks[1].send.amount == 64);
@@ -260,9 +258,9 @@ TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-
     tap(176, 380); // its sixth entry, DELAY's place (NONE, CHORUS, FLANGER, 2 BAND EQ, MULTI MODE FILTER, DELAY)
     REQUIRE(shell.popupDepth() == 0);
     CHECK(gui::screens::fxSlotOf(view(), FxSlot::Send3).effect == "delayBus"); // a bus's own DELAY
-    tap(450, 206);
+    tap(563, 206);
     REQUIRE(shell.state().rackSlot == FxSlot::Master);
-    CHECK_FALSE(drew("TRACK 01 SEND"));
+    CHECK_FALSE(drew("D1 SEND A"));
     CHECK(inserts[1].type == EffectType::Chorus);
     REQUIRE(shell.open("track.menu"));
     draw();
@@ -353,7 +351,7 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     using model::EffectType;
     using TouchKind = hal::TouchEvent::Kind;
     const int fx1 = static_cast<int>(FxSlot::Fx1);
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     REQUIRE(domain::selectFxType(bus, fx1, 0, 0, EffectType::Chorus));           // SYNC and its knobs
     REQUIRE(domain::selectFxType(bus, fx1, 0, 1, EffectType::ParametricEqFour)); // the EQ's handles
     REQUIRE(domain::selectFxType(bus, fx1, 0, 2, EffectType::LoFi));            // two switches and one pad
@@ -423,8 +421,8 @@ TEST_CASE("the rack lowers the effect body under its device row, and its touches
     CHECK_FALSE(drewRect({92 - 39, 468 - 39, 78, 78}));
     CHECK(drewRect({32, 344, 1216, 264})); // 165 display pixels for the pad
     CHECK(drewRect({32, 284, 336, 48}));   // compact two-way switch
-    CHECK(drewRect({277, 612, 68, 24}));   // X above REDUCTION
-    CHECK(drewRect({496, 612, 68, 24}));   // Y above BIT DEPTH
+    CHECK(drewRect({294, 612, 68, 24}));   // X above REDUCTION
+    CHECK(drewRect({502, 612, 68, 24}));   // Y above BIT DEPTH
     REQUIRE(lofi.type2 == 1);
     // The four filter modes get 60 screen pixels each. Test both edges of the compact row.
     for (int mode = 0; mode < 4; ++mode)
@@ -639,7 +637,7 @@ TEST_CASE("TRACK MENU's devices move by the grip and bypass with SHIFT or BYPASS
     using base::FxSlot;
     using model::EffectType;
     using TouchKind = hal::TouchEvent::Kind;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx1), 0, 0, EffectType::Chorus));
     REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx2), 0, 0, EffectType::Compressor));
     app::GuiHost host(bus, nullptr, "");
@@ -699,25 +697,17 @@ TEST_CASE("TRACK MENU's devices move by the grip and bypass with SHIFT or BYPASS
     REQUIRE(bus.undo());
     REQUIRE(view()->trackOrder == before);
     draw();
-    // A tap anywhere on the device in BYPASS mode toggles it and stays on TRACK MENU.
+    // SHIFT taps bypass the device without opening it. A normal tap then opens the bypassed device.
     REQUIRE_FALSE(inserts[0].bypass);
-    const auto button = gui::layout::bypassBox;
-    const float x = button.x + button.w / 2, y = button.y + button.h / 2;
-    gesture(x, y, x, y);
-    REQUIRE(shell.state().bypassMode);
+    host.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift}, ++now);
     gesture(451, 380, 451, 380);
     CHECK(inserts[0].bypass);
     CHECK(shell.current().id == "track.menu");
-    gesture(x, y, x, y);
-    REQUIRE_FALSE(shell.state().bypassMode);
-    host.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift}, ++now);
     gesture(451, 380, 451, 380);
     CHECK_FALSE(inserts[0].bypass);
-    CHECK(shell.current().id == "track.menu");
     gesture(451, 380, 451, 380);
     CHECK(inserts[0].bypass);
     host.control({.kind = hal::ControlEvent::Kind::Release, .control = hal::Control::Shift}, ++now);
-    // Outside BYPASS mode even a tap on the former button opens the device and leaves it bypassed.
     gesture(496, 324, 496, 324);
     CHECK(inserts[0].bypass);
     CHECK(shell.current().id == "track.rack");
@@ -730,7 +720,7 @@ TEST_CASE("a tap on TRACK MENU's devices that wanders as a finger does on the un
     using base::FxSlot;
     using model::EffectType;
     using TouchKind = hal::TouchEvent::Kind;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx1), 0, 0, EffectType::Chorus));
     REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx2), 0, 0, EffectType::Compressor));
     app::GuiHost host(bus, nullptr, "");
@@ -886,7 +876,7 @@ TEST_CASE("a tap on TRACK MENU's devices that wanders as a finger does on the un
         path({{990, 380}}); // MIXER: a card's first tap focuses it (the chain's leftover touch would open the rack)
         CHECK(shell.current().id == "track.menu");
         path({{990, 380}});
-        CHECK(shell.current().id == "mixer");
+        CHECK(shell.current().id == "home");
     }
 }
 
@@ -949,49 +939,6 @@ TEST_CASE("TRACK MENU's chain follows a swipe from where it became one, and a dr
     }
 }
 
-TEST_CASE("an EXTERNAL MIDI track's DEVICE CHAIN opens its own inserts", "[app][device-rack][synthInput]")
-{
-    using base::FxSlot;
-    using model::EffectType;
-    auto project = std::make_unique<model::Project>(edit::CommandBus {}.project());
-    auto& synth = project->scenes[0].tracks[0];
-    synth.type = model::TrackType::As1;
-    synth.insertFx[0].type = EffectType::PlateReverb;
-    synth.insertFx[1].type = EffectType::Chorus;
-    edit::CommandBus bus(std::move(project));
-    app::GuiHost host(bus, nullptr, "");
-    auto& shell = host.shell();
-    double now = 1000;
-    gui::DrawList dl;
-    const auto draw = [&] {
-        now += 300;
-        dl.clear();
-        shell.frame(dl, now);
-    };
-    const auto tap = [&](float x, float y) {
-        const int px = static_cast<int>(std::lround(x / gui::touch::kToCanvas));
-        const int py = static_cast<int>(std::lround(y / gui::touch::kToCanvas));
-        host.touch({hal::TouchEvent::Kind::Down, px, py}, ++now);
-        host.touch({hal::TouchEvent::Kind::Up, px, py}, ++now);
-        draw();
-    };
-    REQUIRE(shell.open("track.menu"));
-    draw();
-    const auto drew = [&](std::string_view label) {
-        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
-            return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label;
-        });
-    };
-    CHECK(drew("DEVICE CHAIN"));
-    tap(703, 382); // the second device: the chain holds three, beside the CC1-CC4 tiles
-    REQUIRE(shell.current().id == "track.rack");
-    CHECK(shell.state().rackSlot == FxSlot::Fx2);
-    CHECK(selectedDevice(dl, 2));
-    shell.back(); // BACK lands on the chain (and leaves no focus behind for the next Track Menu)
-    draw();
-    CHECK(shell.current().id == "track.menu");
-}
-
 namespace
 {
 // DEVICE CHAIN with three devices on track 1, on SEND and on MASTER, driven by touch and by the panel's controls.
@@ -1001,7 +948,7 @@ struct ChainBench
     using EffectType = model::EffectType;
     using Kind = hal::ControlEvent::Kind;
     using TouchKind = hal::TouchEvent::Kind;
-    static constexpr float kMoveEarlierX = 638, kMoveLaterX = 810, kRemoveX = 1160, kKeyY = 182, kDeviceY = 244;
+    static constexpr float kMoveEarlierX = 717, kMoveLaterX = 871, kRemoveX = 1160, kKeyY = 182, kDeviceY = 244;
 
     edit::CommandBus bus;
     app::GuiHost host{bus, nullptr, ""};
@@ -1307,10 +1254,19 @@ TEST_CASE("SHIFT + turn moves the device under the selector's ring, not the one 
     }
     SECTION("an empty place has nothing to move")
     {
+        // Three devices fill a Deck. Exercise its empty third place after removing the last device.
+        if (scope == FxScope::Track)
+        {
+            b.tap(b.deviceX(2), b.kDeviceY);
+            b.tap(b.kRemoveX, b.kKeyY);
+            b.tap(b.deviceX(0), b.kDeviceY);
+            REQUIRE(b.chain(scope) == Chain {first, second});
+        }
+        const auto withSpace = b.bus.project();
         b.turn(2);
         b.shiftTurn(-1);
         b.shiftTurn(1);
-        CHECK(b.bus.project() == before);
+        CHECK(b.bus.project() == withSpace);
         CHECK(b.shell().state().rackSlot == first);
     }
     SECTION("with the ring on a rack key it is the open device that moves")

@@ -76,8 +76,8 @@ TEST_CASE("snapshot.pad colour: the crossfader's group chips take each track's P
         fx.views[std::string(gui::screens::kXfaderView)] = &view;
         // Track t takes PAD COLOR t + 5 (wrapping), so no chip's colour is its own number's, its neighbour's or the
         // selected track's.
-        const auto colourOf = [](int t) { return (t - 1 + 5) % base::kTracks + 1; };
-        for (int t = 1; t <= base::kTracks; ++t)
+        const auto colourOf = [](int t) { return (t - 1 + 5) % base::kDecks + 1; };
+        for (int t = 1; t <= base::kDecks; ++t)
             setPadColour(fx, t, colourOf(t));
         REQUIRE(fx.shell->open("xfader"));
         const auto& dl = fx.settle();
@@ -85,15 +85,15 @@ TEST_CASE("snapshot.pad colour: the crossfader's group chips take each track's P
         // The 30 × 26 number chips in a track ink, in drawing order: track 1's first (the A/B badges are washes).
         std::vector<std::uint32_t> chips;
         for (const auto& c : dl.commands())
-            for (int n = 1; n <= base::kTracks; ++n)
+            for (int n = 1; n <= base::kDecks; ++n)
                 if (c.op == gui::DrawCmd::Op::Fill && c.rect.w == 30 && c.rect.h == 26 &&
                     c.argb == gui::theme::trackIndicator(p, n))
                 {
                     chips.push_back(c.argb);
                     break;
                 }
-        REQUIRE(chips.size() == base::kTracks);
-        for (int t = 1; t <= base::kTracks; ++t)
+        REQUIRE(chips.size() == base::kDecks);
+        for (int t = 1; t <= base::kDecks; ++t)
         {
             CAPTURE(t);
             CHECK(chips[static_cast<std::size_t>(t - 1)] == gui::theme::trackIndicator(p, colourOf(t)));

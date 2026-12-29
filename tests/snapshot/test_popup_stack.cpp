@@ -86,8 +86,8 @@ TEST_CASE("popup stack: a ListPopup opens on the current value, chooses on push,
     h.turn(hal::knob(1), -1);
     CHECK(h.value("track.volume") == 99.0f);
     // Pads keep working (UID-913).
-    h.press(hal::pad(7));
-    CHECK(h.shell->state().selectedTrack == 7);
+    h.press(hal::pad(4));
+    CHECK(h.shell->state().selectedTrack == 4);
     h.turn(Control::Selector, 5); // no wrap
     CHECK(list->focusedItem() == 3);
     h.press(Control::Back);
@@ -455,7 +455,7 @@ TEST_CASE("popup stack: a popup whose panel runs into the knob strip hides the s
     // cut in half. A popup clear of the strip leaves it as it is.
     Harness h;
     h.frame();
-    REQUIRE(h.drewText("TRACK 1"));
+    REQUIRE(h.drewText("DECK 1"));
     REQUIRE(h.drewText("VOLUME"));
     gui::ListRequest r;
     r.title = "SHORT";
@@ -463,7 +463,7 @@ TEST_CASE("popup stack: a popup whose panel runs into the knob strip hides the s
     h.shell->showList(r);
     h.frame();
     REQUIRE(h.shell->topPopup()->bounds().bottom() <= gui::layout::stripY);
-    CHECK(h.drewText("TRACK 1"));
+    CHECK(h.drewText("DECK 1"));
     CHECK(h.drewText("VOLUME"));
     h.press(Control::Back);
     h.frame(1000);
@@ -472,7 +472,7 @@ TEST_CASE("popup stack: a popup whose panel runs into the knob strip hides the s
     REQUIRE(h.shell->open("bpmQuantize"));
     h.frame();
     REQUIRE(h.shell->topPopup()->bounds().bottom() > gui::layout::stripY + 8);
-    CHECK_FALSE(h.drewText("TRACK 1"));
+    CHECK_FALSE(h.drewText("DECK 1"));
     CHECK_FALSE(h.drewText("VOLUME"));
     h.press(Control::Back);
     h.frame(); // closing: the panel fades out over a still hidden strip
@@ -564,9 +564,9 @@ TEST_CASE("popup stack: a registered list popup writes its bound parameter; a cl
     Harness h;
     REQUIRE(h.shell->open("track.type"));
     h.frame();
-    h.turn(Control::Selector, 2); // SAMPLE → PLUGIN → EXTERNAL MIDI
+    h.turn(Control::Selector, -2); // SAMPLE → PLUGIN → DECK
     h.press(Control::SelectorPush);
-    CHECK(h.value("track.type") == 2.0f);
+    CHECK(h.value("track.type") == 5.0f);
     CHECK(h.shell->popupDepth() == 0);
     // The close fade runs only without input in between (input ends every transition at once).
     h.shell->open("track.type");

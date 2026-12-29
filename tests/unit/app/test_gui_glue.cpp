@@ -130,7 +130,7 @@ TEST_CASE("GuiHost: THEME starts as saved, SP-16 CLASSIC when nothing is saved")
 
 TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-redraw]")
 {
-    const std::string_view screen = GENERATE("home", "mixer", "mixer.output");
+    const std::string_view screen = "mixer.output";
     CAPTURE(screen);
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
@@ -182,6 +182,7 @@ TEST_CASE("GuiHost: a toast on a screen that has been still is shown for its who
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
     platform::shared::MemorySurface surface({800, 480});
+    REQUIRE(host.shell().open("utility"));
     REQUIRE(host.frame(surface, 1000));
     REQUIRE_FALSE(host.frame(surface, 2000));
     REQUIRE_FALSE(host.frame(surface, 9000));
@@ -197,6 +198,7 @@ TEST_CASE("GuiHost: a progress popup on a screen that has been still keeps its d
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
     platform::shared::MemorySurface surface({800, 480});
+    REQUIRE(host.shell().open("utility"));
     REQUIRE(host.frame(surface, 1000));
     REQUIRE_FALSE(host.frame(surface, 9000));
     const auto* progress = host.shell().showProgress({});
@@ -232,9 +234,9 @@ TEST_CASE("GuiHost: hidden meters do not redraw Utility", "[meter-redraw]")
     CHECK(feeds.master().db[0] > gui::EngineFeeds::kSilenceFloorDb);
 }
 
-TEST_CASE("GuiHost: held peak readouts wake only Mixer", "[meter-redraw]")
+TEST_CASE("GuiHost: held peaks alone leave idle controls unchanged", "[meter-redraw]")
 {
-    const std::string_view screen = GENERATE("home", "mixer", "mixer.output");
+    const std::string_view screen = GENERATE("utility", "mixer.output");
     CAPTURE(screen);
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
@@ -250,7 +252,7 @@ TEST_CASE("GuiHost: held peak readouts wake only Mixer", "[meter-redraw]")
     meters.masterHold[0] = 0.5f;
     meters.sendHold[0] = 0.5f;
     feeds.supply(meters, {});
-    CHECK(host.frame(surface, 2010) == (screen == "mixer"));
+    CHECK_FALSE(host.frame(surface, 2010));
     CHECK_FALSE(host.frame(surface, 2030));
 }
 
@@ -276,7 +278,7 @@ TEST_CASE("GuiHost: Track Menu wakes for its selected audio meter", "[meter-redr
 TEST_CASE("GuiHost: a blank screen can idle with text scrolling pending")
 {
     edit::CommandBus bus;
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->samples.push_back({"sha256:tone", "$Lib/Samples/tone.wav", "Wavetable Synthesizer Performance Edition", {}});
     project->scenes[0].tracks[0].playback.sample = "sha256:tone";
     bus.replaceProject(std::move(project));
@@ -700,7 +702,7 @@ TEST_CASE("ModelParamSource: the SP16 and 2000 project flags switch in one undo 
     CHECK(bus.project().settings.mode2000);
 }
 
-TEST_CASE("UTILITY AUDIO: Sound Mode edits one project choice on commit", "[stock-playback][mode2000]")
+TEST_CASE("UTILITY AUDIO: Mixer Mode changes only the current scene and undoes in one step", "[stock-playback][mode2000]")
 {
     gui::screens::utility::forgetUtilityFocus();
     edit::CommandBus bus;
@@ -713,45 +715,15 @@ TEST_CASE("UTILITY AUDIO: Sound Mode edits one project choice on commit", "[stoc
         host.control({Kind::Press, control}, ++now);
         host.control({Kind::Release, control}, ++now);
     };
-    const auto turn = [&](std::int16_t detents) { host.control({Kind::Turn, Control::Selector, detents}, ++now); };
-    const auto expectMode = [&](std::string_view label, bool stock, bool mode2000) {
-        gui::DrawList draw;
-        shell.frame(draw, now += 400);
-        CHECK(std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
-            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
-        }));
-        CHECK(bus.project().settings.stockPlayback == stock);
-        CHECK(bus.project().settings.mode2000 == mode2000);
-    };
-
     REQUIRE(shell.open("utility.audio"));
-    expectMode("Drift", false, false);
+    gui::DrawList draw;
+    shell.frame(draw, ++now);
+    CHECK(shell.values().get("routing.assign", 0) == 0);
     press(Control::SelectorPush);
-    turn(1);
-    expectMode("SP16", false, false); // preview leaves the project alone
-    press(Control::Back);
-    expectMode("Drift", false, false);
-    CHECK_FALSE(bus.canUndo());
-
-    press(Control::SelectorPush);
-    turn(1);
-    press(Control::SelectorPush);
-    expectMode("SP16", true, false);
-    press(Control::SelectorPush);
-    turn(1);
-    press(Control::SelectorPush);
-    expectMode("2000", false, true);
-    press(Control::SelectorPush);
-    turn(-2);
-    press(Control::SelectorPush);
-    expectMode("Drift", false, false);
-
+    CHECK(shell.values().get("routing.assign", 0) == 1);
+    CHECK(bus.project().scenes[1].routing.assignMode == model::AssignMode::MasterPlus6);
     REQUIRE(bus.undo());
-    expectMode("2000", false, true);
-    REQUIRE(bus.undo());
-    expectMode("SP16", true, false);
-    REQUIRE(bus.undo());
-    expectMode("Drift", false, false);
+    CHECK(shell.values().get("routing.assign", 0) == 0);
     CHECK_FALSE(bus.canUndo());
 }
 

@@ -1046,16 +1046,7 @@ TEST_CASE("app: REC gives a slice hit to the held step alone", "[step-slice]")
     CHECK(triggers() == 2);
     CHECK(r.slice(2) == 2);
 
-    // A THRU track has no slices for its steps: the hit is recorded as without the hold, and the step is kept.
-    const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
-    REQUIRE(r.rig.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType, track,
-                                                               static_cast<int>(model::TrackType::Thru))));
-    r.press(Control::Step3);
-    r.tap(Control::Pad1);
-    r.frames(8);
-    r.release(Control::Step3);
-    CHECK(triggers() == 3);
-    CHECK(r.slice(2) == 2);
+
 }
 
 TEST_CASE("app: REC keeps a REPEAT roll whole when a step key goes down during it", "[step-slice]")

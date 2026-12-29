@@ -440,6 +440,8 @@ TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]"
         r.bus.replaceProject(std::move(project));
         draw();
     };
+    REQUIRE(shell.open("mixer.output")); // VOLUME and PAN on the first two controls
+    draw();
     SECTION("two quick assignments and a mode change before the next frame")
     {
         shift();
@@ -476,7 +478,7 @@ TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]"
     {
         loadMap({{1, 11, "midi.mix.volume", 0, "din", 1}, {1, 12, "midi.mix.pan", 0, "din", 1},
                  {1, 13, "midi.mix.send", 0, "din", 1}});
-        shell.values().set("track.type", 0, static_cast<float>(model::TrackType::Midi));
+        shell.values().set("track.type", 0, static_cast<float>(model::TrackType::Plugin));
         REQUIRE(values.get("midi.mix.volume", 0) == -1);
         CHECK(send(0, {0xb0, 11, 1, 12, 127, 13, 1}).empty());
         draw();
@@ -565,38 +567,15 @@ TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]"
         draw();
         CHECK(map.mark("track.volume", 0).input == "USB MIDI");
     }
-    SECTION("a tap on HEADPHONES learns the level without opening CUE")
+    SECTION("headphone and master level controls learn separate targets")
     {
-        REQUIRE(shell.open("mixer"));
         shift();
         draw();
-        gui.touch({hal::TouchEvent::Kind::Down, 468, 444}, ++r.now);
-        gui.touch({hal::TouchEvent::Kind::Up, 468, 444}, ++r.now);
+        touch(468, 444);
         CHECK(map.mark("project.headphoneVolume", 0).state == Mark::Waiting);
-        CHECK(shell.current().id == "mixer");
-    }
-    SECTION("the mixer send meter and master meter select distinct targets")
-    {
-        REQUIRE(shell.open("mixer"));
-        shift();
-        draw();
-        touch(728, 252);
-        CHECK(map.mark("project.sendVolume", 0).state == Mark::Waiting);
-        touch(773, 252);
+        CHECK(shell.current().id == "mixer.output");
+        touch(734, 444);
         CHECK(map.mark("project.masterVolume", 0).state == Mark::Waiting);
-    }
-    SECTION("a mixer number links its track's MUTE and keeps the selected track")
-    {
-        REQUIRE(shell.open("mixer"));
-        shift();
-        draw();
-        const auto five = gui::ChannelStrip::numberHit(5);
-        const int x = static_cast<int>((five.x + five.w / 2) / gui::touch::kToCanvas);
-        const int y = static_cast<int>((five.y + five.h / 2) / gui::touch::kToCanvas);
-        touch(x, y);
-        CHECK(map.mark("track.mute", 4).state == Mark::Waiting);
-        CHECK(shell.values().get("track.mute", 4) == 0);
-        CHECK(shell.state().selectedTrack == 1);
     }
     SECTION("a popup hides learn and cannot capture a stray controller")
     {
@@ -739,12 +718,16 @@ TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]"
             draw();
             touch(530, 12); // REL 1
             REQUIRE(map.mode() == 1);
-            touch(227, 259); // track 3
+            shell.selectTrack(3);
+            draw();
+            touch(75, 450);
             REQUIRE(map.mark("track.volume", 2).state == Mark::Waiting);
             CHECK(send(0, {0xb0, 21, 1}).empty());
             draw();
             touch(530, 12); // REL 2
-            touch(264, 261); // track 4
+            shell.selectTrack(4);
+            draw();
+            touch(75, 450);
             REQUIRE(map.mark("track.volume", 3).state == Mark::Waiting);
             draw();
             REQUIRE(gui.writeScreenshot(APP_ARTIFACT_DIR "/midi-map-mixer.ppm"));
@@ -799,7 +782,7 @@ TEST_CASE("Touch-n-Turn: panel, touchscreen and real MIDI readers", "[midi-map]"
         }
         SECTION("a MIDI FX value card maps transpose on the original track")
         {
-            shell.values().set("track.type", 0, static_cast<float>(model::TrackType::Midi));
+            shell.values().set("track.type", 0, static_cast<float>(model::TrackType::Plugin));
             REQUIRE(shell.command({"midiFx.setType", 0, static_cast<int>(params::midifx::Type::Pitch)}));
             REQUIRE(shell.open("track.midiFx"));
             draw();

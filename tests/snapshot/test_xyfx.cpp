@@ -52,9 +52,8 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     fx.views[std::string(gui::screens::kXyFxView)] = &view;
     REQUIRE(fx.shell->open("home"));
     fx.settle();
-    const auto b = gui::layout::menuButton(2);
-    touch(fx, gui::touch::kDown, b.x + b.w / 2, b.y + b.h / 2);
-    touch(fx, gui::touch::kUp, b.x + b.w / 2, b.y + b.h / 2);
+    touch(fx, gui::touch::kDown, 880, 600);
+    touch(fx, gui::touch::kUp, 880, 600);
     fx.settle();
     CHECK(fx.shell->current().id == "xyfx");
     const auto& dl = fx.settle();
@@ -116,7 +115,8 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     CHECK(shows("XFADER B"));
     CHECK(shows("BYPASS"));
     CHECK(shows("DONE"));
-    CHECK(shows("16"));
+    CHECK(shows("4"));
+    CHECK_FALSE(shows("5"));
     CHECK_FALSE(shows("X \xC2\xB7 CUT OFF"));
     tap(760, 588);
     CHECK_FALSE(shows("XY FX ASSIGN"));

@@ -25,8 +25,8 @@ TEST_CASE("snapshot.touchstrip: Classic performance page, picker, assignments an
     shell.state().reduceMotion = true;
     shell.state().skin = gui::theme::Skin::Classic;
     fx.values.set("ui.theme", 0, 3);
-    shell.state().selectedTrack = v.track = 10;
-    shell.state().tracks[9].name = "Neon Keys";
+    shell.state().selectedTrack = v.track = 2;
+    shell.state().tracks[1].name = "Neon Keys";
     shell.state().stripMode = v.mode = 2;
     v.noteTrack = v.armed = true;
     v.notes = 4;
@@ -249,7 +249,7 @@ TEST_CASE("snapshot.touchstrip: Classic performance page, picker, assignments an
     shell.state().stripMode = v.mode = 0;
     check("pitch", {"PITCH RANGE", "POSITION"});
     shell.state().stripMode = v.mode = 4;
-    shell.state().selectedTrack = v.track = 5;
+    shell.state().selectedTrack = v.track = 4;
     v.noteTrack = v.armed = false;
     gui::screens::SampleViews samples;
     std::array<float, 1024> lo{}, hi{};
@@ -264,19 +264,19 @@ TEST_CASE("snapshot.touchstrip: Classic performance page, picker, assignments an
     gui::WaveOverview wave{};
     wave.frames = 65536;
     wave.levels = {&level, 1};
-    samples.tracks[4].overview = &wave;
-    samples.tracks[4].frames = wave.frames;
+    samples.tracks[3].overview = &wave;
+    samples.tracks[3].frames = wave.frames;
     v.play = .42f;
     fx.views["samples"] = &samples;
     check("scratch", {"VELOCITY", "DIRECT", "PLAYHEAD"});
-    shell.state().selectedTrack = v.track = 10;
+    shell.state().selectedTrack = v.track = 2;
     REQUIRE(shell.open("utility.touchStrip.user2"));
     check("user2", {"ACTIVATE  USER 2", "+  Assign", "DIRECTION"});
     shell.state().stripMode = v.mode = 2;
     v.arp[0][arp::Source] = 1;
     fx.views[std::string(ts::kArmedArpView)] = &v.arp[0];
     shell.home();
-    check("keys", {"TRACK 10 · ARP KEYS"});
+    check("keys", {"DECK 2"});
 }
 
 TEST_CASE("snapshot.touchstrip: AFTERTOUCH SETTING lists each place's RELEASE; encoders 3 and 4 set it",

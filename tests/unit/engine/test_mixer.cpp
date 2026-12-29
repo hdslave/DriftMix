@@ -71,6 +71,23 @@ TEST_CASE("mixer.laws: linear balance pan, fader and send gain law", "[mixer]")
     CHECK(dsp::GainLaw::gain(127) * 0.5f == Catch::Approx(1.0f).margin(1e-6)); // send 127 = unity
 }
 
+TEST_CASE("mixer: main and send sum four channels and ignore filled legacy lanes", "[mixer]")
+{
+    mixertest::Rig rig;
+    for (int t = 0; t < engine::kTracks; ++t)
+        rig.m().setStrip(0, t, strip(100, 0, 100), 0);
+    rig.m().prepare(44100.0, kN);
+    // One bit per channel, so dropping or including any single strip changes the exact sum.
+    rig.block(0xffffu, [](int t, int) { return static_cast<float>(1u << t) / 32.0f; });
+    for (int i = 0; i < kN; ++i)
+    {
+        CHECK(rig.b->mainBus.l[i] == 15.0f / 32.0f);
+        CHECK(rig.b->mainBus.r[i] == 15.0f / 32.0f);
+        CHECK(rig.b->sendBus.l[i] == 15.0f / 64.0f);
+        CHECK(rig.b->sendBus.r[i] == 15.0f / 64.0f);
+    }
+}
+
 TEST_CASE("mixer: post-fader sends follow the strip and the return can feed master FX", "[mixer]")
 {
     mixertest::Rig rig;

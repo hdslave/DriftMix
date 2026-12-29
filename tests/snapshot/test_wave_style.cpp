@@ -158,7 +158,7 @@ TEST_CASE("wave style: the setting is STANDARD by default, TWO TONE its other ch
     snapshot::TableSource values;
     const u::UtilityView desktop {};
     const auto rows = u::rowLabels("utility.display", values, &desktop);
-    CHECK(std::find(rows.begin(), rows.end(), "WAVEFORM STYLE") != rows.end());
+    CHECK(std::find(rows.begin(), rows.end(), "WAVEFORM STYLE") == rows.end());
     gui::FocusState focus;
     const gui::TextMeasure measure = &snapshot::measure;
     const gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
