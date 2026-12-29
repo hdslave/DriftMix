@@ -66,6 +66,8 @@ Tap the gear for **DJ SETTINGS**. The top row opens **HP / LINK CUE**, **CROSSFA
 
 Tap a value or push the selector to edit it. Use the arrows or turn the selector, then tap the value or push again to save. **BACK** cancels an edit. Use **PREV** and **NEXT** to page through longer lists. Clock source and load lock take effect on confirmation. **PADS & STRIP** starts with a guide to the four active pads.
 
+In **DJ SETTINGS → PADS & STRIP**, **SHIFT LATCH** defaults to **OFF**. Turn it **ON** to press **SHIFT** once for shifted controls and again to return to normal. DriftMix remembers the setting and starts each session with Shift inactive. Computer keyboard Shift remains momentary.
+
 **PROJECT** recalls or saves a set. **SAVE AS PACKAGE** collects its audio. **SONG DATA** manages cached analysis. Scene import, export and copy are under **SCENE TOOLS**. The inherited offline sampler renderer is unavailable for DJ sets.
 
 ## Loading music

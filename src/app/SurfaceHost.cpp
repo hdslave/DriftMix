@@ -418,7 +418,10 @@ SurfaceHost::~SurfaceHost()
 void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
     nowMs_ = std::max(nowMs_, nowMs);
+    const bool latched = router_.shiftLatched();
     router_.handle(e, nowMs);
+    if (latched != router_.shiftLatched())
+        shell_.showToast(router_.shiftLatched() ? "SHIFT ON" : "SHIFT OFF");
     updatePadsSilent();
     changed_ = true;
 }
@@ -443,6 +446,7 @@ void SurfaceHost::readSettings()
     surface::SurfaceOptions o = router_.options();
     o.feel.curve = static_cast<domain::VelocityCurve>(std::clamp(get("pads.velocityCurve"), 0,
                                                                  static_cast<int>(domain::VelocityCurve::Fixed)));
+    o.shiftLatch = get("pads.shiftLatch") != 0;
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec
     o.silentTrack = get("pads.trackMode") == 1;                         // HOLD TO PICK
     o.preCountBars = get("transport.preCount");
