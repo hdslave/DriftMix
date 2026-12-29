@@ -145,6 +145,7 @@ public:
     bool render(const BlockContext&, float* l, float* r) noexcept override;
     bool sounding() const noexcept override;
     bool deckPlaying(double* startPpq) const noexcept override;
+    bool deckPadHeld() const noexcept override;
     void drop(const BlockContext&) noexcept override;
     const void* library() const noexcept override { return this; } // two decks may be split over the audio cores
 

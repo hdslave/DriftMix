@@ -4,9 +4,8 @@
   tools/gen/gen_theme.py <tokens.json> <out.h> [<app-tokens.json> ...]
       (the build runs it: src/gui/CMakeLists.txt → <build>/generated/gui/ThemeTokens.h)
 
-tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes (the DRIFTOS, NOIR and SP-16 Classic
-skins and the contrast-refined LIGHT, resources/design/app-tokens.json); it may not redefine a spec palette,
-so the pinned tokens stay intact. An app palette is complete (every colour key) and sets the flags of APP_PALETTES.
+tokens.json is the pinned spec copy. App tokens add type styles and colour palettes without replacing
+any spec entries. An app palette is complete (every colour key) and sets the flags of APP_PALETTES.
 
 Every component reads colours, type styles, spacing, radii and durations from the generated header only (UID-050).
 The generator is strict: a missing token the UI depends on, or an unknown token in a known group, is an error, so a
@@ -21,6 +20,7 @@ COLOUR_KEYS = ["bg", "surface-1", "surface-2", "surface-3", "overlay", "border",
                "text-3", "accent", "accent-weak", "on-accent", "mod", "play", "rec", "warn", "playhead"]
 DARK_ONLY = ["meter-low", "meter-mid", "meter-high"]
 TEXT_STYLES = ["caption", "label", "body", "body-strong", "title", "value-s", "value", "value-l", "display"]
+APP_TEXT_STYLES = ["deck-title"]
 RADII = ["xs", "s", "m", "l", "pill"]
 MOTION = ["instant", "fast", "base", "slow", "meter-release", "peak-hold", "pad-flash", "blink-slow", "blink-fast"]
 SIZES = ["hit-min", "icon", "icon-s", "focus-ring-offset", "status-row", "context-bar", "knob-strip", "rail"]
@@ -79,10 +79,17 @@ def shadows(value: str, where: str) -> list:
     return out
 
 
-def add_app_palettes(t: dict, path: pathlib.Path) -> None:
-    """Add the colour palettes of an app-owned token file to the spec tokens, refusing to replace a spec palette."""
+def add_app_tokens(t: dict, path: pathlib.Path) -> None:
+    """Add the app styles and palettes without replacing spec entries."""
     app = json.loads(path.read_text(encoding="utf-8"))
-    check_known(app, ["color"], f"{path.name} top-level")
+    check_known(app, ["color", "type"], f"{path.name} top-level")
+    extra = app.get("type", {})
+    check_known(extra, APP_TEXT_STYLES, f"{path.name} type")
+    styles = t["font"]["style"]
+    for name, style in extra.items():
+        if name in styles:
+            raise SystemExit(f"tokens: {path.name} redefines font.style.{name}")
+        styles[name] = style
     colour = need(t, "color", "")
     for name, palette in need(app, "color", path.name).items():
         if name.startswith("$"):
@@ -97,7 +104,7 @@ def main() -> int:
     src, dst = map(pathlib.Path, sys.argv[1:3])
     t = json.loads(src.read_text(encoding="utf-8"))
     for extra in sys.argv[3:]:
-        add_app_palettes(t, pathlib.Path(extra))
+        add_app_tokens(t, pathlib.Path(extra))
     check_known(t, GROUPS, "top-level")
     check_known(need(t, "color", ""), COLOUR_GROUPS + list(APP_PALETTES), "color")
     check_known(need(t, "font", ""), FONT_GROUPS, "font")
@@ -131,10 +138,11 @@ def main() -> int:
         lines.append(f"    {{{argb(e['$value'])}, {argb(e['dim'])}, {e['hue']}}}, // track {i}")
     lines += ["};", ""]
     styles = need(need(t, "font", ""), "style", "font")
-    check_known(styles, TEXT_STYLES, "font.style")
+    order = TEXT_STYLES + APP_TEXT_STYLES
+    check_known(styles, order, "font.style")
     lines += ["struct TextStyle", "{", "    float size, line;", "    int weight;", "    float tracking;",
               "    bool upper, tabular;", "};"]
-    for name in TEXT_STYLES:
+    for name in order:
         s = need(styles, name, "font.style")
         lines.append(f"inline constexpr TextStyle {ident(name)} {{{s['size']}.0f, {s['line']}.0f, {s['weight']}, "
                      f"{float(s.get('tracking', 0.0))}f, {str(s.get('case') == 'upper').lower()}, "

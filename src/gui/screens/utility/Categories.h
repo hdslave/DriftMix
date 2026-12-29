@@ -23,7 +23,7 @@ struct Category
 inline constexpr Category kCategories[] = {
     {"utility.playback", "DECKS", "Load lock, preview, MIDI seq", glyph::Kind::Play},
     {"utility.sync", "SYNC", "Clock, Pro DJ Link", glyph::Kind::Sync},
-    {"utility.audio", "AUDIO", "Routing, DriftNet", glyph::Kind::Speaker},
+    {"utility.audio", "AUDIO", "Mixer mode, DriftNet", glyph::Kind::Speaker},
     {"utility.midi", "MIDI", "Ports, channels, controllers", glyph::Kind::Midi},
     {"utility.pads", "PADS & STRIP", "Deck pads, touch strip", glyph::Kind::Pads},
     {"utility.display", "DISPLAY", "Theme, meters, touch", glyph::Kind::Display},

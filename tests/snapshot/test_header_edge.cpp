@@ -28,6 +28,7 @@ void tap(snapshot::ShellFixture& fx, float x, float y)
     fx.settle();
 }
 
+constexpr float performanceTop = 31 * gui::touch::kToCanvas;
 // Where the breadcrumb's first word and the first key's face start in the settled frame (-1: not found).
 struct Edges
 {
@@ -86,10 +87,11 @@ TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snap
             fx.shell->state().skin = skin;
             if (stockPlaces != "home")
                 REQUIRE(fx.shell->open(stockPlaces));
-            const auto e = edges(fx.settle(), 58);
-            CHECK(e.crumb == 29);
-            CHECK(e.key == 29);
-            tap(fx, 20, keyMidY); // left of the key: nothing
+            const bool performance = stockPlaces != "trackSetting";
+            const auto e = edges(fx.settle(), performance ? performanceTop : gui::layout::ctlY);
+            CHECK(e.crumb == (performance ? 16 : 29));
+            CHECK(e.key == e.crumb);
+            tap(fx, performance ? 14 : 20, keyMidY); // left of the key: nothing
             CHECK(fx.shell->current().id == (stockPlaces == "mixer" ? "home" : stockPlaces));
             tap(fx, 40, keyMidY); // PROJECT
             CHECK(fx.shell->current().id == "project");
@@ -100,7 +102,7 @@ TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snap
             snapshot::ShellFixture fx;
             fx.shell->state().skin = skin;
             REQUIRE(fx.shell->open(atMargin));
-            const auto e = edges(fx.settle(), 58);
+            const auto e = edges(fx.settle(), atMargin == "sceneManager" ? gui::layout::ctlY : performanceTop);
             CHECK(e.crumb == gui::layout::breadcrumbX);
             CHECK(e.key == gui::layout::slotA.x);
             tap(fx, 20, keyMidY); // inside the key now: performance pages have BACK
@@ -131,10 +133,10 @@ TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and relea
             fx.shell->home();
             if (screen != "home")
                 REQUIRE(fx.shell->open(screen));
-            CHECK(edges(fx.settle(), gui::layout::ctlY).key == 29);
-            tap(fx, 20, 97);
+            CHECK(edges(fx.settle(), performanceTop).key == 16);
+            tap(fx, 14, 97);
             CHECK(fx.shell->current().id == "home");
-            tap(fx, 40, 97);
+            tap(fx, 16, 97);
             CHECK(fx.shell->current().id == "project");
         }
     }
@@ -175,8 +177,8 @@ TEST_CASE("snapshot.header: NOIR opens Scene from its left edge and keeps the ga
     fx.shell->state().skin = gui::theme::Skin::Noir;
     fx.values.set("ui.touchRelease", 0, GENERATE(0.0f, 1.0f));
     fx.settle();
-    // The same tap is on the clock on HOME and in the gap to the left of Scene in TRACK SETTING.
-    tap(fx, 367, 97);
+    // The performance header has its own CLOCK hit area.
+    tap(fx, 284, 97);
     REQUIRE(fx.shell->current().id == "mixer.sync");
     fx.shell->back();
     REQUIRE(fx.shell->current().id == "home");

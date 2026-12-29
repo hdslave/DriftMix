@@ -23,6 +23,7 @@
 #include "platform/shared/input/QueuedPanel.h"
 #include "platform/shared/midi/LoopbackMidi.h"
 
+#include "base/XyTracks.h"
 #include "base/threads/ThreadMap.h"
 #include "base/os/Memory.h"
 #include "domain/FxEdits.h"
@@ -34,6 +35,7 @@
 #include "gui/core/Shell.h"
 #include "gui/core/Layout.h"
 #include "gui/widgets/BarCounter.h"
+#include "gui/widgets/ContextBar.h"
 #include "gui/core/Touch.h"
 #include "gui/widgets/BrowseScroll.h"
 #include "gui/screens/browse/BrowseView.h"
@@ -42,6 +44,7 @@
 #include "gui/screens/utility/SongDataView.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/utility/UtilityView.h"
+#include "gui/screens/xfader/XfaderView.h"
 #include "model/Project.h"
 #include "services/decks/SongScan.h"
 #include "services/store/ModelCodec.h"
@@ -121,6 +124,46 @@ fs::path folder(const char* name)
     writeTone(lib / "Samples" / "three.wav", 132300, 440);
     std::ofstream(lib / "Samples" / "broken.wav", std::ios::binary) << "RIFF____WAVE, or so it says";
     return lib;
+}
+
+void checkConsoleEdges(const platform::shared::MemorySurface& screen)
+{
+    const auto headerKey = [&](int first, int last) {
+        CAPTURE(first, last);
+        const auto bg = screen.pixel(0, 55);
+        CHECK(screen.pixel(first - 1, 55) == bg);
+        CHECK(screen.pixel(first, 55) != bg);
+        CHECK(screen.pixel(last, 55) != bg);
+        CHECK(screen.pixel(last + 1, 55) == bg);
+    };
+    headerKey(10, 84);
+    headerKey(90, 208);
+    headerKey(214, 339);
+    headerKey(345, 434);
+    for (int i = 0; i < 5; ++i)
+        headerKey(440 + 71 * i, 505 + 71 * i); // decks 1–4 and Utility
+    // Decks and the action keys below them have matching physical edges.
+    for (int left : {10, 206, 403, 599})
+    {
+        CAPTURE(left);
+        for (int y : {111, 365})
+        {
+            CAPTURE(y);
+            const auto background = screen.pixel(0, y);
+            CHECK(screen.pixel(left - 1, y) == background);
+            CHECK(screen.pixel(left, y) != background);
+            CHECK(screen.pixel(left + 190, y) != background);
+            CHECK(screen.pixel(left + 191, y) == background);
+        }
+        // Both rows divide the 132-pixel lane equally, without a dot at the crossing.
+        const auto rule = screen.pixel(left + 100, 282);
+        for (int y : {224, 281, 282, 330})
+        {
+            CAPTURE(y);
+            CHECK(screen.pixel(left + 124, y) == rule);
+            CHECK(screen.pixel(left + 125, y) == rule);
+        }
+    }
 }
 
 struct Rig
@@ -1655,34 +1698,39 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
         return drew("Atlas") && drew("Cascade") && drew("Northern Lights") && drew("four");
     }));
     capture("channel-eq"); // load the actual 800 x 480 glyph atlas before checking title fit
+    checkConsoleEdges(display);
     frame();
+    constexpr std::array<float, 4> deckLeft{10, 206, 403, 599};
     int covers = 0, labels = 0, titles = 0;
     for (const auto& cmd : dl.commands())
     {
         const auto& r = cmd.rect;
-        if (cmd.op == gui::DrawCmd::Op::Image && r.y == 152)
+        if (cmd.op == gui::DrawCmd::Op::Image && r.y == Catch::Approx(91 * gui::touch::kToCanvas))
         {
             REQUIRE(cmd.image);
             CHECK(cmd.image->width == base::SongInfo::kSize);
-            CHECK(r.x == 16 + 314 * static_cast<float>(covers));
+            CHECK(r.x == deckLeft.at(covers) * gui::touch::kToCanvas);
             CHECK(r.w == r.h);
             CHECK(r.w == 72);
             ++covers;
         }
-        if (cmd.op != gui::DrawCmd::Op::Text || r.y < 152 || r.y >= 220)
+        if (cmd.op != gui::DrawCmd::Op::Text || r.y < 145 || r.y >= 217)
             continue;
-        if (dl.textOf(cmd).starts_with("DECK "))
+        CHECK_FALSE(dl.textOf(cmd).starts_with("DECK "));
+        if (dl.textOf(cmd).size() == 1 && dl.textOf(cmd) != "A" && dl.textOf(cmd) != "B")
         {
-            CHECK(gui::baseTextStyle(cmd.style) == gui::TextStyleId::Caption);
+            REQUIRE(labels < base::kDecks);
+            CHECK(dl.textOf(cmd).front() == '1' + labels);
+            CHECK(gui::baseTextStyle(cmd.style) == gui::TextStyleId::Value);
             ++labels;
         }
         else if (cmd.textClip.active())
         {
-            const float x = 16 + 314 * static_cast<float>(titles);
-            const auto style = dl.textOf(cmd) == "Northern Lights" ? gui::TextStyleId::ValueS : gui::TextStyleId::Title;
+            const float x = deckLeft.at(titles) * gui::touch::kToCanvas;
+            const auto style = dl.textOf(cmd) == "Northern Lights" ? gui::TextStyleId::Title : gui::TextStyleId::DeckTitle;
             CHECK(gui::baseTextStyle(cmd.style) == style);
             CHECK(cmd.textClip.left == x + (titles < 3 ? 77 : 8));
-            CHECK(cmd.textClip.right < x + 218);
+            CHECK(cmd.textClip.right < x + 138 * gui::touch::kToCanvas);
             ++titles;
         }
     }
@@ -1734,6 +1782,37 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
         shift(false);
         frame();
     }
+
+    // Keep the first channel's EQ in view after selecting another one. Exercise
+    // both limits and a single half-step, with playing and paused channels together.
+    shell.values().set(keys[0], shell.state().trackScope(2), -15);
+    shell.values().set(keys[1], shell.state().trackScope(3), 0.5f);
+    shell.values().set(keys[2], shell.state().trackScope(4), 15);
+    for (int t : {0, 2})
+        rig.decks->setPlaying(0, t, true);
+    rig.run(48);
+    REQUIRE(rig.status(0).playing);
+    REQUIRE(rig.status(2).playing);
+    capture("console-eq");
+    constexpr int eqY = 212;
+    const auto rail = display.pixel(80, eqY); // neutral portion of deck 1 LOW
+    constexpr int widths[4][3] = {{-7, 2, 3}, {-17, 0, 0}, {0, 1, 0}, {0, 0, 17}};
+    for (int t = 0; t < base::kDecks; ++t)
+        for (int band = 0; band < 3; ++band)
+        {
+            CAPTURE(t, band);
+            const int x = static_cast<int>(deckLeft[t]) + 81 + 44 * band;
+            const int width = widths[t][band];
+            const auto centre = display.pixel(x, eqY);
+            CHECK(centre != rail);
+            CHECK(display.pixel(x, eqY - 4) == centre);
+            CHECK(display.pixel(x, eqY + 3) == centre);
+            for (int n = 1; n <= 17; ++n)
+            {
+                CHECK((display.pixel(x - 1 - n, eqY) != rail) == (n <= -width));
+                CHECK((display.pixel(x + n, eqY) != rail) == (n <= width));
+            }
+        }
 }
 
 TEST_CASE("DriftMix console recalls the filter group and ignores a legacy arrangement", "[driftmix]")
@@ -2188,8 +2267,8 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
         draw();
     };
     capture("home", "empty");
-    CHECK(drew("BROWSE"));
-    tap(1175, 77);
+    CHECK(drew("LOAD"));
+    tap(1216, 77);
     REQUIRE(shell.current().id == "utility");
     capture("utility", "settings");
     CHECK(drew("HP / LINK CUE"));
@@ -2211,6 +2290,11 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
         const auto id = "utility." + std::string(pages[i]);
         REQUIRE(shell.current().id == id);
         capture(id, ("settings-" + std::string(pages[i])).c_str());
+        if (pages[i] == "audio")
+        {
+            CHECK(drew("MIXER MODE"));
+            CHECK(drew("INTERNAL"));
+        }
         if (pages[i] == "pads")
         {
             CHECK(drew("SELECT ONLY"));
@@ -2291,7 +2375,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     REQUIRE(shell.open("home"));
     shell.selectTrack(2);
     draw();
-    tap(163, 515);
+    tap(269, 175); // LOAD on an empty deck
     REQUIRE(shell.current().id == "track.browse");
     CHECK(shell.state().selectedTrack == 1);
     REQUIRE(drew("LOAD DECK"));
@@ -2605,7 +2689,7 @@ TEST_CASE("DriftMix console restarts only the selected long title and follows th
             if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == title)
             {
                 ++count;
-                CHECK(gui::baseTextStyle(c.style) == gui::TextStyleId::ValueS);
+                CHECK(gui::baseTextStyle(c.style) == gui::TextStyleId::Title);
                 CHECK(c.textClip.active());
                 CHECK(c.marquee == (count == selected));
                 CHECK((c.scrollPixels > 0) == (moving && count == selected));
@@ -2634,6 +2718,8 @@ TEST_CASE("DriftMix console restarts only the selected long title and follows th
     REQUIRE(feed.deckBeats > 4);
     host->surface().frame(now, &feed);
     CHECK(shell.state().clockBar == 1);
+    constexpr float px = gui::touch::kToCanvas;
+    constexpr gui::RectF performanceTempo{90 * px, 31 * px, 119 * px, 52 * px};
     for (int bars : {4, 8})
     {
         shell.values().set("seq.barMode", 0, bars == 4 ? 0.0f : 1.0f);
@@ -2667,7 +2753,7 @@ TEST_CASE("DriftMix console restarts only the selected long title and follows th
                 CHECK(state.mode == (active ? L::On : L::Dim));
                 CHECK(reduced[lamp].mode == (active ? L::On : L::Off));
                 CHECK(state.rgb == (i < 4 ? surface::lampcolour::green : surface::lampcolour::blue));
-                const auto rect = gui::BarCounter::cell(gui::layout::menuTempo, bars, index);
+                const auto rect = gui::BarCounter::cell(performanceTempo, bars, index);
                 for (const auto& c : dl.commands())
                 {
                     if (c.op != gui::DrawCmd::Op::Fill || c.rect.x != rect.x || c.rect.y != rect.y)
@@ -2694,6 +2780,170 @@ TEST_CASE("DriftMix console restarts only the selected long title and follows th
     feed.syncLost = true;
     host->surface().frame(now += 50, &feed);
     CHECK(shell.state().clockBar == -1);
+}
+
+TEST_CASE("DriftMix console combines held deck and routed master XY without latching previews", "[driftmix][xyfx]")
+{
+    Rig rig("driftmix-xy-lights");
+    int art = 0;
+    for (const auto* name : {"one.wav", "two.wav", "three.wav", "four.wav"})
+        tagTone(rig.lib / "Samples" / name, art++);
+    rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}});
+    for (int i = 0; i < base::kDecks; ++i)
+        REQUIRE(rig.ready(i));
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    app::AppContext context;
+    context.settings = &settings;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                               fs::path {}, context);
+    auto& shell = host->shell();
+    platform::shared::MemorySurface screen({800, 480});
+    double now = 1000;
+    const auto draw = [&] {
+        rig.run(12);
+        host->frame(screen, now += 75);
+    };
+    gui::DrawList dl;
+    const auto lights = [&](unsigned deck, unsigned master) {
+        draw();
+        draw();
+        CAPTURE(deck, master);
+        CHECK(rig.engine.feed().deckXyHeld == deck);
+        CHECK(rig.engine.feed().masterXyHeld == master);
+        CHECK(shell.feeds().deckXyHeld() == deck);
+        CHECK(shell.feeds().masterXyHeld() == master);
+        dl.clear();
+        shell.frame(dl, now += 50);
+        unsigned shown = 0;
+        const auto& palette = gui::tokens::classic;
+        for (const auto& c : dl.commands())
+        {
+            if (c.op != gui::DrawCmd::Op::Text || c.rect.y > 180)
+                continue;
+            const auto text = dl.textOf(c);
+            if (text != "XY" && text != "X" && text != "Y")
+                continue;
+            const int col = static_cast<int>(c.rect.x / 320);
+            REQUIRE(col >= 0);
+            REQUIRE(col < base::kDecks);
+            const auto bit = 1u << col;
+            if (gui::baseTextStyle(c.style) == gui::TextStyleId::Label)
+            {
+                // Sample both halves, clear of the lettering and rounded corners.
+                const int x = static_cast<int>(c.rect.x / gui::touch::kToCanvas);
+                CHECK((screen.pixel(x - 5, 97) & 0xffffffu) == ((deck & bit ? palette.play : palette.warn) & 0xffffffu));
+                CHECK((screen.pixel(x + 5, 97) & 0xffffffu) == ((master & bit ? palette.warn : palette.play) & 0xffffffu));
+            }
+            else
+            {
+                CHECK(c.argb == ((deck & bit) && text != "Y" ? palette.play : palette.warn));
+                if (text == "Y")
+                    continue;
+            }
+            CHECK((shown & bit) == 0);
+            shown |= bit;
+        }
+        CHECK(shown == (deck | master));
+    };
+    REQUIRE(shell.open("home"));
+    for (int i = 0; i < 6; ++i)
+        draw();
+    // Artwork leaves the least room between the transport, XY and the fader side.
+    REQUIRE(rig.wait([&] {
+        const auto* overview = shell.viewAs<gui::screens::DeckOverview>(gui::screens::kDeckOverview);
+        return overview && std::ranges::all_of(*overview, [](const auto& d) {
+            return d.song && d.song->cover.pixels;
+        });
+    }));
+    for (int i = 0; i < base::kDecks; ++i)
+        rig.decks->setPlaying(0, i, true);
+    auto& values = shell.values();
+    auto* first = rig.decks->pad(0, 0);
+    REQUIRE(first);
+    first->set("deck.xy.hold", 0, 1);
+    values.set("xy.tracks", 0, 0b0100);
+    values.set("xy.hold", 0, 1);
+    lights(0, 0); // arming HOLD alone does not turn an effect on
+    first->set("deck.xy.x", 0, 0.7f);
+    values.set("xy.y", 0, 0.6f);
+    lights(0, 0); // momentary encoder previews
+    rig.decks->touchPad(0, 0, true);
+    lights(1, 0);
+    rig.decks->touchPad(0, 0, false);
+    shell.selectTrack(2);
+    lights(1, 0);
+    values.set("xy.touch", 0, 1);
+    lights(1, 0b0100);
+    values.set("xy.touch", 0, 0);
+    lights(1, 0b0100);
+    auto* fourth = rig.decks->pad(0, 3);
+    REQUIRE(fourth);
+    fourth->set("deck.xy.hold", 0, 1);
+    rig.decks->touchPad(0, 3, true);
+    values.set("xy.tracks", 0, 0b1100);
+    lights(0b1001, 0b1100);
+    rig.decks->touchPad(0, 3, false);
+    lights(0b1001, 0b1100);
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-console-xy.ppm"));
+    values.set("xf.enabled", 0, 0);
+    lights(0b1001, 0b1100);
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-console-xy-thru.ppm"));
+    fourth->set("deck.xy.hold", 0, 0);
+    lights(1, 0b1100);
+    values.set("xf.enabled", 0, 1);
+    values.set("xy.bypass", 0, 1);
+    lights(1, 0);
+    values.set("xy.bypass", 0, 0);
+    values.set("xy.tracks", 0, 0b1001);
+    lights(1, 0b1001);
+    first->set("deck.xy.hold", 0, 0);
+    lights(0, 0b1001); // channel one is still held by MASTER XY
+    values.set("xy.tracks", 0, base::xy::kGroupB);
+    lights(0, 0b1100);
+    const auto* xf = shell.viewAs<gui::screens::XfaderView>(gui::screens::kXfaderView);
+    REQUIRE(xf);
+    REQUIRE(xf->toggle);
+    xf->toggle(1);
+    lights(0, 0b1110);
+    values.set("xy.tracks", 0, base::xy::kGroupA);
+    lights(0, 1);
+    values.set("xy.tracks", 0, base::xy::kOutput);
+    lights(0, 0); // full mix is not a channel assignment
+    values.set("xy.tracks", 0, 0b1010);
+    lights(0, 0b1010);
+    values.set("xy.hold", 0, 0);
+    lights(0, 0);
+}
+
+TEST_CASE("DriftMix console header uses the visible edges for its touch targets", "[driftmix]")
+{
+    using Bar = gui::ContextBar;
+    Bar bar;
+    gui::ContextBarModel model;
+    model.performance = true;
+    bar.set(model);
+    const auto at = [&](int x) { return bar.hit(static_cast<float>(x) * gui::touch::kToCanvas, 88); };
+    CHECK(at(154) == Bar::Bpm);
+    CHECK(at(155) == Bar::SyncSource);
+    CHECK(at(208) == Bar::SyncSource);
+    CHECK(at(209) == Bar::None);
+    CHECK(at(214) == Bar::Crossfader);
+    CHECK(at(339) == Bar::Crossfader);
+    CHECK(at(340) == Bar::None);
+    CHECK(at(345) == Bar::Headphones);
+    CHECK(at(434) == Bar::Headphones);
+    CHECK(at(435) == Bar::None);
+    for (int i = 0; i < 5; ++i)
+    {
+        const int x = 440 + 71 * i;
+        CHECK(at(x - 1) == Bar::None);
+        CHECK(at(x) == Bar::Menu0 + i);
+        CHECK(at(x + 65) == Bar::Menu0 + i);
+        CHECK(at(x + 66) == Bar::None);
+    }
 }
 
 TEST_CASE("DriftMix console controls address the touched deck and the selected bus", "[driftmix]")
@@ -2733,30 +2983,78 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     };
     REQUIRE(shell.open("home"));
     draw();
-    CHECK(drew("DECK 4"));
+    CHECK_FALSE(drew("DECK 4"));
     CHECK_FALSE(drew("DECK 5"));
     CHECK_FALSE(drew("SCENE"));
     CHECK_FALSE(drew("PATTERN"));
     CHECK_FALSE(drew("BAR:BEAT:STEP"));
     CHECK(drew("CLOCK"));
     CHECK(drew("XFADER"));
-    tap(1260, 156); // top right of deck 4
+    const auto checkSides = [&](std::string_view expected) {
+        std::string sides;
+        for (const auto& cmd : dl.commands())
+        {
+            if (cmd.op != gui::DrawCmd::Op::Text || cmd.rect.y < 145 || cmd.rect.y >= 179)
+                continue;
+            const auto text = dl.textOf(cmd);
+            if (text != "A" && text != "B")
+                continue;
+            CHECK(gui::baseTextStyle(cmd.style) == gui::TextStyleId::Title);
+            sides += text;
+            CHECK(std::ranges::any_of(dl.commands(), [&](const auto& legend) {
+                return legend.op == gui::DrawCmd::Op::Text && legend.rect.y < 145 &&
+                       dl.textOf(legend) == text && legend.argb == cmd.argb;
+            }));
+        }
+        CHECK(sides == expected);
+    };
+    checkSides("AABB");
+    const auto* xf = shell.viewAs<gui::screens::XfaderView>(gui::screens::kXfaderView);
+    REQUIRE(xf);
+    REQUIRE(xf->toggle);
+    xf->toggle(1);
+    draw();
+    checkSides("ABBB");
+    xf->toggle(1);
+    draw();
+    const auto tapRow = [&](float x, int row) { tap(x, static_cast<float>(row) * gui::touch::kToCanvas); };
+    // The performance keys occupy rows 31 through 82. Both margins are inert.
+    tapRow(485, 30);
+    REQUIRE(shell.current().id == "home");
+    tapRow(485, 83);
+    REQUIRE(shell.current().id == "home");
+    tapRow(14, 59); // outside the left edge of deck 1
+    REQUIRE(shell.current().id == "home");
+    tapRow(16, 59); // PROJECT starts flush with deck 1
+    REQUIRE(shell.current().id == "project");
+    tapRow(24, 31); // BACK uses the same full-width key
+    REQUIRE(shell.current().id == "home");
+    tapRow(1216, 31);
+    REQUIRE(shell.current().id == "utility");
+    tapRow(70, 82);
+    REQUIRE(shell.current().id == "home");
+    tapRow(1008, 31);
+    REQUIRE(shell.current().id == "track.browse");
+    CHECK(shell.state().selectedTrack == 3);
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(1260, 148); // top right of deck 4, above the old LOAD edge
     REQUIRE(shell.current().id == "track.browse");
     CHECK(shell.state().selectedTrack == 4);
     REQUIRE(shell.open("home"));
     draw();
-    tap(549, 184); // deck 2, inside the widened left edge of LOAD
+    tapRow(344 * gui::touch::kToCanvas, 110); // first column of LOAD on deck 2
     REQUIRE(shell.current().id == "track.browse");
     CHECK(shell.state().selectedTrack == 2);
     REQUIRE(shell.open("home"));
     shell.selectTrack(1);
     draw();
-    tap(485, 90);
+    tapRow(485, 31);
     REQUIRE(shell.current().id == "xfader");
     CHECK(drew("4 BEATS"));
-    tap(660, 94);
+    tapRow(660, 31);
     REQUIRE(shell.current().id == "mixer.cue");
-    tap(330, 90);
+    tapRow(278, 31);
     REQUIRE(shell.current().id == "mixer.sync");
     REQUIRE(shell.open("home"));
     draw();
@@ -2764,34 +3062,70 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     for (int i = 0; i < base::kDecks; ++i)
         REQUIRE(rig.ready(i));
     draw();
-    tap(165, 356);
-    CHECK(rig.engine.engine().cueSelection().pads == 1);
-    tap(165, 356);
+    // All eight meters start two pixels below the waveform peaks and keep their lower edge.
+    CHECK(std::ranges::count_if(dl.commands(), [](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Fill && c.rect.w == 7 && c.rect.h == Catch::Approx(321.0f) &&
+               c.rect.y == Catch::Approx(227.8f) && c.rect.bottom() == Catch::Approx(548.8f);
+    }) == 2 * base::kDecks);
+    // Check the adjacent pixels on both sides of each shared button edge.
+    tapRow(165, 218); // EQ is a readout, not part of HP CUE
     CHECK(rig.engine.engine().cueSelection().pads == 0);
-    const auto bars = [&] {
-        return std::ranges::count_if(dl.commands(), [](const auto& c) {
-            return c.op == gui::DrawCmd::Op::Fill && c.rect.x > 150 && c.rect.x < 190 &&
-                   c.rect.y > 475 && c.rect.y < 482 && c.rect.w > 13 && c.rect.w < 14 && c.rect.h >= 50;
-        });
-    };
-    CHECK(bars() == 0);
-    tap(319, 550); // bottom right is SYNC, not PLAY or the neighbouring fader
+    tapRow(165, 219);
+    CHECK(rig.engine.engine().cueSelection().pads == 1);
+    tapRow(134 * gui::touch::kToCanvas, 281); // bottom right of HP CUE
+    CHECK(rig.engine.engine().cueSelection().pads == 0);
+    tapRow(134 * gui::touch::kToCanvas, 282); // top right of FX
+    REQUIRE(shell.current().id == "mixer.busFx");
+    REQUIRE(shell.open("home"));
+    draw();
+    CHECK_FALSE(rig.status(0).playing);
+    tapRow(319, 282); // top right of SYNC
     CHECK(rig.track(0, 0).deck.sync);
     CHECK_FALSE(rig.status(0).playing);
-    tap(319, 550);
+    tapRow(135 * gui::touch::kToCanvas, 344); // bottom left of SYNC
     CHECK_FALSE(rig.track(0, 0).deck.sync);
-    tap(205, 488); // inside the larger play target, clear of SYNC
-    draw();
-    CHECK(rig.status(0).playing);
-    CHECK(bars() == 2);
-    tap(163, 550); // PLAY extends to the bottom edge
-    draw();
+    tapRow(163, 344); // former PLAY key now belongs to FX
+    REQUIRE(shell.current().id == "mixer.busFx");
     CHECK_FALSE(rig.status(0).playing);
+    REQUIRE(shell.open("home"));
+    draw();
+    const auto bars = [&] {
+        return std::ranges::count_if(dl.commands(), [](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x > 50 && c.rect.x < 90 &&
+                   c.rect.y > 151 && c.rect.y < 154 && c.rect.w == 6 && c.rect.h == 22;
+        });
+    };
+    const auto playing = [&] {
+        return std::ranges::any_of(dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fills && c.rect.y > 145 && c.rect.y < 179 && c.rect.x < 100 &&
+                   c.rect.w == Catch::Approx(12 * gui::touch::kToCanvas) &&
+                   std::ceil(c.rect.h / gui::touch::kToCanvas) == 13;
+        });
+    };
+    const auto press = [&](hal::Control key) {
+        host.control({hal::ControlEvent::Kind::Press, key, 100}, ++now);
+        host.control({hal::ControlEvent::Kind::Release, key, 0}, ++now);
+        draw();
+    };
+    draw(); // HOME has finished fading in, including the pause bars.
+    CHECK(bars() == 2);
+    CHECK_FALSE(playing());
+    press(hal::Control::Play);
+    CHECK(rig.status(0).playing);
+    CHECK(playing());
     CHECK(bars() == 0);
+    press(hal::Control::Stop);
+    CHECK_FALSE(rig.status(0).playing);
+    CHECK_FALSE(playing());
+    CHECK(bars() == 2);
     CHECK_FALSE(drew("MUTE"));
     CHECK(drew("FILTER"));
     CHECK(drew("FX"));
     CHECK(drew("MASTER XY"));
+    CHECK(drew("4 WAVES"));
+    CHECK_FALSE(drew("2 WAVES"));
+    CHECK_FALSE(drew("INTERNAL"));
+    CHECK_FALSE(drew("EXTERNAL"));
     const auto volume = [&](int t) { return shell.values().get("track.volume", shell.state().trackScope(t)); };
     const auto drag = [&](float x, float a, float b) {
         finger(hal::TouchEvent::Kind::Down, x, a);
@@ -2799,13 +3133,13 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
         finger(hal::TouchEvent::Kind::Up, x, b);
         draw();
     };
-    tap(20, 550); // lower-left corner is part of the fader
+    tap(20, 551); // lower-left corner is part of the fader
     CHECK(volume(1) == 0);
-    tap(56, 240);
+    tap(56, 233);
     CHECK(volume(1) == 127);
-    drag(56, 300, 463);
+    drag(56, 300, 460);
     CHECK(volume(1) == Catch::Approx(32).margin(1));
-    tap(375, 388); // select and set the next fader in one press
+    tap(375, 382); // select and set the next fader in one press
     CHECK(volume(2) == Catch::Approx(64).margin(1));
     CHECK(shell.state().selectedTrack == 2);
     tap(455, 300);
@@ -2847,22 +3181,35 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     draw();
     CHECK(rig.track(0, 0).type == model::TrackType::Sample);
     CHECK(drew("SMPL 1"));
+    CHECK(drew("EDIT SAMPLE"));
+    tap(194, 257);
+    REQUIRE(shell.current().id == "track.menu");
+    REQUIRE(shell.open("home"));
+    draw();
     shell.values().set("track.type", scope, 4);
     draw();
     CHECK(rig.track(0, 0).type == model::TrackType::Plugin);
     CHECK(drew("PLUG 1"));
+    CHECK(drew("EDIT PLUGIN"));
+    tap(265, 505); // SEQ replaces SYNC on an instrument
+    REQUIRE(shell.current().id == "track.sequence");
+    REQUIRE(shell.open("home"));
+    draw();
     shell.values().set("track.type", scope, 5);
     REQUIRE(rig.ready(0));
     CHECK(rig.track(0, 0).deck.song == songId);
     draw();
-    tap(80, 600);
+    tap(80, 557); // previously inside the fader, now clear space above SOURCE
+    CHECK_FALSE(shell.popupOpen());
+    CHECK(volume(1) == Catch::Approx(32).margin(1));
+    tap(80, 564); // newly exposed top of SOURCE
     REQUIRE(shell.popupOpen());
     shell.back();
     draw();
     REQUIRE(shell.current().id == "home");
     CHECK(volume(1) == Catch::Approx(32).margin(1));
     tap(375, 300);
-    drag(375, 300, 463);
+    drag(375, 300, 460);
     CHECK(volume(2) == Catch::Approx(32).margin(1));
     drag(375, 461, 169);
     CHECK(volume(2) == 127);
@@ -2876,10 +3223,8 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     tap(1105, 355);
     const auto& afs = rig.engine.engine().analogFilter();
     CHECK_FALSE(shell.command({"mixer.filter", 16}));
-    tap(216, 356); // gap between HP CUE and FILTER on channel 1
     CHECK(afs.route() == engine::afs::Route::Master);
-    CHECK(rig.engine.engine().cueSelection().pads == 8);
-    tap(319, 356); // right edge of FILTER
+    tapRow(135 * gui::touch::kToCanvas, 219); // first column of FILTER
     CHECK(rig.engine.engine().cueSelection().pads == 8);
     rig.run(6);
     CHECK(afs.track() == 0);
@@ -2897,8 +3242,12 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     REQUIRE(rig.bus.redo());
     rig.run(8);
     REQUIRE(afs.deckGroup() == 5);
-    tap(1060, 600);
+    REQUIRE(shell.open("utility.audio"));
+    draw();
+    REQUIRE(drew("MIXER MODE"));
+    tap(850, 250); // grouped filter needs the internal mixer
     CHECK(shell.values().get("routing.assign", 0) == 0);
+    CHECK(drew("INTERNAL"));
     REQUIRE(shell.open("home"));
     draw();
     tap(265, 356);
@@ -2909,7 +3258,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     rig.run(8);
     CHECK_FALSE(afs.active());
     CHECK(afs.route() == engine::afs::Route::Master);
-    tap(790, 420); // left half of the full-width FX target
+    tapRow(790, 282); // top of FX on deck 3
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Track);
     CHECK(shell.state().selectedTrack == 3);
@@ -2920,7 +3269,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     shell.values().set("xy.output", 0, 1);
     shell.values().set("xy.tracks", 0, 3);
     shell.values().set("xy.bypass", 0, 1);
-    tap(696, 595);
+    tap(874, 595);
     REQUIRE(shell.current().id == "xyfx");
     CHECK(shell.values().get("xy.output", 0) == 1);
     CHECK(shell.values().get("xy.tracks", 0) == 3);
@@ -2930,15 +3279,30 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK_FALSE(drew("SCENE"));
     REQUIRE(shell.open("mixer"));
     draw();
-    tap(696, 595);
+    tap(874, 595);
     REQUIRE(shell.current().id == "xyfx");
     CHECK(shell.values().get("xy.output", 0) == 1);
     CHECK(shell.values().get("xy.tracks", 0) == 3);
     CHECK(shell.values().get("xy.bypass", 0) == 1);
     REQUIRE(shell.open("mixer"));
     draw();
-    tap(1060, 600);
+    tap(1216, 85); // gear
+    REQUIRE(shell.current().id == "utility");
+    tap(802, 340); // AUDIO
+    REQUIRE(shell.current().id == "utility.audio");
+    REQUIRE(drew("MIXER MODE"));
+    tap(850, 250);
     CHECK(drew("EXTERNAL"));
+    CHECK(shell.values().get("routing.assign", 0) == 1);
+    tap(850, 250);
+    CHECK(drew("INTERNAL"));
+    CHECK(shell.values().get("routing.assign", 0) == 0);
+    tap(850, 250);
+    REQUIRE(shell.open("mixer"));
+    draw();
+    CHECK(drew("OUT 1-2"));
+    CHECK(drew("OUT 7-8"));
+    CHECK_FALSE(drew("EXTERNAL"));
     tap(265, 356);
     rig.run(6);
     REQUIRE(afs.track() == 0);
@@ -2955,7 +3319,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(rig.engine.engine().cueSelection().blend == base::CueSelection::kSplit);
     REQUIRE(shell.open("home"));
     draw();
-    tap(581, 600);
+    tap(720, 600);
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Master);
     tap(1120, 240);
@@ -2968,7 +3332,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Master);
     REQUIRE(shell.open("home"));
     draw();
-    tap(328, 600);
+    tap(405, 600);
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Send);
     CHECK(drew("CLOCK"));
@@ -3346,7 +3710,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     };
     REQUIRE(shell.open("home"));
     draw();
-    tap(825, 600);
+    tap(1030, 600);
     REQUIRE(shell.current().id == "waves.four");
     for (int i = 0; i < 4; ++i)
         tap(1090, 195 + 102.0f * static_cast<float>(i)); // SYNC
@@ -3381,6 +3745,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     for (int i = 0; i < 7; ++i)
         draw(); // include the full HOME transition
     REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-console-playing.ppm"));
+    checkConsoleEdges(screen);
     shell.values().set("seq.barMode", 0, 0);
     draw();
     REQUIRE(shell.state().maxBars == 4);
@@ -3443,8 +3808,15 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     shell.back();
     draw();
     REQUIRE(shell.current().id == "home");
-    tap(955, 600);
+    shell.state().shift = true;
+    tap(1030, 600); // SHIFT opens the other layout with the same key
+    shell.state().shift = false;
     REQUIRE(shell.current().id == "waves.two");
+    tap(90, 600);
+    REQUIRE(shell.current().id == "home");
+    tap(1030, 600); // remember the layout and pair across HOME
+    REQUIRE(shell.current().id == "waves.two");
+    CHECK(shell.state().wavePair == 1);
     tap(980, 295);
     CHECK(shell.current().id == "track.browse");
     CHECK(shell.state().selectedTrack == 1);
@@ -3487,13 +3859,19 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     CHECK(rig.left.back() == 0);
     CHECK_FALSE(shell.command({"mixer.line", 6, 100}));
     CHECK_FALSE(shell.command({"mixer.line", 5, 128}));
-    tap(445, 600);
+    tap(560, 600);
     REQUIRE(shell.current().id == "mixer.line");
     tap(1150, 295);
     REQUIRE(engine.lineInput().route == 5);
     for (int i = 0; i < 6; ++i)
         draw();
     REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-line.ppm"));
+    REQUIRE(shell.open("utility.audio"));
+    draw();
+    tap(850, 250); // 5 THRU cannot share the four output pairs
+    REQUIRE(shell.current().id == "mixer.line");
+    CHECK(engine.lineInput().route == 5);
+    CHECK(shell.values().get("routing.assign", 0) == 0);
     const auto l = rig.left.back(), r = rig.right.back();
     REQUIRE(l > 0.001f);
     CHECK(r == Catch::Approx(-l * 0.5f));
@@ -3537,7 +3915,11 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     CHECK_FALSE(rig.status(1).playing);
     CHECK(rig.status(1).position == parked);
     CHECK(rig.track(0, 1).deck.song == "song:two");
-    shell.selectTrack(2);
+    REQUIRE(shell.open("mixer"));
+    draw();
+    tap(580, 500); // LIVE on the replaced channel
+    REQUIRE(shell.current().id == "mixer.line");
+    CHECK(shell.state().selectedTrack == 2);
     CHECK_FALSE(shell.command({gui::screens::kDeckPlay}));
     for (auto key : {hal::Control::Play, hal::Control::Stop})
     {
@@ -3589,7 +3971,10 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     CHECK(engine.lineInput().route == 0);
     tap(150, 580);
     REQUIRE(shell.current().id == "home");
-    tap(1060, 600);
+    REQUIRE(shell.open("utility.audio"));
+    draw();
+    tap(850, 250);
+    CHECK(shell.values().get("routing.assign", 0) == 1);
     CHECK_FALSE(shell.command({"mixer.line", 5, 100}));
     CHECK(shell.command({"mixer.line", 3, 100}));
     rig.project({});

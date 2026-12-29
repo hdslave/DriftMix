@@ -44,6 +44,8 @@ public:
     // Read before the next render, after both audio partitions have joined. A playing deck
     // can supply its next quarter-note position for an internal transport start.
     virtual bool deckPlaying(double* /*startPpq*/) const noexcept { return false; }
+    // Sampled for the UI after both audio partitions have joined.
+    virtual bool deckPadHeld() const noexcept { return false; }
     // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones, a
     // muted track's at a scene switch): it lets go now, as in a last block (ctx: this block's context), ending what it
     // holds. Default: nothing to end.

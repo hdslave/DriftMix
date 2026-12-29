@@ -913,7 +913,22 @@ void Engine::publishFeed() noexcept
     feedAcc_.afsLoop = afs_.loopAvailable();
     feedAcc_.afsLooping = afs_.looping();
     feedAcc_.xyOutputs = outputs_.xyOutputs(outputs_.router().pendingMode());
-    feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && (xyFx_.engaged() || xyFx_.rolling());
+    const bool xyRouted = xyFx_.routedOutput() == xyFx_.output();
+    const bool xyEngaged = xyRouted && xyFx_.engaged();
+    feedAcc_.xyActive = xyEngaged || (xyRouted && xyFx_.rolling());
+    // FULL MIX has no individual assignment. Use the engine's resolved A/B or track mask,
+    // and keep knob previews, coasting marbles and release tails out of the HOLD lights.
+    const int targets = xyFx_.routedTracks();
+    feedAcc_.deckXyHeld = 0;
+    feedAcc_.masterXyHeld = xyEngaged && xyFx_.held() && targets > 0 ? static_cast<std::uint8_t>(targets) : 0;
+    for (int t = 0; t < base::kDecks; ++t)
+    {
+        if (sources_.type(t) != notes::TrackType::Deck || b_->lineAt(t + 1))
+            continue;
+        const auto* deck = sources_.instrument(t);
+        if (deck && deck->deckPadHeld())
+            feedAcc_.deckXyHeld |= static_cast<std::uint8_t>(1u << t);
+    }
     feedAcc_.xyMarbleSteps = xyFx_.marbleSteps();
     feedAcc_.xyX = xyFx_.x();
     feedAcc_.xyY = xyFx_.y();

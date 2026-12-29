@@ -40,6 +40,16 @@ if ok.returncode != 0 or "elevation2Shadow" not in ok.header or "motionEase" not
         or "bool customTrackColours = false;" not in ok.header \
         or "bool driftos = false;" not in ok.header:
     failures.append(f"pinned tokens must generate: {ok.stderr}")
+if "TextStyle deckTitle" not in ok.header or "deck-title" in tokens["font"]["style"]:
+    failures.append("the app must supply the deck title style")
+a = copy.deepcopy(app_tokens)
+del a["type"]["deck-title"]
+if run(tokens, a).returncode == 0:
+    failures.append("missing deck title style was accepted")
+a = copy.deepcopy(app_tokens)
+a["type"]["title"] = a["type"]["deck-title"]
+if run(tokens, a).returncode == 0:
+    failures.append("app replaced the general title style")
 if {"driftos", "classic", "light-contrast", "noir"} & set(tokens["color"]):
     failures.append("tokens.json has an app palette: the app's palettes belong in app-tokens.json")
 if run(tokens, {}).returncode == 0:

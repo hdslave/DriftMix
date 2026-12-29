@@ -61,7 +61,7 @@ struct ContextBarModel
     struct Player
     {
         int colour = 0;
-        bool loaded = false, playing = false, waiting = false;
+        bool loaded = false, playing = false, waiting = false, muted = false;
     };
     std::array<Player, base::kDecks> decks {};
 };

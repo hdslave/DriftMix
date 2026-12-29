@@ -5,6 +5,7 @@
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/mixer/MixerView.h"
+#include "gui/screens/mixer/MutedDeck.h"
 #include "gui/screens/trackmenu/DeckWave.h"
 #include "gui/screens/xfader/XfaderView.h"
 #include "gui/widgets/Button.h"
@@ -47,7 +48,10 @@ class Waves final : public Widget
 public:
     Waves(ScreenHost* host, bool two) : host_(host), two_(two)
     {
-        if (host && two)
+        if (! host)
+            return;
+        host->state().twoWaves = two;
+        if (two)
             focusPair();
     }
     RectF bounds() const noexcept override { return layout::bodyRects(BodyTemplate::Full).content; }
@@ -62,26 +66,30 @@ public:
         const auto* xf = host_->viewAs<XfaderView>(kXfaderView);
         const auto hp = cue();
         const auto& ui = host_->state();
-        const auto& p = ctx.palette;
+        const auto quiet = mutedDeckPalette(ctx.palette);
+        UiContext mutedControls {quiet, ctx.measure, ctx.nowMs, ctx.focus};
+        mutedControls.refreshMs = ctx.refreshMs; // keep the moving grid on the same time base during mute
         const DeckView empty;
         for (int i = 0; i < count(); ++i)
         {
             const int t = track(i);
             const auto& d = decks ? (*decks)[static_cast<std::size_t>(t - 1)] : empty;
             const auto r = row(i, two_);
-            const auto ink = theme::trackColour(p, padColour(*host_, t), false);
-            const bool muted = trackFlag(*host_, "track.mute", t);
+            const bool muted = ui.tracks[static_cast<std::size_t>(t - 1)].muted;
+            const auto& controls = muted ? mutedControls : ctx;
+            const auto& p = controls.palette;
+            const auto ink = muted ? p.text1 : theme::trackColour(p, padColour(*host_, t), false);
             dl.fill(r, p.surface1, 8);
             if (ui.selectedTrack == t)
-                dl.stroke(r, ink, 3, 8);
-            legend(dl, ctx, r, t, d, ink, muted, xf);
+                dl.stroke(r, muted ? ctx.palette.text1 : ink, 3, 8);
+            legend(dl, controls, r, t, d, ink, muted, xf);
             if (d.ready())
             {
                 auto& wave = waves_[static_cast<std::size_t>(i)];
                 if (! wave)
                     wave = std::make_unique<DeckWave>(host_, kLeft, r.y + (two_ ? 4 : 8), kColumns,
                                                       two_ ? 86 : 50, two_);
-                wave->draw(dl, ctx, d, ink, ui.waveBeats);
+                wave->draw(dl, controls, d, ink, ui.waveBeats);
             }
             else
             {
@@ -93,12 +101,12 @@ public:
                         TextStyleId::Label, p.text1, label);
             }
             if (d.sample || d.plugin)
-                Button::draw(dl, ctx, key(r, 0), {"EDIT"});
+                Button::draw(dl, controls, key(r, 0), {"EDIT"});
             else if (d.line)
-                Button::draw(dl, ctx, key(r, 0), {"IN 1-2", ButtonStyle::Primary});
+                Button::draw(dl, controls, key(r, 0), {"IN 1-2", ButtonStyle::Primary});
             else
-                deckTransport(dl, ctx, key(r, 0), d.ready(), d.playing && ! d.cueing);
-            Button::draw(dl, ctx, key(r, 1), {"SYNC", active(d.sync), ! d.ready()});
+                deckTransport(dl, controls, key(r, 0), d.ready(), d.playing && ! d.cueing);
+            Button::draw(dl, controls, key(r, 1), {"SYNC", active(d.sync), ! d.ready()});
             const bool pfl = (hp.pads & (1u << (t - 1))) != 0;
             const auto phones = key(r, 2);
             draw::controlFace(dl, p, phones, pfl ? p.warn : p.surface2, tokens::radiusS);
@@ -106,9 +114,9 @@ public:
                     pfl ? p.bg : p.text1, "HP CUE");
             if (two_)
             {
-                Button::draw(dl, ctx, key(r, 3), {d.line ? "INPUT" : d.plugin ? "PICK" : "LOAD"});
-                Button::draw(dl, ctx, key(r, 4), {d.loop.active ? "EXIT" : "LOOP 4", active(d.loop.active),
-                                                   ! d.ready() || (! d.loop.active && d.beat <= 0)});
+                Button::draw(dl, controls, key(r, 3), {d.line ? "INPUT" : d.plugin ? "PICK" : "LOAD"});
+                Button::draw(dl, controls, key(r, 4), {d.loop.active ? "EXIT" : "LOOP 4", active(d.loop.active),
+                                                        ! d.ready() || (! d.loop.active && d.beat <= 0)});
             }
         }
         Button::draw(dl, ctx, action(0), {"HOME"});
@@ -259,18 +267,27 @@ private:
                                                                   : d.name.empty() ? "No song" : d.name;
         const float x = cover ? 116 : 70;
         if (cover)
-            dl.image({68, y + 5, 40, 40}, d.song->cover);
+            dl.image({68, y + 5, 40, 40},
+                     muted ? greyCovers_[static_cast<std::size_t>(t - 1)].get(*d.song) : d.song->cover,
+                     muted ? theme::withOpacity(p.surface1, 0.60f) : p.surface1);
         const auto name = TrackTile::middleTruncate(title, 265 - x, TextStyleId::Label, ctx.measure, buf, sizeof buf);
         dl.text(x, CapMid {y + 25}, Align::Left, TextStyleId::Label, p.text1, name);
         if (two_)
         {
-            if (trackFlag(*host_, "routing.assign", 1))
-                label.format("OUT %d-%d", t * 2 - 1, t * 2);
-            else if (xf && xf->enabled)
-                label.set((xf->groupB & (1u << (t - 1))) != 0 ? "SIDE B" : "SIDE A");
+            const bool external = trackFlag(*host_, "routing.assign", 1);
+            if (! external && xf && xf->enabled)
+            {
+                const bool b = (xf->groupB & (1u << (t - 1))) != 0;
+                dl.text(28, CapMid {y + 60}, Align::Left, TextStyleId::BodyStrong, b ? p.warn : p.accent, b ? "B" : "A");
+            }
             else
-                label.set("THRU");
-            dl.text(28, CapMid {y + 60}, Align::Left, TextStyleId::Label, p.text2, label.view());
+            {
+                if (external)
+                    label.format("OUT %d-%d", t * 2 - 1, t * 2);
+                else
+                    label.set("THRU");
+                dl.text(28, CapMid {y + 60}, Align::Left, TextStyleId::Label, p.text2, label.view());
+            }
             if (d.loop.active || d.loop.slip)
                 dl.text(264, CapMid {y + 60}, Align::Right, TextStyleId::Label, p.warn, d.loop.slip ? "SLIP" : "LOOP");
         }
@@ -291,7 +308,7 @@ private:
         else
             label.set(d.searching ? "ANALYSING" : "FREE");
         dl.text(264, CapMid {y + (two_ ? 146 : 58)}, Align::Right, two_ ? TextStyleId::ValueS : TextStyleId::Label,
-                muted || ! d.error.empty() || d.waiting ? p.warn : d.sync ? p.accent : p.text1, label.view());
+                muted ? p.rec : ! d.error.empty() || d.waiting ? p.warn : d.sync ? p.accent : p.text1, label.view());
         const int beat = d.beatOfBar(d.seconds);
         for (int i = 0; i < 4; ++i)
             dl.fill({28 + 60 * static_cast<float>(i), r.bottom() - (two_ ? 28 : 19), 55, two_ ? 16.0f : 10.0f},
@@ -300,6 +317,7 @@ private:
 
     ScreenHost* host_;
     bool two_;
+    mutable std::array<MutedCover, base::kDecks> greyCovers_;
     mutable std::array<std::unique_ptr<DeckWave>, base::kDecks> waves_;
     mutable double painted_ = -1e9;
 };

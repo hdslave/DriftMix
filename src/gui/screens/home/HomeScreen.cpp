@@ -311,7 +311,6 @@ void registerHome(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = {},
                             .bodyComponent = "DeckConsole",
-                            .strip = kPerformanceStrip,
-                            .alignToPads = true});
+                            .strip = kPerformanceStrip});
 }
 } // namespace gui::screens

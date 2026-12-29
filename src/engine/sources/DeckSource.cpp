@@ -752,6 +752,11 @@ void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 
 // ---- SYNC ----
 
+bool DeckSource::deckPadHeld() const noexcept
+{
+    return pad_->held() && pad_->engaged();
+}
+
 bool DeckSource::deckPlaying(double* startPpq) const noexcept
 {
     if (! playing_ || cueing_)

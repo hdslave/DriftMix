@@ -38,6 +38,7 @@
 #include "gui/popups/SourcePicker.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/utility/SongDataView.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/theme/Draw.h"
@@ -47,6 +48,7 @@
 #include "gui/widgets/Scrollbar.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -76,6 +78,7 @@ constexpr int kInlineMax = 8;  // UID-878: more values than this open a ListPopu
 constexpr int kMaxPorts = 8;   // MIDI ports (DIN + USB on the unit; 8 is v1's)
 constexpr int kUsbPort = 1;    // port 2 = USB (v1 core::midi::kUsbPort)
 constexpr std::string_view kDash = "\xE2\x80\x94";
+constexpr std::string_view kMixerMode = "routing.assign";
 constexpr std::string_view kSoundMode = "settings.soundMode";
 constexpr std::string_view kMasterLevelPerScene = "project.masterVolumePerScene";
 
@@ -284,6 +287,7 @@ constexpr RowSpec kSound[] = {
     {kValue, "MASTER LEVEL PER SCENE", kMasterLevelPerScene},
 };
 constexpr RowSpec kAudioPages[] = {
+    {kValue, "MIXER MODE", kMixerMode},
     {kAction, "AUDIO DEVICE", {}, "utility.audioDevice", "audio.current"},
     {kAction, "HEADPHONES / LINK CUE", {}, "mixer.cue"},
     {kAction, "STEREO INPUT 1-2", {}, "mixer.line"},
@@ -1202,6 +1206,8 @@ private:
             return static_cast<float>(interfaceIndex());
         case Binding::Store::Param:
         {
+            if (b.key == kMixerMode)
+                return trackParam(*host_, kMixerMode, 1); // routing belongs to the current scene
             const float value = values().get(b.key, b.scope);
             if (page_ == "utility.outputMap")
                 if (const auto* live = view(); live && value > live->interfaceOutputs / 2)
@@ -1680,6 +1686,27 @@ private:
         return -1;
     }
 
+    void toggleMixerMode()
+    {
+        const bool external = trackFlag(*host_, kMixerMode, 1);
+        if (! external)
+        {
+            const auto* mixer = host_->viewAs<MixerView>("mixer");
+            if (mixer && std::popcount(mixer->filterDecks) > 1)
+            {
+                host_->showToast("Select one FILTER deck before switching to EXTERNAL");
+                return;
+            }
+            if (mixer && mixer->line.route == base::LineInput::kThru)
+            {
+                host_->showToast("Turn off Track 5 before using all four output pairs");
+                host_->open("mixer.line");
+                return;
+            }
+        }
+        setTrackParam(*host_, kMixerMode, 1, external ? 0.0f : 1.0f);
+    }
+
     void push()
     {
         if (! focusable(focus_))
@@ -1700,6 +1727,8 @@ private:
                 runAction(row);
             return;
         case SettingsRow::Kind::Value:
+            if (row.bind.key == kMixerMode)
+                return toggleMixerMode();
             break;
         }
         // UID-878: a list of more than kInlineMax values is a ListPopup. PITCH RANGE's is the popup layer's

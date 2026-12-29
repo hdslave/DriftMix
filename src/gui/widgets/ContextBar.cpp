@@ -1,6 +1,7 @@
 #include "gui/widgets/ContextBar.h"
 
 #include "gui/core/Layout.h"
+#include "gui/core/PerformanceLayout.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Noir.h"
@@ -24,11 +25,38 @@ struct HeaderLayout
     RectF project, tempo, scene, position, pressure {}, lfo {};
 };
 
+namespace grid = layout::performance;
+constexpr int kKeyGap = 5;
+// Keep the tempo panel fixed and give all four deck keys and Utility equal touch areas.
+constexpr int kMenuWidth = 66, kMenuPitch = kMenuWidth + kKeyGap;
+constexpr int kHeaderRight = grid::left.back() + grid::width;
+constexpr int kDeckKeysLeft = kHeaderRight - kMenuWidth - base::kDecks * kMenuPitch;
+constexpr int kTempoLeft = grid::left.front() + 75 + kKeyGap;
+constexpr int kTempoRight = kTempoLeft + 119;
+constexpr int kFaderLeft = kTempoRight + kKeyGap;
+constexpr int kCueLeft = kFaderLeft + 126 + kKeyGap;
+constexpr int kCueRight = kDeckKeysLeft - kKeyGap;
+// Allow the tempo digits ten more pixels than the clock badge, plus a one-pixel divider.
+constexpr int kClockLeft = kTempoLeft + (kTempoRight - kTempoLeft + 1) / 2 + 5;
+
+constexpr RectF performanceKey(int from, int to) noexcept
+{
+    return grid::bounds(from, to, 31 * grid::px, 83 * grid::px);
+}
+
+constexpr RectF performanceMenu(int i) noexcept
+{
+    const int x = kDeckKeysLeft + i * kMenuPitch;
+    return performanceKey(x, x + kMenuWidth);
+}
+
 constexpr HeaderLayout headerLayout(const ContextBarModel& model) noexcept
 {
-    const auto project = model.alignToPads ? L::padSlotA : L::slotA;
     if (model.performance)
-        return {project, L::menuTempo, L::menuScene, {L::menuPosition.x, L::ctlY, L::menuPosition.w, L::ctlH}};
+        return {performanceKey(grid::left[0], kTempoLeft - kKeyGap),
+                performanceKey(kTempoLeft, kTempoRight),
+                performanceKey(kFaderLeft, kCueLeft - kKeyGap), performanceKey(kCueLeft, kCueRight)};
+    const auto project = model.alignToPads ? L::padSlotA : L::slotA;
     if (model.showSources)
     {
         const bool menu = model.kind == ContextBarKind::Menu && ! model.preset;
@@ -305,25 +333,33 @@ namespace
 void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m, const HeaderLayout& slots)
 {
     const auto& p = ctx.palette;
+    const float midY = slots.tempo.y + slots.tempo.h / 2;
     const auto face = [&](RectF r, int key) {
         draw::controlFace(dl, p, r, m.pressed == key ? p.surface3 : p.surface2, tk::radiusM);
     };
     const auto caption = [&](RectF r, std::string_view text) {
-        dl.text(r.x + r.w / 2, CapMid{r.y + 20}, Align::Centre, TextStyleId::Caption, p.text2, text);
+        dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 - 19}, Align::Centre, TextStyleId::Caption, p.text2, text);
     };
     const auto value = [&](RectF r, std::string_view text, std::uint32_t ink) {
-        dl.text(r.x + r.w / 2, CapMid{r.y + 52}, Align::Centre,
-                fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS, TextStyleId::Label}, text, r.w - 10),
+        dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 + 13}, Align::Centre,
+                fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS, TextStyleId::Label}, text, r.w - 8),
                 ink, text);
     };
     const auto bpm = slots.tempo;
-    const RectF left {bpm.x, bpm.y, bpm.w / 2, bpm.h};
-    const RectF right {left.right(), bpm.y, left.w, bpm.h};
+    // Centre each caption/value pair above the bar lights. Leave one pixel for the divider.
+    const float textBottom = bpm.bottom() - 6 * grid::px;
+    auto left = grid::bounds(kTempoLeft, kClockLeft - 1, bpm.y, textBottom);
+    auto right = grid::bounds(kClockLeft, kTempoRight, bpm.y, textBottom);
     face(bpm, m.pressed == ContextBar::Bpm ? ContextBar::Bpm : ContextBar::SyncSource);
-    dl.fill({right.x, right.y + 9, 1, right.h - 25}, p.border);
+    dl.fill({left.right(), left.y + 6 * grid::px, grid::px, left.h - 12 * grid::px}, p.border);
     caption(left, "BPM");
-    value(left, m.bpm, p.text1);
     caption(right, "CLOCK");
+    left.y -= 2 * grid::px;
+    right.y = left.y;
+    // The ink in INT sits two panel pixels left of its typographic centre.
+    if (! m.clockLost && m.clock == "INT")
+        right.x += 2 * grid::px;
+    value(left, m.bpm, p.text1);
     value(right, m.clockLost ? "LOST" : m.clock, m.clockLost ? p.warn : p.accent);
     // The clock banks identify physical lights, including in the monochrome theme.
     if (p.noir)
@@ -334,7 +370,7 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     const auto f = slots.scene;
     face(f, ContextBar::Crossfader);
     caption(f, m.crossfade ? "XFADER" : "XFADER OFF");
-    const float y = f.y + 51;
+    const float y = midY + 12;
     dl.text(f.x + 18, CapMid{y}, Align::Centre, TextStyleId::Label, p.accent, "A");
     dl.text(f.right() - 18, CapMid{y}, Align::Centre, TextStyleId::Label, p.warn, "B");
     dl.fill({f.x + 34, y - 2, f.w - 68, 4}, p.borderStrong, 2);
@@ -356,8 +392,11 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
                                       : m.cue.input == base::CueInput::In1 ? "IN 1" : "IN 2", p.warn);
     else
         for (int i = 0; i < base::kDecks; ++i)
-            dl.text(hp.x + 23 + 35 * static_cast<float>(i), CapMid{hp.y + 52}, Align::Centre, TextStyleId::ValueS,
+        {
+            const float x = hp.x + hp.w * (static_cast<float>(i) + 0.5f) / base::kDecks;
+            dl.text(x, CapMid{midY + 13}, Align::Centre, TextStyleId::ValueS,
                     (m.cue.pads & (1 << i)) != 0 ? p.warn : p.text3, std::string_view("1234").substr(i, 1));
+        }
 
     if (m.preset)
     {
@@ -366,21 +405,21 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     }
     for (int i = 0; i < base::kDecks; ++i)
     {
-        const auto r = L::menuButton(i);
+        const auto r = performanceMenu(i);
         const auto& deck = m.decks[static_cast<std::size_t>(i)];
-        const auto ink = theme::trackColour(p, deck.colour, false);
+        const auto ink = deck.muted ? p.text3 : theme::trackColour(p, deck.colour, false);
         face(r, ContextBar::Menu0 + i);
         if (m.track == i + 1)
-            dl.stroke(r, ink, 3, tk::radiusM);
+            dl.stroke(grid::inset(r), deck.muted ? p.text2 : ink, 2 * grid::px, tk::radiusM);
         dl.fill({r.x + 10, r.y + 12, 7, r.h - 24}, ink, 3);
-        dl.text(r.x + 44, CapMid{r.y + r.h / 2}, Align::Centre, TextStyleId::Value,
-                deck.loaded ? p.text1 : p.text3, std::string_view("1234").substr(i, 1));
-        const auto led = deck.waiting ? p.warn : deck.playing ? p.play : p.borderStrong;
-        dl.fill({r.right() - 27, r.y + 32, 14, 14}, led, 7);
+        dl.text(r.x + r.w / 2, CapMid{midY}, Align::Centre, TextStyleId::Value,
+                deck.loaded && ! deck.muted ? p.text1 : p.text3, std::string_view("1234").substr(i, 1));
+        const auto led = deck.waiting ? p.warn : deck.playing ? (deck.muted ? p.text2 : p.play) : p.borderStrong;
+        dl.fill({r.right() - 27, midY - 7, 14, 14}, led, 7);
     }
-    const auto setup = L::menuButton(4);
+    const auto setup = performanceMenu(4);
     face(setup, ContextBar::Menu4);
-    glyph::draw(dl, glyph::Kind::Gear, setup.x + 28, setup.y + 19, 40, p.text1);
+    glyph::draw(dl, glyph::Kind::Gear, setup.x + (setup.w - 40) / 2, midY - 20, 40, p.text1);
 }
 } // namespace
 
@@ -557,7 +596,7 @@ ContextBar::Item ContextBar::hit(float x, float y) const noexcept
     if (model_.performance)
     {
         if (in(slots.tempo, x, y))
-            return x < slots.tempo.x + slots.tempo.w / 2 ? Bpm : SyncSource;
+            return x < kClockLeft * grid::px ? Bpm : SyncSource;
         if (in(slots.scene, x, y))
             return Crossfader;
         if (in(slots.position, x, y))
@@ -565,7 +604,7 @@ ContextBar::Item ContextBar::hit(float x, float y) const noexcept
         if (model_.preset)
             return None;
         for (int i = 0; i < L::menuCount; ++i)
-            if (in(L::menuButton(i), x, y))
+            if (in(performanceMenu(i), x, y))
                 return static_cast<Item>(Menu0 + i);
         return None;
     }

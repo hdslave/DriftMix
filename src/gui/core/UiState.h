@@ -99,6 +99,7 @@ struct UiState
 
     int selectedTrack = 1; // 1–16, persists across screens (UID-502)
     int lineReturnDeck = 0; // fifth insert rack only, never a playable selection
+    bool twoWaves = false; // last layout opened during this session
     int wavePair = 0; // index into the six two-deck display pairs, independent of mixer routing
     int waveBeats = 8; // common width of the running waveforms
     base::FxSlot rackSlot = base::FxSlot::Fx1; // stable address of the device open in the chain editor

@@ -210,6 +210,8 @@ struct UiFeed
     std::uint16_t xyOutputs = 1;            // available OutputAssign indices for the scene and device
     std::uint8_t xyOutput = 0;
     bool xyActive = false;
+    // Separate masks so the console can show simultaneous holds on a single deck.
+    std::uint8_t deckXyHeld = 0, masterXyHeld = 0;
     std::uint32_t xyMarbleSteps = 0; // the last roll also publishes the resting position
     float xyX = 0.5f, xyY = 0.5f;
     std::array<base::MidiActivity, kTracks> midiActivity {};

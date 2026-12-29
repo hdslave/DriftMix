@@ -1,15 +1,17 @@
 // One performance surface for the four mixer channels.
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
+#include "gui/core/PerformanceLayout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/mixer/MixerView.h"
+#include "gui/screens/mixer/MutedDeck.h"
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/xfader/XfaderView.h"
+#include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
-#include "gui/widgets/DeckTransport.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
@@ -21,37 +23,58 @@ namespace gui::screens
 namespace
 {
 using Kind = hal::ControlEvent::Kind;
-constexpr float kPitch = 314, kWidth = 306, kEnd = layout::contentTop + 402;
-constexpr float kHeader = 72, kGap = 3, kControls = 94, kSplit = 224, kLoadX = 218;
-constexpr float kBody = layout::contentTop + kHeader;
+namespace grid = layout::performance;
+constexpr float kActionTop = 352 * grid::px;
+// Balance the space above and below the decks without moving the action row.
+constexpr float kDeckTop = layout::contentTop - 4 * touch::kToCanvas;
+constexpr float kHeader = 72, kGap = 3;
+constexpr int kControls = 59;
+constexpr int kButtonSplit = (kControls + grid::width) / 2;
+constexpr float kBody = kDeckTop + kHeader;
+constexpr float kWaveBase = kBody + 47, kWaveHeight = 40;
+// A 25-pixel EQ readout above four 66 x 63 touch targets.
+constexpr float kEqTop = 194 * grid::px;
+constexpr float kCueTop = 219 * grid::px;
+constexpr float kFxTop = 282 * grid::px;
+constexpr float kEnd = 345 * grid::px;
+static_assert(kDeckTop > layout::bodyY && kEnd < kActionTop);
 constexpr float kTop = kBody + 16, kBottom = kEnd - 17;
-constexpr RectF card(int t) { return {16 + kPitch * static_cast<float>(t - 1), layout::contentTop, kWidth, 402}; }
-constexpr RectF action(int i) { return {16 + static_cast<float>(i) * 125, 566, 121, 66}; }
-constexpr RectF stripBounds(float x) { return {x, kBody, kControls - kGap, kEnd - kBody}; }
-constexpr RectF waveBounds(float x) { return {x + kControls, kBody, kWidth - kControls, 324 - kGap - kBody}; }
-enum Key { Play, Sync, Phones, Filter, Fx, Load };
-constexpr RectF button(float x, Key key)
+constexpr RectF card(int t)
 {
-    // Draw and hit-test the same edge-to-edge faces, with narrow gutters only between controls.
-    constexpr float half = (kWidth - kControls - kGap) / 2;
+    return grid::rect(t - 1, 0, grid::width, kDeckTop, kEnd);
+}
+constexpr RectF action(int i)
+{
+    constexpr int width = (grid::width - 3) / 2;
+    const int left = i % 2 ? grid::width - width : 0;
+    return grid::rect(i / 2, left, left + width, kActionTop, layout::contentBottom);
+}
+constexpr RectF stripBounds(float x) { return {x, kBody, kControls * grid::px - kGap, kEnd - kBody}; }
+constexpr RectF waveBounds(int column)
+{
+    return grid::rect(column, kControls, grid::width, kBody, kEqTop - kGap);
+}
+enum Key { Phones, Filter, Fx, Sync, Load };
+constexpr RectF button(int column, Key key)
+{
+    // Adjacent faces share an edge. Touches on it belong to the right or lower key.
     switch (key)
     {
-    case Play: return {x + kControls, 455, kSplit - kGap - kControls, kEnd - 455};
-    case Sync: return {x + kSplit, 455, kWidth - kSplit, kEnd - 455};
-    case Phones: return {x + kControls, 324, half, 62};
-    case Filter: return {x + kWidth - half, 324, half, 62};
-    case Fx: return {x + kControls, 389, kWidth - kControls, 63};
-    case Load: return {x + kLoadX, layout::contentTop, kWidth - kLoadX, kHeader};
+    case Phones: return grid::rect(column, kControls, kButtonSplit, kCueTop, kFxTop);
+    case Filter: return grid::rect(column, kButtonSplit, grid::width, kCueTop, kFxTop);
+    case Fx: return grid::rect(column, kControls, kButtonSplit, kFxTop, kEnd);
+    case Sync: return grid::rect(column, kButtonSplit, grid::width, kFxTop, kEnd);
+    case Load: return grid::rect(column, grid::split, grid::width, kDeckTop, kBody);
     }
     return {};
 }
-static_assert(button(0, Filter).x > button(0, Phones).x + button(0, Phones).w);
-static_assert(button(0, Fx).y > button(0, Filter).y + button(0, Filter).h);
-static_assert(button(0, Play).y > button(0, Fx).y + button(0, Fx).h);
-static_assert(button(0, Sync).x > button(0, Play).x + button(0, Play).w);
-constexpr int kInputKey = 3;
+static_assert(button(0, Filter).x == button(0, Phones).x + button(0, Phones).w);
+static_assert(button(0, Fx).y == button(0, Filter).y + button(0, Filter).h);
+static_assert(button(0, Sync).x == button(0, Fx).x + button(0, Fx).w);
+constexpr int kInputKey = 3, kWavesKey = 6;
 constexpr std::string_view kActions[] = {"SOURCE", "MIDI SEQ", "FX", "IN 1-2", "MASTER", "MASTER XY",
-                                         "4 WAVES", "2 WAVES", "INTERNAL", "SYNC I/O"};
+                                         "4 WAVES", "SYNC I/O"};
+static_assert(std::size(kActions) == 2 * base::kDecks);
 constexpr float marker(float volume) { return kBottom - (kBottom - kTop) * volume / 127.0f; }
 
 void meter(DrawList& dl, const UiContext& ctx, const EngineFeeds::Level& level, RectF r)
@@ -68,18 +91,18 @@ void meter(DrawList& dl, const UiContext& ctx, const EngineFeeds::Level& level, 
     }
 }
 
-void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x, std::uint32_t ink)
+void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, int column, std::uint32_t ink)
 {
     const auto& p = ctx.palette;
-    const auto wave = waveBounds(x);
+    const auto wave = waveBounds(column);
     // Overlap the rounded backgrounds behind the meters, keeping the touch targets separate.
     constexpr float radius = 4, join = kGap + 2 * radius;
     dl.fill({wave.x - join, wave.y, wave.w + join, wave.h}, p.bg, radius);
     if (! song.ready())
     {
-        const auto text = song.plugin ? "INSTRUMENT" : song.sample ? "SAMPLE" : song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
+        const auto text = song.plugin ? "EDIT PLUGIN" : song.sample ? "EDIT SAMPLE" : song.line ? "LIVE INPUT" : song.state == DeckView::State::Failed ? "READ ERROR" :
                           song.state == DeckView::State::Loading ? "LOADING" : "EMPTY";
-        dl.text(wave.x + wave.w / 2, CapMid {271}, Align::Centre, TextStyleId::Label, p.text2, text);
+        dl.text(wave.x + wave.w / 2, CapMid {kWaveBase}, Align::Centre, TextStyleId::Label, p.text2, text);
         return;
     }
     constexpr int columns = static_cast<int>(waveBounds(0).w - 8) / 2;
@@ -87,32 +110,41 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
     const float start = wave.x + 4;
     const float head = start + span * song.fraction();
     if (const auto* peaks = song.wave.whole)
-        for (int i = 0; i < columns; ++i)
+    {
+        // Batch nearby bars, keeping damage local when a playhead passes a column.
+        constexpr int group = 12;
+        for (int offset = 0; offset < columns; offset += group)
         {
-            const auto first = i * DeckView::Wave::kWhole / columns;
-            const auto end = (i + 1) * DeckView::Wave::kWhole / columns;
-            unsigned sum = 0, peak = 0;
-            for (int j = first; j < end; ++j)
+            const DrawList::Together bars(dl);
+            const int limit = std::min(columns, offset + group);
+            for (int i = offset; i < limit; ++i)
             {
-                const auto v = peaks[j].load(std::memory_order_relaxed);
-                const unsigned level = (v & 255u) + ((v >> 8) & 255u) + ((v >> 16) & 255u);
-                sum += level;
-                peak = std::max(peak, level);
+                const auto first = i * DeckView::Wave::kWhole / columns;
+                const auto end = (i + 1) * DeckView::Wave::kWhole / columns;
+                unsigned sum = 0, peak = 0;
+                for (int j = first; j < end; ++j)
+                {
+                    const auto v = peaks[j].load(std::memory_order_relaxed);
+                    const unsigned level = (v & 255u) + ((v >> 8) & 255u) + ((v >> 16) & 255u);
+                    sum += level;
+                    peak = std::max(peak, level);
+                }
+                const float h = std::min(kWaveHeight, 2.0f + static_cast<float>(peak + 3 * sum / (end - first)) * 0.049f);
+                const float at = start + 2 * static_cast<float>(i);
+                dl.fill({at, kWaveBase - h, 2, h}, at < head ? p.text3 : ink);
             }
-            const float h = 2 + std::min(38.0f, static_cast<float>(peak + 3 * sum / (end - first)) * 0.049f);
-            const float at = start + 2 * static_cast<float>(i);
-            dl.fill({at, 271 - h, 2, h}, at < head ? p.text3 : ink);
         }
+    }
     if (song.length > 0)
     {
         const auto at = [&](double t) { return start + span * static_cast<float>(t / song.length); };
         for (const auto cue : song.hotCues)
             if (cue >= 0 && cue < song.length)
-                dl.fill({at(cue), 225, 4, 7}, p.warn);
+                dl.fill({at(cue), kBody + 1, 4, 7}, p.warn);
         if (song.loop.active)
-            dl.fill({at(song.loop.in), 267, std::max(3.0f, at(song.loop.out) - at(song.loop.in)), 5}, p.warn);
+            dl.fill({at(song.loop.in), kBody + 43, std::max(3.0f, at(song.loop.out) - at(song.loop.in)), 5}, p.warn);
         if (song.loop.returning >= 0)
-            dl.fill({at(song.loop.returning), 225, 3, 47}, p.accent);
+            dl.fill({at(song.loop.returning), kBody + 1, 3, 47}, p.accent);
         if (song.loop.active || song.loop.pending() || song.loop.slip)
         {
             FixedText<24> label;
@@ -121,16 +153,16 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
             else
                 label.set(song.loop.pending() ? "SET OUT" : song.loop.slip ? "SLIP" : "LOOP");
             const float left = song.fraction() < 0.5f ? start + span - 93 : start;
-            dl.fill({left, 225, 93, 22}, p.bg, 3);
-            dl.text(left + 46, CapMid {236}, Align::Centre, TextStyleId::Caption, p.warn, label.view());
+            dl.fill({left, kBody + 1, 93, 22}, p.bg, 3);
+            dl.text(left + 46, CapMid {kBody + 12}, Align::Centre, TextStyleId::Caption, p.warn, label.view());
         }
     }
-    dl.fill({head - 3, 225, 6, 47}, p.bg);
-    dl.fill({head - 1, 225, 3, 47}, p.text1);
+    dl.fill({head - 3, kBody + 1, 6, 47}, p.bg);
+    dl.fill({head - 1, kBody + 1, 3, 47}, p.text1);
     const int beat = song.beatOfBar(song.seconds);
     constexpr float beatStep = (span + 4) / 4;
     for (int i = 0; i < 4; ++i)
-        dl.fill({start + beatStep * static_cast<float>(i), 277, beatStep - 4, 8}, beat == i ? ink : p.surface3, 2);
+        dl.fill({start + beatStep * static_cast<float>(i), kBody + 53, beatStep - 4, 8}, beat == i ? ink : p.surface3, 2);
     const int left = static_cast<int>(std::ceil(std::max(0.0, song.length - song.seconds)));
     FixedText<32> time, bpm;
     time.format("-%02d:%02d", left / 60, left % 60);
@@ -144,18 +176,100 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
         bpm.set(song.searching ? "ANALYSING" : "FREE");
     constexpr float timeWidth = 85;
     const auto status = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label}, bpm.view(), span - timeWidth - 4);
-    dl.text(start, CapMid {303}, Align::Left, TextStyleId::BodyStrong, left <= 30 ? p.warn : p.text1,
+    dl.text(start, CapMid {kBody + 79}, Align::Left, TextStyleId::BodyStrong, left <= 30 ? p.warn : p.text1,
             time.view(), 0, {start, start + timeWidth});
-    dl.text(start + span, CapMid {303}, Align::Right, status,
+    dl.text(start + span, CapMid {kBody + 79}, Align::Right, status,
             ! song.error.empty() || song.waiting ? p.warn : song.sync ? p.accent : p.text1, bpm.view(), 0,
             {start + timeWidth + 4, start + span});
+}
+
+void deckStatus(DrawList& dl, const UiContext& ctx, const DeckView& d, float x, float cy)
+{
+    if (! d.ready())
+        return;
+    const auto& p = ctx.palette;
+    if (d.playing || d.waiting)
+    {
+        // Snap the 12 columns to the panel. Fractional heights smooth the slopes
+        // without blending neighbouring columns into one another.
+        constexpr float px = grid::px;
+        const auto ink = d.waiting || d.cueing ? p.warn : p.play;
+        const float left = std::round(x / px) - 6;
+        const float middle = std::floor(cy / px) + 0.5f;
+        const DrawList::Together triangle(dl);
+        for (int i = 0; i < 12; ++i)
+        {
+            const auto col = static_cast<float>(i);
+            const float height = 12.5f - col;
+            dl.fill({(left + col) * px, (middle - height / 2) * px, px, height * px}, ink);
+        }
+        return;
+    }
+    for (float offset : {-9.0f, 3.0f})
+        dl.fill({x + offset, cy - 11, 6, 22}, p.text2, 1);
+}
+
+void xyBadge(DrawList& dl, const tokens::Palette& p, bool side, float cx, float cy, bool deck, bool master)
+{
+    const auto colour = deck ? p.play : p.warn;
+    if (! side)
+    {
+        // MUTED, THRU and output pairs leave room only for the letters.
+        if (deck && master)
+        {
+            dl.text(cx, CapMid {cy}, Align::Right, TextStyleId::Caption, p.play, "X");
+            dl.text(cx, CapMid {cy}, Align::Left, TextStyleId::Caption, p.warn, "Y");
+        }
+        else
+            dl.text(cx, CapMid {cy}, Align::Centre, TextStyleId::Caption, colour, "XY");
+        return;
+    }
+    if (deck && master)
+    {
+        // Square the seam between the rounded halves under the X and Y.
+        dl.fill({cx - 16, cy - 11, 20, 22}, p.play, 4);
+        dl.fill({cx, cy - 11, 16, 22}, p.warn, 4);
+        dl.fill({cx, cy - 11, 4, 22}, p.warn);
+    }
+    else
+        dl.fill({cx - 16, cy - 11, 32, 22}, colour, 4);
+    dl.text(cx, CapMid {cy}, Align::Centre, TextStyleId::Label, p.bg, "XY");
+}
+
+void channelEq(DrawList& dl, const UiContext& ctx, ScreenHost& host, int track, std::uint32_t ink)
+{
+    constexpr std::string_view names[] = {"LOW", "MID", "HIGH"};
+    constexpr float px = grid::px;
+    constexpr int step = (grid::width - kControls) / 3;
+    constexpr int extent = step / 2 - 5; // four pixels of padding and half of the centre mark
+    const auto r = grid::rect(track - 1, kControls, grid::width, kEqTop, kCueTop);
+    const auto& p = ctx.palette;
+    dl.fill(r, p.bg);
+    for (std::size_t i = 0; i < std::size(names); ++i)
+    {
+        // Keep the EQ visible under SHIFT. Round in panel pixels so even 0.5 dB lights a segment.
+        const float db = trackParam(host, kPerformanceStrip.columns[i + 1], track);
+        const float gain = std::round(std::clamp(db / 15.0f, -1.0f, 1.0f) * extent) * px;
+        const float x = r.x + (static_cast<float>(i) + 0.5f) * step * px;
+        const float y = r.y + 18 * px;
+        dl.text(x, CapMid {r.y + 7.5f * px}, Align::Centre, TextStyleId::BodyStrong,
+                gain == 0 ? p.text2 : p.text1, names[i]);
+        dl.fill({x - (extent + 1) * px, y - 2 * px, 2 * (extent + 1) * px, 4 * px}, p.border);
+        dl.fill({x - px, y - 4 * px, 2 * px, 8 * px}, p.text2);
+        if (gain != 0)
+            dl.fill({gain < 0 ? x - px + gain : x + px, y - 3 * px, std::abs(gain), 6 * px}, ink);
+    }
 }
 
 class Console final : public Widget
 {
 public:
     explicit Console(ScreenHost* host) : host_(host) {}
-    RectF bounds() const noexcept override { return layout::bodyRects(BodyTemplate::Full).content; }
+    RectF bounds() const noexcept override
+    {
+        constexpr auto area = layout::bodyRects(BodyTemplate::Full).content;
+        return {area.x, kDeckTop, area.w, layout::contentBottom - kDeckTop};
+    }
     bool dirty(double now) const override { return now < painted_ || now - painted_ >= 40; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -165,7 +279,8 @@ public:
             return;
         const auto* decks = host_->viewAs<DeckOverview>(kDeckOverview);
         const DeckView empty;
-        const auto& p = ctx.palette;
+        const auto quiet = mutedDeckPalette(ctx.palette);
+        const UiContext mutedControls {quiet, ctx.measure, ctx.nowMs, ctx.focus};
         const bool external = trackFlag(*host_, "routing.assign", 1);
         const auto phones = cue();
         const auto* mixer = host_->viewAs<MixerView>("mixer");
@@ -173,87 +288,111 @@ public:
         const auto* xf = host_->viewAs<XfaderView>(kXfaderView);
         for (int t = 1; t <= base::kDecks; ++t)
         {
-            const auto& d = decks ? (*decks)[static_cast<std::size_t>(t - 1)] : empty;
+            const auto index = static_cast<std::size_t>(t - 1);
+            const auto& d = decks ? (*decks)[index] : empty;
+            const bool muted = host_->state().tracks[index].muted;
+            const auto& controls = muted ? mutedControls : ctx;
+            const auto& p = controls.palette;
             const auto r = card(t);
             const float x = r.x;
-            const auto ink = theme::trackColour(p, padColour(*host_, t), false);
+            const auto ink = muted ? p.text1 : theme::trackColour(p, padColour(*host_, t), false);
             const bool selected = host_->state().selectedTrack == t;
             dl.fill(r, p.surface1, 4);
-            const auto load = button(x, Load);
+            const auto load = button(t - 1, Load);
             const bool art = d.song && d.song->cover.pixels;
             if (art)
-                dl.image({x, r.y, kHeader, kHeader}, d.song->cover, p.surface1);
+                dl.image({x, r.y, kHeader, kHeader}, muted ? greyCovers_[index].get(*d.song) : d.song->cover,
+                         muted ? theme::withOpacity(p.surface1, 0.60f) : p.surface1);
             const float left = x + (art ? kHeader + 5 : 8);
             const float right = load.x - 5;
-            dl.fill({left, 161, 6, 18}, ink, 2);
+            dl.fill({left, r.y + 9, 6, 18}, ink, 2);
             FixedText<24> label;
-            label.format("%s %d", d.line ? "IN" : d.plugin ? "PLUG" : d.sample ? "SMPL" : "DECK", t);
-            dl.text(left + 12, CapMid {170}, Align::Left, TextStyleId::Caption, p.text1, label.view());
+            if (d.line || d.plugin || d.sample)
+            {
+                label.format("%s %d", d.line ? "IN" : d.plugin ? "PLUG" : "SMPL", t);
+                dl.text(left + 12, CapMid {r.y + 18}, Align::Left, TextStyleId::Caption, p.text1, label.view());
+            }
+            else
+            {
+                label.format("%d", t);
+                dl.text(left + 12, CapMid {r.y + 18}, Align::Left, TextStyleId::Value, p.text1, label.view());
+                deckStatus(dl, controls, d, left + 46, r.y + 18);
+            }
             const auto bit = 1u << (t - 1);
             const bool pfl = (phones.pads & bit) != 0;
-            const bool muted = trackFlag(*host_, "track.mute", t);
             const bool assigned = mixer && (mixer->filterDecks & bit);
-            if (muted)
-                label.set("MUTED");
-            else if (external)
-                label.format("OUT %d-%d", t * 2 - 1, t * 2);
-            else if (xf && xf->enabled)
-                label.set((xf->groupB & bit) != 0 ? "SIDE B" : "SIDE A");
+            const bool side = ! muted && ! external && xf && xf->enabled;
+            if (side)
+            {
+                const bool b = (xf->groupB & bit) != 0;
+                dl.text(right, CapMid {r.y + 18}, Align::Right, TextStyleId::Title, b ? p.warn : p.accent, b ? "B" : "A");
+            }
             else
-                label.set("THRU");
-            dl.text(right, CapMid {170}, Align::Right, TextStyleId::Caption, muted ? p.rec : p.text2, label.view());
+            {
+                if (muted)
+                    label.set("MUTED");
+                else if (external)
+                    label.format("OUT %d-%d", t * 2 - 1, t * 2);
+                else
+                    label.set("THRU");
+                dl.text(right, CapMid {r.y + 18}, Align::Right, TextStyleId::Caption, muted ? p.rec : p.text2, label.view());
+            }
+            const bool deckHeld = (host_->feeds().deckXyHeld() & bit) != 0;
+            const bool masterHeld = (host_->feeds().masterXyHeld() & bit) != 0;
+            if (deckHeld || masterHeld)
+                xyBadge(dl, ctx.palette, side, side ? right - 40 : left + (art ? 68 : 90), r.y + 18, deckHeld, masterHeld);
             const auto emptyName = d.plugin ? "Select plugin" : d.sample ? "No sample" : "No song";
             const auto title = d.song && ! d.song->info.title.empty() ? std::string_view(d.song->info.title)
                                                                       : d.name.empty() ? emptyName : d.name;
             const float room = right - left;
-            const bool longName = ctx.measure && ctx.measure(TextStyleId::Title, title) > room;
-            const auto style = longName ? TextStyleId::ValueS : TextStyleId::Title;
+            const bool longName = ctx.measure && ctx.measure(TextStyleId::DeckTitle, title) > room;
+            const auto style = longName ? TextStyleId::Title : TextStyleId::DeckTitle;
             // When scrolling is off, shorten the middle of the name so the identifying suffix stays visible.
             if (selected || ! ctx.scrollNames)
-                TrackTile::drawName(dl, ctx, left, 202, room, style, p.text1, title);
+                TrackTile::drawName(dl, ctx, left, r.y + 50, room, style, p.text1, title);
             else
-                dl.text(left, 202, Align::Left, style, p.text1, title, 0, {left, right});
-            Button::draw(dl, ctx, load, {d.line ? "IN 1-2" : d.plugin ? "PICK" : "LOAD", ButtonStyle::Plain});
-            timeline(dl, ctx, d, x, ink);
-            strip(dl, ctx, t, x, selected, ink);
+                dl.text(left, r.y + 50, Align::Left, style, p.text1, title, 0, {left, right});
+            Button::draw(dl, controls, load, {d.line ? "IN 1-2" : d.plugin ? "PICK" : "LOAD", ButtonStyle::Plain});
+            timeline(dl, controls, d, t - 1, ink);
+            strip(dl, controls, t, x, selected, ink);
+            channelEq(dl, controls, *host_, t, ink);
             const auto key = [&](Key which, std::string_view text, bool on, std::uint32_t colour) {
-                const auto b = button(x, which);
+                const auto b = button(t - 1, which);
                 draw::controlFace(dl, p, b, on ? colour : p.surface2, tokens::radiusS);
-                dl.text(b.x + b.w / 2, CapMid {b.y + b.h / 2}, Align::Centre, TextStyleId::Label,
+                dl.text(b.x + b.w / 2, CapMid {b.y + b.h / 2}, Align::Centre, controlLabelStyle(ctx, text, b.w),
                         on ? p.bg : p.text1, text);
             };
             key(Phones, "HP CUE", pfl, p.warn);
             key(Filter, "FILTER", assigned && mixer->filterActive, p.accent);
-            if (assigned && ! mixer->filterActive)
-                dl.stroke(button(x, Filter), p.accent, 3, tokens::radiusS);
             key(Fx, "FX", false, p.accent);
             if (d.plugin || d.sample)
-            {
-                Button::draw(dl, ctx, button(x, Play), {"EDIT", ButtonStyle::Primary});
-                Button::draw(dl, ctx, button(x, Sync), {"SEQ", ButtonStyle::Plain});
-            }
+                Button::draw(dl, controls, button(t - 1, Sync), {"SEQ", ButtonStyle::Plain});
+            else if (d.line)
+                Button::draw(dl, controls, button(t - 1, Sync), {"LIVE", ButtonStyle::Primary});
             else
             {
-                if (d.line)
-                    Button::draw(dl, ctx, button(x, Play), {"LIVE", ButtonStyle::Primary});
-                else if (d.state == DeckView::State::Empty || d.state == DeckView::State::Failed)
-                    Button::draw(dl, ctx, button(x, Play), {"BROWSE", selected ? ButtonStyle::Primary : ButtonStyle::Plain});
-                else
-                    deckTransport(dl, ctx, button(x, Play), d.ready(), d.playing && ! d.cueing);
                 const bool takeTempo = host_->state().shift;
-                Button::draw(dl, ctx, button(x, Sync), {takeTempo ? "BPM" : "SYNC",
-                    d.sync ? ButtonStyle::Primary : ButtonStyle::Plain, d.line || ! d.ready() ||
+                Button::draw(dl, controls, button(t - 1, Sync), {takeTempo ? "BPM" : "SYNC",
+                    d.sync ? ButtonStyle::Primary : ButtonStyle::Plain, ! d.ready() ||
                     (takeTempo && (d.bpm() <= 0 || ! host_->state().syncBadge.empty()))});
             }
+            // Continuous rules cover the rounded inner corners where the keys meet.
+            const auto fx = button(t - 1, Fx);
+            const auto filter = button(t - 1, Filter);
+            constexpr float px = grid::px;
+            dl.fill({fx.x, kFxTop - px, filter.right() - fx.x, 2 * px}, p.border);
+            dl.fill({filter.x - px, kCueTop, 2 * px, kEnd - kCueTop}, p.border);
+            if (assigned && ! mixer->filterActive)
+                dl.stroke(grid::inset(filter), p.accent, 2 * px);
             if (selected)
-                dl.stroke(r, ink, 3, 4);
+                dl.stroke(grid::inset(r), muted ? ctx.palette.text1 : ink, 2 * px, 4);
         }
         for (int i = 0; i < static_cast<int>(std::size(kActions)); ++i)
         {
             const bool input = i == kInputKey;
             const bool fifth = input && line == base::LineInput::kThru;
-            const auto text = fifth ? "5 THRU" : i == 8 && external ? "EXTERNAL" : kActions[i];
-            const bool lit = (i == 8 && external) || (input && line != 0);
+            const auto text = fifth ? "5 THRU" : i == kWavesKey && openPair() ? "2 WAVES" : kActions[i];
+            const bool lit = input && line != 0;
             Button::draw(dl, ctx, action(i), {text, lit ? ButtonStyle::Primary : ButtonStyle::Plain});
             if (fifth)
                 meter(dl, ctx, host_->feeds().track(line), {action(i).x + 7, 613, action(i).w - 14, 18});
@@ -297,26 +436,18 @@ public:
             host_->selectTrack(t);
             const auto* mixer = host_->viewAs<MixerView>("mixer");
             const bool line = mixer && mixer->line.route == t;
-            const auto hit = [&](Key k) { return contains(button(r.x, k), x, y); };
+            const auto hit = [&](Key k) { return contains(button(t - 1, k), x, y); };
             const auto* source = host_->viewAs<DeckView>(kDeckView);
             const bool instrument = source && (source->plugin || source->sample);
-            const bool waveform = contains(waveBounds(r.x), x, y);
+            const bool waveform = contains(waveBounds(t - 1), x, y);
             const bool header = y < r.y + kHeader && ! hit(Load);
-            if (instrument && (hit(Play) || waveform || header))
+            if (instrument && (waveform || header))
                 return host_->open("track.menu");
             if (instrument && hit(Sync))
                 return host_->open("track.sequence");
-            if (hit(Play))
-            {
-                if (line)
-                    return host_->open("mixer.line");
-                const auto* song = host_->viewAs<DeckView>(kDeckView);
-                if (song && (song->state == DeckView::State::Empty || song->state == DeckView::State::Failed))
-                    return host_->open("track.browse");
-                if (song && song->ready())
-                    host_->command({kDeckPlay});
-            }
-            else if (hit(Phones))
+            if (line && hit(Sync))
+                return host_->open("mixer.line");
+            if (hit(Phones))
             {
                 const auto hp = cue();
                 host_->command({"mixer.setCue", hp.pads ^ (1 << (t - 1)), static_cast<int>(hp.input)});
@@ -338,7 +469,7 @@ public:
                 openBusChain(*host_, base::FxScope::Track);
             else if (hit(Load))
                 host_->open(line ? "mixer.line" : source && source->plugin ? "plugin.select" : "track.browse");
-            else if (hit(Sync) && ! line)
+            else if (hit(Sync))
             {
                 const auto* song = host_->viewAs<DeckView>(kDeckView);
                 if (song && song->ready())
@@ -378,9 +509,10 @@ private:
         const auto* view = host_->viewAs<MixerView>("mixer");
         return view ? view->cue : base::CueSelection{};
     }
-    void toggle(std::string_view key, int t)
+    bool openPair() const
     {
-        setTrackParam(*host_, key, t, trackFlag(*host_, key, t) ? 0.0f : 1.0f);
+        const auto& ui = host_->state();
+        return ui.twoWaves != ui.shift; // SHIFT opens the other layout directly.
     }
     bool activate(int i)
     {
@@ -392,25 +524,8 @@ private:
         case kInputKey: return host_->open("mixer.line");
         case 4: return openBusChain(*host_, base::FxScope::Master);
         case 5: return host_->open("xyfx");
-        case 6: return host_->open("waves.four");
-        case 7: return host_->open("waves.two");
-        case 8:
-        {
-            const auto* m = host_->viewAs<MixerView>("mixer");
-            if (m && std::popcount(m->filterDecks) > 1 && ! trackFlag(*host_, "routing.assign", 1))
-            {
-                host_->showToast("Select one FILTER deck before switching to EXTERNAL");
-                return true;
-            }
-            if (m && m->line.route == base::LineInput::kThru && ! trackFlag(*host_, "routing.assign", 1))
-            {
-                host_->showToast("Turn off Track 5 before using all four output pairs");
-                return host_->open("mixer.line");
-            }
-            toggle("routing.assign", 1);
-            return true;
-        }
-        case 9: return host_->open("mixer.sync");
+        case kWavesKey: return host_->open(openPair() ? "waves.two" : "waves.four");
+        case 7: return host_->open("mixer.sync");
         default: return false;
         }
     }
@@ -434,10 +549,11 @@ private:
         {
             const float db = level.db[ch];
             const float left = x + 69 + 10 * static_cast<float>(ch);
-            const float bottom = kBottom + 6;
-            constexpr float height = kBottom - kTop + 12;
+            constexpr float top = kWaveBase - kWaveHeight + 2 * touch::kToCanvas;
+            constexpr float bottom = kEnd - 2 * grid::px;
+            constexpr float height = bottom - top;
             const auto lit = std::clamp((db + 54.0f) / 60.0f, 0.0f, 1.0f) * height;
-            dl.fill({left, bottom - height, 7, height}, p.surface2, 2);
+            dl.fill({left, top, 7, height}, p.surface2, 2);
             if (lit > 0)
                 dl.fill({left, bottom - lit, 7, lit}, db >= 0 ? p.warn : ink, 2);
         }
@@ -449,6 +565,7 @@ private:
     }
     ScreenHost* host_;
     mutable double painted_ = -1e9;
+    mutable std::array<MutedCover, base::kDecks> greyCovers_;
     int fader_ = 0;
     void setFader(float y)
     {

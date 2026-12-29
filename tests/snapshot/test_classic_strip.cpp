@@ -158,11 +158,15 @@ TEST_CASE("snapshot.classic strip: the MIXER's selection outline stays clear of 
         const auto& dl = fx.settle();
         int outlines = 0;
         for (const auto& d : dl.commands())
-            if (d.op == DrawCmd::Op::Stroke && d.rect.h > 400 && d.rect.y == L::contentTop)
+            if (d.op == DrawCmd::Op::Stroke && d.rect.h > 400)
             {
+                constexpr float px = gui::touch::kToCanvas;
+                constexpr int left[] = {10, 206, 403, 599};
                 ++outlines;
-                CHECK(d.rect.x == 16 + (deck - 1) * 314);
-                CHECK(d.rect.w == 306);
+                CHECK(d.rect.y == Catch::Approx(92 * px));
+                CHECK(d.rect.x == Catch::Approx((left[deck - 1] + 1) * px));
+                CHECK(d.rect.w == Catch::Approx(189 * px));
+                CHECK(d.rect.bottom() == Catch::Approx(344 * px));
                 CHECK(d.rect.bottom() < tabY);
             }
         CHECK(outlines == 1);

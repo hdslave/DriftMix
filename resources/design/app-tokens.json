@@ -1,5 +1,13 @@
 {
-  "$description": "The app's own palettes (including the contrast-refined LIGHT look), added to the pinned spec tokens (tokens.json) by tools/gen/gen_theme.py. Not part of SPEC_VERSION. A group here must not exist in the spec.",
+  "$description": "The app's own typography and palettes (including the contrast-refined LIGHT look), added to the pinned spec tokens (tokens.json) by tools/gen/gen_theme.py. Not part of SPEC_VERSION. A group here must not exist in the spec.",
+  "type": {
+    "deck-title": {
+      "size": 22,
+      "line": 28,
+      "weight": 500,
+      "tracking": 0.024
+    }
+  },
   "color": {
     "light-contrast": {
       "bg": {

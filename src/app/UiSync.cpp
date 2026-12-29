@@ -128,6 +128,8 @@ void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
     m.xyOutput = feed.xyOutput;
     m.xyOutputs = feed.xyOutputs;
     m.xyActive = feed.xyActive;
+    m.deckXyHeld = feed.deckXyHeld;
+    m.masterXyHeld = feed.masterXyHeld;
     m.xyPeak = feed.xyPeak;
     m.phonesPeak = feed.phonesPeak;
     m.phones = feed.phones;

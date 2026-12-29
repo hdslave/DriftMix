@@ -391,7 +391,6 @@ void registerCue(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::Menu,
                             .rail = {},
                             .bodyComponent = "CuePads",
-                            .strip = {"CUE", {"", "", "", "project.headphoneVolume"}},
-                            .alignToPads = true});
+                            .strip = {"CUE", {"", "", "", "project.headphoneVolume"}}});
 }
 } // namespace gui::screens

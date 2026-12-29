@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -40,7 +41,10 @@ gui::RectF settingTile(int deck)
 
 gui::RectF deckCard(int deck)
 {
-    return {16 + 314 * static_cast<float>(deck - 1), L::contentTop, 306, 402};
+    constexpr float px = gui::touch::kToCanvas;
+    constexpr float left[] = {10, 206, 403, 599};
+    const float x = left[deck - 1];
+    return {x * px, 91 * px, (x + 191) * px - x * px, 345 * px - 91 * px};
 }
 
 void send(snapshot::ShellFixture& fx, Kind kind, hal::Control c, int value = 0)
@@ -182,6 +186,55 @@ TEST_CASE("snapshot.theme: NOIR follows the selector and reverses only the selec
     CHECK_FALSE(hasFillColour(next, gui::theme::trackColour(1)));
 }
 
+TEST_CASE("snapshot.theme: mute greys just the affected channel and releases the original artwork", "[snapshot][theme]")
+{
+    gui::screens::DeckOverview decks;
+    snapshot::ShellFixture fx;
+    fx.views[std::string(gui::screens::kDeckOverview)] = &decks;
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir);
+    fx.shell->selectTrack(1);
+    base::SongInfo song;
+    song.title = "Sunrise";
+    song.pixels.assign(base::SongInfo::kSize * base::SongInfo::kSize, 0xff22bb66u);
+    // The same song on two players must keep its colour on the other one.
+    decks[0].song = decks[1].song = std::make_shared<gui::SongCard>(std::move(song));
+    decks[0].state = decks[1].state = gui::screens::DeckView::State::Ready;
+    decks[0].playing = decks[1].playing = true;
+    for (const auto screen : {"home", "waves.four", "waves.two"})
+    {
+        CAPTURE(screen);
+        REQUIRE(fx.shell->open(screen));
+        const auto& colour = decks[0].song->cover;
+        for (bool mute : {false, true, true, false})
+        {
+            CAPTURE(mute);
+            fx.shell->state().tracks[0].muted = mute;
+            const auto& dl = fx.settle();
+            CHECK((textCmd(dl, "MUTED") != nullptr) == mute);
+            int count = 0;
+            for (const auto& c : dl.commands())
+            {
+                if (c.op != DrawCmd::Op::Image || c.image->width != base::SongInfo::kSize)
+                    continue;
+                REQUIRE(c.image->pixels);
+                if (mute && count == 0)
+                {
+                    CHECK(c.image != &colour);
+                    const auto pixel = c.image->pixels[0];
+                    CHECK((pixel >> 16 & 255u) == (pixel >> 8 & 255u));
+                    CHECK((pixel >> 8 & 255u) == (pixel & 255u));
+                    CHECK((c.argb >> 24) < 255);
+                }
+                else
+                    CHECK(c.image == &colour);
+                ++count;
+            }
+            CHECK(count == 2);
+            CHECK(colour.pixels[0] == 0xff22bb66u);
+        }
+    }
+}
+
 TEST_CASE("snapshot.theme: NOIR deck meters follow both channels on selected and unselected decks", "[snapshot][theme]")
 {
     for (const int selected : {1, 2})
@@ -199,14 +252,16 @@ TEST_CASE("snapshot.theme: NOIR deck meters follow both channels on selected and
             {
                 const float x = deckCard(1).x + 69 + 10 * ch;
                 const auto& p = gui::tokens::noir;
-                REQUIRE(hasFill(dl, {x, 234, 7, 309}, p.surface2));
+                constexpr float top = 91 * gui::touch::kToCanvas + 72 + 47 - 40 + 2 * gui::touch::kToCanvas;
+                constexpr float bottom = 345 * gui::touch::kToCanvas - 2 * gui::touch::kToCanvas;
+                REQUIRE(hasFill(dl, {x, top, 7, bottom - top}, p.surface2));
                 const auto db = fx.shell->feeds().track(1).db[ch];
                 int lit = 0;
                 for (const auto& c : dl.commands())
                     if (c.op == DrawCmd::Op::Fill && c.rect.x == x && c.rect.w == 7 && c.argb != p.surface2)
                     {
-                        CHECK(c.rect.bottom() == Catch::Approx(543));
-                        CHECK(c.rect.h == Catch::Approx((db + 54) * 309 / 60));
+                        CHECK(c.rect.bottom() == Catch::Approx(bottom));
+                        CHECK(c.rect.h == Catch::Approx((db + 54) * (bottom - top) / 60));
                         CHECK(c.argb == (db >= 0 ? p.warn : gui::theme::trackColour(p, 1, false)));
                         ++lit;
                     }
@@ -246,7 +301,8 @@ TEST_CASE("snapshot.theme: THEME offers DRIFTOS, and the frame follows at once",
     REQUIRE(cmds[1].image != nullptr);
     CHECK(cmds[1].image->width == 800);
     CHECK(cmds[1].image->height == 480);
-    CHECK(hasRoundedFace(dl, {16, 58, 126, 78}, gui::tokens::radiusM));
+    constexpr float px = gui::touch::kToCanvas;
+    CHECK(hasRoundedFace(dl, {10 * px, 31 * px, 85 * px - 10 * px, 83 * px - 31 * px}, gui::tokens::radiusM));
 
     push(fx);
     send(fx, Kind::Turn, hal::Control::Selector, -2); // back to DARK
@@ -333,7 +389,7 @@ TEST_CASE("snapshot.theme: DRIFTOS keeps deck and setting names inside their own
             const auto r = home ? deckCard(deck) : settingTile(deck);
             const auto* name = textCmd(dl, decks[deck - 1].name);
             REQUIRE(name != nullptr);
-            CHECK(name->style == (home ? gui::TextStyleId::Title : gui::TextStyleId::Value));
+            CHECK(name->style == (home ? gui::TextStyleId::DeckTitle : gui::TextStyleId::Value));
             REQUIRE(name->textClip.active());
             CHECK(name->textClip.left > r.x);
             CHECK(name->textClip.right < r.right());
@@ -626,7 +682,7 @@ TEST_CASE("snapshot.theme: Classic HOME leaves clear space on both sides of the 
         const auto r = deckCard(i + 1);
         REQUIRE(title->textClip.active());
         CHECK(title->textClip.left == r.x + 8);
-        CHECK(title->textClip.right == r.right() - 88 - 5); // leave LOAD clear
+        CHECK(title->textClip.right == Catch::Approx(r.right() - 53 * gui::touch::kToCanvas - 5)); // leave LOAD clear
         CHECK(title->rect.x == title->textClip.left);
         CHECK(title->rect.x + snapshot::measure(title->style, names[i]) < title->textClip.right);
     }
@@ -961,22 +1017,25 @@ TEST_CASE("snapshot.theme: Classic HOME balances source labels and the four deck
     fx.views[std::string(gui::screens::kDeckOverview)] = &decks;
     fx.shell->state().skin = Skin::Classic;
     const auto& dl = fx.settle();
-    const std::string_view labels[] = {"DECK 1", "SMPL 2", "PLUG 3", "IN 4"};
+    const std::string_view labels[] = {"1", "SMPL 2", "PLUG 3", "IN 4"};
     const std::string_view actions[] = {"LOAD", "LOAD", "PICK", "IN 1-2"};
     for (int i = 0; i < base::kDecks; ++i)
     {
         CAPTURE(i);
         const auto r = deckCard(i + 1);
-        const auto* source = textCmd(dl, labels[i]);
-        REQUIRE(source != nullptr);
+        const auto source = std::find_if(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
+            return c.op == DrawCmd::Op::Text && dl.textOf(c) == labels[i] && c.rect.y >= r.y && c.rect.y < r.y + 72;
+        });
+        REQUIRE(source != dl.commands().end());
         CHECK(source->rect.x == r.x + 20);
         CHECK(source->rect.x + snapshot::measure(source->style, labels[i]) < r.x + 160);
         const auto key = std::find_if(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
-            return c.op == DrawCmd::Op::Text && dl.textOf(c) == actions[i] && c.rect.x == r.right() - 44 &&
+            return c.op == DrawCmd::Op::Text && dl.textOf(c) == actions[i] &&
+                   c.rect.x == Catch::Approx(r.right() - 26.5f * gui::touch::kToCanvas) &&
                    c.rect.y >= r.y && c.rect.y < r.y + 72;
         });
         REQUIRE(key != dl.commands().end());
-        CHECK(snapshot::measure(key->style, actions[i]) < 88);
+        CHECK(snapshot::measure(key->style, actions[i]) < 53 * gui::touch::kToCanvas);
     }
 }
 

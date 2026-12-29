@@ -43,6 +43,7 @@ TEST_CASE("render atlas: every shipped scale loads with the charset and sane met
         CHECK(a.scale() == scale);
         CHECK(a.width() == (scale < 0.8f ? 1024 : 2048));
         CHECK(a.glyphCount() > 3000);
+        CHECK(a.metrics(gui::TextStyleId::DeckTitle).sizePx == 22.0f * scale);
         for (int s = 0; s < static_cast<int>(gui::TextStyleId::Count); ++s)
         {
             const auto st = static_cast<gui::TextStyleId>(s);
@@ -76,6 +77,7 @@ TEST_CASE("render atlas: every shipped scale loads with the charset and sane met
         const auto legacyDir = rendertest::v1AtlasDir();
         const auto& legacy = rendertest::atlas(scale, legacyDir);
         CHECK(legacy.find(gui::TextStyleId::NoirDisplay, U'2') == legacy.find(gui::TextStyleId::Display, U'2'));
+        CHECK(legacy.find(gui::TextStyleId::DeckTitle, U'A') == legacy.find(gui::TextStyleId::Title, U'A'));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") < a.measure(gui::TextStyleId::Value, "100"));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") == a.measure(gui::TextStyleId::ClassicValue, "119"));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "11:11") == a.measure(gui::TextStyleId::ClassicValue, "99:99"));

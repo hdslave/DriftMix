@@ -43,6 +43,7 @@ struct MeterSnapshot
     std::uint16_t xyOutputs = 1;
     std::uint8_t xyOutput = 0;
     bool xyActive = false;
+    std::uint8_t deckXyHeld = 0, masterXyHeld = 0;
     // MIXER's peak readouts (freesp16): the engine's held peaks (linear), engine::UiFeed::peakHold.
     std::array<std::array<float, 2>, base::kTracks> trackHold {};
     std::array<float, 2> masterHold {}, sendHold {};
@@ -114,6 +115,8 @@ public:
                (supplied_.xyOutputs & (1u << output)) != 0;
     }
     bool xyActive() const noexcept { return supplied_.xyActive; }
+    std::uint8_t deckXyHeld() const noexcept { return supplied_.deckXyHeld; }
+    std::uint8_t masterXyHeld() const noexcept { return supplied_.masterXyHeld; }
     double lastHitMs(int track1Based) const noexcept
     {
         return hitMs_[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];

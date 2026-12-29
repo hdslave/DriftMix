@@ -214,15 +214,14 @@ TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[s
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.audio"));
     fx.settle();
-    turn(fx, 1); // MASTER LEVEL PER SCENE
+    turn(fx, 7); // from MIXER MODE to MASTER LEVEL PER SCENE
     REQUIRE(fx.values.get("project.masterVolumePerScene", 0) == 0);
     push(fx);
     turn(fx, 1);
     CHECK(fx.values.get("project.masterVolumePerScene", 0) == 0);
     push(fx);
     CHECK(fx.values.get("project.masterVolumePerScene", 0) == 1);
-    turn(fx, -1);
-    turn(fx, 6);
+    turn(fx, -1); // SP-16 AUDIO
     push(fx);
     REQUIRE(fx.shell->current().id == "utility.internalAudio");
     REQUIRE(fx.values.get("audio_buffer", 0) == 0); // 64 x 2
@@ -326,8 +325,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "FOLLOW SELECTED DECK", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
           "REPEAT VELOCITY", "SCRATCH LAW", "USER2 XY FX", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
-         {"AUDIO DEVICE", "HEADPHONES / LINK CUE", "STEREO INPUT 1-2", "INPUT LATENCY", "DRIFTNET", "SP-16 AUDIO",
-          "MASTER LEVEL PER SCENE"}},
+         {"MIXER MODE", "AUDIO DEVICE", "HEADPHONES / LINK CUE", "STEREO INPUT 1-2", "INPUT LATENCY",
+          "DRIFTNET", "SP-16 AUDIO", "MASTER LEVEL PER SCENE"}},
         {"utility.audioDevice", {"AUDIO INTERFACE", "MASTER DEVICE", "RATE / BUFFER", "INPUT CHANNELS", "FILTER"}},
         {"utility.networkAudio", {"CONNECTION", "DESTINATION", "PROTOCOL", "NETWORK MASTER"}},
         {"utility.internalAudio",
@@ -504,7 +503,8 @@ TEST_CASE("snapshot.utility: AUDIO hides setup until opened, BACK returns to the
     CHECK_FALSE(drewText(fx, "ASSIGN 3/4"));
     CHECK_FALSE(drewText(fx, "DSP HELPER"));
     CHECK_FALSE(drewText(fx, "PROTOCOL"));
-    turn(fx, 4);
+    REQUIRE(drewText(fx, "MIXER MODE"));
+    turn(fx, 1); // AUDIO DEVICE
     push(fx);
     REQUIRE(fx.shell->current().id == "utility.audioDevice");
     turn(fx, 2);
@@ -527,7 +527,7 @@ TEST_CASE("snapshot.utility: AUDIO hides setup until opened, BACK returns to the
     REQUIRE(fx.shell->current().id == "utility.audioDevice");
     back(fx);
     REQUIRE(fx.shell->current().id == "utility.audio");
-    turn(fx, 1);
+    turn(fx, 4); // AUDIO DEVICE to DRIFTNET
     push(fx);
     REQUIRE(fx.shell->current().id == "utility.networkAudio");
     CHECK(drewText(fx, "FROM MAC"));
@@ -569,7 +569,7 @@ TEST_CASE("snapshot.utility: a launch route locks CONNECTION and says what it is
 {
     namespace u = gui::screens::utility;
     for (const auto& [launch, shown] : {std::pair{"auto", "CONFIG AUTO"}, {"off", "CONFIG OFF"},
-                                        {"192.168.1.20", "CONFIG 192.168.1.20"}})
+                                        {"192.0.2.25", "CONFIG 192.0.2.25"}})
     {
         CAPTURE(launch);
         u::forgetUtilityFocus();

@@ -72,12 +72,13 @@ enum class TextStyleId : std::uint8_t
     NoirValue,
     NoirValueL,
     NoirDisplay,
+    DeckTitle, // Shared by all faces, after the original three groups.
     Count
 };
 
 inline constexpr auto kBaseTextStyles = static_cast<std::uint8_t>(TextStyleId::ClassicCaption);
 static_assert(static_cast<std::uint8_t>(TextStyleId::NoirCaption) == 2 * kBaseTextStyles);
-static_assert(static_cast<std::uint8_t>(TextStyleId::Count) == 3 * kBaseTextStyles);
+static_assert(static_cast<std::uint8_t>(TextStyleId::DeckTitle) == 3 * kBaseTextStyles);
 
 enum class TextFace : std::uint8_t
 {
@@ -106,7 +107,7 @@ constexpr TextStyleId classicTextStyle(TextStyleId s) noexcept
 constexpr TextStyleId baseTextStyle(TextStyleId s) noexcept
 {
     const auto i = static_cast<std::uint8_t>(s);
-    return static_cast<TextStyleId>(i % kBaseTextStyles);
+    return s == TextStyleId::DeckTitle ? s : static_cast<TextStyleId>(i % kBaseTextStyles);
 }
 
 // A text's y given as the middle of its capitals and figures (DrawList::text). Use it for a label or a readout
@@ -123,7 +124,9 @@ constexpr float capMidAboveCentre(TextStyleId style) noexcept
     constexpr float sizes[] = {tokens::caption.size,    tokens::label.size,  tokens::body.size,
                                tokens::bodyStrong.size, tokens::title.size,  tokens::valueS.size,
                                tokens::value.size,      tokens::valueL.size, tokens::display.size};
-    return sizes[static_cast<std::uint8_t>(baseTextStyle(style))] * ((1490.0f - 1118.0f) / 2048.0f / 2.0f);
+    const auto size = style == TextStyleId::DeckTitle ? tokens::deckTitle.size
+                                                     : sizes[static_cast<std::uint8_t>(baseTextStyle(style))];
+    return size * ((1490.0f - 1118.0f) / 2048.0f / 2.0f);
 }
 
 // A horizontal text viewport, in canvas coordinates.
