@@ -184,47 +184,139 @@ Mixer::Mixer() noexcept
     prepare(44100.0, kN);
 }
 
-void Mixer::DjEq::prepare(double rate)
+Mixer::DjEq::Svf Mixer::DjEq::at(const Curve& curve, float db) noexcept
 {
-    // Broad shelves at 200 Hz and 4 kHz, 1 kHz bell. Only the gains change during a set.
-    filter.setParam(7, 0.75f);
-    filter.setParam(9, 0.5f);
-    filter.prepare(rate, kN);
-    hasHistory = false;
-    running = target != std::array<float, 3> {};
+    const float x = std::clamp(db * 2.0f + 30.0f, 0.0f, 60.0f);
+    const auto i = static_cast<std::size_t>(x);
+    const float fraction = x - static_cast<float>(i);
+    auto a = curve[i];
+    if (fraction == 0.0f || i + 1 == curve.size())
+        return a;
+    const auto& b = curve[i + 1];
+    a.a1 += (b.a1 - a.a1) * fraction;
+    a.a2 += (b.a2 - a.a2) * fraction;
+    a.a3 += (b.a3 - a.a3) * fraction;
+    a.m0 += (b.m0 - a.m0) * fraction;
+    a.m1 += (b.m1 - a.m1) * fraction;
+    a.m2 += (b.m2 - a.m2) * fraction;
+    return a;
+}
+
+void Mixer::DjEq::Band::settle(const Curve& curve) noexcept
+{
+    current = target;
+    past.fill(target);
+    remaining = 0;
+    filter = at(curve, target); // zero history
+}
+
+float Mixer::DjEq::Band::advance() noexcept
+{
+    // Two four-block moving averages in dB. A step eases in and out over 448 samples
+    // (10.2 ms). Reversals use the same history, so a new event never restarts a fade.
+    const float next = --remaining == 0 ? target :
+        (target + past[5] + 2 * (past[0] + past[4]) + 3 * (past[1] + past[3]) + 4 * past[2]) / 16;
+    std::move_backward(past.begin(), past.end() - 1, past.end());
+    past[0] = target;
+
+    const float start = current;
+    current = next;
+    return start;
 }
 
 void Mixer::DjEq::set(const std::array<float, 3>& gains) noexcept
 {
-    if (target == gains)
-        return;
-    target = gains;
-    constexpr int indices[] = {1, 3, 4};
-    for (std::size_t i = 0; i < gains.size(); ++i)
-        filter.setParam(indices[i], 0.5f + gains[i] / 30.0f);
-    running = true;
-}
-
-void Mixer::DjEq::process(StereoBlock& block) noexcept
-{
-    // Let the existing gain glides reach unity before bypassing the entire processor.
-    static constexpr ::fx::ProcessContext context {};
-    filter.process(block.l, block.r, context);
-    running = target != std::array<float, 3> {} || filter.stage(1).on || filter.stage(2).on || filter.stage(3).on;
-    hasHistory = running;
-}
-
-void Mixer::DjEq::suspend() noexcept
-{
-    if (hasHistory)
+    for (std::size_t i = 0; i < bands.size(); ++i)
     {
-        filter.clearHistory();
-        hasHistory = false;
+        auto& b = bands[i];
+        if (b.target != gains[i])
+        {
+            b.target = gains[i];
+            b.remaining = static_cast<int>(b.past.size()) + 1;
+            running = needsReset = true;
+        }
     }
+}
+
+void Mixer::DjEq::process(const Curves& curves, StereoBlock& block) noexcept
+{
+    // Small moves stay within a single knob step. Only large swings need intermediate curves.
+    const auto stride = [](float from, float to) { return std::abs(to - from) <= 0.5f ? kN : dsp::strip::kSub; };
+    static_assert(kN % dsp::strip::kSub == 0);
+    const auto point = [&](std::size_t i, float start, int frame) {
+        const float end = bands[i].current;
+        return at(curves[i], frame == kN ? end : start + (end - start) * (static_cast<float>(frame) / kN));
+    };
+    Svf* steady[3];
+    int count = 0;
+    for (std::size_t i = 0; i < bands.size(); ++i)
+    {
+        auto& b = bands[i];
+        if (! b.remaining)
+        {
+            if (b.current != 0)
+                steady[count++] = &b.filter;
+            continue;
+        }
+        // Preserve the order of stationary and moving bands. Pair adjacent glides.
+        if (count)
+            Svf::cascadeBlock(steady, count, block.l, block.r);
+        count = 0;
+        const float from = b.advance();
+        if (i + 1 < bands.size() && bands[i + 1].remaining)
+        {
+            auto& other = bands[i + 1];
+            const float from2 = other.advance();
+            const int sub = std::min(stride(from, b.current), stride(from2, other.current));
+            for (int j = 0; j < kN; j += sub)
+                Svf::processPair<Svf::Ramp::Glide>(b.filter, other.filter, Svf::Planar{block.l + j, block.r + j}, sub,
+                                                    point(i, from, j + sub), point(i + 1, from2, j + sub));
+            ++i;
+        }
+        else
+        {
+            const int sub = stride(from, b.current);
+            for (int j = 0; j < kN; j += sub)
+                b.filter.glideTo(point(i, from, j + sub), block.l + j, block.r + j, sub);
+        }
+    }
+    if (count)
+        Svf::cascadeBlock(steady, count, block.l, block.r);
+    running = false;
+    for (auto& b : bands)
+    {
+        if (b.remaining != 0 || b.current != 0)
+            running = true;
+        else
+            b.filter.clear();
+    }
+    needsReset = running;
+}
+
+void Mixer::DjEq::reset(const Curves& curves) noexcept
+{
+    running = false;
+    for (std::size_t i = 0; i < bands.size(); ++i)
+    {
+        bands[i].settle(curves[i]);
+        running |= bands[i].current != 0;
+    }
+    needsReset = false;
 }
 
 void Mixer::prepare(double rate, int, MeterDetail meters)
 {
+    // Design once off the audio thread. The settled response is the same as CHANNEL EQ at these settings.
+    using Svf = DjEq::Svf;
+    if (! (rate > 0))
+        rate = base::kEngineRate;
+    for (std::size_t k = 0; k < eqCurves_[0].size(); ++k)
+    {
+        const double db = static_cast<double>(k) * 0.5 - 15.0;
+        eqCurves_[0][k].design(Svf::LowShelf, rate, 200.0, 0.7071, db);
+        eqCurves_[1][k].design(Svf::Bell, rate, 1000.0, 1.0, db);
+        eqCurves_[2][k].design(Svf::HighShelf, rate, 4000.0, 0.7071, db);
+    }
     sumSquares_ = meters == MeterDetail::Full;
     // Every ramp lands on its target: the mixer starts settled at its parameters (our choice: no start-up ramps —
     // the research model's smoothers start at 1.0 and its mute fades in over the first 128 samples).
@@ -232,7 +324,7 @@ void Mixer::prepare(double rate, int, MeterDetail meters)
     {
         const auto ti = static_cast<std::size_t>(t);
         eq_[ti].set(params_[static_cast<std::size_t>(scene_)][ti].eq);
-        eq_[ti].prepare(rate);
+        eq_[ti].reset(eqCurves_);
         for (auto& r : rt_[ti].ramps)
             r.reset(r.target());
         rt_[ti].mute.reset(((audible_ >> t) & 1u) == 0);
@@ -599,7 +691,8 @@ bool Mixer::finishSilentTracks() noexcept
         if (! rt_[i].mute.settled())
             return false;
     for (auto& eq : eq_)
-        eq.suspend();
+        if (eq.needsReset)
+            eq.reset(eqCurves_);
     silentTracks_ = true;
     // beginTracks cleared the buses, meters and valid strips. Only the direct routing can still change.
     for (std::size_t i = 0; i < mainGain_.size(); ++i)
@@ -670,8 +763,8 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
     auto* eq = ti < eq_.size() && eq_[ti].running ? &eq_[ti] : nullptr;
     if (! active || mk == MuteRamp::Kind::Closed)
     {
-        if (eq)
-            eq->suspend();
+        if (eq && eq->needsReset)
+            eq->reset(eqCurves_);
         if (active && (b.cueCapture & (1u << ti)) != 0)
         {
             auto& tap = b.cueTap[ti];
@@ -706,7 +799,7 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
     }
     if (eq)
     {
-        eq->process(blk);
+        eq->process(eqCurves_, blk);
         guardTrack(t, blk.l, blk.r, pass.metered ? &res.meter : nullptr);
     }
     return true;

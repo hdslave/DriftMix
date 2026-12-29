@@ -21,7 +21,7 @@ To swap a channel, select it with **TRACK** and a pad, then tap **SOURCE** and c
 
 ### Channel EQ
 
-Knobs 2–4 shape the selected channel in 0.5 dB steps from −15 to +15 dB. LOW and HIGH are shelves at 200 Hz and 4 kHz. MID is centered at 1 kHz. Turn toward flat and the knob catches at **0 dB**, even in a fast sweep. Pause briefly or keep turning to go through the center. The EQ follows inserts and feeds both sends and the fader. The dry headphone cue stays independent. Each channel saves its EQ with the project and keeps all its insert slots.
+Knobs 2–4 shape the selected channel in 0.5 dB steps from −15 to +15 dB. LOW and HIGH are shelves at 200 Hz and 4 kHz. MID is centered at 1 kHz. Turn toward flat and the knob catches at **0 dB**, even in a fast sweep. Pause briefly or keep turning to go through the center. Each move eases in and out over about 10 ms. Once all three bands reach 0 dB the EQ passes the audio through unchanged. The EQ follows inserts and feeds both sends and the fader. The dry headphone cue stays independent. Each channel saves its EQ with the project and keeps all its insert slots.
 
 ### Performance pads
 

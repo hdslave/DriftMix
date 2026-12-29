@@ -18,7 +18,7 @@
 #include "engine/BlockBuffers.h"
 #include "engine/mix/Ramps.h"
 #include "engine/mix/StripKernels.h"
-#include "fx/effects/ChannelEq.h"
+#include "dsp/kernels/strip_kernels.h"
 
 #include <array>
 #include <cstdint>
@@ -323,17 +323,29 @@ private:
         TrackResult result {};
     };
 
-    // Each channel belongs to its strip worker. No EQ is allocated for unused tracks or 5 THRU.
+    // All four decks share the read-only half-dB curves. Each strip owns its filter history.
     struct alignas(kCacheLine) DjEq
     {
-        ::fx::ChannelEq filter;
-        std::array<float, 3> target {};
-        bool running = false, hasHistory = false;
-        void prepare(double rate);
+        using Svf = dsp::strip::Svf;
+        using Curve = std::array<Svf, 61>; // -15 to +15 dB
+        using Curves = std::array<Curve, 3>;
+        struct Band
+        {
+            Svf filter;
+            std::array<float, 6> past {};
+            float current = 0, target = 0;
+            int remaining = 0;
+            void settle(const Curve& curve) noexcept;
+            float advance() noexcept;
+        };
+        std::array<Band, 3> bands {};
+        bool running = false, needsReset = false;
+        static Svf at(const Curve& curve, float db) noexcept;
         void set(const std::array<float, 3>& gains) noexcept;
-        void process(StereoBlock& block) noexcept;
-        void suspend() noexcept;
+        void process(const Curves& curves, StereoBlock& block) noexcept;
+        void reset(const Curves& curves) noexcept;
     };
+    DjEq::Curves eqCurves_ {};
     std::array<DjEq, base::kDecks> eq_ {};
     std::array<std::array<StripParams, kTracks>, kScenes> params_ {};
     std::array<LockState, kTracks> locks_ {};

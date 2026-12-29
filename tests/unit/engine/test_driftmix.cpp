@@ -117,6 +117,84 @@ TEST_CASE("DriftMix channel EQ shapes only its own output and returns to exact u
     }
 }
 
+TEST_CASE("DriftMix DJ EQ eases each click and abrupt reversals all the way to flat", "[driftmix][dj-eq]")
+{
+    FourDecks mix;
+    mix.b.activeTracks = 1;
+    constexpr double hz[] = {40, 1000, 12000};
+    constexpr int n = base::kBlockFrames;
+    auto& out = mix.b.track[0];
+    for (std::size_t band = 0; band < 3; ++band)
+    {
+        const double step = 6.283185307179586 * hz[band] / base::kEngineRate;
+        double previous = 0;
+        int frame = 0;
+        for (float db : {0.5f, -0.5f, 0.0f, 15.0f, -15.0f, 0.0f})
+        {
+            CAPTURE(band, db);
+            auto strip = mix.mixer.strip(0, 0);
+            strip.eq[band] = db;
+            mix.mixer.setStrip(0, 0, strip, 0);
+            const bool small = std::abs(previous) < 1 && std::abs(db) < 1;
+            double jump = 0;
+            bool finite = true, exact = true;
+            for (int b = 0; b < 18; ++b)
+            {
+                // Quadrature stereo gives a constant magnitude at any fixed gain, regardless of phase.
+                for (int i = 0; i < n; ++i, ++frame)
+                {
+                    out.l[i] = static_cast<float>(0.05 * std::sin(frame * step));
+                    out.r[i] = static_cast<float>(0.05 * std::cos(frame * step));
+                }
+                const auto input = out;
+                mix.mixer.processTracks(mix.b, mix.hooks);
+                for (int i = 0; i < n; ++i)
+                {
+                    const double level = 20 * std::log10(std::hypot(double(out.l[i]), double(out.r[i])) / 0.05);
+                    finite &= std::isfinite(level);
+                    jump = std::max(jump, std::abs(level - previous));
+                    previous = level;
+                    if (db == 0 && b >= 7)
+                        exact &= out.l[i] == input.l[i] && out.r[i] == input.r[i];
+                }
+            }
+            CHECK(finite);
+            CHECK(jump < (small ? 0.006 : 0.16));
+            CHECK(std::abs(previous - static_cast<double>(db)) < 0.12);
+            CHECK(exact);
+        }
+    }
+}
+
+TEST_CASE("DriftMix moves two EQ bands together exactly like consecutive stereo filters", "[driftmix][dj-eq]")
+{
+    using Svf = dsp::strip::Svf;
+    using Block = std::array<float, base::kBlockFrames>;
+    Svf low, mid;
+    low.design(Svf::LowShelf, base::kEngineRate, 200, 0.7071, 0);
+    mid.design(Svf::Bell, base::kEngineRate, 1000, 1, 0);
+    Svf a = low, b = mid;
+    for (int turn = 0; turn < 100; ++turn)
+    {
+        const int n = turn % 2 == 0 ? base::kBlockFrames : dsp::strip::kSub;
+        Svf endLow, endMid;
+        endLow.design(Svf::LowShelf, base::kEngineRate, 200, 0.7071, (turn % 61 - 30) * 0.5);
+        endMid.design(Svf::Bell, base::kEngineRate, 1000, 1, ((turn * 13) % 61 - 30) * 0.5);
+        Block l {}, r {};
+        for (int i = 0; i < n; ++i)
+        {
+            l[i] = static_cast<float>(0.05 * std::sin(0.13 * i + turn));
+            r[i] = static_cast<float>(0.03 * std::cos(0.07 * i - turn));
+        }
+        auto refL = l, refR = r;
+        low.glideTo(endLow, refL.data(), refR.data(), n);
+        mid.glideTo(endMid, refL.data(), refR.data(), n);
+        Svf::processPair<Svf::Ramp::Glide>(a, b, Svf::Planar{l.data(), r.data()}, n, endLow, endMid);
+        CHECK(l == refL);
+        CHECK(r == refR);
+    }
+}
+
 TEST_CASE("DriftMix drops EQ history when all strips go idle", "[driftmix][dj-eq]")
 {
     FourDecks mix;
