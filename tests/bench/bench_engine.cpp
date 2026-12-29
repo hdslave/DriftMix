@@ -3,7 +3,7 @@
 // block; the unit measures them (HIL), host / qemu runs rank and guard regressions only.
 //
 //   deck_block*                a DECK track's song: at its own speed (a straight copy), with TEMPO, from 48 kHz, and at
-//                              the dearest speed (192 kHz, +50 %)
+//                              the dearest speed (192 kHz, +50 %), plus four stereo decks at independent tempos
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   engine_stopped_project     16 loaded samples, played, stopped and rung out: what a waiting unit runs
 //   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
@@ -554,12 +554,13 @@ void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer*
 namespace
 {
 // The whole song is in the window: a run renders one block of it, back at the start each time it nears the end.
-void deckBlocks(bench::State& state, double rate, double tempo)
+constexpr int kDeckBits = 18; // lint-ok: ring size
+constexpr std::int64_t kDeckFrames = (std::int64_t {1} << kDeckBits) * 3 / 4;
+
+engine::sources::DeckSource* playingDeck(double rate, double tempo)
 {
-    constexpr int kBits = 18; // lint-ok: ring size
-    constexpr std::int64_t kFrames = (std::int64_t {1} << kBits) * 3 / 4;
-    const auto window = std::make_shared<dsp::SongWindow>(kBits);
-    auto* deck = new engine::sources::DeckSource(window, kFrames, rate);
+    const auto window = std::make_shared<dsp::SongWindow>(kDeckBits);
+    auto* deck = new engine::sources::DeckSource(window, kDeckFrames, rate);
     std::int64_t frame = 0;
     std::uint32_t serial = 0;
     if (window->asked(frame, serial))
@@ -567,20 +568,28 @@ void deckBlocks(bench::State& state, double rate, double tempo)
     std::vector<std::int16_t> piece(2 * 4096);
     for (std::size_t i = 0; i < piece.size(); ++i)
         piece[i] = static_cast<std::int16_t>((i * 7919) % 20000);
-    for (std::int64_t at = 0; at < kFrames; at += 4096)
+    for (std::int64_t at = 0; at < kDeckFrames; at += 4096)
         window->append(piece.data(), 4096);
     window->finish();
     deck->setTempo(tempo);
     deck->setPlaying(true);
+    return deck;
+}
+
+void renderDeckBlock(engine::sources::DeckSource& deck, const engine::BlockContext& ctx, engine::StereoBlock& block)
+{
+    if (deck.state().position > kDeckFrames - 2048)
+        deck.seek(0);
+    deck.render(ctx, block.l, block.r);
+    bench::doNotOptimize(block.l[3]);
+}
+
+void deckBlocks(bench::State& state, double rate, double tempo)
+{
+    auto* deck = playingDeck(rate, tempo);
     engine::StereoBlock block;
     const engine::BlockContext ctx;
-    const auto last = kFrames - 2048;
-    state.run([&] {
-        if (deck->state().position > last)
-            deck->seek(0);
-        deck->render(ctx, block.l, block.r);
-        bench::doNotOptimize(block.l[3]);
-    });
+    state.run([&] { renderDeckBlock(*deck, ctx, block); });
     deck->release();
 }
 } // namespace
@@ -591,6 +600,23 @@ BENCH(deck_block_tempo, 12000) { deckBlocks(state, 44100, 4); }
 BENCH(deck_block_128_to_120, 12000) { deckBlocks(state, 44100, -6.25); }
 BENCH(deck_block_48k, 12000) { deckBlocks(state, 48000, 0); }
 BENCH(deck_block_dearest, 30000) { deckBlocks(state, 192000, 50); }
+
+// Four different source tempos matched to 120 BPM. Measure only deck rendering.
+BENCH(deck_block_four_tempos, 48000)
+{
+    constexpr double bpms[] = {117.0, 122.0, 125.5, 129.0};
+    engine::sources::DeckSource* decks[std::size(bpms)];
+    for (std::size_t i = 0; i < std::size(bpms); ++i)
+        decks[i] = playingDeck(44100, (120.0 / bpms[i] - 1.0) * 100.0);
+    engine::StereoBlock block;
+    const engine::BlockContext ctx;
+    state.run([&] {
+        for (auto* deck : decks)
+            renderDeckBlock(*deck, ctx, block);
+    });
+    for (auto* deck : decks)
+        deck->release();
+}
 
 BENCH(engine_empty, 15000)
 {

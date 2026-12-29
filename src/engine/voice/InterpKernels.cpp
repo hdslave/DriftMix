@@ -759,10 +759,60 @@ APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, con
             w[q] = base::simd::F32x4::load(phase + 4 * q);
     else
         sincWeights(phase, phase + kSincTaps, sincFraction(fraction >> 8), w);
+#if APP_SIMD_NEON_64
+    // Add adjacent pairs in each channel, then finish both sums in the same vector.
+    // This preserves the two rounding steps in storeSum.
+    const auto halves = vpaddq_f32(sincSums(left, w).v, sincSums(right, w).v);
+    const auto lr = vpadd_f32(vget_low_f32(halves), vget_high_f32(halves));
+    vst1_lane_f32(l++, lr, 0);
+    vst1_lane_f32(r++, lr, 1);
+#else
     base::simd::storeSum(l++, sincSums(left, w));
     base::simd::storeSum(r++, sincSums(right, w));
+#endif
 }
 #endif
+
+APP_ALWAYS_INLINE Fixed advanceSinc(Fixed pos, Fixed step) noexcept
+{
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+    // Keep the Q32.32 cursor in one register pair across successive frames.
+    // GCC otherwise spills live pointers or copies the cursor between iterations.
+    asm("adds %Q0, %Q0, %Q1\n\tadc %R0, %R0, %R1" : "+&r"(pos) : "r"(step) : "cc");
+    return pos;
+#else
+    return pos + step;
+#endif
+}
+
+// The checked reader and the deck both provide positive runs divisible by Group.
+template <bool Exact, int Group>
+APP_ALWAYS_INLINE void sincFixed(const float (*table)[kSincTaps], const float* left, const float* right, Fixed pos,
+                                Fixed step, float* l, float* r, int frames) noexcept
+{
+    // Fold the float stride into each ARMv7 address. Sharing a separate shift costs an instruction
+    // per frame at fixed rates. Keep the compiler's register allocation for the bending cursor.
+    const auto taps = [](const float* base, std::ptrdiff_t at) {
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+        const float* p;
+        asm("add %0, %1, %2, lsl #2" : "=r"(p) : "r"(base), "r"(at));
+        return p;
+#else
+        return base + at;
+#endif
+    };
+    const float* const end = l + frames;
+    do
+    {
+        for (int i = 0; i < Group; ++i)
+        {
+            const auto low = static_cast<std::uint32_t>(pos);
+            const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
+            sincFrame<Exact>(table[low >> 24], low << 8, taps(left, at), taps(right, at), l, r);
+            pos = advanceSinc(pos, step);
+        }
+    } while (l != end);
+}
 
 // Two channels with every tap readable, apart from its callers: on ARMv7 their other variables would take the
 // registers of its places and pointers. The step grows by `bend` a frame.
@@ -792,44 +842,28 @@ APP_HOT APP_NOINLINE void sincStereo(const float (*table)[kSincTaps], const floa
     }
     // Offset the fixed-point position, keeping the base pointers inside the source.
     pos -= before * kOne;
-    const float* const end = l + frames;
-    // Fold the float stride into each ARMv7 address. Sharing a separate shift costs an instruction
-    // per frame at fixed rates. Keep the compiler's register allocation for the bending cursor.
-    const auto taps = [](const float* base, std::ptrdiff_t at) {
-#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
-        if constexpr (! Bends)
-        {
-            const float* p;
-            asm("add %0, %1, %2, lsl #2" : "=r"(p) : "r"(base), "r"(at));
-            return p;
-        }
-#endif
-        return base + at;
-    };
     if constexpr (! Bends)
     {
         // A row is 1/256 of a frame. Both the initial position and the step must have all
         // 24 lower bits clear, so the interpolation factor stays exactly zero for the whole run.
         if ((static_cast<std::uint32_t>(pos | step) << 8) == 0)
-        {
-            while (l != end)
-            {
-                const auto low = static_cast<std::uint32_t>(pos);
-                const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
-                sincFrame<true>(table[low >> 24], 0, taps(left, at), taps(right, at), l, r);
-                pos += step;
-            }
-            return;
-        }
+            return sincFixed<true, 1>(table, left, right, pos, step, l, r, frames);
+#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+        // Most blocks have 64 frames. Group four cursor advances per loop branch.
+        // An odd or split run uses the one-frame loop without any extra reads.
+        if ((frames & 3) == 0)
+            return sincFixed<false, 4>(table, left, right, pos, step, l, r, frames);
+#endif
+        return sincFixed<false, 1>(table, left, right, pos, step, l, r, frames);
     }
+    const float* const end = l + frames;
     while (l != end)
     {
         const auto low = static_cast<std::uint32_t>(pos);
         const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
-        sincFrame<false>(table[low >> 24], low << 8, taps(left, at), taps(right, at), l, r);
+        sincFrame<false>(table[low >> 24], low << 8, left + at, right + at, l, r);
         pos += step;
-        if constexpr (Bends)
-            step += bend;
+        step += bend;
     }
 }
 } // namespace
@@ -871,6 +905,12 @@ void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames
                 base::simd::storeSum(&dst[c][k], sincSums(t, w));
             }
         });
+}
+
+void sinc16Stereo(const float* left, const float* right, Fixed pos, Fixed step, float* l, float* r, int frames) noexcept
+{
+    if (frames > 0)
+        sincStereo<false>(gSinc.coef[sincBand(step)], left, right, pos, step, 0, l, r, frames);
 }
 
 void sinc16Glide(const float* const* src, double rate, Fixed pos, Fixed step, Fixed bend, float* const* dst,
