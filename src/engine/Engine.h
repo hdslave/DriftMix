@@ -158,6 +158,7 @@ struct UiFeed
     std::uint64_t blocks = 0;               // engine blocks since prepare
     double ppq = 0.0;                       // the transport's position (the render's)
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
+    double deckBeats = 0.0;                 // continuous SYNC quarters, even with the sequencer stopped
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
     double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
     double runStartPpq = 0.0;               // where the current pattern's run began to play (a switch's boundary, a start)

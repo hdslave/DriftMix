@@ -398,7 +398,8 @@ void Shell::selectTrack(int t)
         nav_.backTo("mixer.line");
     eqDetents_.fill({});
     state_.selectedTrack = t; // screens follow the selection (UI-205, UI-405)
-    if (focus_.screen != "home" && focus_.screen != "trackSetting")
+    // Only the selected deck scrolls on HOME. Even equal-width titles need a fresh hold.
+    if (focus_.screen != "trackSetting")
         restartTrackText_ = true;
     changedSinceFrame_ = true;
 }
@@ -1025,6 +1026,7 @@ void Shell::updateFrameModels(double nowMs)
         cb.back = s.id != Navigator::kRoot;
         cb.clock = state_.syncBadge.empty() ? "INT" : state_.syncBadge;
         cb.clockLost = state_.syncLost;
+        cb.bars = {state_.maxBars, state_.maxBars * base::kStepsPerBar, -1, state_.clockBar, true};
         const auto* mixer = viewAs<screens::MixerView>("mixer");
         cb.cue = mixer ? mixer->cue : base::CueSelection {};
         const auto* xf = viewAs<screens::XfaderView>(screens::kXfaderView);

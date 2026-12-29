@@ -22,9 +22,9 @@ namespace
 {
 using Kind = hal::ControlEvent::Kind;
 constexpr float kPitch = 314, kWidth = 306, kEnd = layout::contentTop + 402;
-constexpr float kHeader = 68, kGap = 3, kControls = 100, kSplit = 224;
-constexpr float kBody = layout::contentTop + kHeader + kGap;
-constexpr float kTop = kBody + 17, kBottom = kEnd - 17;
+constexpr float kHeader = 72, kGap = 3, kControls = 94, kSplit = 224, kLoadX = 218;
+constexpr float kBody = layout::contentTop + kHeader;
+constexpr float kTop = kBody + 16, kBottom = kEnd - 17;
 constexpr RectF card(int t) { return {16 + kPitch * static_cast<float>(t - 1), layout::contentTop, kWidth, 402}; }
 constexpr RectF action(int i) { return {16 + static_cast<float>(i) * 125, 566, 121, 66}; }
 constexpr RectF stripBounds(float x) { return {x, kBody, kControls - kGap, kEnd - kBody}; }
@@ -41,7 +41,7 @@ constexpr RectF button(float x, Key key)
     case Phones: return {x + kControls, 324, half, 62};
     case Filter: return {x + kWidth - half, 324, half, 62};
     case Fx: return {x + kControls, 389, kWidth - kControls, 63};
-    case Load: return {x + kSplit, layout::contentTop, kWidth - kSplit, kHeader};
+    case Load: return {x + kLoadX, layout::contentTop, kWidth - kLoadX, kHeader};
     }
     return {};
 }
@@ -80,9 +80,9 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
         dl.text(wave.x + wave.w / 2, CapMid {271}, Align::Centre, TextStyleId::Label, p.text2, text);
         return;
     }
-    constexpr int columns = static_cast<int>(waveBounds(0).w - 10) / 2;
+    constexpr int columns = static_cast<int>(waveBounds(0).w - 8) / 2;
     constexpr float span = 2 * columns;
-    const float start = wave.x + 5;
+    const float start = wave.x + 4;
     const float head = start + span * song.fraction();
     if (const auto* peaks = song.wave.whole)
         for (int i = 0; i < columns; ++i)
@@ -97,7 +97,7 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
                 sum += level;
                 peak = std::max(peak, level);
             }
-            const float h = 2 + std::min(39.0f, static_cast<float>(peak + 3 * sum / (end - first)) * 0.05f);
+            const float h = 2 + std::min(42.0f, static_cast<float>(peak + 3 * sum / (end - first)) * 0.054f);
             const float at = start + 2 * static_cast<float>(i);
             dl.fill({at, 271 - h, 2, h}, at < head ? p.text3 : ink);
         }
@@ -140,9 +140,13 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, float x,
         bpm.format("%.1f BPM", song.bpm());
     else
         bpm.set(song.searching ? "ANALYSING" : "FREE");
-    dl.text(start, CapMid {302}, Align::Left, TextStyleId::Label, left <= 30 ? p.warn : p.text1, time.view());
-    dl.text(start + span, CapMid {302}, Align::Right, TextStyleId::Caption,
-            ! song.error.empty() || song.waiting ? p.warn : song.sync ? p.accent : p.text1, bpm.view());
+    constexpr float timeWidth = 85;
+    const auto status = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label}, bpm.view(), span - timeWidth - 4);
+    dl.text(start, CapMid {303}, Align::Left, TextStyleId::BodyStrong, left <= 30 ? p.warn : p.text1,
+            time.view(), 0, {start, start + timeWidth});
+    dl.text(start + span, CapMid {303}, Align::Right, status,
+            ! song.error.empty() || song.waiting ? p.warn : song.sync ? p.accent : p.text1, bpm.view(), 0,
+            {start + timeWidth + 4, start + span});
 }
 
 class Console final : public Widget
@@ -177,8 +181,8 @@ public:
             const bool art = d.song && d.song->cover.pixels;
             if (art)
                 dl.image({x, r.y, kHeader, kHeader}, d.song->cover, p.surface1);
-            const float left = x + (art ? kHeader : 0) + 8;
-            const float right = load.x - 8;
+            const float left = x + (art ? kHeader + 5 : 8);
+            const float right = load.x - 5;
             dl.fill({left, 161, 6, 18}, ink, 2);
             FixedText<24> label;
             label.format("%s %d", d.line ? "IN" : d.plugin ? "PLUG" : d.sample ? "SMPL" : "DECK", t);
@@ -199,11 +203,13 @@ public:
             const auto emptyName = d.plugin ? "Select plugin" : d.sample ? "No sample" : "No song";
             const auto title = d.song && ! d.song->info.title.empty() ? std::string_view(d.song->info.title)
                                                                       : d.name.empty() ? emptyName : d.name;
-            const auto style = fitStyle(ctx.measure, {TextStyleId::Title, TextStyleId::BodyStrong}, title, right - left);
+            const float room = right - left;
+            const auto style = ctx.measure && ctx.measure(TextStyleId::Value, title) <= room
+                                   ? TextStyleId::Value : TextStyleId::Title;
             if (selected && ctx.scrollNames)
-                TrackTile::drawName(dl, ctx, left, 201, right - left, style, p.text1, title);
+                TrackTile::drawName(dl, ctx, left, 203, room, style, p.text1, title);
             else
-                dl.text(left, 201, Align::Left, style, p.text1, title, 0, {left, right});
+                dl.text(left, 203, Align::Left, style, p.text1, title, 0, {left, right});
             Button::draw(dl, ctx, load, {d.line ? "IN 1-2" : d.plugin ? "PICK" : "LOAD", ButtonStyle::Plain});
             strip(dl, ctx, t, x, selected, ink);
             timeline(dl, ctx, d, x, ink);
@@ -411,20 +417,20 @@ private:
         const float volume = trackParam(*host_, "track.volume", t);
         const float cap = marker(volume);
         dl.fill(stripBounds(x), p.bg, 4);
-        dl.fill({x + 35, kTop, 6, kBottom - kTop}, p.surface3, 3);
+        dl.fill({x + 33, kTop, 6, kBottom - kTop}, p.surface3, 3);
         for (int i = 0; i <= 12; ++i)
         {
             const float y = kTop + (kBottom - kTop) * static_cast<float>(i) / 12;
             const float w = i % 3 == 0 ? 14 : 7;
-            dl.fill({x + 30 - w, y, w, 2}, p.borderStrong);
-            dl.fill({x + 46, y, w, 2}, p.borderStrong);
+            dl.fill({x + 28 - w, y, w, 2}, p.borderStrong);
+            dl.fill({x + 44, y, w, 2}, p.borderStrong);
         }
-        dl.fill({x + 12, marker(100), 52, 3}, ink);
+        dl.fill({x + 10, marker(100), 52, 3}, ink);
         const auto level = host_->feeds().track(t);
         for (int ch = 0; ch < 2; ++ch)
         {
             const float db = level.db[ch];
-            const float left = x + 71 + 10 * static_cast<float>(ch);
+            const float left = x + 69 + 10 * static_cast<float>(ch);
             const float bottom = kBottom + 6;
             constexpr float height = kBottom - kTop + 12;
             const auto lit = std::clamp((db + 54.0f) / 60.0f, 0.0f, 1.0f) * height;
@@ -433,10 +439,10 @@ private:
                 dl.fill({left, bottom - lit, 7, lit}, db >= 0 ? p.warn : ink, 2);
         }
         const auto face = selected ? ink : p.text2;
-        dl.fill({x + 8, cap - 15, 60, 30}, face, 4);
+        dl.fill({x + 6, cap - 15, 60, 30}, face, 4);
         FixedText<12> value;
         value.format("%d", static_cast<int>(volume));
-        dl.text(x + 38, CapMid {cap}, Align::Centre, TextStyleId::Label, p.bg, value.view());
+        dl.text(x + 36, CapMid {cap}, Align::Centre, TextStyleId::Label, p.bg, value.view());
     }
     ScreenHost* host_;
     mutable double painted_ = -1e9;

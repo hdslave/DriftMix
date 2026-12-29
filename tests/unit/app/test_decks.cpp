@@ -31,6 +31,8 @@
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "gui/core/Shell.h"
+#include "gui/core/Layout.h"
+#include "gui/widgets/BarCounter.h"
 #include "gui/core/Touch.h"
 #include "gui/widgets/BrowseScroll.h"
 #include "gui/screens/browse/BrowseView.h"
@@ -1544,7 +1546,7 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
             CHECK(cmd.image->width == base::SongInfo::kSize);
             CHECK(r.x == 16 + 314 * static_cast<float>(covers));
             CHECK(r.w == r.h);
-            CHECK(r.w == 68);
+            CHECK(r.w == 72);
             ++covers;
         }
         if (cmd.op != gui::DrawCmd::Op::Text || r.y < 152 || r.y >= 220)
@@ -1557,11 +1559,11 @@ TEST_CASE("DriftMix EQ catches flat across encoder sweeps and follows the select
         else if (cmd.textClip.active())
         {
             const float x = 16 + 314 * static_cast<float>(titles);
-            const auto style = dl.textOf(cmd) == "Northern Lights" ? gui::TextStyleId::BodyStrong
-                                                                  : gui::TextStyleId::Title;
+            const auto style = dl.textOf(cmd) == "Northern Lights" ? gui::TextStyleId::Title
+                                                                  : gui::TextStyleId::Value;
             CHECK(gui::baseTextStyle(cmd.style) == style);
-            CHECK(cmd.textClip.left == x + (titles < 3 ? 76 : 8));
-            CHECK(cmd.textClip.right < x + 224);
+            CHECK(cmd.textClip.left == x + (titles < 3 ? 77 : 8));
+            CHECK(cmd.textClip.right < x + 218);
             ++titles;
         }
     }
@@ -2451,6 +2453,129 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(rig.track(0, 2).deck.song.empty());
 }
 
+TEST_CASE("DriftMix console restarts only the selected long title and follows the master bar", "[driftmix]")
+{
+    Rig rig("driftmix-clock");
+    const std::string title = "Night Signal (Extended Instrumental Version)";
+    writeTone(rig.lib / "Samples" / (title + ".wav"), 220500, 330);
+    rig.project({{0, title}, {1, title}});
+    REQUIRE(rig.ready(0));
+    REQUIRE(rig.ready(1));
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    app::AppContext context;
+    context.settings = &settings;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                               fs::path {}, context);
+    auto& shell = host->shell();
+    REQUIRE(shell.open("home"));
+    platform::shared::MemorySurface display({800, 480});
+    double now = 0; // use the same origin as the display's first visible frame
+    host->frame(display, now);
+    gui::DrawList dl;
+    const auto draw = [&](double elapsed) {
+        dl.clear();
+        shell.frame(dl, now += elapsed);
+    };
+    const auto titles = [&](int selected, bool moving) {
+        CAPTURE(now, selected, moving);
+        int count = 0;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == title)
+            {
+                ++count;
+                CHECK(c.textClip.active());
+                CHECK(c.marquee == (count == selected));
+                CHECK((c.scrollPixels > 0) == (moving && count == selected));
+            }
+        CHECK(count == 2);
+    };
+    draw(300);
+    titles(1, false);
+    draw(1600);
+    titles(1, true);
+    shell.selectTrack(2); // same travel as deck 1, different title lane
+    draw(50);
+    titles(2, false);
+    draw(1600);
+    titles(2, true);
+    shell.state().reduceMotion = true;
+    draw(1600);
+    titles(0, false);
+    shell.state().reduceMotion = false;
+
+    // A deck runs without the sequencer. Its master must advance even on a one-bar pattern.
+    rig.decks->setPlaying(0, 0, true);
+    rig.run(350);
+    auto feed = rig.engine.feed();
+    REQUIRE_FALSE(feed.playing);
+    REQUIRE(feed.deckBeats > 4);
+    host->surface().frame(now, &feed);
+    CHECK(shell.state().clockBar == 1);
+    for (int bars : {4, 8})
+    {
+        shell.values().set("seq.barMode", 0, bars == 4 ? 0.0f : 1.0f);
+        for (int bar = 0; bar <= bars; ++bar)
+        {
+            CAPTURE(bars, bar);
+            feed.deckBeats = 4.0 * bar;
+            feed.leadFrames = 0;
+            host->surface().frame(now += 300, &feed);
+            REQUIRE(shell.state().maxBars == bars);
+            REQUIRE(shell.state().clockBar == bar % bars);
+            draw(30);
+            surface::LampFrame lamps;
+            surface::deckClockLamps(bars, shell.state().clockBar, surface::LampBrightness::Normal, lamps);
+            surface::LampFrame reduced;
+            surface::deckClockLamps(bars, shell.state().clockBar, surface::LampBrightness::Dimmed1, reduced);
+            int cells = 0;
+            for (int i = 0; i < 8; ++i)
+            {
+                using C = hal::Control;
+                using L = surface::LampMode;
+                const auto lamp = static_cast<C>(static_cast<int>(i < 4 ? C::BarPosition1 : C::Bar1) + i % 4);
+                const auto& state = lamps[lamp];
+                if (bars == 4 && i < 4)
+                {
+                    CHECK(state.mode == L::Off);
+                    continue;
+                }
+                const int index = bars == 4 ? i - 4 : i;
+                const bool active = index == bar % bars;
+                CHECK(state.mode == (active ? L::On : L::Dim));
+                CHECK(reduced[lamp].mode == (active ? L::On : L::Off));
+                CHECK(state.rgb == (i < 4 ? surface::lampcolour::green : surface::lampcolour::blue));
+                const auto rect = gui::BarCounter::cell(gui::layout::menuTempo, bars, index);
+                for (const auto& c : dl.commands())
+                {
+                    if (c.op != gui::DrawCmd::Op::Fill || c.rect.x != rect.x || c.rect.y != rect.y)
+                        continue;
+                    ++cells;
+                    const auto green = (c.argb >> 8) & 255u, blue = c.argb & 255u;
+                    CHECK((green > blue) == (i < 4));
+                    CHECK((std::max(green, blue) > 200) == active);
+                }
+            }
+            CHECK(cells == bars);
+        }
+    }
+    feed.deckBeats = 16.01;
+    feed.bpm = 120;
+    feed.leadFrames = 441;
+    host->surface().frame(now += 50, &feed);
+    CHECK(shell.state().clockBar == 3); // the next bar is rendered but not audible yet
+    feed.playing = true;
+    feed.heardPpq = 28.5;
+    host->surface().frame(now += 50, &feed);
+    CHECK(shell.state().clockBar == 7);
+    feed.syncSource = 1;
+    feed.syncLost = true;
+    host->surface().frame(now += 50, &feed);
+    CHECK(shell.state().clockBar == -1);
+}
+
 TEST_CASE("DriftMix console controls address the touched deck and the selected bus", "[driftmix]")
 {
     Rig rig("driftmix-console");
@@ -2498,6 +2623,11 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     tap(1260, 156); // top right of deck 4
     REQUIRE(shell.current().id == "track.browse");
     CHECK(shell.state().selectedTrack == 4);
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(549, 184); // deck 2, inside the widened left edge of LOAD
+    REQUIRE(shell.current().id == "track.browse");
+    CHECK(shell.state().selectedTrack == 2);
     REQUIRE(shell.open("home"));
     shell.selectTrack(1);
     draw();
@@ -2626,7 +2756,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     tap(1105, 355);
     const auto& afs = rig.engine.engine().analogFilter();
     CHECK_FALSE(shell.command({"mixer.filter", 16}));
-    tap(219, 356); // gap between HP CUE and FILTER on channel 1
+    tap(216, 356); // gap between HP CUE and FILTER on channel 1
     CHECK(afs.route() == engine::afs::Route::Master);
     CHECK(rig.engine.engine().cueSelection().pads == 8);
     tap(319, 356); // right edge of FILTER
@@ -3010,6 +3140,11 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     for (int i = 0; i < 7; ++i)
         draw(); // include the full HOME transition
     REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-console-playing.ppm"));
+    shell.values().set("seq.barMode", 0, 0);
+    draw();
+    REQUIRE(shell.state().maxBars == 4);
+    REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-console-four.ppm"));
+    shell.values().set("seq.barMode", 0, 1);
     REQUIRE(shell.open("waves.four"));
     draw();
     tap(990, 505);

@@ -320,11 +320,16 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     const RectF left {bpm.x, bpm.y, bpm.w / 2, bpm.h};
     const RectF right {left.right(), bpm.y, left.w, bpm.h};
     face(bpm, m.pressed == ContextBar::Bpm ? ContextBar::Bpm : ContextBar::SyncSource);
-    dl.fill({right.x, right.y + 10, 1, right.h - 20}, p.border);
+    dl.fill({right.x, right.y + 9, 1, right.h - 25}, p.border);
     caption(left, "BPM");
     value(left, m.bpm, p.text1);
     caption(right, "CLOCK");
     value(right, m.clockLost ? "LOST" : m.clock, m.clockLost ? p.warn : p.accent);
+    // The clock banks identify physical lights, including in the monochrome theme.
+    if (p.noir)
+        BarCounter::build(dl, theme::faded(tk::classic, static_cast<float>(p.play >> 24) / 255), bpm, m.bars);
+    else
+        BarCounter::build(dl, p, bpm, m.bars);
 
     const auto f = slots.scene;
     face(f, ContextBar::Crossfader);

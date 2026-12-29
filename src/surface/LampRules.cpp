@@ -278,6 +278,24 @@ void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, std::uint32_t tr
                                                         : LampState {};
 }
 
+void deckClockLamps(int bars, int clockBar, LampBrightness brightness, LampFrame& f) noexcept
+{
+    constexpr int bank = base::kStockBarsPerPattern;
+    const bool four = bars == bank;
+    const auto marker = [&](int bar, std::uint32_t rgb) {
+        // The panel has one dim bit per BAR lamp. At reduced brightness even the active lamp
+        // uses it, so leave the others off to keep the current bar distinguishable.
+        if (clockBar == bar)
+            return on(rgb);
+        return brightness == LampBrightness::Normal ? dim(rgb) : LampState {};
+    };
+    for (int i = 0; i < bank; ++i)
+    {
+        f[kBarLamps[i]] = four ? LampState {} : marker(i, lampcolour::green);
+        f[kBarLamps[bank + i]] = marker(four ? i : bank + i, lampcolour::blue);
+    }
+}
+
 void barLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame& f) noexcept
 {
     for (int bar = 1; bar <= base::kBarsPerPattern; ++bar)

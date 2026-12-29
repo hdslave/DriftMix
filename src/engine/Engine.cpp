@@ -799,6 +799,7 @@ bool Engine::collectClock() noexcept
     f.blocks = ctx_.blockIndex;
     f.auditionFrame = preview_.auditionFrame();
     f.ppq = transport_.ppq();
+    f.deckBeats = ctx_.beats;
     f.patternStartPpq = b_->timing.patternStartPpq;
     f.phaseOriginPpq = sequencer_.phaseOrigin();
     f.patternPass = sequencer_.patternPass();

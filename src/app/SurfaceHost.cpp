@@ -20,6 +20,7 @@
 #include "hal/Platform.h"
 #include "model/AftertouchLaw.h"
 #include "model/BarMode.h"
+#include "model/MusicTime.h"
 #include "model/PluginMotion.h"
 #include "model/RibbonLaw.h"
 #include "model/MuteLayers.h"
@@ -48,6 +49,19 @@ constexpr ScreenCapture kCaptures[] = {
     {"track.chords", surface::kCaptureSteps},
     {"sceneManager", surface::kSharePads},                             // the track tab follows the pads
 };
+
+// Use the same master as deck SYNC, never a looped song position or the pattern's wrapped step.
+// The sequencer publishes a latency-corrected playhead. When stopped, correct the free clock here.
+int deckClockBar(const engine::UiFeed* feed, int bars) noexcept
+{
+    if (! feed || (feed->syncSource != 0 && feed->syncLost))
+        return -1;
+    const double heard = feed->playing ? feed->heardPpq
+        : feed->deckBeats - feed->leadFrames * static_cast<double>(feed->bpm) / (60.0 * base::kEngineRate);
+    if (! std::isfinite(heard) || heard < 0)
+        return -1;
+    return static_cast<int>(std::fmod(heard / model::musictime::kQuartersPerBar, bars));
+}
 
 constexpr double kSettingsEveryMs = 250.0;
 constexpr double kLampFrameMs = 1000.0 / 60.0; // lamp frames limited to 60 Hz (the panel link's budget)
@@ -570,14 +584,17 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     const int step = playheadStep(feed);
     const int previousBar = st.bars.shown();
     router_.setPlayStep(step);
-    paintLamps(nowMs, feed, step);
-    // The header's bar counter shows what the BAR lamps do.
+    // The clock panel and BAR lamps share the same snapshot, including after a BAR MODE change.
     const int steps = perf_.patternLength(perf_.currentScene(), perf_.currentPattern());
     const int maxBars = model::maxBars(perf_.barMode()), playBar = step < 0 ? -1 : step / base::kStepsPerBar;
-    const bool barsChanged = steps != st.patternSteps || maxBars != st.maxBars || playBar != st.playBar;
+    const int clockBar = deckClockBar(feed, maxBars);
+    const bool barsChanged = steps != st.patternSteps || maxBars != st.maxBars || playBar != st.playBar ||
+                             clockBar != st.clockBar;
     st.patternSteps = steps;
     st.maxBars = maxBars;
     st.playBar = playBar;
+    st.clockBar = clockBar;
+    paintLamps(nowMs, feed, step);
     const bool changed = changed_ || barsChanged || st.bars.shown() != previousBar;
     changed_ = false;
     return changed;
@@ -737,6 +754,8 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
     lf.afsActive = shell_.values().spec("afs.active") != nullptr && shell_.values().get("afs.active", 0) >= 0.5f;
     surface::LampFrame f;
     router_.lamps(f, lf, nowMs);
+    if (feed && ! router_.steps().ownsStepKeys() && ! port_->djs)
+        surface::deckClockLamps(shell_.state().maxBars, shell_.state().clockBar, router_.options().brightness, f);
     if (port_->djs)
         port_->djs->lamps(f);
     lampsAnimating_ = surface::apply(f, nowMs, router_.options().brightness, *panel);
