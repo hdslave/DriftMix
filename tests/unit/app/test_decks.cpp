@@ -174,11 +174,18 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
             CHECK(screen.pixel(left + 190, y) != background);
             CHECK(screen.pixel(left + 191, y) == background);
         }
-        // The waveform, meters and EQ share a background right up to the first key row.
+        // Only the horizontal divider separates the BPM readout from the EQ.
         const auto bg = screen.pixel(left + 61, 195);
-        for (int x : {58, 60, 100, 160, 187})
-            CHECK(screen.pixel(left + x, 193) == bg);
-        for (int y : {194, 202, 214, 221})
+        const auto divider = screen.pixel(left + 100, 193);
+        CHECK(divider != bg);
+        for (int x : {59, 100, 160, 187})
+        {
+            CHECK(screen.pixel(left + x, 191) == bg);
+            CHECK(screen.pixel(left + x, 192) != bg);
+            CHECK(screen.pixel(left + x, 193) == divider);
+            CHECK(screen.pixel(left + x, 194) == bg);
+        }
+        for (int y : {192, 193, 194, 202, 214, 221})
             CHECK(screen.pixel(left + 58, y) == bg);
         // Both rows divide the 132-pixel lane equally, without a dot at the crossing.
         const auto rule = screen.pixel(left + 100, 285);
