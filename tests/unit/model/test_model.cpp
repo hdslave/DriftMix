@@ -3,33 +3,46 @@
 
 #include <catch_amalgamated.hpp>
 
-#include <set>
+#include <map>
 #include <string>
 
 TEST_CASE("model: the reflection table covers every struct with unique, stable tags", "[model]")
 {
     STATIC_REQUIRE(model::reflectionComplete<model::Project>());
     STATIC_REQUIRE(model::reflectionComplete<model::Track>());
-    STATIC_REQUIRE(model::fieldCount<model::Track>() == 34);
-    std::set<std::string_view> names;
-    model::forEachField<model::Track>([&](const auto& f) { names.insert(f.name); });
-    CHECK(names.size() == model::fieldCount<model::Track>());
-    CHECK(names.contains("directOut"));
-    CHECK(names.contains("insertFx"));
-    CHECK(names.contains("insertOrder"));
-    CHECK(names.contains("sendB"));
-    CHECK(names.contains("masterKeyFollow"));
-    CHECK(names.contains("midiFx"));
-    CHECK(names.contains("synthInput"));
-    CHECK(names.contains("deck"));
+    STATIC_REQUIRE(model::fieldCount<model::Track>() == 37);
+    std::map<std::string_view, int> tags;
+    model::forEachField<model::Track>([&](const auto& f) { tags.emplace(f.name, f.tag); });
+    CHECK(tags.size() == model::fieldCount<model::Track>());
+    CHECK(tags.contains("directOut"));
+    CHECK(tags.contains("insertFx"));
+    CHECK(tags.contains("insertOrder"));
+    CHECK(tags.contains("sendB"));
+    CHECK(tags.contains("masterKeyFollow"));
+    CHECK(tags.contains("midiFx"));
+    CHECK(tags.contains("synthInput"));
+    CHECK(tags.at("deck") == 34);
+    CHECK(tags.at("eqLow") == 35);
+    CHECK(tags.at("eqMid") == 36);
+    CHECK(tags.at("eqHigh") == 37);
     CHECK(model::structName<model::Scene>() == "Scene");
 }
 
-TEST_CASE("model: a new project has the manual's defaults", "[model]")
+TEST_CASE("model: a new project starts with four decks and flat EQ", "[model]")
 {
     const auto p = model::newProject();
     CHECK(p->settings.tempo == 120.0);
-    CHECK(p->scenes[0].tracks[0].type == model::TrackType::Sample);
+    for (const auto& scene : p->scenes)
+    {
+        for (std::size_t i = 0; i < scene.tracks.size(); ++i)
+        {
+            const auto& track = scene.tracks[i];
+            CHECK(track.type == (i < base::kDecks ? model::TrackType::Deck : model::TrackType::Sample));
+            CHECK(track.eqLow == 0);
+            CHECK(track.eqMid == 0);
+            CHECK(track.eqHigh == 0);
+        }
+    }
     CHECK(p->scenes[0].tracks[0].midi.notes[0] == 60);
     CHECK(p->scenes[0].tracks[0].midi.cc1[0].cc == 7);
     CHECK(p->scenes[0].tracks[0].midi.cc2[5].cc == 76);
