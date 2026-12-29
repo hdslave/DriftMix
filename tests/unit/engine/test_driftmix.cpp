@@ -8,6 +8,7 @@
 
 #include <catch_amalgamated.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -319,6 +320,56 @@ TEST_CASE("DriftMix isolates the four decks on physical pairs and switches back 
     CHECK(out[0][0] == 5.0f / 64);
     for (std::size_t c = 2; c < 8; ++c)
         CHECK((! out[c] || out[c][0] == 0));
+}
+
+TEST_CASE("DriftMix direct outputs follow the exact main fade across reversals and silent strips", "[driftmix][bus-order]")
+{
+    FourDecks mix;
+    constexpr int frames = base::kBlockFrames;
+    constexpr float step = 1.0f / engine::mix::Mixer::kMainFadeFrames;
+    std::array<float, base::kDecks> gain;
+    gain.fill(1.0f);
+    mix.mixer.prepare(base::kEngineRate, frames);
+    // Exercise all 16 routing masks twice, dropping two strips during the second pass.
+    for (int block = 0; block < 192; ++block)
+    {
+        // Reverse midway, then hold each routing through a full fade and a settled block.
+        const unsigned direct = static_cast<unsigned>(block / 6 % 16) ^ (block % 6 == 1 ? 15u : 0u);
+        mix.mixer.setMainExcluded(direct);
+        mix.b.activeTracks = block >= 96 && block % 6 == 1 ? 0x5u : base::kDeckMask;
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            auto& input = mix.b.track[static_cast<std::size_t>(t)];
+            for (int i = 0; i < frames; ++i)
+            {
+                input.l[i] = static_cast<float>(i + 7 * t - 37) / 91.0f;
+                input.r[i] = static_cast<float>(11 * t - i + 9) / 83.0f;
+            }
+        }
+        mix.mixer.processTracks(mix.b, mix.hooks);
+        engine::StereoBlock expected {};
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            const auto index = static_cast<std::size_t>(t);
+            const float target = (direct & (1u << t)) ? 0.0f : 1.0f;
+            float& g = gain[index];
+            if ((mix.b.activeTracks & (1u << t)) == 0)
+            {
+                g = target;
+                continue;
+            }
+            const auto& post = mix.b.track[index];
+            for (int i = 0; i < frames; ++i)
+            {
+                g = target > g ? std::min(target, g + step) : std::max(target, g - step);
+                expected.l[i] += post.l[i] * g;
+                expected.r[i] += post.r[i] * g;
+            }
+        }
+        CAPTURE(block, direct);
+        REQUIRE(std::memcmp(expected.l, mix.b.mainBus.l, sizeof expected.l) == 0);
+        REQUIRE(std::memcmp(expected.r, mix.b.mainBus.r, sizeof expected.r) == 0);
+    }
 }
 
 TEST_CASE("DriftMix send B matches the scalar mix across ramps, steady levels and silent decks", "[driftmix][send-b]")

@@ -955,8 +955,8 @@ APP_NOINLINE void addStrips(StereoBlock& dst, const StereoBlock* src, int count)
     }
 }
 
-// Keep the gain work out of the common path with send B off. All additions stay in deck order.
-APP_NOINLINE void addSendB(StereoBlock& dst, const StereoBlock& src, float from, float to, float (&ramp)[kN]) noexcept
+// Keep gain processing out of the common path for settled routes with send B off.
+APP_NOINLINE void addWithGain(StereoBlock& dst, const StereoBlock& src, float from, float to, float (&ramp)[kN]) noexcept
 {
     using base::simd::F32x4;
     static_assert(kN % 4 == 0);
@@ -984,6 +984,7 @@ APP_NOINLINE void addSendB(StereoBlock& dst, const StereoBlock& src, float from,
 
 void Mixer::endTracks(BlockBuffers& b) noexcept
 {
+    const auto& strips = params_[static_cast<std::size_t>(scene_)];
     int summed = 0;
     std::uint32_t sends = 0;
     for (int t = 0; t < base::kDecks; ++t)
@@ -992,28 +993,28 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
         const TrackResult& res = rt_[ti].result;
         if (res.rampsIdle)
             busyRamps_ &= ~(1u << t);
-        const auto sendB = params_[static_cast<std::size_t>(scene_)][ti].sendB;
+        const auto sendB = strips[ti].sendB;
         const float targetB = sendB == 0 ? 0.0f : sendGain(sendB);
         auto& gainB = sendBGain_[ti];
-        if (! res.out)
-            gainB = targetB;
-        if (! res.out) // silent: its main-bus share settles at once
+        const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
+        float& g = mainGain_[ti];
+        if (! res.out) // silent: both gains settle at once
         {
-            mainGain_[ti] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
+            gainB = targetB;
+            g = target;
             continue;
         }
         const auto& blk = b.track[ti];
-        // Once summed and returned, the hardware group cannot be split into individual tracks again.
-        const unsigned xy = xyTracks_ & ~filterTracks_;
-        const auto onBus = (filterTracks_ & (1u << t)) ? filterTracks_ : (xy & (1u << t)) ? xy : ~(xy | filterTracks_);
-        auto& bus = (filterTracks_ & (1u << t)) ? filterBus_ : (xy & (1u << t)) ? xyBus_ : b.mainBus;
-        const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
-        float& g = mainGain_[ti];
-        if (g == target)
+        // Strips summed earlier still run their own sends and meters below.
+        if (t >= summed && (target != 0.0f || g != 0.0f))
         {
-            // Strips summed with an earlier one still run their own sends and meters below.
-            if (target != 0.0f && t >= summed)
+            // The hardware filter group returns as a single signal.
+            const unsigned xy = xyTracks_ & ~filterTracks_;
+            auto& bus = (filterTracks_ & (1u << t)) ? filterBus_ : (xy & (1u << t)) ? xyBus_ : b.mainBus;
+            if (g == target)
             {
+                const auto onBus =
+                    (filterTracks_ & (1u << t)) ? filterTracks_ : (xy & (1u << t)) ? xy : ~(xy | filterTracks_);
                 const auto joins = [&](int i) {
                     const auto n = static_cast<std::size_t>(i);
                     return ((onBus & ~mainExcluded_) >> i & 1u) != 0 && rt_[n].result.out && mainGain_[n] == 1.0f;
@@ -1023,19 +1024,15 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
                     ++summed;
                 addStrips(bus, &blk, summed - t);
             }
-        }
-        else // to or from a direct output: a linear ramp of kMainFadeFrames
-        {
-            constexpr float step = 1.0f / static_cast<float>(kMainFadeFrames);
-            for (int i = 0; i < kN; ++i)
+            else
             {
-                g = target > g ? std::min(target, g + step) : std::max(target, g - step);
-                mainRamp_[i] = g;
-            }
-            for (int i = 0; i < kN; ++i)
-            {
-                bus.l[i] += blk.l[i] * mainRamp_[i];
-                bus.r[i] += blk.r[i] * mainRamp_[i];
+                // Routes change at block boundaries. Each step is exact in binary and a fade spans
+                // whole blocks, so even a reversal can reach its target only at a block boundary.
+                static_assert(kMainFadeFrames % kN == 0 && std::has_single_bit(static_cast<unsigned>(kMainFadeFrames)));
+                constexpr float delta = static_cast<float>(kN) / kMainFadeFrames;
+                const float next = target > g ? g + delta : g - delta;
+                addWithGain(bus, blk, g, next, mainRamp_);
+                g = next;
             }
         }
         if (res.send)
@@ -1046,7 +1043,7 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             if (! b.sendBActive)
                 b.sendBBus.clear();
             b.sendBActive = true;
-            addSendB(b.sendBBus, blk, gainB, targetB, busGain_);
+            addWithGain(b.sendBBus, blk, gainB, targetB, busGain_);
             gainB = targetB;
         }
         storeMeter(meters_, t, res.meter);
