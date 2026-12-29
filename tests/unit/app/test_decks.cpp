@@ -336,8 +336,14 @@ TEST_CASE("app: correct a bar starting on beat three without moving any song", "
     auto data = store->read(id);
     REQUIRE(data);
     REQUIRE(data->analysed);
-    rig.project({});
-    rig.run(10);
+    // Rig::project copies the current song assignments. Start empty so a background
+    // reload cannot publish the previous grid while the fixture replaces the stored one.
+    const auto emptyProject = [&] {
+        rig.bus.replaceProject(model::newProject());
+        REQUIRE(rig.wait([&] { return rig.status(0).load == Load::Empty && rig.status(1).load == Load::Empty; }));
+        rig.samples.workers().drain();
+    };
+    emptyProject();
     data->grid = detected;
     REQUIRE(store->write(id, *data, nullptr, store->turn()));
     auto load = [&](int i) {
@@ -356,8 +362,7 @@ TEST_CASE("app: correct a bar starting on beat three without moving any song", "
     CHECK(rig.status(1).grid == marked);
     rig.run(70);
     rig.samples.workers().drain();
-    rig.project({});
-    rig.run(10);
+    emptyProject();
     load(2);
     CHECK(rig.status(2).grid == marked);
     REQUIRE(rig.decks->markBeatOne(0, 2, true));

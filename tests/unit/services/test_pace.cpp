@@ -294,8 +294,11 @@ TEST_CASE("autosave: whoever waits for a background copy does not wait for its r
     REQUIRE(autosave->writeBlocking());
     CHECK(copied() == value);
     edit();
-    autosave->hurry(true); // told to be quick, it is done without anyone standing still for it
-    while (autosave->busy() && static_cast<double>(base::os::monotonicNs() - began) / 1e6 < kLongMs)
+    // Time this request from here. The previous saves and three deliberate sleeps
+    // can already exceed ten seconds on a slow host. The total bound below includes them.
+    const auto hurryFrom = base::os::monotonicNs();
+    autosave->hurry(true);
+    while (autosave->busy() && static_cast<double>(base::os::monotonicNs() - hurryFrom) / 1e6 < kLongMs)
     {
         base::os::sleepForNs(1'000'000);
         autosave->tick(0, false);

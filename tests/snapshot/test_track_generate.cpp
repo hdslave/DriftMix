@@ -1447,7 +1447,7 @@ TEST_CASE("GENERATE's selector stops at every control it can use, once a lap", "
     };
     for (const auto lap :
          {Lap{Rhythm, 3 + 6 + 16 + 1}, Lap{Motion, 3 + 12 + 16 + 2}, Lap{Beat, 3 + 3 + 16 + 2},
-          Lap{Feel, 3 + 5 + 16 + 2}, Lap{Kit, 3 + 4 + 16 + 2}, Lap{Tracks, 3 + 1 + 24}, Lap{Jam, 3 + 13 + 16 + 2}})
+          Lap{Feel, 3 + 5 + 16 + 2}, Lap{Kit, 3 + 4 + 16 + 2}, Lap{Tracks, 3 + 3 * base::kDecks}, Lap{Jam, 3 + 13 + 16 + 2}})
     {
         CAPTURE(static_cast<int>(lap.tab));
         openTab(fx, lap.tab);
