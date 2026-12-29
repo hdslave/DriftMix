@@ -185,7 +185,10 @@ struct Project
     }
 };
 
-// A new project as the manual describes it: the header defaults plus the per-index ones (track n and scene n take
-// palette colour n).
+// Sparse stock projects omit default sample tracks. Their per-index colours also
+// participate in the saved sidecar identity, independently of the mixer's defaults.
+std::unique_ptr<Project> newSamplerProject();
+// New sessions and cleared slots use the same source and colour.
+Track newTrack(int index);
 std::unique_ptr<Project> newProject();
 } // namespace model

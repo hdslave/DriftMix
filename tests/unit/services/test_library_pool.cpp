@@ -102,7 +102,7 @@ TrackIndex tr(int t) { return TrackIndex {t}; }
 
 std::unique_ptr<model::Project> projectWith(const std::vector<std::pair<int, model::SampleRef>>& tracks)
 {
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     for (const auto& [t, ref] : tracks)
     {
         if (p->sample(ref.id) == nullptr)

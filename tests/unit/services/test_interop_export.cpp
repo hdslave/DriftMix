@@ -211,7 +211,7 @@ TEST_CASE("export: edits survive; unknown properties, nodes and lock slots of th
 
 TEST_CASE("export: a project made in freesp16 gives a complete observed-schema tree", "[services][interop]")
 {
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->settings.retriggerSwing = false; // This fixture exercises the stock file alone.
     auto& sc = p->scenes[2];
     sc.name = "NEW";
@@ -304,7 +304,7 @@ TEST_CASE("export: a project made in freesp16 gives a complete observed-schema t
 
 TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]")
 {
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     auto& t = p->scenes[0].tracks[0];
     t.type = model::TrackType::Plugin;
     t.name = "LEAD";
@@ -1503,7 +1503,7 @@ TEST_CASE("export: a version 1 original is written as version 3 (reported), its 
 TEST_CASE("export: every envelope time and envelope lock comes back exactly (but HOLD / RELEASE 127)",
           "[services][interop]")
 {
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->settings.retriggerSwing = false; // This fixture exercises the stock file alone.
     // 128 values, one per track over 8 scenes; the locks on steps 1–64 of two patterns of scene 1.
     for (int k = 0; k <= 128; ++k)
