@@ -4347,16 +4347,23 @@ TEST_CASE("DriftMix browser analysis yields to four playing decks and retries af
     auto& cards = rig.samples.songCards();
     auto& scheduler = rig.samples.scheduler();
     const auto index = cards.index();
-    REQUIRE(rig.wait([&] { return ! index->held(); }));
-    // Apply pressure during decode. No interrupted result may become a cached miss.
+    // A stream refill can preempt the read after the initial hold check. Resume an
+    // interrupted scan until we actually exercise the audio-load threshold mid-decode.
     int chunks = 0;
-    const auto partial = index->read(file, true, [&] {
-        if (++chunks == 15)
-            scheduler.observeAudioStats(0.85f, 0);
-        return false;
-    });
-    CHECK_FALSE(partial.complete());
-    CHECK(chunks >= 15);
+    const auto injectPressure = [&] {
+        if (index->held())
+            return false;
+        chunks = 0;
+        const auto partial = index->read(file, true, [&] {
+            if (++chunks == 15)
+                scheduler.observeAudioStats(0.85f, 0);
+            return false;
+        });
+        REQUIRE_FALSE(partial.complete());
+        REQUIRE_FALSE(partial.checked);
+        return chunks >= 15;
+    };
+    REQUIRE(rig.wait(injectPressure));
     CHECK(chunks < 20);
     CHECK(index->held());
 
