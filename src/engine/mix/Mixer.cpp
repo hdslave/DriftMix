@@ -954,6 +954,32 @@ APP_NOINLINE void addStrips(StereoBlock& dst, const StereoBlock* src, int count)
         r1.store(dst.r + i + 4);
     }
 }
+
+// Keep the gain work out of the common path with send B off. All additions stay in deck order.
+APP_NOINLINE void addSendB(StereoBlock& dst, const StereoBlock& src, float from, float to, float (&ramp)[kN]) noexcept
+{
+    using base::simd::F32x4;
+    static_assert(kN % 4 == 0);
+    if (from == to)
+    {
+        const auto gain = F32x4::splat(to);
+        for (int i = 0; i < kN; i += 4)
+        {
+            addProduct(F32x4::load(dst.l + i), F32x4::load(src.l + i), gain).store(dst.l + i);
+            addProduct(F32x4::load(dst.r + i), F32x4::load(src.r + i), gain).store(dst.r + i);
+        }
+        return;
+    }
+    // Repeated additions preserve the exact gain sequence, including rounding at every frame.
+    const float step = (to - from) / static_cast<float>(kN);
+    for (float& g : ramp)
+    {
+        from += step;
+        g = from;
+    }
+    dsp::mulAdd(dst.l, src.l, ramp, kN);
+    dsp::mulAdd(dst.r, src.r, ramp, kN);
+}
 } // namespace
 
 void Mixer::endTracks(BlockBuffers& b) noexcept
@@ -966,7 +992,8 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
         const TrackResult& res = rt_[ti].result;
         if (res.rampsIdle)
             busyRamps_ &= ~(1u << t);
-        const float targetB = sendGain(params_[static_cast<std::size_t>(scene_)][ti].sendB);
+        const auto sendB = params_[static_cast<std::size_t>(scene_)][ti].sendB;
+        const float targetB = sendB == 0 ? 0.0f : sendGain(sendB);
         auto& gainB = sendBGain_[ti];
         if (! res.out)
             gainB = targetB;
@@ -1019,13 +1046,7 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             if (! b.sendBActive)
                 b.sendBBus.clear();
             b.sendBActive = true;
-            const float step = (targetB - gainB) / static_cast<float>(kN);
-            for (int i = 0; i < kN; ++i)
-            {
-                gainB += step;
-                b.sendBBus.l[i] += blk.l[i] * gainB;
-                b.sendBBus.r[i] += blk.r[i] * gainB;
-            }
+            addSendB(b.sendBBus, blk, gainB, targetB, busGain_);
             gainB = targetB;
         }
         storeMeter(meters_, t, res.meter);
