@@ -282,6 +282,7 @@ constexpr Setting kSettings[] = {
     choice("pads.velocityCurve", "PAD CURVE", lCurve, 3),
     integer("pads.threshold", "PAD THRESHOLD", 1, 16, 5, &formatDefault5),
     integer("pads.sensitivity", "PAD SENSITIVITY", 1, 16, 5, &formatDefault5),
+    choice("pads.shiftLatch", "SHIFT LATCH", lOffOn, 0, Kind::Bool),
     choice("pads.modeSelectResponse", "PAD MODE SELECT RESPONSE", lResponse, 0),
     // HOLD TO PICK also allows a temporary selection from another pad mode.
     choice("pads.trackMode", "TRACK MODE", lTrackMode, 0),
