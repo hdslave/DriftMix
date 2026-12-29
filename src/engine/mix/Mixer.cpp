@@ -189,7 +189,8 @@ Mixer::DjEq::Svf Mixer::DjEq::at(const Curve& curve, float db) noexcept
     const float x = std::clamp(db * 2.0f + 30.0f, 0.0f, 60.0f);
     const auto i = static_cast<std::size_t>(x);
     const float fraction = x - static_cast<float>(i);
-    auto a = curve[i];
+    const auto& p = curve[i];
+    Svf a {p.a1, p.a2, p.a3, p.m0, p.m1, p.m2};
     if (fraction == 0.0f || i + 1 == curve.size())
         return a;
     const auto& b = curve[i + 1];
@@ -249,6 +250,7 @@ void Mixer::DjEq::process(const Curves& curves, StereoBlock& block) noexcept
     };
     Svf* steady[3];
     int count = 0;
+    bool finished = false;
     for (std::size_t i = 0; i < bands.size(); ++i)
     {
         auto& b = bands[i];
@@ -263,10 +265,12 @@ void Mixer::DjEq::process(const Curves& curves, StereoBlock& block) noexcept
             Svf::cascadeBlock(steady, count, block.l, block.r);
         count = 0;
         const float from = b.advance();
+        finished |= b.remaining == 0;
         if (i + 1 < bands.size() && bands[i + 1].remaining)
         {
             auto& other = bands[i + 1];
             const float from2 = other.advance();
+            finished |= other.remaining == 0;
             const int sub = std::min(stride(from, b.current), stride(from2, other.current));
             for (int j = 0; j < kN; j += sub)
                 Svf::processPair<Svf::Ramp::Glide>(b.filter, other.filter, Svf::Planar{block.l + j, block.r + j}, sub,
@@ -282,6 +286,10 @@ void Mixer::DjEq::process(const Curves& curves, StereoBlock& block) noexcept
     }
     if (count)
         Svf::cascadeBlock(steady, count, block.l, block.r);
+    // A band can become bypassed only on the final block of its glide.
+    needsReset = true;
+    if (! finished)
+        return;
     running = false;
     for (auto& b : bands)
     {
@@ -310,12 +318,17 @@ void Mixer::prepare(double rate, int, MeterDetail meters)
     using Svf = DjEq::Svf;
     if (! (rate > 0))
         rate = base::kEngineRate;
+    const auto design = [rate](Svf::Shape shape, double hz, double q, double db) {
+        Svf f;
+        f.design(shape, rate, hz, q, db);
+        return DjEq::Point {f.a1, f.a2, f.a3, f.m0, f.m1, f.m2};
+    };
     for (std::size_t k = 0; k < eqCurves_[0].size(); ++k)
     {
         const double db = static_cast<double>(k) * 0.5 - 15.0;
-        eqCurves_[0][k].design(Svf::LowShelf, rate, 200.0, 0.7071, db);
-        eqCurves_[1][k].design(Svf::Bell, rate, 1000.0, 1.0, db);
-        eqCurves_[2][k].design(Svf::HighShelf, rate, 4000.0, 0.7071, db);
+        eqCurves_[0][k] = design(Svf::LowShelf, 200.0, 0.7071, db);
+        eqCurves_[1][k] = design(Svf::Bell, 1000.0, 1.0, db);
+        eqCurves_[2][k] = design(Svf::HighShelf, 4000.0, 0.7071, db);
     }
     sumSquares_ = meters == MeterDetail::Full;
     // Every ramp lands on its target: the mixer starts settled at its parameters (our choice: no start-up ramps —
@@ -537,7 +550,7 @@ void Mixer::setMasterVolumePerScene(bool enabled) noexcept
 
 void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
 {
-    if (scene < 0 || scene >= kScenes || a < 0 || a >= kTracks || b < 0 || b >= kTracks || a == b)
+    if (scene < 0 || scene >= kScenes || ! base::deckIndex(a) || ! base::deckIndex(b) || a == b)
         return;
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     std::swap(params_[static_cast<std::size_t>(scene)][i], params_[static_cast<std::size_t>(scene)][j]);
@@ -551,8 +564,7 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(overrideWeight_[i], overrideWeight_[j]);
     std::swap(rt_[i], rt_[j]);
     std::swap(sendBGain_[i], sendBGain_[j]);
-    if (i < eq_.size() && j < eq_.size())
-        std::swap(eq_[i], eq_[j]);
+    std::swap(eq_[i], eq_[j]);
     std::swap(sendTap_[i], sendTap_[j]);
     std::swap(overridden_[i], overridden_[j]);
     busyRamps_ = exchangeBits(busyRamps_, a, b);
@@ -773,7 +785,7 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
             else
             {
                 tap = blk;
-                kernels::clearNonFinite(tap.l, tap.r);
+                kernels::guardStrip(tap.l, tap.r);
             }
         }
         // Silent or fully muted: nothing reaches the buses, the ramps advance exactly as if they had run.

@@ -236,7 +236,7 @@ public:
     // Each track has a single writer through fork/join. Read the cumulative counters after audio stops.
     void guardTrack(int track, float* left, float* right, kernels::StereoMeter* peaks = nullptr) noexcept
     {
-        if (const unsigned repaired = kernels::clearNonFinite(left, right, peaks))
+        if (const unsigned repaired = kernels::guardStrip(left, right, peaks))
             invalidSamples_[static_cast<std::size_t>(track & (kTracks - 1))] += repaired;
     }
     std::uint64_t invalidSendSamples() const noexcept { return invalidSend_; }
@@ -327,7 +327,12 @@ private:
     struct alignas(kCacheLine) DjEq
     {
         using Svf = dsp::strip::Svf;
-        using Curve = std::array<Svf, 61>; // -15 to +15 dB
+        // The shared table only needs coefficients. Stereo integrators belong to the live bands.
+        struct Point
+        {
+            float a1, a2, a3, m0, m1, m2;
+        };
+        using Curve = std::array<Point, 61>; // -15 to +15 dB
         using Curves = std::array<Curve, 3>;
         struct Band
         {

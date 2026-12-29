@@ -8,6 +8,7 @@
 #include <catch_amalgamated.hpp>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 namespace
@@ -192,6 +193,75 @@ TEST_CASE("DriftMix moves two EQ bands together exactly like consecutive stereo 
         Svf::processPair<Svf::Ramp::Glide>(a, b, Svf::Planar{l.data(), r.data()}, n, endLow, endMid);
         CHECK(l == refL);
         CHECK(r == refR);
+    }
+}
+
+TEST_CASE("DriftMix isolates extreme insert samples before they can poison channel EQ", "[driftmix][dj-eq]")
+{
+    struct Fault final : engine::mix::BusInsert
+    {
+        bool bad = false;
+        void process(float* left, float* right) noexcept override
+        {
+            for (int i = 0; i < base::kBlockFrames; ++i)
+                left[i] = bad ? (i % 2 ? 1.0f : -1.0f) * std::numeric_limits<float>::max() : 0.0f;
+            right[0] = bad ? std::numeric_limits<float>::quiet_NaN() : 0.0f;
+            right[1] = bad ? std::numeric_limits<float>::infinity() : 0.0f;
+        }
+    } fault, silence;
+    FourDecks mix, reference;
+    for (auto* rig : {&mix, &reference})
+    {
+        auto strip = rig->mixer.strip(0, 0);
+        strip.eq = {15, 15, 15};
+        rig->mixer.setStrip(0, 0, strip, 0);
+        rig->b.cueCapture = 1;
+        rig->run(12);
+    }
+    fault.bad = true;
+    mix.hooks.insert[0] = &fault;
+    reference.hooks.insert[0] = &silence;
+    for (int block = 0; block < 10; ++block)
+    {
+        mix.run(1);
+        reference.run(1);
+        mix.hooks.insert[0] = reference.hooks.insert[0] = nullptr;
+        REQUIRE(mix.mixer.invalidSamples()[0] == base::kBlockFrames + 2);
+        CHECK(mix.mixer.invalidSamples()[1] == 0);
+        CHECK(mix.b.cueTap[0].l[0] == 1.0f / 64);
+        for (int i = 0; i < base::kBlockFrames; ++i)
+        {
+            REQUIRE(mix.b.track[0].l[i] == reference.b.track[0].l[i]);
+            REQUIRE(mix.b.track[0].r[i] == reference.b.track[0].r[i]);
+            REQUIRE(mix.b.mainBus.l[i] == reference.b.mainBus.l[i]);
+        }
+    }
+    CHECK(mix.b.track[0].l[0] > 1.0f / 64);
+}
+
+TEST_CASE("DriftMix exchanges a live EQ glide only between playable decks", "[driftmix][dj-eq]")
+{
+    FourDecks mix, reference;
+    auto strip = mix.mixer.strip(0, 0);
+    strip.eq = {12, -8, 5};
+    for (auto* rig : {&mix, &reference})
+    {
+        rig->mixer.setStrip(0, 0, strip, 0);
+        rig->run(2);
+    }
+    mix.mixer.exchangeTracks(0, 0, base::kLineTrack, true);
+    REQUIRE(mix.mixer.strip(0, 0) == strip);
+    mix.mixer.exchangeTracks(0, 0, 3, true);
+    REQUIRE(mix.mixer.strip(0, 3) == strip);
+    for (int block = 0; block < 8; ++block)
+    {
+        reference.run(1);
+        mix.b.activeTracks = base::kDeckMask;
+        std::fill_n(mix.b.track[3].l, base::kBlockFrames, 1.0f / 64);
+        std::fill_n(mix.b.track[3].r, base::kBlockFrames, -1.0f / 64);
+        mix.mixer.processTracks(mix.b, mix.hooks);
+        for (int i = 0; i < base::kBlockFrames; ++i)
+            REQUIRE(mix.b.track[3].l[i] == reference.b.track[0].l[i]);
     }
 }
 
