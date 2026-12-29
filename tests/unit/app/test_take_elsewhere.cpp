@@ -216,9 +216,7 @@ constexpr int kLineIn = model::input::kCodeLine, kResample = model::input::kCode
 TEST_CASE("take elsewhere: RESAMPLE armed for PLAY on track 4 records on while the user plays with track 1", "[take]")
 {
     Rig r("report");
-    r.bus.execute(std::make_unique<edit::SetParam>( // the mix: LINE IN through a THRU track
-        params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {8}),
-        static_cast<double>(model::TrackType::Thru)));
+    r.engine.engine().setLineInput({.route = 2}); // LINE IN through the second mixer channel
     r.record(4, kResample, kPlayThreshold);
     REQUIRE(r.state() == RecState::Standby);
     const auto from = r.frames;
@@ -242,7 +240,7 @@ TEST_CASE("take elsewhere: RESAMPLE armed for PLAY on track 4 records on while t
     const auto* take = r.landed(1, 4);
     REQUIRE(take != nullptr);
     CHECK(std::abs(take->frames - (to - from)) <= 3 * kPeriod); // all of it
-    // The THRU track plays all along: it is in the take to the end.
+    // The LINE IN channel plays all along: it is in the take to the end.
     const float first = Rig::peak(*take, 8192, 4096);
     CHECK(first > 0.01f);
     CHECK(Rig::peak(*take, take->frames - 8192, 4096) == Catch::Approx(first).epsilon(0.05));
@@ -431,12 +429,12 @@ TEST_CASE("take elsewhere: after a scene change the take is stopped from there a
 
     // DROP THE TAKE reaches it there, too.
     REQUIRE(r.command("live.saveTrack", 0, 3)); // SAVE
-    r.open(6);
+    r.open(2);
     r.tap(Control::Rec);
     r.tap(Control::Home);
     REQUIRE(r.command("scene.queue", 0, 0));
     r.play(0.1);
-    r.open(6);
+    r.open(2);
     REQUIRE(r.state() == RecState::Recording);
     REQUIRE(r.shows("DROP THE TAKE"));
     hal::ControlEvent e;
@@ -501,15 +499,15 @@ TEST_CASE("take elsewhere: the input monitor goes off with the screen, and stays
     REQUIRE(r.command("live.saveTrack", 0, 3)); // SAVE
 
     REQUIRE(r.command("sampling.set", screens::kLiveMonitor, 1));
-    r.record(5, kResample, 0, 1);
+    r.record(3, kResample, 0, 1);
     REQUIRE(r.state() == RecState::Recording);
     CHECK_FALSE(heard()); // it would be in the master the take records
-    r.open(6, "sampling.live");
+    r.open(2, "sampling.live");
     r.play(0.2);
     REQUIRE(r.state() == RecState::Recording);
     CHECK_FALSE(heard()); // nor with LIVE SAMPLING's INPUT MONITOR on
     r.play(1.8); // REC LENGTH ends it
-    const auto* take = r.landed(1, 5);
+    const auto* take = r.landed(1, 3);
     REQUIRE(take != nullptr);
     // REC came with the SOURCE change, sooner than a hand can: the monitor's 3 ms fade-out is all the take has of it.
     std::int64_t heardUntil = 0;
