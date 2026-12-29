@@ -266,6 +266,15 @@ TEST_CASE("snapshot.utility: a tap on a tile opens its category", "[snapshot]")
     CHECK(fx.shell->current().id == "utility");
 }
 
+// Start at the first row after forgetUtilityFocus. The deck pad guide precedes the strip settings.
+static void selectPadSetting(snapshot::ShellFixture& fx, std::string_view label)
+{
+    const auto rows = gui::screens::utility::rowLabels("utility.pads", fx.values, nullptr);
+    const auto row = std::ranges::find(rows, label);
+    REQUIRE(row != rows.end());
+    turn(fx, static_cast<int>(row - rows.begin()));
+}
+
 TEST_CASE("snapshot.utility: push on a › row opens its page, BACK returns through the category", "[snapshot]")
 {
     gui::screens::utility::forgetUtilityFocus();
@@ -273,8 +282,7 @@ TEST_CASE("snapshot.utility: push on a › row opens its page, BACK returns thro
     REQUIRE(fx.shell->open("utility"));
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    shiftTurn(fx, 1); // TOUCH STRIP: USER1 SETTING
-    turn(fx, 1);      // USER2 SETTING
+    selectPadSetting(fx, "USER2 SETTING");
     push(fx);
     CHECK(fx.shell->current().id == "utility.touchStrip.user2");
     back(fx);
@@ -301,17 +309,15 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     using List = std::vector<std::string>;
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
-         {"PATTERN QUANTIZE", "BAR MODE", "SEQUENCE FOLLOW", "NOTE TRACKS OPEN IN", "PAD STARTS SEQUENCE",
-          "PATTERN SWITCH", "SCENE BPM", "SONG END", "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY",
-          "REC INTO OFF LANE", "MONITOR", "VOLUME", "FIRST PRESS CUTS LOOPS", "FIRST PRESS CUTS REPEAT",
-          "FIRST PRESS CUTS ALL"}},
+         {"LOCK PLAYING DECKS", "PREVIEW OUTPUT", "PREVIEW LEVEL", "SONG DATA", "PATTERN QUANTIZE", "BAR MODE",
+          "SEQUENCE FOLLOW", "PATTERN SWITCH", "SCENE BPM", "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY",
+          "REC INTO OFF LANE", "MONITOR", "VOLUME"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
-        {"utility.sync", {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "LINK SETTING"}},
+        {"utility.sync", {"CLOCK SOURCE", "AUDIO IN SOURCE", "MIDI CLOCK / OUTPUT", "LINK CUE / LINK SEND"}},
         {"utility.midi",
          {"CLOCK", "START/STOP/CONTINUE", "NOTE/CC", "CHANNEL MAPPING", "CHANNEL MAPPING RESET", "SONG POSITION",
           "CLOCK", "START/STOP/CONTINUE", "NOTE/CC", "CHANNEL MAPPING RESET", "SONG POSITION", "CHANNEL MAPPING",
-          "PROGRAM CHANGE", "MIDI OUT MODE (DIN)", "MIDI OUT MODE (USB)", "MIDI PORTS", "CONTROLLERS",
-          "MIDI IN TO MIDI TRACKS"}},
+          "PROGRAM CHANGE", "MIDI OUT MODE (DIN)", "MIDI OUT MODE (USB)", "MIDI PORTS", "CONTROLLERS"}},
         {"utility.pads",
          {"PLAY", "TRACK", "MUTE", "SLICE", "SCALE", "TRACK PAD BEHAVIOR", "VELOCITY CURVE", "THRESHOLD",
           "SENSITIVITY", "MODE SELECT RESPONSE", "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS",
@@ -320,26 +326,31 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "FOLLOW SELECTED DECK", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
           "REPEAT VELOCITY", "SCRATCH LAW", "USER2 XY FX", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
-         {"Sound Mode", "MASTER LEVEL PER SCENE", "INPUT LATENCY", "STRETCH ENGINE", "AUDIO DEVICE", "NETWORK AUDIO",
-          "SP-16 AUDIO"}},
+         {"AUDIO DEVICE", "HEADPHONES / LINK CUE", "STEREO INPUT 1-2", "INPUT LATENCY", "DRIFTNET", "SP-16 AUDIO",
+          "MASTER LEVEL PER SCENE"}},
         {"utility.audioDevice", {"AUDIO INTERFACE", "MASTER DEVICE", "RATE / BUFFER", "INPUT CHANNELS", "FILTER"}},
         {"utility.networkAudio", {"CONNECTION", "DESTINATION", "PROTOCOL", "NETWORK MASTER"}},
         {"utility.internalAudio",
          {"BUFFER SIZE", "FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER",
           "AUDIO DIAGNOSTICS"}},
         {"utility.display",
-         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
-          "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"}},
+         {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "DSP USAGE", "CPU TEMP", "ANIMATED FX ICONS", "SCROLL NAMES",
+          "TOUCH BUTTON RESPONSE"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "DATE & TIME", "LIBRARY LOCATIONS", "SONG DATA", "KEYBOARD MAP", "DEBUG"}},
         {"utility.debug", {"EFFECTS REST BELOW"}},
-        {"utility.info", {"Version No.", "DISK SPACE"}},
+        {"utility.info", {"DRIFTMIX VERSION", "DISK SPACE"}},
     };
     for (const auto& [page, labels] : pages)
     {
         INFO(page);
         CHECK(u::rowLabels(page, values, &view) == labels);
     }
+    values.set("ribbon.followDeck", 0, 1);
+    const auto following = u::rowLabels("utility.pads", values, &view);
+    CHECK(std::ranges::find(following, "FOLLOW SELECTED DECK") != following.end());
+    CHECK(std::ranges::find(following, "STRIP ACTS ON") == following.end());
+    CHECK(std::ranges::find(following, "REPEAT PRIORITY") == following.end());
     const auto autoAudio = u::rowLabels("utility.networkAudio", values, &view);
     values.set("driftnet.mode", 0, 1);
     const auto manual = u::rowLabels("utility.networkAudio", values, &view);
@@ -356,18 +367,18 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     CHECK(std::ranges::find(vban, "NETWORK MASTER") != vban.end());
     values.set("midi.syncSource", 0, 2); // PRO DJ LINK
     CHECK(u::rowLabels("utility.sync", values, &view) ==
-          List {"SYNC SOURCE SELECT", "MASTER PLAYER", "PRO DJ LINK SYNC SETTING", "AUDIO IN SOURCE", "LINK SETTING"});
+          List {"CLOCK SOURCE", "MASTER PLAYER", "PRO DJ LINK MODE", "AUDIO IN SOURCE", "MIDI CLOCK / OUTPUT",
+                "LINK CUE / LINK SEND"});
     values.set("midi.syncSource", 0, 3); // AUDIO IN
     CHECK(u::rowLabels("utility.sync", values, &view) ==
-          List {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "LINK SETTING"});
+          List {"CLOCK SOURCE", "AUDIO IN SOURCE", "AUDIO IN OFFSET", "MIDI CLOCK / OUTPUT", "LINK CUE / LINK SEND"});
     view.touchCalibration = true;
     const auto displayRows = u::rowLabels("utility.display", values, &view);
     REQUIRE_FALSE(displayRows.empty());
     CHECK(displayRows.back() == "TOUCH PANEL CALIBRATION");
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
-          List {"THEME", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
-                "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
+          List {"THEME", "DSP USAGE", "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
 }
 
 namespace
@@ -601,7 +612,7 @@ TEST_CASE("snapshot.utility: MOTION STEP LEDS switches on and off in PADS & STRI
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    turn(fx, 7); // from PAD CURVE to MOTION STEP LEDS, after the two brightness settings
+    selectPadSetting(fx, "MOTION STEP LEDS");
     CHECK(fx.values.get("lamps.motionSteps", 0) == 0);
     push(fx);
     turn(fx, 1);
@@ -619,8 +630,7 @@ TEST_CASE("snapshot.utility: PITCH RANGE steps the ribbon's symmetric range", "[
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    shiftTurn(fx, 1); // TOUCH STRIP: USER1 SETTING
-    turn(fx, 2);      // PITCH RANGE: its list popup opens on ±2
+    selectPadSetting(fx, "PITCH RANGE");
     push(fx);
     CHECK(fx.shell->popupDepth() == 1);
     turn(fx, 2); // ±2 → ±4
