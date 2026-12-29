@@ -552,7 +552,10 @@ TEST_CASE("a SHIFT tap on a held step's lock takes that lock off", "[app][shift-
     }
     SECTION("a long rest that ends with SHIFT first changes nothing, the lock's end mode included")
     {
-        r.open("home"); // VOLUME, whose lock a plain tap turns from STEP to LATCH
+        // HOME swaps VOLUME for PAN under SHIFT. OUTPUT keeps VOLUME in both positions.
+        const auto screen = GENERATE("home", "mixer.output");
+        r.open(screen);
+        REQUIRE(values.lockEndOf(volume, scope, 3) == gui::ParamSource::kLockStep);
         r.key(Kind::Press, Control::Step3);
         r.key(Kind::Press, Control::Shift);
         r.down(readout(0));
@@ -654,39 +657,4 @@ TEST_CASE("a step's own notes are no lock to take off", "[app][shift-tap][lock]"
     CHECK(values.lockOf("track.volume", scope, 3, v));
     CHECK(values.clearLocks("track.volume", scope, step) == 1);
     CHECK_FALSE(values.lockOf("track.volume", scope, 3, v));
-}
-
-TEST_CASE("MIXER's number chips take a tap that wanders off them: MUTE, and SOLO with SHIFT", "[app][shift-tap]")
-{
-    Rig r;
-    const bool release = GENERATE(false, true); // TOUCH BUTTON RESPONSE
-    CAPTURE(release);
-    r.shell.values().set("ui.touchRelease", 0, release ? 1.0f : 0.0f);
-    r.open("mixer");
-    const auto chip = gui::ChannelStrip::mixerLayout(5, true, true).mute; // 35 x 33 px
-    const auto on = [&](std::string_view key, int track) { return r.value(key, track) >= 0.5f; };
-    const bool shift = GENERATE(true, false);
-    CAPTURE(shift);
-    const std::string_view key = shift ? "track.solo" : "track.mute", other = shift ? "track.mute" : "track.solo";
-    if (shift)
-        r.key(Kind::Press, Control::Shift);
-    SECTION("20 px sideways, over the next track's chip")
-    {
-        r.tap(chip, {{8, 0}, {20, 3}});
-        CHECK(on(key, 5));
-        CHECK_FALSE(on(other, 5));
-        CHECK_FALSE(on(key, 6));
-        r.tap(chip, {{-4, 22}}); // below it
-        CHECK_FALSE(on(key, 5));
-    }
-    SECTION("a longer slide: ON TOUCH has acted already, ON RELEASE it cancels, also when the finger comes back")
-    {
-        r.tap(chip, {{26, 0}});
-        CHECK(on(key, 5) == ! release);
-        r.tap(chip, {{0, -30}, {0, 0}});
-        CHECK_FALSE(on(key, 5)); // ON TOUCH: the second touch put it back
-        CHECK_FALSE(on(other, 5));
-        CHECK_FALSE(on(key, 6));
-    }
-    CHECK(r.shell.state().selectedTrack == 1);
 }

@@ -1,4 +1,4 @@
-// The heard VOLUME, PAN and SEND of a MIXER / OUTPUT SETTING strip (ParamSource::liveOf: a modulation, a step lock, a
+// The heard VOLUME and PAN of an OUTPUT SETTING strip (ParamSource::liveOf: a modulation, a step lock, a
 // motion lane) for the accent marks of gui/widgets/LiveMarks.h, beside the set values the strip already carries.
 // True when the host reports any of them. A MIDI strip shows its midi.mix values, which nothing modulates: none.
 #pragma once
@@ -32,17 +32,12 @@ inline bool liveStrip(ScreenHost& h, int t, ChannelStripModel& m) noexcept
         m.livePan = v / 64.0f;
         m.hasLive = true;
     }
-    if (values.liveOf("send.amount", scope, v))
-    {
-        m.liveSend01 = v / 127.0f;
-        m.hasLive = true;
-    }
     return m.hasLive;
 }
 
 // What changes when a live value liveStrip reads may have changed (the strips redraw for those, not an FX knob's).
 inline std::uint32_t liveStripSerial(const ParamSource& values) noexcept
 {
-    return values.liveSerialOf("track.volume") + values.liveSerialOf("track.pan") + values.liveSerialOf("send.amount");
+    return values.liveSerialOf("track.volume") + values.liveSerialOf("track.pan");
 }
 } // namespace gui::screens
