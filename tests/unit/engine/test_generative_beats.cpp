@@ -584,7 +584,7 @@ TEST_CASE("MY PARTS through the sequencer: written notes once, PARAM steps silen
           "[seq][generative][groove][mine]")
 {
     using namespace seqtest;
-    Rig r;
+    Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
     auto first = pattern(16, 0, {0, 3, 10}, 77);
     first.cells[0][6].trig = model::Trig::Param; // carries locks only
     first.setLock({10, 0, model::LockSlot::RetriggerCount, 3.0});
@@ -1183,7 +1183,7 @@ TEST_CASE("TRADE HITS barks after the backbeat AUTO MORPH has reached", "[seq][g
                             .nextBeat = kThere,
                             .travel = 1,
                             .off = 1u << kClap | 1u << kShaker | 1u << kPerc | 1u << kTom});
-    Rig r;
+    Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
     r.setPattern(0, 0, pattern(16, 9, {}));
     install(r, kit);
     r.clock.play();

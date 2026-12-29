@@ -63,7 +63,8 @@ struct Rig
     engine::seq::PerfStage* perf = nullptr; // the ratchets between the sequencer and the router (null = none)
     std::int64_t lastBlockStart = 0;
 
-    Rig()
+    Rig() : Rig(engine::notes::NoteRouter::Lanes::Mixer) {}
+    explicit Rig(engine::notes::NoteRouter::Lanes lanes) : router(lanes)
     {
         router.prepare();
         seq.prepare(clock.sampleRate);

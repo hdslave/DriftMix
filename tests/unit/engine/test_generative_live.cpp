@@ -191,7 +191,7 @@ TEST_CASE("GENERATE: a tempo change under CLOCK FREE neither drops nor repeats a
 
 TEST_CASE("GROOVE plays all tracks once per grid point at maximum swing", "[seq][generative][groove]")
 {
-    Rig r;
+    Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
     auto p = pattern(16, 0, {});
     auto g = fourOnFloor();
     g.groove = true;
@@ -525,7 +525,7 @@ TEST_CASE("A steady handwritten hat carries quiet percussion without losing its 
 TEST_CASE("A doubled kit shares the offbeats without silencing its percussion", "[generative][kit][live]")
 {
     using namespace model::kit;
-    Rig r;
+    Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
     constexpr std::array roles{Kick, Snare, Clap, Closed, Open, Shaker, Perc, Tom};
     for (int i = 0; i < 16; ++i)
     {
@@ -926,7 +926,7 @@ TEST_CASE("A kit left to play sounds the same as one the sequencer checks again 
     // again, to what it is, makes it look at every step afresh.
     const auto playKit = [](int style, bool afresh)
     {
-        Rig r;
+        Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
         auto p = pattern(16, 2, {3, 6, 12});
         p.loops.rate[5] = model::TrackRate::SixteenthTriplet;
         p.loops.rate[6] = model::TrackRate::Eighth;
