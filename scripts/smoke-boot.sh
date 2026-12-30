@@ -2,14 +2,14 @@
 # P1 exit check: the program boots, runs its UI loop and plays the diagnostic tone into a WAV file, which must hold
 # 440 Hz at −18 dBFS on both MAIN channels.
 #
-#   scripts/smoke-boot.sh <path to driftos> [extra settings…]
+#   scripts/smoke-boot.sh <path to driftmix> [extra settings…]
 set -euo pipefail
 job_hook="${SP16_JOB_HOOK:-${HOME:-}/Library/Application Support/hdslave-development/test-job.sh}"
 if [ -r "$job_hook" ]; then
     . "$job_hook"
     sp16_test_job "$(cd "$(dirname "$0")/.." && pwd -P)"  -- "$(cd "$(dirname "$0")" && pwd -P)/${0##*/}" "$@"
 fi
-exe=${1:?usage: scripts/smoke-boot.sh <driftos> [settings…]}
+exe=${1:?usage: scripts/smoke-boot.sh <driftmix> [settings…]}
 shift
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT

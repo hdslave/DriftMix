@@ -21,8 +21,8 @@ OPEN imports a stock project as a native copy in the projects folder. When that 
 read-only disk, the project opens unsaved and PROJECT NOT SAVED says why. The first SAVE writes the copy with the
 original stock file, also after a restart. SAVE AS PACKAGE also works before the first SAVE, to a disk that can be
 written. A `.tpkg` or another app's project is refused with its name and the reason, because its samples need a place on
-the disk. These messages and a failed SAVE name the disk that refused: the DriftOS stick or the USB stick.
-PROJECT IMPORTED names what an opened stock project or package holds that DriftOS does not use, such as EMBER16's own
+the disk. These messages and a failed SAVE name the disk that refused: the DriftMix stick or the USB stick.
+PROJECT IMPORTED names what an opened stock project or package holds that DriftMix does not use, such as EMBER16's own
 settings, or could not match with its own. `source/import-report.json` in the project lists all of it.
 First SAVE and SAVE AS both offer SAVE TO USB for a native copy under `Projects/` at the stick root.
 When booted from USB, normal SAVE AS and CREATE NEW use the boot stick's `Projects/` folder. OPEN still lists

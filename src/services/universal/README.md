@@ -42,7 +42,7 @@ with a note; a stock import of theirs keeps the stock file's number. Once this a
 EMBER16's extras add their notes to the stock import's report, from the `.prj` and from `<name>.prj.sp16x`. A note
 the second pass finds again is not repeated. Every setting of EMBER16 that this app does not use is in that report, by
 its name, also one that a later EMBER16 adds: any `sp16app…`, `sp16x…` or `Sp16x…` name the reader does not know. The
-screen says it once after opening, as "EMBER16 settings that DriftOS does not use: …". The bundle keeps the original foreign sidecar in
+screen says it once after opening, as "EMBER16 settings that DriftMix does not use: …". The bundle keeps the original foreign sidecar in
 `source/foreign.prj.sp16x` for SAVE AS PACKAGE. The separate `source/original.prj.sp16x` is the DriftOS copy used
 when refreshing an import. Its fingerprint accounts for the sample paths after unpacking. An unchanged foreign
 sidecar can still fail its own app's fingerprint check after stock fields or sample paths change.

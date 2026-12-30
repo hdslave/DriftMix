@@ -496,7 +496,7 @@ void noteUnsupported(const Node& root, const model::Project& project, MigrationR
                 if (lock.slot == model::LockSlot::Slice || lock.slot == model::LockSlot::Cc2P6)
                 {
                     note(&report, Severity::Info, "EMBER16", "step word 25", "stock SLICE or CC2 P6",
-                         "this word can also mean EMBER16 probability, which DriftOS cannot identify reliably",
+                         "this word can also mean EMBER16 probability, which DriftMix cannot identify reliably",
                          Evidence::Assumed);
                     return;
                 }
@@ -517,7 +517,7 @@ void noteTransientClip(MigrationReport* report, const model::EffectSlot& slot, c
                 below |= l.track == track && l.slot == model::fxLockSlot(unit, static_cast<int>(kMix)) && l.value < 1.0;
     if (below)
         note(report, Severity::Approx, where + " › TRANSIENT", "CLIP after MIX", "CLIP before MIX",
-             "EMBER16 soft-clips the mixed signal before output. DriftOS clips before the slot's MIX.");
+             "EMBER16 soft-clips the mixed signal before output. DriftMix clips before the slot's MIX.");
 }
 
 std::string modulationTarget(int id)

@@ -123,7 +123,7 @@ def button(link, log, byte, bit, control, down):
     edge = "press" if down else "release"
     expected = f"input: {edge} {control} ".encode()
     link.send(f"bit {byte} {bit} {int(down)}")
-    wait_for(link, lambda: expected in log.read_bytes()[offset:], f"{control} {edge} did not reach DriftOS")
+    wait_for(link, lambda: expected in log.read_bytes()[offset:], f"{control} {edge} did not reach DriftMix")
 
 
 def tap(link, log, byte, bit, control):
@@ -218,7 +218,7 @@ def main():
             # The switch reads off from the first frame, and the launcher had seen it on.
             link.read(8)
             assert b"POWER key: saving, then standby" in (args.out / "run.log").read_bytes(), "POWER was missed"
-            print("POWER switched off while DriftOS started was acted on", flush=True)
+            print("POWER switched off while DriftMix started was acted on", flush=True)
             return
         link.read(2)
         if not sp16:
@@ -268,7 +268,7 @@ def main():
             console("quit")
             return
         if args.standby == "failing":
-            data = Path("/root/data/driftos")
+            data = Path("/root/data/driftmix")
             data.rename("/root/data/gone")
             data.write_text("not a folder\n")
         if args.standby == "frozen":
@@ -290,17 +290,17 @@ def main():
             while time.monotonic() < deadline and not receipt.exists():
                 if not link.read(0.2):
                     break
-            assert receipt.exists() and receipt.read_bytes() == b"", "A frozen DriftOS kept the unit on"
-            print("POWER ended a DriftOS whose UI hangs", flush=True)
+            assert receipt.exists() and receipt.read_bytes() == b"", "A frozen DriftMix kept the unit on"
+            print("POWER ended a DriftMix whose UI hangs", flush=True)
             return
         if args.standby == "allow":
             wait_for(link, lambda: link.muted, "The panel did not receive HardMute after POWER", 15)
             print("Panel received HardMute after POWER", flush=True)
             return
         if args.standby == "alone":
-            wait_for(link, lambda: link.lamps[0x67] & 1, "DriftOS did not ask the panel for the standby", 15)
+            wait_for(link, lambda: link.lamps[0x67] & 1, "DriftMix did not ask the panel for the standby", 15)
             assert not link.lamps[0x66] & 1 and any(link.lamps[1:102]), "The standby frame changed the lamps or the mute"
-            print("DriftOS asked for the standby itself, with the lamps as they were", flush=True)
+            print("DriftMix asked for the standby itself, with the lamps as they were", flush=True)
             return
         wait_for(link, receipt.with_suffix(".panel").exists, "Missing physical POWER receipt", 15)
         link.read(2)

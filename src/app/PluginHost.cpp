@@ -13,6 +13,7 @@
 #include "domain/ParamReferences.h"
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "gui/core/PluginLabel.h"
 #include "model/DrumPads.h"
 #include "model/PluginMotion.h"
@@ -75,6 +76,22 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
         opt_.sessionFolder = (std::filesystem::path(base::os::tempDirectory()) /
                               ("driftmix-plugin-session-" + std::to_string(base::os::processId())))
                                  .string();
+    bus_.setBeforeHistory([this](const edit::Command& step) {
+        // Record the current sound before a whole track or scene moves into the opposite history stack.
+        edit::ChangeSet replaced;
+        edit::collectExchanged(step, replaced);
+        for (const auto& change : replaced.structural())
+        {
+            if (change.kind != edit::Structure::Scene && change.kind != edit::Structure::Track)
+                continue;
+            plugin::host::StatePlace place {.scene = change.scope.scene.value()};
+            if (change.kind == edit::Structure::Track)
+                place.track = change.scope.track.value();
+            if (! saveForEdit(place))
+                return false;
+        }
+        return true;
+    });
     bus_.setInstrumentCheck(
         [this](const edit::InstrumentTracks& thaws)
         {
@@ -130,6 +147,7 @@ struct PluginHost::TrackInstrument
 
 PluginHost::~PluginHost()
 {
+    bus_.setBeforeHistory({});
     bus_.setInstrumentCheck({});
     if (worker_.joinable())
         worker_.join();
@@ -813,13 +831,13 @@ const std::vector<std::byte>* PluginHost::heldFor(const std::string& stateId, co
     return &h->second;
 }
 
-void PluginHost::recordFxStates()
+void PluginHost::recordFxStates(plugin::host::StatePlace place)
 {
     for (int s = 0; s < base::kScenes; ++s)
         for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
         {
             auto& m = mountedFx_[static_cast<std::size_t>(s)][static_cast<std::size_t>(e)];
-            if (m.id.empty() || m.failed)
+            if (m.id.empty() || m.failed || ! place.includes(s, engine::fxbank::trackOf(e)))
                 continue;
             const auto ref = fx_.ref(s, e);
             if (! ref || ref->stateFile.empty() || ref->stateFile == m.state)
@@ -840,46 +858,47 @@ int PluginHost::save(bool settle)
     return written ? written.value() : 0; // (logged; the next autosave tries again)
 }
 
-base::Result<int> PluginHost::saveInto(bool settle)
+base::Result<int> PluginHost::saveInto(bool settle, plugin::host::StatePlace place)
 {
     if (! sameProject())
         return 0; // OPEN / CREATE NEW since the last frame: the slots hold the project before's states, not this one's
     const auto store = this->store();
     std::optional<base::Error> failed;              // the first state that could not be written
-    for (auto h = held_.begin(); h != held_.end();) // the states the store could not take when they were named
+    for (auto h = held_.begin(); place.scene < 0 && h != held_.end();) // the states the store could not take when they were named
     {
         auto put = store.put(h->second);
         if (! put && ! failed)
             failed = put.error();
         h = put ? held_.erase(h) : std::next(h);
     }
-    auto written = tracks_.saveDirty(store, settle);
+    auto written = tracks_.saveDirty(store, settle, place);
     if (! written)
     {
         lastError_ = written.error().message;
         APP_LOG_WARN("plugin", "saving states: %s", lastError_.c_str());
         failed = failed ? failed : written.error();
     }
-    auto writtenFx = fx_.saveDirty(store, settle);
+    auto writtenFx = fx_.saveDirty(store, settle, place);
     if (! writtenFx)
     {
         lastError_ = writtenFx.error().message;
         APP_LOG_WARN("plugin", "saving FX states: %s", lastError_.c_str());
         failed = failed ? failed : writtenFx.error();
     }
-    recordFxStates();
+    recordFxStates(place);
     for (int s = 0; s < base::kScenes; ++s)
         for (int t = 0; t < base::kTracks; ++t)
         {
             auto& m = mounted_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
-            if (m.id.empty() || m.failed)
+            if (m.id.empty() || m.failed || ! place.includes(s, t))
                 continue;
             const auto ref = tracks_.ref(s, t);
             if (! ref || ref->stateFile.empty() || ref->stateFile == m.state)
                 continue;
             const auto& track = bus_.project().scenes[static_cast<std::size_t>(s)].tracks[static_cast<std::size_t>(t)];
             // The project changed since the last frame (a save right after CREATE NEW / OPEN): not this slot's now.
-            if (track.type != model::TrackType::Plugin || track.isFrozen() || track.plugin.id != m.id)
+            if (track.type != model::TrackType::Plugin || track.isFrozen() || track.plugin.id != m.id ||
+                track.plugin.state != m.state)
                 continue;
             m.state = ref->stateFile; // before the project changes: not a reason to mount again
             domain::plugins::recordPluginState(bus_, s, t, ref->stateFile);
@@ -913,13 +932,9 @@ public:
     base::Result<std::vector<std::byte>> captureState() override
     {
         auto& t = host_.tracks_;
-        if (! t.live(scene_, track_))
-        {
-            if (! t.hasInstance(scene_, track_))
-                return base::Result<std::vector<std::byte>>::failure("No plug-in is loaded");
-            return t.state(scene_, track_); // the instance coming down is a preset's: its state is the slot's
-        }
-        return PresetSlot::captureState();
+        if (! t.hasInstance(scene_, track_))
+            return base::Result<std::vector<std::byte>>::failure("No plug-in is loaded");
+        return t.state(scene_, track_); // the slot keeps what it took, so the next save does not record the state before
     }
     std::string presetRef() const override
     {

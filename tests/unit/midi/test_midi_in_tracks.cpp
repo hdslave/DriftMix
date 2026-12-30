@@ -988,3 +988,41 @@ TEST_CASE("feedback guard: a sustain pedal's lift the unit also sent still reach
     else
         CHECK(got.empty());
 }
+
+TEST_CASE("MIDI IN: two layered sample channels cannot leave a later GATE hit without a key-up", "[midi-recovery]")
+{
+    Rig r;
+    for (int t = 0; t < base::kTracks; ++t)
+        r.midi().setInChannel(t, t == 1 || t == 2 ? 5 : 0);
+    for (int t = 0; t < 3; ++t)
+        r.setType(t, TrackType::Sample);
+    r.e->router().setTrackParam(0, 0, engine::notes::TrackField::TriggerMode,
+                                static_cast<float>(model::TriggerMode::Gate));
+    constexpr int kKeys = engine::notes::NoteRouter::kMaxHeldMidi / 2; // both channels: every slot taken
+    for (int key = 30; key < 30 + kKeys; ++key)
+    {
+        noteIn(r, 4, key);
+        r.blocks(1);
+    }
+    for (int t = 1; t <= 2; ++t)
+        REQUIRE(ons(r, t).size() == kKeys);
+    r.clear();
+    noteIn(r, 0, 0); // note 0 directly triggers the first track
+    r.blocks(1);
+    noteIn(r, 0, 0, 0);
+    r.blocks(2);
+    CAPTURE(r.heard(0).size(), ons(r, 0).size());
+    CHECK(r.heard(0).empty()); // no slot for its key-up
+    r.clear();
+    noteIn(r, 4, 48, 0);
+    r.blocks(1);
+    noteIn(r, 0, 0);
+    r.blocks(1);
+    noteIn(r, 0, 0, 0);
+    r.blocks(2);
+    const auto pair = r.heard(0);
+    REQUIRE(pair.size() == 2);
+    CHECK(pair[0].e.kind == NoteKind::On);
+    CHECK(pair[1].e.kind == NoteKind::Off);
+    CHECK(pair[0].e.noteId == pair[1].e.noteId);
+}

@@ -13,24 +13,24 @@ build = pathlib.Path(os.environ.get("APP_BINARY_DIR", root / "build" / "linux-cl
 packaging = root / "packaging" / "linux"
 failures = []
 
-desktop = packaging / "driftos.desktop"
+desktop = packaging / "driftmix.desktop"
 if shutil.which("desktop-file-validate"):
     r = subprocess.run(["desktop-file-validate", str(desktop)], capture_output=True, text=True)
     if r.returncode != 0 or r.stdout.strip():
         failures.append(f"desktop-file-validate: {r.stdout}{r.stderr}")
 entries = dict(line.split("=", 1) for line in desktop.read_text(encoding="utf-8").splitlines() if "=" in line)
-expected_entries = {"Name": "DriftOS", "Exec": "driftos", "Icon": "driftos", "StartupWMClass": "driftos"}
+expected_entries = {"Name": "DriftMix", "Exec": "driftmix", "Icon": "driftmix", "StartupWMClass": "driftmix"}
 for key, expected in expected_entries.items():
     if entries.get(key) != expected:
         failures.append(f"the .desktop file must set {key}={expected}")
 
-rules = packaging / "70-driftos-midi.rules"
+rules = packaging / "70-driftmix-midi.rules"
 if shutil.which("udevadm") and subprocess.run(["udevadm", "verify", "--help"], capture_output=True).returncode == 0:
     r = subprocess.run(["udevadm", "verify", str(rules)], capture_output=True, text=True)
     if r.returncode != 0:
         failures.append(f"udevadm verify: {r.stdout}{r.stderr}")
 
-program = build / "src" / "app" / "driftos"
+program = build / "src" / "app" / "driftmix"
 if not program.exists():
     print("the app is not built: AppDir check skipped")
     if failures:
@@ -39,20 +39,20 @@ if not program.exists():
     sys.exit(77)
 
 with tempfile.TemporaryDirectory() as d:
-    appdir = pathlib.Path(d) / "driftos.AppDir"
+    appdir = pathlib.Path(d) / "driftmix.AppDir"
     r = subprocess.run(["sh", str(packaging / "make-appdir.sh"), str(build), str(appdir)], capture_output=True,
                        text=True)
     if r.returncode != 0:
         failures.append(f"make-appdir.sh failed: {r.stderr}")
     else:
-        for rel in ["AppRun", "driftos.desktop", "driftos.png", "usr/bin/driftos",
-                    "usr/share/applications/driftos.desktop", "usr/share/icons/hicolor/512x512/apps/driftos.png",
-                    "usr/share/driftos/resources/atlas", "usr/share/driftos/resources/controllers",
+        for rel in ["AppRun", "driftmix.desktop", "driftmix.png", "usr/bin/driftmix",
+                    "usr/share/applications/driftmix.desktop", "usr/share/icons/hicolor/512x512/apps/driftmix.png",
+                    "usr/share/driftmix/resources/atlas", "usr/share/driftmix/resources/controllers",
                     "usr/share/driftos/resources/film/driftos-boot.film",
-                    "usr/share/doc/driftos/LICENSE", "usr/share/doc/driftos/LICENSING.md",
-                    "usr/share/doc/driftos/THIRD_PARTY.md", "usr/share/doc/driftos/CLAP-LICENSE.txt",
-                    "usr/share/doc/driftos/ZLIB-LICENSE.txt", "usr/share/doc/driftos/FDLIBM-LICENSE.txt",
-                    "usr/share/doc/driftos/VMPC2000XL-LICENSE.txt"]:
+                    "usr/share/doc/driftmix/LICENSE", "usr/share/doc/driftmix/LICENSING.md",
+                    "usr/share/doc/driftmix/THIRD_PARTY.md", "usr/share/doc/driftmix/CLAP-LICENSE.txt",
+                    "usr/share/doc/driftmix/ZLIB-LICENSE.txt", "usr/share/doc/driftmix/FDLIBM-LICENSE.txt",
+                    "usr/share/doc/driftmix/VMPC2000XL-LICENSE.txt"]:
             if not (appdir / rel).exists():
                 failures.append(f"AppDir lacks {rel}")
         if not os.access(appdir / "AppRun", os.X_OK):

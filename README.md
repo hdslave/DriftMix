@@ -3,6 +3,29 @@
 DriftMix is a four-deck DJ application for the TORAIZ SP-16. It branches from [DriftOS](https://github.com/hdslave/DriftOS/commit/3dd33a7ece871b69d619fc15d7bdf4464eb430f2).
 This 0.1.0 development build needs a physical SP-16 check before live use.
 
+![DriftMix HOME with four decks in the themes DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
+
+The [user manual](docs/manual/Manual.md) explains every page with pictures. It is also a [PDF](docs/manual/DriftMix%20User%20Manual.pdf).
+
+## Run on the SP-16
+
+DriftMix is an extra program for a USB stick that already has a start menu. The start menu of DriftOS 0.0.8 or later installs it from
+the stick's `updates` folder. Its ZIP has no start menu of its own, so it cannot set up an empty stick. Nothing is installed on the
+SP-16 itself.
+
+1. Copy the whole stick to your computer as a backup. Do not format it.
+2. Put `driftmix-<version>.zip` in the folder `updates` on the stick, as it is. **Do not unpack it.** If Safari has unpacked it, use the folder it made.
+3. Copy your songs to `PIONEER DJ SAMPLER/Samples` on the stick. **BROWSE** lists them under **USB SAMPLES**.
+4. Eject the stick. Turn your speakers down, switch the SP-16 on without the stick and wait for the stock home screen. Then insert it.
+5. Turn **SELECT** to **DriftMix** and press it. **DJ SETTINGS → INFO** shows the version.
+
+The start menu checks the ZIP, installs it in `apps/driftmix` and deletes it from `updates`. An update works the same way. Songs, sets,
+settings and other programs stay as they are. If the ZIP stays in `updates`, the menu says why. A menu that says nothing about it is an
+older one that does not know the folder.
+
+Keep the stick in while DriftMix runs. Hold **SHIFT + BACK** for 2 seconds to return to the menu. To switch off, use the rear **POWER**
+switch and wait until the unit is off before you take the stick out.
+
 ## Play a set
 
 1. On **HOME**, tap **LOAD** on a deck or tap an empty player number at the top. Pick a local song. Repeat for up to four independent players. The header shows the song title beside its cover. If a song has no artwork, its title gets the full space up to **LOAD**. Select a deck to scroll a long title. Turn off **DJ SETTINGS → DISPLAY → SCROLL NAMES** to keep titles still. Each card also shows its assigned side or output pair, song overview, beat lights, remaining song time, playback BPM and stereo level. The last 30 seconds turn amber.
@@ -73,6 +96,10 @@ Tap a value or push the selector to edit it. Use the arrows or turn the selector
 In **DJ SETTINGS → PADS & STRIP → TOUCH STRIP**, turn **FOLLOW SELECTED DECK** on to keep **SEARCH** or **JOG** as you change decks. Lift your finger before using the new deck. PITCH, REPEAT, SCRATCH and USER also target the selected deck. Assigning the strip to the crossfader or XY still takes priority. With follow off (the default), SEARCH and JOG stay on their assigned deck and **STRIP ACTS ON** and **REPEAT PRIORITY** return to their saved settings.
 
 In **DJ SETTINGS → PADS & STRIP**, **SHIFT LATCH** defaults to **OFF**. Turn it **ON** to press **SHIFT** once for shifted controls and again to return to normal. DriftMix remembers the setting and starts each session with Shift inactive. Computer keyboard Shift remains momentary.
+
+The pads light in the stock SP-16's colors (measured on the stock firmware for tristantinus's EMBER16). **PAD PALETTE**, in **DJ SETTINGS → PADS & STRIP**, changes that: **STOCK** is the default, **SOFT** has the paler colors of earlier builds and **AMBER** lights every pad in one color, where the selected pad is the bright one. The screen keeps its theme's colors.
+
+In SLICE mode, hot cues 1–4 light red, gold, blue and purple, the colors they have on the screen. Set **HOT CUE PAD COLOR** to **DECK COLOR** to light them all in the deck's color instead. **SLICE PAD COLOR** does the same for the slices of a channel set to **SAMPLE**, which use the deck's color unless you choose **PER SLICE**.
 
 **PROJECT** recalls or saves a set. **SAVE AS PACKAGE** collects its audio. **SONG DATA** manages cached analysis. Scene import, export and copy are under **SCENE TOOLS**. The inherited offline sampler renderer is unavailable for DJ sets.
 
@@ -177,15 +204,18 @@ Choose **SYNC I/O** from either performance view. Select the tempo source, then 
 
 The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`. The launcher directory is `apps/driftmix`. Its configuration file is `driftmix.conf`, environment prefix `DRIFTMIX_` and settings directory `data/driftmix`. Shared songs and plug-ins remain in the launcher's library folders.
 
-Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After a successful build, `python3 -B tools/driftmix-app.py` verifies the ARM application and produces `deliverables/unit-armel/DriftMix-app.zip` for an existing compatible launcher. This local test package contains only the application folder. It excludes the launcher, firmware, external plug-ins, user settings and songs.
+Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After it,
+`python3 -B tools/driftmix-app.py` checks the ARM application and writes three files to `deliverables/package/`:
 
-The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). The remaining upstream tests and [original manual](README-DriftOS.md) describe a sixteen-track sampler. Its release downloads and installer target DriftOS.
+- `driftmix-<version>.zip`: `package.txt` and `apps/driftmix/`, for the `updates` folder of a stick with a [start menu](docs/release-zip.md)
+- `driftmix-<version>-docs.zip`: the manual, `INSTALL.txt` and the licenses, for reading on a computer
+- `driftmix-<version>.sha256`: the checksums
 
-## Upstream reference
+The ZIP leaves out the start menu, firmware, plug-ins, user settings and songs. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
 
-The inherited theme slideshow shows DriftOS before the DJ console was added.
+The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). `tests_snapshot '[driftmix-pictures]'` draws the pictures of this page and the manual, and `tools/driftmix-pictures.py` puts them in place.
 
-![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
+[The DriftOS README](README-DriftOS.md), [Quest](docs/quest/README.md) and the [stick packager](tools/README.md) are inherited from the sixteen-track sampler and describe DriftOS. The remaining upstream tests cover it too.
 
 ## Contributors
 

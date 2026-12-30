@@ -2,7 +2,7 @@
 // Locks sharing a parameter with a recorded curve appear as dots on the same lane. Template full, trackContext.
 //   - Header: MOTION RECORD (track.motionRec, red when enabled), the scene / pattern / length.
 //   - Lanes (4 visible, the list scrolls with the selection): a touch on a lane's graph selects it and draws — every
-//     step the finger crosses gets the value at the finger's height (ParamSource::setLock); a touch on the name
+//     step the finger crosses gets the value at the finger's height (ParamSource::setLocks); a touch on the name
 //     selects the lane only. A rotary push zooms the lane or opens MOTION for a recorded-only parameter.
 //   - Zoom (only from the rotary push; a touch never zooms): the lane fills the body under the header, with its value
 //     scale and step numbers. The rotary moves the cursor step, a push adds the cursor step's point (the value the
@@ -276,10 +276,8 @@ public:
         {
             if (zoom >= 0)
                 cursor_ = std::clamp(cursor_ + e.value, 0, length_ - 1);
-            else if (host_->state().shift)
-                moveFast(e.value);
             else
-                moveFocus(e.value);
+                moveFocus(e.value, host_->state().shift ? kVisibleLanes : 1);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -615,29 +613,23 @@ private:
         }
         return b == 0 || b == kRecorded || (b > 1 && b < kButtons && laneCount_ > 0);
     }
-    void moveFocus(int d)
-    {
-        int f = focus_;
-        for (int n = 0; n < std::abs(d); ++n)
-        {
-            int next = f;
-            do
-                next += d > 0 ? 1 : -1;
-            while (next >= kRecItem && next < laneCount_ + kButtons && ! focusable(next));
-            if (next < kRecItem || next >= laneCount_ + kButtons)
-                break;
-            f = next;
-        }
-        focus_ = f;
-        refresh();
-    }
 
-    // SHIFT + turn: a screenful of lanes on, stopping at the first lane and at the first button.
-    void moveFast(int d)
+    // One row per click, or a page with SHIFT. A single turn can end on a button after several clicks.
+    // Remember each landing so CLEAR and the availability of CLEAR STEP follow the selected lane.
+    void moveFocus(int d, int page)
     {
-        focus_ = fastScroll(focus_, d, kRecItem, laneCount_ + kButtons, kVisibleLanes,
-                            [this](int item) { return focusable(item); },
-                            [this](int item) { return item == 0 || item == laneCount_; });
+        const int dir = d > 0 ? 1 : -1;
+        for (int left = std::abs(d); left > 0; --left)
+        {
+            const int next = fastScroll(focus_, dir, kRecItem, laneCount_ + kButtons, page,
+                                        [this](int item) { return focusable(item); },
+                                        [this](int item) { return item == 0 || item == laneCount_; });
+            if (next == focus_)
+                break;
+            focus_ = next;
+            if (focus_ >= 0 && focus_ < laneCount_)
+                lastLane_ = focus_;
+        }
         refresh();
     }
 
@@ -751,7 +743,10 @@ private:
     void write(int i, int step, float value) const
     {
         if (lane(i).slot >= 0)
-            host_->values().setLock(lane(i).key, host_->state().trackScope(), step + 1, value);
+        {
+            const ParamSource::LockEdit point {lane(i).key, step + 1, value, true};
+            host_->values().setLocks(host_->state().trackScope(), {&point, 1});
+        }
     }
 
     // ---- geometry ----
@@ -809,7 +804,7 @@ private:
             const float v = valueAt(spec, stroke_.lastY + (y01 - stroke_.lastY) * (stroke_.lastStep >= 0 ? t : 1.0f));
             float old = 0;
             if ((! lockAt(i, s, old) || old != v) && count < edits.size()) // the same value: nothing to write there
-                edits[count++] = {lane(i).key, s + 1, v};
+                edits[count++] = {lane(i).key, s + 1, v, true};
             if (s == step)
                 break;
         }

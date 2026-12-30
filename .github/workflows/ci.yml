@@ -1,13 +1,20 @@
+# Pull requests and main: lint, the release packager and the focused player tests.
+# A manual run adds every host test and the SP-16 build with its release files.
+# A tag v<version> does the same and puts the files in a draft release with the matching source (CONTRIBUTING.md).
 name: DriftMix
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  SP16_RELEASE_SUFFIX: ${{ github.ref_type == 'tag' && (endsWith(github.ref_name, '-alpha') && '-alpha' || endsWith(github.ref_name, '-experimental') && '-experimental') || '' }}
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -30,6 +37,8 @@ jobs:
         run: python3 tools/gen/gen_track_palette.py --check
       - name: README theme slideshow (tools/lint/check-readme-themes.py)
         run: python3 tools/lint/check-readme-themes.py
+      - name: Release files, and their installation by the launcher
+        run: python3 tests/unit/app/test_stick_package.py
 
   players:
     name: DriftMix playback and controls
@@ -62,13 +71,38 @@ jobs:
           ./tests_driftmix
           ./tests_midi
 
+  full:
+    name: every host test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build
+      - name: Build
+        run: |
+          cmake --preset driftmix-check
+          cmake --build --preset driftmix-check -j3
+      - name: Test
+        run: |
+          ulimit -s 65536
+          ctest --test-dir build/driftmix-check --output-on-failure -j3
+
   unit:
     name: SP-16 application
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: lint
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: The tag names the version in CMakeLists.txt
+        if: github.ref_type == 'tag'
+        run: |
+          read -r name version < <(python3 tools/stick-package.py --identity)
+          test "$GITHUB_REF_NAME" = "v$version"
       - uses: docker/setup-buildx-action@v4
       - name: Toolchain image (toolchain/Dockerfile; cached, GCC is built from source when cold)
         uses: docker/build-push-action@v6
@@ -82,10 +116,70 @@ jobs:
         run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
       - name: ARM runtime smoke (Cortex-A9 under QEMU)
         run: scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke
-      - name: Package for an existing launcher
+      - name: Release files (tools/driftmix-app.py)
         run: python3 tools/driftmix-app.py
+      - name: The matching source
+        run: |
+          read -r name version < <(python3 tools/stick-package.py --identity)
+          source_url=$(python3 tools/stick-package.py --source-url)
+          test -n "$source_url"
+          stem="$name-$version"
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          git archive --prefix="$stem/" HEAD | tar -xf - -C "$stage"
+          printf '%s\n' "$source_url" > "$stage/$stem/SOURCE-URL.txt"
+          mkdir -p "$stage/$stem/third_party/deck"
+          tar -cf - --exclude=.git -C build/unit-armel/_deps/deck-src . | tar -xf - -C "$stage/$stem/third_party/deck"
+          cd deliverables/package
+          tar -czf "$stem-source.tar.gz" -C "$stage" "$stem"
+          sha256sum "$stem-source.tar.gz" >> "$stem.sha256"
+      - name: Check the files and the program's link to its source
+        run: |
+          read -r name version < <(python3 tools/stick-package.py --identity)
+          cd deliverables/package
+          sha256sum --check --strict "$name-$version.sha256"
+          test "$(find . -type f | wc -l)" -eq 4
+          offer="<a href=\"$(python3 "$GITHUB_WORKSPACE/tools/stick-package.py" --source-url)\""
+          grep -aqF "$offer" "$GITHUB_WORKSPACE/deliverables/unit-armel/$name"
       - uses: actions/upload-artifact@v4
         with:
-          name: DriftMix-app
-          path: deliverables/unit-armel/DriftMix-app.zip
+          name: release-files
+          path: deliverables/package/*
           if-no-files-found: error
+
+  release:
+    name: draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, players, full, unit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release-files
+      - name: Check the downloaded files
+        run: |
+          read -r name version < <(python3 tools/stick-package.py --identity)
+          python3 tools/driftmix-app.py --check "release-files/$name-$version.zip"
+          cd release-files
+          sha256sum --check --strict "$name-$version.sha256"
+          test "$(find . -type f | wc -l)" -eq 4
+      - name: Who can open the source link
+        if: github.event.repository.private
+        run: >-
+          echo "::warning title=This repository is private::People who get the program must be able to get its source (AGPL-3.0).
+          Make the repository public before you publish the draft, or pass on the source archive with every copy."
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" release-files/* --draft --verify-tag --title "DriftMix ${GITHUB_REF_NAME#v}"
+          ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
+          --notes "DriftMix is a four-deck DJ application for the TORAIZ SP-16. It needs a USB stick with the start menu of DriftOS 0.0.8 or later. Back up the stick, put the ZIP that has only the version in its name in the folder updates on it, unopened, and start the SP-16 with it. Songs, sets, settings and other programs stay as they are. The ZIP that ends in -docs.zip has the manual, for the computer. The .sha256 file has the checksums, and the source archive is the matching source code. Every step: https://github.com/${GITHUB_REPOSITORY}#run-on-the-sp-16"
