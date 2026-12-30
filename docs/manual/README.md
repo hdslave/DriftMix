@@ -25,6 +25,9 @@ build/driftmix-check/tests/tests_snapshot '[driftmix-pictures]'
 python3 tools/driftmix-pictures.py build/driftmix-check/artifacts
 ```
 
+The drawings of the setup pages, `images/setup-*.png`, come from `tools/setup-pictures.py`. Their menu is a screen of the
+bootloader's build for a PC ([boot/README.md](../../boot/README.md#test-it-on-a-pc)).
+
 ## Build and check the PDF
 
 ```sh

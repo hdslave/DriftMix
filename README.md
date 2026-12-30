@@ -11,22 +11,136 @@ The [user manual](docs/manual/Manual.md) explains every page with pictures. It i
 
 ## Run on the SP-16
 
-DriftMix is an extra program for a USB stick that already has a start menu. The start menu of DriftOS 0.0.8 or later installs it from
-the stick's `updates` folder. Its ZIP has no start menu of its own, so it cannot set up an empty stick. Nothing is installed on the
-SP-16 itself.
+DriftMix runs from a USB flash drive, called the stick here. Nothing is installed on the SP-16 itself. Take the stick out, switch the
+unit on, and the stock software starts as before. You need a computer (Windows, Mac or Linux) and a stick formatted as **FAT32**.
 
-1. Copy the whole stick to your computer as a backup. Do not format it.
-2. Put `driftmix-<version>.zip` in the folder `updates` on the stick, as it is. **Do not unpack it.** If Safari has unpacked it, use the folder it made.
-3. Make a folder named `Tracks` at the top of the stick, next to `Plugins`, and copy your songs into it. **BROWSE** lists them under **TRACKS**.
-4. Eject the stick. Turn your speakers down, switch the SP-16 on without the stick and wait for the stock home screen. Then insert it.
-5. Turn **SELECT** to **DriftMix** and press it. **DJ SETTINGS → INFO** shows the version.
+### Choose your download
 
-The start menu checks the ZIP, installs it in `apps/driftmix` and deletes it from `updates`. An update works the same way. Songs, sets,
-settings and other programs stay as they are. If the ZIP stays in `updates`, the menu says why. A menu that says nothing about it is an
-older one that does not know the folder.
+There are two versions on the [releases page](https://github.com/hdslave/DriftMix/releases). DriftMix itself is the same in both.
+The **bootloader** is the file `autoexec.bin`. It shows the menu in which you choose a program.
 
-Keep the stick in while DriftMix runs. Hold **SHIFT + BACK** for 2 seconds to return to the menu. To switch off, use the rear **POWER**
-switch and wait until the unit is off before you take the stick out.
+![Without the new bootloader on your stick, get the version with bootloader. With it, get the one without.](docs/manual/images/setup-choose.png)
+
+| Your stick | Get | Then |
+| --- | --- | --- |
+| New or empty | `driftmix-<version>-with-bootloader.zip` | [Prepare it](#prepare-a-new-stick), then [install with bootloader](#install-with-bootloader) |
+| Has DriftOS 0.0.7 or earlier, EMBER16, or another start menu | `driftmix-<version>-with-bootloader.zip` | [Install with bootloader](#install-with-bootloader). **Do not format it** |
+| Already has the new bootloader | `driftmix-<version>-without-bootloader.zip` | [Install without bootloader](#install-without-bootloader). **Do not format it** |
+
+**Which bootloader do I have?** The new one shows **Choose a program** at the top, and its last row is **Settings**. The stick then has
+the folders `apps` and `updates` too. If you are not sure, take the version with bootloader. It works on every stick.
+
+The file that ends in `-docs.zip` has the manual, for the computer. **Source code** and `-source.tar.gz` are for developers.
+
+### Prepare a new stick
+
+Skip this for a stick that is in use. **Formatting erases everything on the drive**, so check twice that you chose the right one. A
+drive of 32 GB or less is easiest, because some versions of Windows do not offer FAT32 for bigger ones.
+
+- **Windows:** In File Explorer open **This PC**, right-click the stick and choose **Format**. Set **File system** to **FAT32** (not
+  exFAT or NTFS), leave **Quick Format** on and press **Start**.
+- **Mac:** Open **Disk Utility** and choose **View › Show All Devices**. Select the stick's top line in the sidebar and click **Erase**.
+  Set **Scheme** to **Master Boot Record** and **Format** to **MS-DOS (FAT)**, then click **Erase**.
+- **Linux:** Open **Disks**, select the stick and choose **Format Partition** with the type **For use with Windows (FAT)**.
+
+### Install with bootloader
+
+1. **Is the stick in use? Copy all of it to a folder on your computer first.** Do not format a stick that is in use. Keep the old
+   `autoexec.bin` from this copy: with it you can go back to your earlier menu.
+2. Unpack `driftmix-<version>-with-bootloader.zip` on the computer and open the folder until you see `autoexec.bin`.
+3. Select `autoexec.bin`, `package.txt` and `app`, and drag them to the top of the stick, not into a folder on it. If the computer asks
+   about `autoexec.bin`, choose **Replace**.
+4. Make a folder named `Tracks` at the top of the stick, next to `Plugins` if you have that one. Copy your songs into it.
+5. Eject the stick on the computer. Then [start the SP-16 with it](#start-the-sp-16).
+
+![autoexec.bin, package.txt and app go to the top of the stick. Folders that are already there stay.](docs/manual/images/setup-with.png)
+
+This is safe on a stick with DriftOS or EMBER16 on it. No folder in the ZIP has the name of a folder that holds your projects, songs,
+plug-ins or settings.
+
+### Install without bootloader
+
+This is also how you update DriftMix later, and how you add other programs.
+
+1. Copy the whole stick to a folder on your computer as a backup. Do not format it.
+2. Put `driftmix-<version>-without-bootloader.zip` in the folder `updates` on the stick, as it is. **Do not unpack it.** If Safari has
+   unpacked it, use the folder it made.
+3. Make a folder named `Tracks` at the top of the stick, if it is not there yet, and copy your songs into it.
+4. Eject the stick on the computer. Then [start the SP-16 with it](#start-the-sp-16).
+
+![The unopened ZIP goes in the folder updates on the stick.](docs/manual/images/setup-without.png)
+
+### Start the SP-16
+
+1. Turn your speakers down. Switch the SP-16 on **without the stick** and wait for the stock home screen.
+2. Insert the stick into the SP-16's USB-A port. The bootloader checks every file and installs DriftMix. Leave the stick in.
+3. The menu opens. Turn **SELECT** to **DriftMix** and press it, or touch its row.
+4. Open **DJ SETTINGS → INFO** and check that the version matches your download.
+
+| It installs DriftMix | Then you choose a program |
+| --- | --- |
+| ![The bootloader's screen "Setting up DriftMix 0.1.0-alpha" with a full bar](.github/screenshots/launcher/driftmix-setup.png) | ![The menu "Choose a program" with DriftMix, DriftOS, EMBER16, the Pioneer DJ software and Settings](docs/manual/images/setup-menu.png) |
+
+*Pictures of the bootloader running on a PC. Your menu lists what is on your stick.*
+
+- **What starts by itself:** With DriftMix alone on the stick, it starts after 8 seconds. With more programs the menu waits the first
+  time. Later the one you used last starts after 8 seconds. Turn or press any control to stop the countdown, or change this in
+  **Settings**, the last row.
+- **Next time** you can leave the stick in and switch the SP-16 on. The menu comes up by itself.
+- **Back to the menu:** Hold **SHIFT + BACK** for 2 seconds. **BACK** twice then starts the stock software.
+- **Switch off:** Save your set, use the rear **POWER** switch and wait until the unit is off before you take the stick out. Keep the
+  stick in for as long as DriftMix runs.
+
+### What changed with the new bootloader
+
+Up to DriftOS 0.0.7, DriftOS and EMBER16 each came with a start menu of their own, and you copied an update over the old files. The new
+bootloader is one menu for all of them. It is built on EMBER16's boot launcher, with DriftOS's additions, and starts DriftMix, DriftOS and
+EMBER16 from the same stick.
+
+![Before: loose files and driftos-data. Now: apps, data and updates.](docs/manual/images/setup-changes.png)
+
+| | Before | Now |
+| --- | --- | --- |
+| **Programs** | Loose at the top of the stick | Each in its own folder in `apps` |
+| **Settings** | `driftos-data` and similar folders | `data`, one folder for each program. No update touches it |
+| **Updates** | Unpack the ZIP and copy it over the old files | Put the unopened ZIP in `updates` and start the SP-16 |
+| **Several programs** | Whichever you copied last decided which menu you had | One menu with every program on the stick |
+| **A failed update** | You had to copy the files again | The old version stays until the new one is checked and complete |
+
+**What happens to the programs on your stick?**
+
+- **DriftOS 0.0.7** stays where it is, with its settings, projects and plug-ins, and appears in the new menu.
+- **EMBER16** stays in `apps/sp16app` and keeps its settings. If its `bootmenu.conf` is on the stick, EMBER16 may still be the one that
+  starts by itself. Change that in **Settings**. To add EMBER16 later, put its ZIP in `updates`.
+- **Back to your earlier menu:** Copy the old `autoexec.bin` from your backup to the top of the stick. An older menu does not know
+  `updates`, and may not list DriftMix.
+
+```text
+USB stick/
+├── autoexec.bin            the bootloader
+├── apps/                   every program, one folder each: driftmix, driftos, sp16app (EMBER16)
+├── data/                   their settings
+├── updates/                put new ZIPs here
+├── Tracks/                 your songs for DriftMix
+├── Plugins/                plug-ins, if you use DriftOS
+└── PIONEER DJ SAMPLER/     the stock software's projects and samples
+```
+
+A folder that is not needed yet is not there. You only ever put things in `updates`, `Tracks` and `PIONEER DJ SAMPLER`.
+
+### If it does not start
+
+| What you see | What to do |
+| --- | --- |
+| The stock software stays on the screen | `autoexec.bin` must be at the top of the stick, with exactly that name, and the stick must be FAT32. Windows can show the name as `autoexec`. Take the stick out, wait for the stock home screen and insert it again |
+| Your old menu comes up | The old `autoexec.bin` is still there. Copy the one from the version with bootloader over it |
+| The menu has no DriftMix row | The bottom line says why. Copy the files again, or put the ZIP in `updates` |
+| The ZIP is still in `updates` | The menu says why: a damaged download, or no room. If it says nothing about the ZIP, the stick has an older menu. Use the version with bootloader |
+| DriftMix returns to the menu | The bottom line says why |
+| The menu asks you to repair the stick | Copy your files off it, then check or format it on the computer |
+
+Still stuck? [Report it](https://github.com/hdslave/DriftMix/issues) with the file `data/bootmenu/log.txt` from your stick. If there is
+no such file, the SP-16 never read `autoexec.bin`: try another stick.
 
 ## Play a set
 
@@ -282,15 +396,16 @@ Choose **SYNC I/O** from either performance view. Select the tempo source, then 
 The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`. The launcher directory is `apps/driftmix`. Its configuration file is `driftmix.conf`, environment prefix `DRIFTMIX_` and settings directory `data/driftmix`. Shared songs and plug-ins remain in the launcher's library folders.
 
 Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After it,
-`python3 -B tools/driftmix-app.py` checks the ARM application and writes three files to `deliverables/package/`:
+`python3 -B tools/driftmix-app.py` checks the ARM application and writes four files to `deliverables/package/`:
 
-- `driftmix-<version>.zip`: `package.txt` and `apps/driftmix/`, for the `updates` folder of a stick with a [start menu](docs/release-zip.md)
+- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/` and `autoexec.bin`, for the top of any stick
+- `driftmix-<version>-without-bootloader.zip`: `package.txt` and `app/`, for the `updates` folder of a stick with the [new bootloader](docs/release-zip.md)
 - `driftmix-<version>-docs.zip`: the manual, `INSTALL.txt` and the licenses, for reading on a computer
 - `driftmix-<version>.sha256`: the checksums
 
-The ZIP leaves out the start menu, firmware, plug-ins, user settings and songs. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
+The program is the same in both ZIPs. Neither has firmware, plug-ins, user settings or songs. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
 
-The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). `tests_snapshot '[driftmix-pictures]'` draws the pictures of this page and the manual, and `tools/driftmix-pictures.py` puts them in place.
+The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). `tests_snapshot '[driftmix-pictures]'` draws the pictures of this page and the manual, and `tools/driftmix-pictures.py` puts them in place. `tools/setup-pictures.py` draws those of the setup guide.
 
 [The DriftOS README](README-DriftOS.md), [Quest](docs/quest/README.md) and the [stick packager](tools/README.md) are inherited from the sixteen-track sampler and describe DriftOS. The remaining upstream tests cover it too.
 

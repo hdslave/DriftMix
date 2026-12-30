@@ -15,33 +15,88 @@ DriftMix turns the TORAIZ SP-16 into a four-deck DJ player and mixer. It plays s
 
 > Version 0.1.0-alpha is a test version. Try every feature you plan to use on your own SP-16 before you play in public.
 
-## Set up the stick {stick}
+## Choose your download {download}
 
-DriftMix is an extra program for a stick that already has a start menu. The start menu of DriftOS 0.0.8 or later installs it from a folder named `updates`.
+DriftMix runs from a USB stick, and nothing is installed on the SP-16 itself. There are two versions of the ZIP. DriftMix is the same in both. The **bootloader** is the file `autoexec.bin`, the menu in which you choose a program.
 
-1. Copy the whole stick to your computer as a backup. Do not format it.
-2. Put `driftmix-0.1.0-alpha.zip` in the folder `updates` on the stick. **Leave it zipped.** If Safari unpacked it, use the folder it made.
-3. Make a folder named `Tracks` at the top of the stick, next to `Plugins`, and copy your songs into it. Folders inside it are fine.
-4. Eject the stick on the computer before you pull it out.
-5. Switch the SP-16 on without the stick. Wait for its usual home screen, then insert the stick.
+![Look at what is on your stick, then take the download on the right.](images/setup-choose.png)
 
-The menu checks the ZIP, installs it in `apps/driftmix` and deletes it from `updates`. Your songs, sets, settings and other programs stay as they are. An update works the same way.
+| Choice | For |
+| **With bootloader** | A new stick, or one with DriftOS 0.0.7 or earlier, EMBER16 or another start menu. The file ends in `-with-bootloader.zip` |
+| **Without bootloader** | A stick that already has the new bootloader. The file ends in `-without-bootloader.zip` |
 
-### If the ZIP stays in updates
+> Not sure? The version with bootloader works on every stick. Both are at [github.com/hdslave/DriftMix](https://github.com/hdslave/DriftMix/releases).
 
-The menu shows the reason. If it says nothing about the ZIP, the stick has an older start menu that does not know the folder.
+## Prepare a new stick {format}
+
+A new stick has to be FAT32. Do not format a stick that is in use: formatting erases everything on it.
+
+### Windows
+
+1. In File Explorer open **This PC**, right-click the stick and choose **Format**.
+2. Set **File system** to **FAT32**, not exFAT or NTFS. Leave **Quick Format** on and press **Start**.
+
+### Mac
+
+1. Open **Disk Utility** and choose **View > Show All Devices**. Select the stick's top line in the sidebar.
+2. Click **Erase**. Set **Scheme** to **Master Boot Record** and **Format** to **MS-DOS (FAT)**. Click **Erase** again.
+
+### Linux
+
+1. Open **Disks** and select the stick.
+2. Choose **Format Partition** with the type **For use with Windows (FAT)**.
+
+> Check twice that you chose the right drive. A stick of 32 GB or less is easiest, because some versions of Windows do not offer FAT32 for bigger ones.
+
+## Install with bootloader {stick}
+
+For a new stick, and for one with an older start menu.
+
+1. Is the stick in use? Copy all of it to your computer first. Keep the old `autoexec.bin`: with it you can go back.
+2. Unpack `driftmix-0.1.0-alpha-with-bootloader.zip` on the computer.
+3. Drag `autoexec.bin`, `package.txt` and `app` to the top of the stick. Choose **Replace** if you are asked about `autoexec.bin`.
+4. Make a folder named `Tracks` at the top of the stick, next to `Plugins`, and copy your songs into it. Eject the stick.
+
+![The three items go to the top of the stick. Everything else on it stays.](images/setup-with.png)
+
+> This is safe on a stick with DriftOS or EMBER16. No folder in the ZIP has the name of one that holds your projects, songs, plug-ins or settings.
+
+## Install without bootloader {update}
+
+For a stick with the new bootloader. Every later update works like this too, and so does adding another program.
+
+1. Copy the whole stick to your computer as a backup.
+2. Put `driftmix-0.1.0-alpha-without-bootloader.zip` in the folder `updates` on the stick. **Do not unpack it.** If Safari unpacked it, use the folder it made.
+3. Eject the stick and start the SP-16 with it.
+
+![The unopened ZIP goes in the folder updates.](images/setup-without.png)
+
+The bootloader checks the ZIP, installs it in `apps/driftmix` and deletes it from `updates`. Songs, sets, settings and other programs stay as they are. If something is wrong with the ZIP, it stays there and the menu says why.
 
 > Check the version under **DJ SETTINGS > INFO** after each update.
+
+## What changed on the stick {changes}
+
+DriftOS and EMBER16 used to come with a start menu each. The new bootloader is built on EMBER16's, with DriftOS's additions, and starts DriftMix, DriftOS and EMBER16 from one stick.
+
+![Programs are in apps, their settings in data. An update is a ZIP that you put in updates.](images/setup-changes.png)
+
+| On your stick now | With the new bootloader |
+| **DriftOS 0.0.7** | Stays where it is with its settings and projects, and appears in the menu |
+| **EMBER16** | Stays in `apps/sp16app` with its settings. It may still start by itself: see **Settings** in the menu |
+| **Your old menu** | Copy the old `autoexec.bin` from your backup to go back to it |
 
 ## Start and stop {start}
 
 Turn your speakers down before the first start. Keep the stick in for as long as DriftMix runs, because songs are read from it while they play.
 
-1. Insert the stick. If a menu opens, turn **SELECT** to **DriftMix** and press it. Hold **MODE** while the stick starts to see the menu every time.
-2. Check **DJ SETTINGS > INFO** for the version.
+1. Switch the SP-16 on without the stick. Wait for its usual home screen, then insert the stick. The bootloader installs what is new.
+2. In the menu, turn **SELECT** to **DriftMix** and press it, or touch its row.
 3. Load a song and set the levels in headphones first.
 
-### Leave DriftMix
+![The menu lists every program on the stick. The last row is Settings.](images/setup-menu.png)
+
+DriftMix alone on the stick starts by itself after 8 seconds. With more programs, the one you used last does. Touch any control to stop the countdown. Next time you can leave the stick in when you switch the SP-16 on.
 
 | To do this | Do this |
 | **Return to the menu** | Hold **SHIFT + BACK** for 2 seconds |
@@ -50,6 +105,20 @@ Turn your speakers down before the first start. Keep the stick in for as long as
 | **Switch off** | Save the set, use the rear **POWER** switch and wait until the unit is off |
 
 With **RESUME** on, the next start opens the last set as you left it. **AUTOSAVE** keeps a recovery copy. Both are in **DJ SETTINGS > SYSTEM**.
+
+## If it does not start {nostart}
+
+| What you see | What to do |
+| **The SP-16's own software stays** | `autoexec.bin` has to be at the top of the stick with exactly that name, and the stick has to be FAT32. Windows can show the name as `autoexec`. Take the stick out, wait for the home screen and insert it again |
+| **Your old menu comes up** | The old `autoexec.bin` is still there. Copy the one from the version with bootloader over it |
+| **The menu has no DriftMix row** | The bottom line says why. Copy the files again, or put the ZIP in `updates` |
+| **The ZIP stays in updates** | The menu says why: a damaged download, or no room. If it says nothing, the stick has an older menu. Use the version with bootloader |
+| **DriftMix returns to the menu** | The bottom line says why |
+| **The menu asks for a repair** | Copy your files off the stick, then check or format it on the computer |
+
+### Report a problem
+
+Open an issue at [github.com/hdslave/DriftMix](https://github.com/hdslave/DriftMix/issues) with the version, what you did, and the file `data/bootmenu/log.txt` from the stick. If there is no such file, the SP-16 never read `autoexec.bin`: try another stick.
 
 ## Your first mix {firstmix}
 
@@ -632,6 +701,7 @@ To report a fault, note the version from **DJ SETTINGS > INFO** and what you did
 
 | Word | Meaning |
 | **Beat grid** | The beats of a song as DriftMix found them |
+| **Bootloader** | The file `autoexec.bin` on the stick. It shows the menu in which you choose a program |
 | **Channel** | One of the four strips. It carries a deck, a sample, a plug-in or the line input |
 | **Cue** | A marked place in a song. Also: to listen in headphones |
 | **Deck** | A player for one song |
@@ -644,7 +714,6 @@ To report a fault, note the version from **DJ SETTINGS > INFO** and what you did
 | **Send** | A copy of a deck for a shared effect |
 | **Set** | What **SAVE** keeps: decks, mixer, effects and routing |
 | **Slip** | The song moves on silently while you loop or scratch |
-| **Start menu** | The list of programs that the stick shows first |
 
 ## Index A to M {indexam}
 
@@ -654,6 +723,7 @@ To report a fault, note the version from **DJ SETTINGS > INFO** and what you did
 | Autosave | [[start]] |
 | Bar mode | [[seq]] |
 | Beat grid | [[grid]] |
+| Bootloader | [[download]] [[changes]] |
 | Browse | [[load]] |
 | Camelot keys | [[sort]] |
 | Channels, MIDI | [[midi]] |
@@ -662,21 +732,25 @@ To report a fault, note the version from **DJ SETTINGS > INFO** and what you did
 | Cue point | [[cues]] |
 | Curves | [[xfader]] |
 | Deck lock | [[load]] |
+| Downloads | [[download]] |
 | DriftNet | [[driftnet]] |
+| DriftOS | [[changes]] |
 | Ducker | [[seq]] |
 | Effects | [[fx]] [[xy]] |
+| EMBER16 | [[changes]] |
 | EQ | [[mixer]] |
 | External mixer | [[outputs]] |
 | File types | [[files]] |
 | First mix | [[firstmix]] |
 | Folders | [[files]] |
+| Formatting | [[format]] |
 | Glossary | [[glossary]] |
 | Harmonic filter | [[sort]] |
 | Headphones | [[cue]] [[preview]] |
 | HOME | [[welcome]] |
 | Hot cues | [[cues]] [[pads]] |
 | Inserts | [[fx]] |
-| Installing | [[stick]] |
+| Installing | [[stick]] [[update]] |
 | Key of a song | [[key]] [[sort]] |
 | Knobs | [[mixer]] |
 | Line input | [[line]] |
@@ -701,7 +775,7 @@ To report a fault, note the version from **DJ SETTINGS > INFO** and what you did
 | Power off | [[start]] |
 | Preview | [[preview]] |
 | PRO DJ LINK | [[link]] [[linkcue]] |
-| Problems | [[trouble]] |
+| Problems | [[trouble]] [[nostart]] |
 | Quantize | [[player]] |
 | Resume | [[start]] |
 | Samples | [[sources]] |
@@ -717,12 +791,12 @@ To report a fault, note the version from **DJ SETTINGS > INFO** and what you did
 | Song data | [[analyse]] |
 | Sorting | [[sort]] |
 | Split cue | [[cue]] |
-| Stick | [[stick]] |
+| Stick | [[format]] [[stick]] |
 | Sync | [[sync]] |
 | Tempo | [[key]] |
 | Themes | [[settings]] |
 | Touch strip | [[strip]] |
-| Updating | [[stick]] |
+| Updating | [[update]] |
 | USB stop | [[start]] |
 | Waves | [[waves]] |
 | XY pads | [[xy]] |
