@@ -4,6 +4,7 @@
 #include "app/DeckHost.h"
 #include "app/Document.h"
 #include "SongArtworkFixture.h"
+#include "unit/app/StickPlatform.h"
 #include "unit/services/CompressedFixtures.h"
 #include "services/library/SongArtwork.h"
 #include "app/EngineHost.h"
@@ -57,6 +58,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -840,6 +842,137 @@ void twoDecks(Rig& rig)
 }
 } // namespace
 
+namespace
+{
+struct PadLights final : hal::Panel
+{
+    struct Light
+    {
+        hal::Rgb rgb {};
+        int level = 0;
+        // The panel's own 74 steps for red, green and blue.
+        std::array<int, 3> steps() const
+        {
+            const auto step = [this](int c) { return static_cast<int>(std::lround(c * level * 74 / (255.0 * 255.0))); };
+            return {step(rgb.r), step(rgb.g), step(rgb.b)};
+        }
+    };
+    std::map<hal::Control, Light> lit;
+    hal::PanelCaps caps() const noexcept override
+    {
+        hal::PanelCaps c;
+        c.lamps = true;
+        return c;
+    }
+    base::Result<void> start(hal::TriggerSink*) override { return {}; }
+    void stop() override {}
+    bool pop(hal::ControlEvent&) noexcept override { return false; }
+    void setLamp(hal::Control c, hal::Rgb rgb, std::uint8_t level) noexcept override { lit[c] = {rgb, level}; }
+    void commitLamps() noexcept override {}
+};
+} // namespace
+
+// HOT CUE PAD COLOR (UTILITY › PADS & STRIP). PER CUE, the default: the four pads differ at every brightness and have the
+// colours the screen shows. DECK COLOR: every set cue in the deck's colour. An empty cue's pad stays dark in both.
+TEST_CASE("app: hot cue pads light in four different colours, or all in the deck's", "[app][deck][driftmix][colour]")
+{
+    using C = hal::Control;
+    using K = hal::ControlEvent::Kind;
+    using gui::screens::DeckView;
+    PadLights lights;
+    auto native = hal::createPlatform({{"data_root", (fs::path(APP_ARTIFACT_DIR) / "app" / "cue-lights-root").string()}});
+    REQUIRE(native.ok());
+    StickPlatform platform(std::move(native.value()), {}, false, {});
+    platform.attached = &lights;
+    Rig rig("decks-cue-lights");
+    rig.project({{0, "one"}});
+    REQUIRE(rig.ready(0));
+    const auto cues = [&](std::vector<model::DeckCue> set) {
+        auto p = std::make_unique<model::Project>(rig.bus.project());
+        p->scenes[0].tracks[0].deck.hotCues = std::move(set);
+        rig.bus.replaceProject(std::move(p));
+        rig.run(4);
+    };
+    cues({{0, 1000, {}}, {1, 2000, {}}, {2, 3000, {}}, {3, 4000, {}}});
+    app::SettingsValues settings;
+    app::AppContext context;
+    context.settings = &settings;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    context.platform = &platform;
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    host->shell().selectTrack(1);
+    double now = 1000;
+    host->control({K::Press, C::PadModeSlice, 100}, ++now);
+    host->control({K::Release, C::PadModeSlice, 0}, ++now);
+    const auto pads = [&] {
+        host->surface().frame(now += 1000, nullptr); // the settings are read every 250 ms
+        std::array<PadLights::Light, base::kDecks> out;
+        for (int i = 0; i < base::kDecks; ++i)
+            out[static_cast<std::size_t>(i)] = lights.lit[hal::pad(i + 1)];
+        return out;
+    };
+    auto& values = host->shell().values();
+    REQUIRE(values.spec("lamps.hotCuePadColour") != nullptr);
+    CHECK(values.get("lamps.hotCuePadColour", 0) == 0); // PER CUE
+    const auto rgbOf = [](std::uint32_t v) {
+        return hal::Rgb {static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
+    };
+    const auto cued = pads();
+    for (int i = 0; i < base::kDecks; ++i)
+        CHECK(cued[static_cast<std::size_t>(i)].rgb == rgbOf(surface::ledColour(DeckView::colourOf(i) - 1).dim));
+
+    for (const auto palette : {surface::PadPalette::Stock, surface::PadPalette::Soft})
+        for (int brightness = 0; brightness < 4; ++brightness)
+        {
+            values.set("lamps.padPalette", 0, static_cast<float>(palette));
+            values.set("lamps.brightness", 0, static_cast<float>(brightness));
+            const auto now4 = pads();
+            for (std::size_t a = 0; a < now4.size(); ++a)
+                for (std::size_t b = a + 1; b < now4.size(); ++b)
+                {
+                    CAPTURE(static_cast<int>(palette), brightness, a, b);
+                    const auto x = now4[a].steps(), y = now4[b].steps();
+                    int apart = 0, strongest = 0;
+                    for (std::size_t c = 0; c < x.size(); ++c)
+                    {
+                        apart = std::max(apart, std::abs(x[c] - y[c]));
+                        strongest = std::max({strongest, x[c], y[c]});
+                    }
+                    REQUIRE(strongest > 0);
+                    CHECK(2 * apart >= strongest); // a channel differs by at least half of the brighter light
+                }
+        }
+    values.set("lamps.padPalette", 0, 0);
+    values.set("lamps.brightness", 0, 0);
+
+    rig.bus.checkpoint();
+    values.set("lamps.hotCuePadColour", 0, 1); // DECK COLOR
+    const auto deck = rgbOf(surface::ledColour(rig.track(0, 0).colour).dim);
+    for (const auto& light : pads())
+        CHECK(light.rgb == deck);
+    values.set("lamps.slicePadColour", 0, 0); // PER SLICE is a SAMPLE channel's: the cues stay in the deck's colour
+    for (const auto& light : pads())
+        CHECK(light.rgb == deck);
+    CHECK_FALSE(rig.bus.dirty());
+    cues({{1, 2000, {}}});
+    for (const float setting : {0.0f, 1.0f})
+    {
+        values.set("lamps.hotCuePadColour", 0, setting);
+        const auto one = pads();
+        CHECK(one[0].level == 0);
+        CHECK(one[1].level > 0);
+        CHECK(one[2].level == 0);
+        CHECK(one[3].level == 0);
+    }
+
+    // The screen's sixteen cues all differ.
+    std::uint32_t seen = 0;
+    for (int i = 0; i < base::kPads; ++i)
+        seen |= 1u << DeckView::colourOf(i);
+    CHECK(seen == 0x1fffeu);
+}
+
 TEST_CASE("app: cues set on a deck are the project's, and the song has them wherever it is loaded", "[app][deck]")
 {
     Rig rig("decks-cues");
@@ -1365,6 +1498,8 @@ TEST_CASE("app: song data that could not be written is written once it can be", 
     rig.samples.workers().drain();
     const auto id = rig.track(0, 2).deck.song;
     REQUIRE(rig.decks->songs()->read(id));
+    std::vector<std::string> said;
+    rig.decks->setNotice([&said](const std::string& text) { said.push_back(text); });
     const auto songs = rig.lib / "Songs", away = rig.lib / "Songs away";
     fs::rename(songs, away);
     std::ofstream(songs) << "in the way";
@@ -1373,6 +1508,11 @@ TEST_CASE("app: song data that could not be written is written once it can be", 
     rig.decks->hotCue(0, 2, 2);
     rig.run(70);
     rig.samples.workers().drain(); // tried, and failed
+    CHECK(said == std::vector<std::string> {"Cues and beat grid not saved. Check the storage."});
+    rig.decks->retry();
+    rig.run(4);
+    rig.samples.workers().drain(); // … again: that was said already
+    CHECK(said.size() == 1);
     fs::remove(songs);
     fs::rename(away, songs);
     CHECK(rig.decks->songs()->read(id)->hotCues[2] == services::decks::SongData::kNoCue);
@@ -1386,6 +1526,47 @@ TEST_CASE("app: song data that could not be written is written once it can be", 
     const auto kept = rig.decks->songs()->read(id);
     REQUIRE(kept);
     CHECK(kept->hotCues[2] == 30000);
+    CHECK(said.size() == 1);
+}
+
+TEST_CASE("app: saves that fail after one that worked are said again", "[app][deck]")
+{
+    Rig rig("decks-unwritten-again");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed; }));
+    rig.run(70);
+    rig.samples.workers().drain();
+    int said = 0;
+    rig.decks->setNotice([&said](const std::string&) { ++said; });
+    const auto songs = rig.lib / "Songs", away = rig.lib / "Songs away";
+    int cue = 0;
+    const auto mark = [&] {
+        rig.decks->seek(0, 2, 20000 + 5000 * cue);
+        rig.run(20);
+        rig.decks->hotCue(0, 2, cue++);
+        rig.run(70);
+        rig.samples.workers().drain();
+    };
+    const auto block = [&] {
+        fs::rename(songs, away);
+        std::ofstream(songs) << "in the way";
+    };
+    mark();
+    CHECK(said == 0);
+    block();
+    mark();
+    mark();
+    CHECK(said == 1);
+    fs::remove(songs);
+    fs::rename(away, songs);
+    mark();
+    CHECK(said == 1);
+    block();
+    mark();
+    CHECK(said == 2);
+    fs::remove(songs);
+    fs::rename(away, songs);
 }
 
 TEST_CASE("app: a song that is replaced while it plays fades out", "[app][deck]")
@@ -2117,6 +2298,84 @@ TEST_CASE("DriftMix manual song analysis hears past the intro and preserves DJ e
     CHECK_FALSE(index.analyze(song, alias, &store, progress, {}));
     CHECK(fs::file_size(songFile) == 10);
     CHECK((fs::last_write_time(waveFile) == beforeWave));
+}
+
+TEST_CASE("DriftMix reads a saved song analysis back after a restart, wherever the song is", "[driftmix][music]")
+{
+    const auto root = folder("driftmix-saved-analysis");
+    const auto song = root / "Samples" / "late.wav";
+    // Silent for longer than the browser's own estimate listens: only the full analysis knows this song.
+    writeSignal(song, 44100 * 43, [](int i) {
+        const double t = 6.283185307 * i / 44100;
+        return (i >= 44100 * 25 && i % 22050 < 16000 ? 7000 : 0) *
+               (std::sin(t * 261.63) + std::sin(t * 329.63) + std::sin(t * 392.0));
+    });
+    const auto store = std::make_shared<services::decks::SongStore>(root / "Songs");
+    std::atomic<float> progress {0};
+    base::SongTags full;
+    {
+        services::library::SongIndex index;
+        const auto done = index.analyze(song, "$Lib/Samples/late.wav", store.get(), progress, {});
+        REQUIRE(done);
+        full = done.value();
+        REQUIRE(full.keyName() == "8B");
+        REQUIRE(full.tempo != 0);
+    }
+    const auto moved = root / "Samples" / "renamed.wav";
+    fs::rename(song, moved);
+    {
+        services::library::SongIndex index; // a restart
+        index.setStore(store);
+        CHECK_FALSE(index.read(moved, false).complete()); // the quick look at the tags asks nobody
+        CHECK(index.read(moved, true) == full);
+        CHECK(index.read(moved, false) == full);
+        // Another song of that length has no part in it.
+        writeTone(song, 44100 * 43, 0);
+        CHECK(index.read(song, true).key == 0);
+    }
+    {
+        services::library::SongIndex index; // … and none of the store
+        CHECK(index.read(moved, true).key == 0);
+    }
+    // Cues saved from a deck leave it, and what was forgotten in SONG DATA is estimated again.
+    const auto id = store->list().front().song;
+    auto data = *store->read(id);
+    data.music = {};
+    data.cue = 4410;
+    REQUIRE(store->write(id, data, nullptr, store->turn()));
+    {
+        services::library::SongIndex index;
+        index.setStore(store);
+        CHECK(index.read(moved, true) == full);
+    }
+    store->remove(id);
+    services::library::SongIndex index;
+    index.setStore(store);
+    CHECK(index.read(moved, true).key == 0);
+}
+
+TEST_CASE("DriftMix keeps the BPM and key tags of a file over its saved analysis", "[driftmix][music]")
+{
+    const auto root = folder("driftmix-saved-tags");
+    const auto song = root / "Samples" / "tagged.wav";
+    writeTone(song, 44100 * 30, 440);
+    tagTone(song, 1, false); // a BPM tag, no key
+    const auto store = std::make_shared<services::decks::SongStore>(root / "Songs");
+    std::atomic<float> progress {0};
+    services::library::SongIndex first;
+    const auto done = first.analyze(song, "$Lib/Samples/tagged.wav", store.get(), progress, {});
+    REQUIRE(done);
+    const auto id = store->list().front().song;
+    auto data = *store->read(id);
+    data.music = {.tempo = 9000, .key = 5, .estimatedTempo = true, .estimatedKey = true, .checked = true};
+    REQUIRE(store->write(id, data, nullptr, store->turn()));
+    services::library::SongIndex index;
+    index.setStore(store);
+    const auto tags = index.read(song, true);
+    CHECK(tags.tempo == 12400);
+    CHECK_FALSE(tags.estimatedTempo);
+    CHECK(tags.key == 5);
+    CHECK(tags.estimatedKey);
 }
 
 TEST_CASE("DriftMix can park a song, play a sample and switch the channel back", "[driftmix][channel-source]")

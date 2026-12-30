@@ -482,7 +482,8 @@ void SurfaceHost::readSettings()
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     o.motionStepLeds = get("lamps.motionSteps") != 0;
-    o.sliceTrackColour = get("lamps.slicePadColour") == 1; // SLICE PAD COLOR: TRACK COLOR
+    o.padPalette = static_cast<surface::PadPalette>(std::clamp(get("lamps.padPalette"), 0, surface::kPadPalettes - 1));
+    o.sliceTrackColour = get("lamps.slicePadColour") == 1; // SLICE PAD COLOR: DECK COLOR
     o.trigFlash = get("lamps.trigFlash") != 0;             // PAD TRIG FLASH
     o.sequenceFollow = static_cast<base::SequenceFollow>(get(base::BarSelection::kFollowSetting));
     namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
@@ -753,10 +754,14 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
                              .tracks[static_cast<std::size_t>(selected & (base::kTracks - 1))];
     if (router_.pads().mode() == domain::PadMode::Slice && picked.type == model::TrackType::Deck)
     {
-        for (const auto& c : picked.deck.hotCues) // a deck's pads are its hot cues, each in its own colour
+        // A deck's pads are its hot cues. HOT CUE PAD COLOR: each in its colour on the screen, or all in the deck's.
+        const bool deckColour = shell_.values().get("lamps.hotCuePadColour", 0) >= 0.5f;
+        const int own = perf_.track(scene, selected).colour;
+        for (const auto& c : picked.deck.hotCues)
             if (c.pad >= 0 && c.pad < base::kPads)
             {
-                lf.sliceColours[static_cast<std::size_t>(c.pad)] = c.pad % model::kPaletteColours;
+                lf.sliceColours[static_cast<std::size_t>(c.pad)] =
+                    deckColour ? own : gui::screens::DeckView::colourOf(c.pad) - 1;
                 lf.sliceColoursPicked = static_cast<std::uint16_t>(lf.sliceColoursPicked | 1u << c.pad);
             }
     }

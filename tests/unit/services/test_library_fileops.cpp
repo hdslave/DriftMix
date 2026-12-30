@@ -7,6 +7,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <iterator>
@@ -75,6 +76,56 @@ TEST_CASE("lib.fileops: copy writes a temp file, syncs, renames, syncs the folde
 
     CHECK_FALSE(f.ops.copy(f.a / "missing.wav", f.b));
     CHECK_FALSE(f.ops.copy(f.a / "kick.wav", f.tmp.dir() / "nowhere"));
+}
+
+TEST_CASE("lib.fileops: a copy to an exact name is written once and never replaces a file, with links and without (FAT)",
+          "[library][fileops]")
+{
+    Fixture f;
+    const bool noLinks = GENERATE(false, true);
+    CAPTURE(noLinks);
+    f.ops.setForceNoLinks(noLinks);
+    const std::string song = "RIFF" + std::string(3'000'000, 's');
+    put(f.a / "song.wav", song);
+    std::vector<std::string> steps;
+    // The date of the finished copy tells that very file from a second one.
+    fs::file_time_type stamp;
+    f.ops.setObserver([&](std::string_view s, const fs::path& file) {
+        steps.emplace_back(s);
+        if (s != "fsync")
+            return;
+        CHECK_FALSE(fs::exists(f.b / "set.wav")); // nothing has the name before the copy is whole and synced
+        fs::last_write_time(file, fs::last_write_time(file) - std::chrono::hours(48));
+        stamp = fs::last_write_time(file);
+    });
+    const auto done = f.ops.copyAs(f.a / "song.wav", f.b / "set.wav");
+    REQUIRE(done);
+    CHECK(done.value() == f.b / "set.wav");
+    CHECK(get(f.b / "set.wav") == song);
+    CHECK((fs::last_write_time(f.b / "set.wav") == stamp));
+    CHECK(steps == std::vector<std::string> {"write", "fsync", "rename", "fsync-dir"});
+    CHECK(noTempFiles(f.b));
+
+    f.ops.setObserver({});
+    put(f.b / "mine.wav", "mine");
+    CHECK_FALSE(f.ops.copyAs(f.a / "song.wav", f.b / "mine.wav"));
+    // Another program takes the name while the song is copied.
+    f.ops.setObserver([&](std::string_view s, const fs::path&) {
+        if (s == "fsync")
+            put(f.b / "late.wav", "theirs");
+    });
+    CHECK_FALSE(f.ops.copyAs(f.a / "song.wav", f.b / "late.wav"));
+    CHECK(get(f.b / "mine.wav") == "mine");
+    CHECK(get(f.b / "late.wav") == "theirs");
+    CHECK(noTempFiles(f.b));
+
+    // The finished copy is lost before it gets its name: no empty file stays behind under it.
+    f.ops.setObserver([&](std::string_view s, const fs::path& file) {
+        if (s == "fsync")
+            fs::remove(file);
+    });
+    CHECK_FALSE(f.ops.copyAs(f.a / "song.wav", f.b / "gone.wav"));
+    CHECK_FALSE(fs::exists(f.b / "gone.wav"));
 }
 
 TEST_CASE("lib.fileops: move renames on one volume; across volumes the source goes only after a durable copy",

@@ -6,6 +6,8 @@
 #include "services/library/Locations.h"
 
 #include <atomic>
+#include <cerrno>
+#include <cstdio>
 #include <fstream>
 #include <string>
 #include <system_error>
@@ -133,23 +135,27 @@ Result FileOps::copyTo(const fs::path& source, const fs::path& target, bool excl
             fs::rename(tmp, target, ec);
         else
         {
-            // An atomic no-replace install on filesystems with links. FAT uses an exclusive copy.
-            fs::create_hard_link(tmp, target, ec);
-            if (ec == std::errc::operation_not_permitted || ec == std::errc::not_supported)
-            {
-                if (fs::copy_file(tmp, target, fs::copy_options::none, ec))
-                    if (const auto synced = base::os::syncFile(target.string()); ! synced)
-                    {
-                        why = synced.error().detail;
-                        std::error_code ignored;
-                        fs::remove(target, ignored);
-                        ec = std::make_error_code(std::errc::io_error);
-                    }
-            }
+            // An atomic no-replace install on filesystems with links. FAT has none: an empty file takes the name, if
+            // it is free, and the finished copy replaces that.
+            std::error_code ignored;
+            if (forceNoLinks_)
+                ec = std::make_error_code(std::errc::operation_not_permitted);
+            else
+                fs::create_hard_link(tmp, target, ec);
             if (! ec)
-            {
-                std::error_code ignored;
                 fs::remove(tmp, ignored);
+            else if (ec == std::errc::operation_not_permitted || ec == std::errc::not_supported)
+            {
+                ec.clear();
+                if (auto* const taken = std::fopen(target.c_str(), "wbx"))
+                {
+                    std::fclose(taken);
+                    fs::rename(tmp, target, ec);
+                    if (ec)
+                        fs::remove(target, ignored);
+                }
+                else
+                    ec.assign(errno, std::generic_category());
             }
         }
         ok = ! ec;

@@ -58,8 +58,9 @@ struct SurfaceOptions
     // MUTE LED BRIGHTNESS: a muted pad's lamp level (surface::mutedPadLevel), 0 = off.
     std::uint8_t mutedPadLevel = 0;
     base::SequenceFollow sequenceFollow = base::SequenceFollow::Auto;
+    PadPalette padPalette = PadPalette::Stock; // PAD PALETTE: the LED colours of the pads and step keys
     bool motionStepLeds = false; // MOTION STEP LEDS: dim white for motion on steps without a note
-    bool sliceTrackColour = true; // SLICE PAD COLOR: TRACK COLOR (a slice's own PAD COLOR still shows), false PER SLICE
+    bool sliceTrackColour = true; // SLICE PAD COLOR: DECK COLOR (a slice's own PAD COLOR still shows), false PER SLICE
     bool trigFlash = true; // PAD TRIG FLASH ON: a track's pad flashes on every trigger (steps, MIDI), not only a press
     bool accelerate = true; // knob acceleration on the hardware panel's encoders
     int stripApplyTo = 0;   // STRIP ACTS ON (model::ribbon::ApplyTo: HELD PADS, SELECTED TRACK, ALL TRACKS)
