@@ -330,10 +330,14 @@ void DeckHost::keep(Deck& deck)
             }
         },
         [this, alive = std::weak_ptr<int>(alive_), ticket = deck.ticket, lost] {
-            if (alive.expired() || ! *lost)
+            if (alive.expired())
                 return;
-            for (auto& d : decks_)
-                d->owed = d->owed || d->ticket == ticket;
+            if (*lost)
+                for (auto& d : decks_)
+                    d->owed = d->owed || d->ticket == ticket;
+            if (*lost && ! noticed_ && notice_)
+                notice_("Cues and beat grid not saved. Check the storage.");
+            noticed_ = *lost;
         });
 }
 

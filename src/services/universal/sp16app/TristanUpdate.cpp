@@ -485,7 +485,7 @@ struct Update
             return;
         removing();
         if (! write)
-            report.add(Severity::Lost, where, "EMBER16's " + std::string(what), "", "DriftOS's value does not fit there: removed",
+            report.add(Severity::Lost, where, "EMBER16's " + std::string(what), "", "DriftMix's value does not fit there: removed",
                        Evidence::Documented);
     }
 

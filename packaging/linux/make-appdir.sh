@@ -2,7 +2,7 @@
 # Builds the AppDir of the Linux desktop build (plan §13.2 "Packaging") and, when appimagetool is on PATH, the
 # AppImage from it:
 #   packaging/linux/make-appdir.sh <build dir> <AppDir> [<output .AppImage>]
-# Layout: usr/bin/driftos, usr/share/driftos/resources/{atlas,controllers,fonts,icons,midi-guide} (the program finds them
+# Layout: usr/bin/driftmix, usr/share/driftmix/resources/{atlas,controllers,fonts,icons,midi-guide} (the program finds them
 # from its own path, see app/Bootstrap.cpp), the .desktop file and the icon at the top and under usr/share, AppRun.
 # Nothing is bundled: besides the C and C++ runtimes the program links libasound, libX11 and (with APP_LINUX_WAYLAND)
 # libwayland-client + libxkbcommon, which every desktop distribution has; libjack and libdbus are loaded with dlopen.
@@ -18,24 +18,24 @@ build=$1
 appdir=$2
 here=$(cd "$(dirname "$0")" && pwd)
 source=$(cd "$here/../.." && pwd)
-program="$build/src/app/driftos"
+program="$build/src/app/driftmix"
 if [ ! -x "$program" ]; then
     echo "$program not found: build the app first" >&2
     exit 1
 fi
 
 rm -rf "$appdir"
-mkdir -p "$appdir/usr/bin" "$appdir/usr/share/driftos/resources" "$appdir/usr/share/applications" \
+mkdir -p "$appdir/usr/bin" "$appdir/usr/share/driftmix/resources" "$appdir/usr/share/applications" \
     "$appdir/usr/share/icons/hicolor/512x512/apps"
-cp "$program" "$appdir/usr/bin/driftos"
+cp "$program" "$appdir/usr/bin/driftmix"
 for dir in atlas controllers film fonts icons midi-guide; do
-    cp -R "$source/resources/$dir" "$appdir/usr/share/driftos/resources/"
+    cp -R "$source/resources/$dir" "$appdir/usr/share/driftmix/resources/"
 done
-cp "$here/driftos.desktop" "$appdir/usr/share/applications/driftos.desktop"
-cp "$here/driftos.desktop" "$appdir/driftos.desktop"
-cp "$source/resources/icons/app-icon.png" "$appdir/usr/share/icons/hicolor/512x512/apps/driftos.png"
-cp "$source/resources/icons/app-icon.png" "$appdir/driftos.png"
-docs=$appdir/usr/share/doc/driftos
+cp "$here/driftmix.desktop" "$appdir/usr/share/applications/driftmix.desktop"
+cp "$here/driftmix.desktop" "$appdir/driftmix.desktop"
+cp "$source/resources/icons/app-icon.png" "$appdir/usr/share/icons/hicolor/512x512/apps/driftmix.png"
+cp "$source/resources/icons/app-icon.png" "$appdir/driftmix.png"
+docs=$appdir/usr/share/doc/driftmix
 mkdir -p "$docs"
 cp "$source/LICENSE" "$source/LICENSING.md" "$source/THIRD_PARTY.md" "$docs/"
 cp "$source/third_party/clap/LICENSE" "$docs/CLAP-LICENSE.txt"
@@ -44,7 +44,7 @@ cp "$source/licenses/FDLIBM-LICENSE.txt" "$source/licenses/VMPC2000XL-LICENSE.tx
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
-exec "$here/usr/bin/driftos" "$@"
+exec "$here/usr/bin/driftmix" "$@"
 EOF
 chmod +x "$appdir/AppRun"
 

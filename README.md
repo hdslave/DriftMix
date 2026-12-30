@@ -3,6 +3,29 @@
 DriftMix is a four-deck DJ application for the TORAIZ SP-16. It branches from [DriftOS](https://github.com/hdslave/DriftOS/commit/3dd33a7ece871b69d619fc15d7bdf4464eb430f2).
 This 0.1.0 development build needs a physical SP-16 check before live use.
 
+![DriftMix HOME with four decks in the themes DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
+
+The [user manual](docs/manual/Manual.md) explains every page with pictures. It is also a [PDF](docs/manual/DriftMix%20User%20Manual.pdf).
+
+## Run on the SP-16
+
+DriftMix is an extra program for a USB stick that already has a start menu. The start menu of DriftOS 0.0.8 or later installs it from
+the stick's `updates` folder. Its ZIP has no start menu of its own, so it cannot set up an empty stick. Nothing is installed on the
+SP-16 itself.
+
+1. Copy the whole stick to your computer as a backup. Do not format it.
+2. Put `driftmix-<version>.zip` in the folder `updates` on the stick, as it is. **Do not unpack it.** If Safari has unpacked it, use the folder it made.
+3. Copy your songs to `PIONEER DJ SAMPLER/Samples` on the stick. **BROWSE** lists them under **USB SAMPLES**.
+4. Eject the stick. Turn your speakers down, switch the SP-16 on without the stick and wait for the stock home screen. Then insert it.
+5. Turn **SELECT** to **DriftMix** and press it. **DJ SETTINGS → INFO** shows the version.
+
+The start menu checks the ZIP, installs it in `apps/driftmix` and deletes it from `updates`. An update works the same way. Songs, sets,
+settings and other programs stay as they are. If the ZIP stays in `updates`, the menu says why. A menu that says nothing about it is an
+older one that does not know the folder.
+
+Keep the stick in while DriftMix runs. Hold **SHIFT + BACK** for 2 seconds to return to the menu. To switch off, use the rear **POWER**
+switch and wait until the unit is off before you take the stick out.
+
 ## Play a set
 
 1. On **HOME**, tap **LOAD** on a deck or tap an empty player number at the top. Pick a local song. Repeat for up to four independent players. The header shows the song title beside its cover. If a song has no artwork, its title gets the full space up to **LOAD**. Select a deck to scroll a long title. Turn off **DJ SETTINGS → DISPLAY → SCROLL NAMES** to keep titles still. Each card also shows its assigned side or output pair, song overview, beat lights, remaining song time, playback BPM and stereo level. The last 30 seconds turn amber.
@@ -90,7 +113,7 @@ Tap **SORT** or turn knob 3 to order songs by **BPM** or **KEY** in either direc
 
 Use **PREVIEW SEEK** on knob 6 to choose a starting point. Each click moves 2.5% of the song. Hold **SHIFT** for 0.2% steps. While stopped or paused, turn the knob and press **PREVIEW** when ready. During preview, rapid turns produce one jump when you stop turning. Selecting a different song resets the start. Seeking never moves a loaded deck.
 
-Select a song and tap **ANALYZE** for a full pass without loading a deck. The whole button fills from left to right and shows **CANCEL** with the percentage while the scan runs. The song’s row shows **ANALYZING** or **SCAN PAUSED** even when you select a different song. Scroll, sort, load a deck or open the mixer at any time. Return to BROWSE and tap **CANCEL** to stop the scan. DriftMix stops headphone preview and grays out the preview button until analysis finishes or you cancel. Press **PREVIEW** to listen again. The fill pauses while live playback needs the reader. Both preview and analysis read audio in chunks of up to 32 KiB and give deck refills priority. Repeated seeks reuse the last MP3’s seek table in RAM after checking the song identity. If playback stays busy, preview stops trying after about three quarters of a second. Press **PREVIEW** to retry. The waveform, beat grid and detected BPM and key are saved with the song data. Existing cues, the marked first beat and the original file stay intact. Preview reads the song without writing any files. Analysis skips unchanged results and checks for room to save before writing. Wait for the scan to finish or cancel it before using **USB STOP**. Embedded BPM and key tags keep priority in BROWSE.
+Select a song and tap **ANALYZE** for a full pass without loading a deck. The whole button fills from left to right and shows **CANCEL** with the percentage while the scan runs. The song’s row shows **ANALYZING** or **SCAN PAUSED** even when you select a different song. Scroll, sort, load a deck or open the mixer at any time. Return to BROWSE and tap **CANCEL** to stop the scan. DriftMix stops headphone preview and grays out the preview button until analysis finishes or you cancel. Press **PREVIEW** to listen again. The fill pauses while live playback needs the reader. Both preview and analysis read audio in chunks of up to 32 KiB and give deck refills priority. Repeated seeks reuse the last MP3’s seek table in RAM after checking the song identity. If playback stays busy, preview stops trying after about three quarters of a second. Press **PREVIEW** to retry. The waveform, beat grid and detected BPM and key are saved with the song data. BROWSE and FILES read the BPM and key back after a restart, even if you renamed or moved the song. Existing cues, the marked first beat and the original file stay intact. Preview reads the song without writing any files. Analysis skips unchanged results and checks for room to save before writing. Wait for the scan to finish or cancel it before using **USB STOP**. Embedded BPM and key tags keep priority in BROWSE.
 
 Turn knob 4 to step through **HARMONIC FILTER** keys or back to **OFF**. Tap its label to match the selected song, a loaded song whose key is in the current list, or a key you pick. The reference stays fixed while you browse. Folders remain accessible and songs without a key stay hidden. Choose **SHOW ALL SONGS** to clear the filter.
 
@@ -133,6 +156,8 @@ Open **HOME → IN 1-2**. Start with levels down. **CUE IN 1-2** previews the st
 
 ## Link Cue
 
+PRO DJ LINK and Link Cue need no router. With one, the SP-16 asks it for an address. On a plain switch or a direct cable it takes a 169.254.x.x address of its own after about ten seconds, as players do, and returns it when both are off. An address the SP-16 already has stays as it is.
+
 Open **HP / LINK CUE** in the header or **SYNC I/O → LINK CUE**. Choose one direction at a time.
 
 | Headphones connected to | Select on DriftMix | Audio source |
@@ -172,7 +197,7 @@ With **INTERNAL** selected, start any deck with **SYNC** on and a beat grid. The
 Choose **SYNC I/O** from either performance view. Select the tempo source, then turn **SYNC** on for each deck that should follow it. With the internal clock, hold **SHIFT** and tap **BPM** to copy a deck’s current playback tempo into the project. Beat sync needs a usable song grid. Check the grid and phase in headphones.
 
 - **INTERNAL** uses the project tempo. **MIDI CLOCK** follows the port selected in **SYNC SETUP**. Enable incoming clock in **MIDI SETUP**. Choose whether a clock loss holds the last tempo or stops transport.
-- **PRO DJ LINK** follows a tempo master over Ethernet. Choose **AUTO** or player 1–4, then BPM, beat or bar alignment. Sync alone is passive. Enabling **LINK CUE** adds mixer traffic. **LINK SEND** advertises an idle player to the mixer. Neither sends master beats. Leave the MIDI service enabled. **AUDIO IN** and **ABLETON LINK** are also available.
+- **PRO DJ LINK** follows a tempo master over Ethernet. Choose **AUTO** or player 1–4, then BPM, beat or bar alignment. **AUTO** announces DriftMix on the link with a free number from 7 to 15, because players only tell devices they know which of them is the master. Player 1–4 only listens. Enabling **LINK CUE** adds mixer traffic. **LINK SEND** advertises an idle player to the mixer, and with **AUTO** to the players too. None of them sends master beats. Leave the MIDI service enabled. **AUDIO IN** and **ABLETON LINK** are also available.
 - **MIDI OUTPUT** gives independent clock, transport, note/CC, song position and clock-while-stopped switches. **MIDI PORTS** configures DIN and USB routing and offsets. **CHANNELS** assigns a transmit channel per deck. Check return routing before enabling through or merge modes.
 - **MIDI SEQ** edits the selected deck's triggers. Hold **SHIFT** and press **PLAY** or **STOP** for sequencer transport. The panel transport lights continue to follow the selected deck. For example, put steps on deck 1, load Ducker into deck 2's chain, and choose deck 1 as its source. A step can key the effect without restarting the song. Leave **STEP OUT** off for internal triggers. To drive external gear, enable **NOTE / CC** and **STEP OUT**, then set note, velocity and length. Deck cue presses and incoming notes do not become step output.
 - **DRIFTNET** opens network audio settings. Stereo sends decks 1–4 on channels 1–8. Mono uses channels 1–4. Unused track channels are silent. The stereo layout with buses preserves master 33–34, combined effects return 35–36, phones 37–38 and inputs 39–40. The network master is the internal sum even when each physical output carries one deck.
@@ -181,15 +206,18 @@ Choose **SYNC I/O** from either performance view. Select the tempo source, then 
 
 The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`. The launcher directory is `apps/driftmix`. Its configuration file is `driftmix.conf`, environment prefix `DRIFTMIX_` and settings directory `data/driftmix`. Shared songs and plug-ins remain in the launcher's library folders.
 
-Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After a successful build, `python3 -B tools/driftmix-app.py` verifies the ARM application and produces `deliverables/unit-armel/DriftMix-app.zip` for an existing compatible launcher. This local test package contains only the application folder. It excludes the launcher, firmware, external plug-ins, user settings and songs.
+Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After it,
+`python3 -B tools/driftmix-app.py` checks the ARM application and writes three files to `deliverables/package/`:
 
-The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). The remaining upstream tests and [original manual](README-DriftOS.md) describe a sixteen-track sampler. Its release downloads and installer target DriftOS.
+- `driftmix-<version>.zip`: `package.txt` and `apps/driftmix/`, for the `updates` folder of a stick with a [start menu](docs/release-zip.md)
+- `driftmix-<version>-docs.zip`: the manual, `INSTALL.txt` and the licenses, for reading on a computer
+- `driftmix-<version>.sha256`: the checksums
 
-## Upstream reference
+The ZIP leaves out the start menu, firmware, plug-ins, user settings and songs. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
 
-The inherited theme slideshow shows DriftOS before the DJ console was added.
+The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). `tests_snapshot '[driftmix-pictures]'` draws the pictures of this page and the manual, and `tools/driftmix-pictures.py` puts them in place.
 
-![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
+[The DriftOS README](README-DriftOS.md), [Quest](docs/quest/README.md) and the [stick packager](tools/README.md) are inherited from the sixteen-track sampler and describe DriftOS. The remaining upstream tests cover it too.
 
 ## Contributors
 

@@ -2,6 +2,8 @@
 // copy, move, rename, trash, new folder, each durable before it reports success.
 //
 //   copy   read → <dest>.tmp-<n> → sync the file → rename to <dest> → sync the folder
+//          copyAs never replaces a file: it links <dest> to the finished copy. Where there are no links (FAT) it takes
+//          the name with an empty file and renames the copy over that. <dest> never holds a part of the file.
 //   move   same volume: rename + sync both folders; across volumes: copy as above, and only once the copy is synced
 //          and renamed into place is the source deleted (never copy-then-delete without a sync)
 //   trash  move into <library>/System/trash/ (the unit has no OS trash; the desktop uses the same folder so a test
@@ -40,6 +42,7 @@ public:
 
     void setObserver(Observer o) { observer_ = std::move(o); }
     void setForceCrossVolume(bool on) noexcept { forceCrossVolume_ = on; } // tests: two folders act as volumes
+    void setForceNoLinks(bool on) noexcept { forceNoLinks_ = on; }         // tests: a volume without hard links
 
     // A non-existing name in `folder`: "name.ext", then "name 2.ext", …
     static std::filesystem::path uniqueChild(const std::filesystem::path& folder, const std::string& fileName);
@@ -59,6 +62,6 @@ private:
 
     std::filesystem::path trash_;
     Observer observer_;
-    bool forceCrossVolume_ = false;
+    bool forceCrossVolume_ = false, forceNoLinks_ = false;
 };
 } // namespace services::library

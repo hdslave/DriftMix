@@ -570,8 +570,8 @@ TEST_CASE("xfader: two tracks taken together get the bits each gets on its own",
 TEST_CASE("xfader: a group's high-pass that comes back on starts from silence, and filters(track) names its tracks",
           "[xfader]")
 {
-    // Two centered crossfaders with HP A on. One has filtered noise, had its high-pass off for a block and on again; the
-    // other is fresh. The same block through both gives the same bits: nothing of the old ringing is left.
+    // Two centered crossfaders with HP A on. One has filtered noise and had its high-pass off until it was faded out; the
+    // other never had one. Coming on, both fade in with the same bits: nothing of the old ringing is left.
     engine::mix::Xfader used, fresh;
     std::mt19937 rng(25);
     std::uniform_real_distribution<float> sample(-1.0f, 1.0f);
@@ -581,8 +581,8 @@ TEST_CASE("xfader: a group's high-pass that comes back on starts from silence, a
         x->prepare(44100.0);
         x->onField(XfField::Engage, 1.0f);
         CHECK_FALSE(x->filters());
-        x->onField(XfField::HpA, 60.0f);
     }
+    used.onField(XfField::HpA, 60.0f);
     // Default groups follow the four pads. Only A's high-pass is on.
     CHECK(used.filters());
     CHECK(used.filters(0));
@@ -615,34 +615,144 @@ TEST_CASE("xfader: a group's high-pass that comes back on starts from silence, a
         used.process(1, b.l, b.r);
     }
     used.onField(XfField::HpA, 0.0f);
-    fill();
-    used.beginBlock(0, 0, ctx, 4.0);
-    used.process(0, a.l, a.r);
-    used.processPair(1, b.l, b.r, 2, a.l, a.r); // track 2 sounds too: the pair's entry clears the same way
+    for (int block = 0; block < engine::mix::kXfadeHpFadeBlocks; ++block)
+        for (auto* x : {&used, &fresh})
+        {
+            fill();
+            x->beginBlock(0, 0, ctx, 4.0);
+            x->process(0, a.l, a.r);
+            x->processPair(1, b.l, b.r, 3, a.l, a.r); // track 3 sounds too: the pair's entry clears the same way
+        }
     used.onField(XfField::HpA, 60.0f);
+    fresh.onField(XfField::HpA, 60.0f);
 
-    for (int track = 0; track < 2; ++track)
+    for (int block = 0; block < engine::mix::kXfadeHpFadeBlocks + 2; ++block)
     {
+        INFO("block " << block);
         fill();
-        engine::StereoBlock keep = a;
+        const engine::StereoBlock keep = a;
+        engine::StereoBlock second = keep, second2 = keep, other = keep, other2 = keep;
         used.beginBlock(0, 0, ctx, 4.0);
         fresh.beginBlock(0, 0, ctx, 4.0);
-        if (track == 0)
-        {
-            used.process(0, a.l, a.r);
-            fresh.process(0, b.l, b.r);
-        }
-        else
-        {
-            engine::StereoBlock other = keep, other2 = keep;
-            used.processPair(1, a.l, a.r, 3, other.l, other.r);
-            fresh.processPair(1, b.l, b.r, 3, other2.l, other2.r);
-            CHECK(std::memcmp(&other, &other2, sizeof other) == 0);
-        }
-        INFO("track " << track);
+        used.process(0, a.l, a.r);
+        fresh.process(0, b.l, b.r);
         CHECK(std::memcmp(&a, &b, sizeof a) == 0);
         CHECK(std::memcmp(&a, &keep, sizeof a) != 0); // filtered at all
+        used.processPair(1, second.l, second.r, 3, other.l, other.r);
+        fresh.processPair(1, second2.l, second2.r, 3, other2.l, other2.r);
+        CHECK(std::memcmp(&second, &second2, sizeof second) == 0);
+        CHECK(std::memcmp(&other, &other2, sizeof other) == 0);
     }
+}
+
+TEST_CASE("xfader: a high-pass that comes on or goes off under a playing track does not click", "[xfader]")
+{
+    // A steady level is all bass: the high-pass takes it away whole and OFF gives it back whole, at once a full-scale step.
+    engine::mix::Xfader xf;
+    xf.prepare(44100.0);
+    xf.onField(XfField::Engage, 1.0f);
+    xf.onField(XfField::HpA, 100.0f);
+    engine::BlockContext ctx;
+    engine::StereoBlock blk;
+    float last = 0.0f, step = 0.0f;
+    const auto run = [&](int blocks)
+    {
+        step = 0.0f;
+        for (int k = 0; k < blocks; ++k)
+        {
+            std::fill_n(blk.l, engine::kBlockFrames, 1.0f);
+            std::fill_n(blk.r, engine::kBlockFrames, 1.0f);
+            xf.beginBlock(0, 0, ctx, 4.0);
+            xf.process(0, blk.l, blk.r);
+            for (const float v : blk.l)
+            {
+                step = std::max(step, std::fabs(v - last));
+                last = v;
+            }
+            REQUIRE(std::memcmp(blk.l, blk.r, sizeof blk.l) == 0);
+        }
+    };
+    constexpr int kSettled = engine::mix::kXfadeHpFadeBlocks + 8;
+    run(kSettled); // a track that comes in with its high-pass on is in it from its first frame
+    REQUIRE(std::fabs(last) < 1e-3f);
+    const auto off = [&]
+    {
+        run(kSettled);
+        CHECK(last == 1.0f); // untouched again, to the bit
+        CHECK(step < 0.05f);
+        CHECK(std::memcmp(blk.l, blk.r, sizeof blk.l) == 0);
+    };
+    const auto on = [&]
+    {
+        run(kSettled);
+        CHECK(std::fabs(last) < 1e-3f);
+        CHECK(step < 0.05f);
+    };
+    SECTION("XFADER OFF and ON")
+    {
+        xf.onField(XfField::Enable, 0.0f);
+        CHECK_FALSE(xf.bypassed(0)); // it still fades
+        off();
+        CHECK(xf.bypassed(0));
+        xf.onField(XfField::Enable, 1.0f);
+        on();
+    }
+    SECTION("the HP knob to 0 and back")
+    {
+        xf.onField(XfField::HpA, 0.0f);
+        off();
+        xf.onField(XfField::HpA, 100.0f);
+        on();
+    }
+    SECTION("the track changes to a side without one")
+    {
+        xf.setGroups(0, 0, 0x0001);
+        off();
+        xf.setGroups(0, 0, engine::mix::kXfadeDefaultB);
+        on();
+    }
+    SECTION("back on in the middle of the fade")
+    {
+        xf.onField(XfField::Enable, 0.0f);
+        run(engine::mix::kXfadeHpFadeBlocks / 2);
+        CHECK(step < 0.05f);
+        xf.onField(XfField::Enable, 1.0f);
+        on();
+    }
+}
+
+TEST_CASE("xfader: exchanged tracks take their side, gain and high-pass along", "[xfader][track-exchange]")
+{
+    // Track 0 (A) is heard, track 2 (B) is not, with the fader at A. Exchanged, neither moves by a sample.
+    engine::mix::Xfader xf;
+    xf.prepare(44100.0);
+    xf.onField(XfField::Pos, 0.0f);
+    engine::BlockContext ctx;
+    engine::StereoBlock heard, hidden;
+    const auto run = [&](int heardTrack, int hiddenTrack)
+    {
+        for (auto* b : {&heard, &hidden})
+        {
+            std::fill_n(b->l, engine::kBlockFrames, 1.0f);
+            std::fill_n(b->r, engine::kBlockFrames, 1.0f);
+        }
+        xf.beginBlock(0, 0, ctx, 4.0);
+        xf.process(heardTrack, heard.l, heard.r);
+        xf.process(hiddenTrack, hidden.l, hidden.r);
+        for (int i = 0; i < engine::kBlockFrames; ++i)
+        {
+            REQUIRE(heard.l[i] == 1.0f);
+            REQUIRE(hidden.l[i] == 0.0f);
+        }
+    };
+    run(0, 2);
+    xf.exchangeTracks(1, 0, 2, false); // another scene: what plays stays
+    run(0, 2);
+    xf.exchangeTracks(0, 0, 2, true);
+    run(2, 0);
+    run(2, 0);
+    xf.exchangeTracks(0, 0, 2, true);
+    run(0, 2);
 }
 
 TEST_CASE("xfader: the vector gain ramp gives the reference's bits", "[xfader][simd]")

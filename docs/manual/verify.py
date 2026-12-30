@@ -8,15 +8,15 @@ import sys
 
 from PIL import Image
 from pypdf import PdfReader
-from layout import HERE, ROOT, REVISION, pages, page_numbers, toc_pages, sequence
+from layout import HERE, PDF, VERSION, pages, page_numbers, toc_pages, sequence
 
 
 def check(document):
     reader = PdfReader(document)
     number = {p.indirect_reference.idnum: i for i, p in enumerate(reader.pages, 1)}
     assert len(number) == len(pages)+toc_pages+1
-    assert REVISION in reader.metadata.subject
-    assert REVISION[:8] in reader.pages[0].extract_text()
+    assert reader.metadata.subject == "DriftMix " + VERSION
+    assert VERSION in reader.pages[0].extract_text()
     checksums = dict(line.split()[::-1] for line in (HERE/"images.sha256").read_text().splitlines())
     photos = set()
     links, external = 0, 0
@@ -51,8 +51,6 @@ def check(document):
                 assert hashlib.sha256((HERE/path).read_bytes()).hexdigest() == checksums[path]
                 expected.append(HERE/path)
                 photos.add(path)
-            elif kind == "diagram" and value == "booticon":
-                expected.append(ROOT/"resources/icons/app-icon.png")
             elif kind == "table" and slug in ("indexam", "indexnz"):
                 wanted = []
                 for term, marks in value:
@@ -72,8 +70,8 @@ def check(document):
     toc_targets = {d for n in range(2, toc_pages+2) for d in destinations[n]}
     assert set(page_numbers.values()) <= toc_targets
     print(f"Verified {len(number)} pages, {len(terms)} index entries, {links} internal links, "
-          f"{external} web links, {len(photos)} captures and the app icon.")
+          f"{external} web links, {len(photos)} pictures.")
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT/"deliverables/manual/DriftOS User Manual.pdf")
+    check(Path(sys.argv[1]) if len(sys.argv) > 1 else PDF)

@@ -593,7 +593,7 @@ TEST_CASE("package: a project edited or renamed in stock firmware finds its pack
         save(*make("", "kick.wav", 1), "Song", "[Imported]/Song/"); // most is different
         const auto opened = open("Song");
         CHECK(nameIn(opened).empty());
-        CHECK(std::ranges::none_of(opened.report.items(), [](const auto& i) { return i.path == "DriftOS settings"; }));
+        CHECK(std::ranges::none_of(opened.report.items(), [](const auto& i) { return i.path == "DriftMix settings"; }));
         save(*make("", "snare.wav", 3), "New", "[Imported]/New/"); // no package has this sample
         CHECK(nameIn(open("New")).empty());
     }
