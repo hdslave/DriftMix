@@ -43,13 +43,13 @@ jobs:
         run: |
           cmake --preset driftmix-check
           cmake --build --preset driftmix-check --target driftmix tests_driftmix tests_snapshot tests_midi tests_model tests_params tests_fx -j3
-      - name: Project defaults, parameter bindings and EQ
+      - name: Project defaults, parameter bindings, EQ and effect slots
         run: |
           ulimit -s 65536
           cd build/driftmix-check/tests
           ./tests_model '[model]'
           ./tests_params '[params]'
-          ./tests_fx '[channeleq],[dynamiceq]'
+          ./tests_fx '[channeleq],[dynamiceq],[contract],[automation],[ring],[wet-mix]'
       - name: Deck headers, themes and strip alignment
         run: |
           ulimit -s 65536
