@@ -231,14 +231,14 @@ std::optional<PluginRef> PluginFxSlots::ref(int scene, int slot) const
     return r;
 }
 
-base::Result<int> PluginFxSlots::saveDirty(const clap::StateStore& store, bool settle)
+base::Result<int> PluginFxSlots::saveDirty(const clap::StateStore& store, bool settle, StatePlace place)
 {
     int written = 0;
     std::optional<base::Error> failed;
     for (int sc = 0; sc < base::kScenes; ++sc)
         for (int sl = 0; sl < kSlots; ++sl)
         {
-            if (! mounted(sc, sl))
+            if (! place.includes(sc, engine::fxbank::trackOf(sl)) || ! mounted(sc, sl))
                 continue;
             Slot& s = at(sc, sl);
             if (s.node != nullptr && s.phase == Phase::Live)
@@ -497,8 +497,11 @@ base::Result<std::vector<std::byte>> PluginFxSlots::state(int scene, int slot)
     if (s.node != nullptr && s.phase == Phase::Live)
     {
         auto st = s.controls->saveSettledState();
-        if (st)
+        if (st && st.value() != s.state)
+        {
             s.state = st.value();
+            s.stateUnsaved = true; // the save cleared the edit's dirty flag: saveDirty() still writes these bytes
+        }
         return st;
     }
     return s.state;

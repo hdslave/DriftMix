@@ -222,7 +222,7 @@ std::vector<std::string> MigrationReport::notices() const
     if (unused_.empty())
         return out;
     constexpr std::size_t kNamed = 4; // as many as the screen has room for
-    std::string text = "EMBER16 settings that DriftOS does not use: ";
+    std::string text = "EMBER16 settings that DriftMix does not use: ";
     const auto named = unused_.size() > kNamed ? kNamed - 1 : unused_.size();
     for (std::size_t i = 0; i < named; ++i)
         text += (i == 0 ? "" : ", ") + unused_[i];

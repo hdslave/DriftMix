@@ -206,22 +206,7 @@ std::array<Byte, 36> TouchMixer::handover() noexcept
 
 std::array<Byte, 54> TouchMixer::presence(const Interface& nic) const noexcept
 {
-    std::array<Byte, 54> a{};
-    std::memcpy(a.data(), kMagic.data(), kMagic.size());
-    a[10] = Byte{6};
-    std::memcpy(a.data() + 12, kName.data(), kName.size());
-    a[32] = Byte{1};
-    a[33] = Byte{2};
-    a[35] = Byte{54};
-    a[36] = Byte{kMixer};
-    a[37] = Byte{2};
-    std::memcpy(a.data() + 38, nic.mac.data(), nic.mac.size());
-    std::memcpy(a.data() + 44, nic.address.octets.data(), nic.address.octets.size());
-    a[48] = Byte{1};
-    for (const auto& p : peers_)
-        if (p.seen != 0)
-            a[48] = Byte(u(a[48]) + 1);
-    a[52] = Byte{2};
-    return a;
+    const auto peers = std::count_if(peers_.begin(), peers_.end(), [](const Peer& p) { return p.seen != 0; });
+    return keepAlive(Announce::Mixer, kMixer, 1 + static_cast<int>(peers), nic.mac, nic.address.octets);
 }
 } // namespace pdjl

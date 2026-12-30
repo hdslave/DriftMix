@@ -154,7 +154,7 @@ StartupDecision Resume::atStartup(bool resumeEnabled, const std::vector<fs::path
         fs::remove_all(guardDir(), ec);
         fs::remove(watchMarker(), ec);
         d.crashed = true;
-        d.message = "The last project was not reopened because DriftOS stopped while loading it.";
+        d.message = "The last project was not reopened because DriftMix stopped while loading it.";
         return d;
     }
     if (fs::exists(watchMarker(), ec))
@@ -167,7 +167,7 @@ StartupDecision Resume::atStartup(bool resumeEnabled, const std::vector<fs::path
             {
                 d.setAside = quarantine();
                 d.crashed = true;
-                d.message = "The last project was not reopened because DriftOS stopped twice soon after opening it.";
+                d.message = "The last project was not reopened because DriftMix stopped twice soon after opening it.";
                 return d;
             }
             (void) write(*rec);

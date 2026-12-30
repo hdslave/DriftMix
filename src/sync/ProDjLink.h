@@ -6,10 +6,12 @@
 //                       while every player seen is on the compatibility list (A p.72) — and the grid: each beat
 //                       packet of the master is a beat at its arrival time (− the configured network latency), BPM =
 //                       the track's BPM × pitch, beat in bar from the packet; its status packets update the tempo
-//                       between beats. A master silent for kLossNs (or gone, or replaced) invalidates the grid: the
+//                       between beats. A tempo no player can have is ignored. A master silent for kLossNs (or gone,
+//                       or replaced, or for AUTO without status packets that long) invalidates the grid: the
 //                       engine keeps the last tempo (SYN-013).
 //   ProDjLinkListener   the pdjl thread (Role::Pdjl): UDP 50000–50002 through base::os::UdpSocket, a Poller, the
-//                       follower, MidiHub::publishGrid on every change. Passive unless LINK CUE or LINK SEND is selected.
+//                       follower, MidiHub::publishGrid on every change. MASTER PLAYER 1–4 only listens. AUTO, LINK CUE
+//                       and LINK SEND announce this unit: players tell only the devices they know who the master is.
 //                       Touch Audio never participates in master election.
 #pragma once
 
@@ -39,8 +41,9 @@ struct Device
 {
     int number = 0;
     std::array<char, 21> name {};
-    std::int64_t seenNs = 0;
-    std::uint8_t flags = 0;
+    std::int64_t seenNs = 0, statusNs = 0; // any packet, the last status packet
+    std::array<std::uint8_t, 4> ip {};       // from its keep-alives
+    std::uint8_t flags = 0;                  // from its status packets, dropped when those stop
     double bpm = 0.0;
     bool player = false; // a CDJ / XDJ (status kind CDJ), not the mixer
 };
@@ -51,6 +54,7 @@ public:
     static constexpr int kMaxDevices = 8;
     static constexpr std::int64_t kLossNs = 2'000'000'000;   // the master's silence that ends the grid
     static constexpr std::int64_t kForgetNs = 10'000'000'000; // a device not heard for this long leaves the table
+    static constexpr double kMinBpm = 10.0, kMaxBpm = 999.0;  // as the MIDI clock follower's
 
     // The models AUTO works with (A p.72: "every player on the network must support it"). To be confirmed against
     // the manual's list and real hardware (§17); a name not on the list makes AUTO unavailable.
@@ -120,6 +124,8 @@ public:
     void setLatencyNs(std::int64_t ns) noexcept { latency_.store(ns, std::memory_order_relaxed); }
 
     void setLinkCue(bool selected, bool sending = false) noexcept;
+    // PRO DJ LINK is the tempo source, so AUTO has to find the master. Without it the listener may run for LINK CUE.
+    void setFollowing(bool on) noexcept { following_.store(on, std::memory_order_relaxed); }
     LinkAudition& audition() noexcept { return *audition_; }
     std::weak_ptr<LinkAudition> auditionTarget() const noexcept { return audition_; }
     base::LinkState linkState() const noexcept { return linkState_.load(std::memory_order_relaxed); }
@@ -144,7 +150,7 @@ private:
     std::atomic<std::uint16_t> touchPort_{0};
     base::os::Thread thread_;
     base::os::Event stop_;
-    std::atomic<bool> stopping_ {false};
+    std::atomic<bool> stopping_ {false}, following_ {false};
     std::array<base::os::UdpSocket, 3> sockets_ {};
     std::array<std::uint16_t, 3> bound_ {};
     std::atomic<std::uint8_t> master_ {0}, mode_ {static_cast<std::uint8_t>(engine::midi_rt::BeatGrid::Bar)};

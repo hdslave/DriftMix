@@ -193,20 +193,7 @@ base::LinkState TouchPlayer::state() const noexcept
 
 std::array<Byte, 54> TouchPlayer::presence(const Interface& nic) const noexcept
 {
-    std::array<Byte, 54> a{};
-    std::memcpy(a.data(), kMagic.data(), kMagic.size());
-    a[10] = Byte{6};
-    std::memcpy(a.data() + 12, kName.data(), kName.size());
-    a[32] = Byte{1};
-    a[33] = Byte{2};
-    a[35] = Byte{54};
-    a[36] = Byte(number_);
-    a[37] = Byte{1};
-    std::memcpy(a.data() + 38, nic.mac.data(), nic.mac.size());
-    std::memcpy(a.data() + 44, nic.address.octets.data(), nic.address.octets.size());
-    a[48] = Byte{2};
-    a[52] = Byte{1};
-    return a;
+    return keepAlive(Announce::Player, static_cast<int>(number_), 2, nic.mac, nic.address.octets);
 }
 
 std::array<Byte, 0xd4> TouchPlayer::status() noexcept

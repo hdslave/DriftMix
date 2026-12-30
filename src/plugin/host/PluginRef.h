@@ -6,6 +6,7 @@
 
 #include "base/Result.h"
 
+#include <optional>
 #include <string>
 
 namespace plugin::scan
@@ -15,6 +16,19 @@ class Scanner;
 
 namespace plugin::host
 {
+// A whole scene includes its buses. TRACK ALL (-1) includes just instruments and inserts.
+struct StatePlace
+{
+    int scene = -1;
+    std::optional<int> track = {};
+    bool includes(int sc, int tr) const noexcept
+    {
+        if (scene >= 0 && scene != sc)
+            return false;
+        return ! track || (*track == -1 ? tr >= 0 : tr == *track);
+    }
+};
+
 struct PluginRef
 {
     std::string pluginId;

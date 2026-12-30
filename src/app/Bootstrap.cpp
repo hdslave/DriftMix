@@ -640,7 +640,7 @@ int run(hal::PlatformSettings settings)
     std::unique_ptr<MidiHost> midi;
     if (get(settings, "midi", "1") != "0")
         midi = std::make_unique<MidiHost>(platform.midi(), *engine, map, utility, &bus, platform.network(),
-                                           platform.inputWake());
+                                           platform.inputWake(), unit);
     if (midi)
         samples.setLinkAudition(midi->proDjLink().auditionTarget());
     // KEYBOARD MAP: the user's key bindings live in the preferences.
@@ -654,6 +654,7 @@ int run(hal::PlatformSettings settings)
         bus, engine->bridge(), samples.workers(), map, [&samples] { return samples.tracks().roots(); },
         [p = plugins.get()](int scene, int track) { return p != nullptr && p->tracks().mounted(scene, track); },
         std::filesystem::path(paths.data) / "System" / "Songs", &samples.scheduler());
+    samples.songCards().index()->setStore(decks->songStore());
 
     ControllerHost controllers(midi.get(), utility, decks.get(), engine.get());
 
@@ -754,6 +755,12 @@ int run(hal::PlatformSettings settings)
                     if (gui) // it goes first at quit
                         gui->shell().showToast(text);
                 });
+        decks->setNotice(
+            [&gui](const std::string& text)
+            {
+                if (gui)
+                    gui->shell().showToast(text);
+            });
         if (plugins) // why an edit's instrument check refused it, or what it did not restore, from any view or key
             plugins->setNotice(
                 [&gui](const std::string& text)

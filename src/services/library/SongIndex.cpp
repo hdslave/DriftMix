@@ -398,7 +398,7 @@ class ExcerptSource final : public ByteSource
 {
 public:
     explicit ExcerptSource(const std::unique_ptr<FileSource>& file) : file_(file) {}
-    void offline(AnalysisPace& pace) noexcept { pace_ = &pace; }
+    void paceBy(AnalysisPace* pace) noexcept { pace_ = pace; }
     std::int64_t size() const noexcept override { return file_ ? file_->size() : 0; }
     std::size_t read(std::int64_t offset, void* dst, std::size_t bytes) noexcept override
     {
@@ -411,7 +411,7 @@ public:
 
 private:
     const std::unique_ptr<FileSource>& file_;
-    AnalysisPace* pace_ = nullptr; // only for a full pass that stays on this worker
+    AnalysisPace* pace_ = nullptr; // only for work that stays on this worker
 };
 } // namespace
 
@@ -437,6 +437,31 @@ struct SongIndex::Analysis
     double rate = 0, lastTempo = 0;
     std::uint8_t lastKey = 0;
     std::int64_t frames = 0, pos = 0, check = 0;
+    bool asked = false; // the store was looked in, so a scan that resumes does not ask again
+
+    // What analyze() saved of the song, known by its content wherever it is now. All of it was heard, so nothing is left
+    // to listen for. Tags in the file stay.
+    bool recall(const decks::SongStore& store, AnalysisPace& pace)
+    {
+        input.paceBy(&pace);
+        const auto id = decks::songIdOf(input);
+        input.paceBy(nullptr);
+        const auto saved = id ? store.read(id.value()) : std::nullopt;
+        asked = ! pace.interrupted;
+        if (! saved || ! saved->analysed || ! saved->music.checked)
+            return false;
+        if (! tags.tempo)
+        {
+            tags.tempo = saved->music.tempo;
+            tags.estimatedTempo = saved->music.estimatedTempo;
+        }
+        if (! tags.key)
+        {
+            tags.key = saved->music.key;
+            tags.estimatedKey = saved->music.estimatedKey;
+        }
+        return true;
+    }
 
     bool begin(bool full = false)
     {
@@ -577,6 +602,12 @@ struct SongIndex::Analysis
 SongIndex::SongIndex(std::shared_ptr<const AnalysisLoad> load) : load_(std::move(load)) {}
 SongIndex::~SongIndex() = default;
 
+void SongIndex::setStore(std::shared_ptr<const decks::SongStore> store)
+{
+    std::lock_guard lock(mutex_);
+    store_ = std::move(store);
+}
+
 base::SongTags SongIndex::parse(std::string_view bpm, std::string_view key)
 {
     base::SongTags out;
@@ -618,6 +649,7 @@ try
     base::SongTags tags;
     bool cached = false;
     std::unique_ptr<Analysis> scan;
+    std::shared_ptr<const decks::SongStore> store;
     std::unique_lock slot(analysisMutex_, std::defer_lock);
     const bool acquired = analyse && slot.try_lock();
     {
@@ -645,6 +677,7 @@ try
                 scan = std::move(paused_);
             else
                 paused_.reset();
+            store = store_;
         }
     }
     if (! cached && ! scan)
@@ -671,7 +704,8 @@ try
             if (! opened)
                 return unavailable;
             scan->file = std::move(opened.value());
-            if (scan->advance(pace))
+            const bool known = store && ! scan->asked && scan->recall(*store, pace);
+            if (known || (! pace.interrupted && scan->advance(pace)))
             {
                 tags = scan->tags;
                 tags.checked = true;
@@ -735,7 +769,7 @@ base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& fil
         return opened.error();
     Analysis work;
     work.file = std::move(opened.value());
-    work.input.offline(pace);
+    work.input.paceBy(&pace);
     auto id = decks::songIdOf(work.input);
     if (! id)
         return id.error();

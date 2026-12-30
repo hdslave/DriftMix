@@ -692,7 +692,7 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict, *, launc
     docs = {path: entry for path, entry in bundled.items() if not path.startswith("Plugins/")}
     licenses = licenses_text(ident, docs).encode()
     texts = {"INSTALL.txt": install_text(ident).encode(), BUNDLED_LIST: plugin_table.encode(), LICENSES: licenses,
-             f"{ident['DISPLAY_NAME']} User Manual.pdf": (ROOT / "docs/manual/DriftOS User Manual.pdf").read_bytes(),
+             f"{ident['DISPLAY_NAME']} User Manual.pdf": (ROOT / "docs/manual/DriftMix User Manual.pdf").read_bytes(),
              "audio-check/core3-ab.md": (ROOT / "docs/core3-ab.md").read_bytes(),
              "audio-check/bench_sp16_codec.py": (ROOT / "tests/bench/bench_sp16_codec.py").read_bytes(),
              **{f"audio-check/core3-ab/{profile.name}": profile.read_bytes()

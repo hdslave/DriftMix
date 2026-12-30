@@ -1738,7 +1738,7 @@ TEST_CASE("Frame area: the notice of an unsaved import is titled PROJECT NOT SAV
     CHECK(host.message.lines[0].starts_with("Hardcore House is open, but DriftMix could not save its copy: "));
 }
 
-TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that DriftOS does not use", "[stock-project][ember16]")
+TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that DriftMix does not use", "[stock-project][ember16]")
 {
     namespace sp = services::interop::sp16;
     UnsavedRig rig("ember16-notice");
@@ -1773,7 +1773,7 @@ TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that 
     {
         CHECK(host.message.title == "PROJECT IMPORTED");
         REQUIRE(host.message.lines.size() == 1);
-        CHECK(host.message.lines[0] == "EMBER16 settings that DriftOS does not use: Euclid.");
+        CHECK(host.message.lines[0] == "EMBER16 settings that DriftMix does not use: Euclid.");
     }
     else
         CHECK(host.message.title.empty());
@@ -1807,6 +1807,8 @@ TEST_CASE("Frame area: SAVE AS asks before replacing a same-named internal proje
     gui::TextMeasure measure;
     const gui::tokens::Palette palette {};
     gui::UiContext context {palette, measure, 0.0, focus};
+    // The page remembers its row for the whole run, and a test before this one may have left another: go to the first.
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, -20}, context));
     REQUIRE(body->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 3}, context));
     REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, context));
     REQUIRE(host.dialog.title == "SAVE AS");

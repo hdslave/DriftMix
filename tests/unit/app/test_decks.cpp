@@ -264,7 +264,10 @@ struct Rig
     }
     template <typename Done> bool wait(Done done)
     {
-        for (int i = 0; i < 3000; ++i)
+        // The song reader rests between its pieces of work, for as long on a fast computer as on a slow one, while the
+        // turns of this loop get shorter: turns alone gave up on two songs of 10 s.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (int i = 0; i < 3000 || std::chrono::steady_clock::now() < until; ++i)
         {
             samples.workers().drain();
             run(1);
@@ -1505,6 +1508,8 @@ TEST_CASE("app: song data that could not be written is written once it can be", 
     rig.samples.workers().drain();
     const auto id = rig.track(0, 2).deck.song;
     REQUIRE(rig.decks->songs()->read(id));
+    std::vector<std::string> said;
+    rig.decks->setNotice([&said](const std::string& text) { said.push_back(text); });
     const auto songs = rig.lib / "Songs", away = rig.lib / "Songs away";
     fs::rename(songs, away);
     std::ofstream(songs) << "in the way";
@@ -1513,6 +1518,11 @@ TEST_CASE("app: song data that could not be written is written once it can be", 
     rig.decks->hotCue(0, 2, 2);
     rig.run(70);
     rig.samples.workers().drain(); // tried, and failed
+    CHECK(said == std::vector<std::string> {"Cues and beat grid not saved. Check the storage."});
+    rig.decks->retry();
+    rig.run(4);
+    rig.samples.workers().drain(); // … again: that was said already
+    CHECK(said.size() == 1);
     fs::remove(songs);
     fs::rename(away, songs);
     CHECK(rig.decks->songs()->read(id)->hotCues[2] == services::decks::SongData::kNoCue);
@@ -1526,6 +1536,47 @@ TEST_CASE("app: song data that could not be written is written once it can be", 
     const auto kept = rig.decks->songs()->read(id);
     REQUIRE(kept);
     CHECK(kept->hotCues[2] == 30000);
+    CHECK(said.size() == 1);
+}
+
+TEST_CASE("app: saves that fail after one that worked are said again", "[app][deck]")
+{
+    Rig rig("decks-unwritten-again");
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed; }));
+    rig.run(70);
+    rig.samples.workers().drain();
+    int said = 0;
+    rig.decks->setNotice([&said](const std::string&) { ++said; });
+    const auto songs = rig.lib / "Songs", away = rig.lib / "Songs away";
+    int cue = 0;
+    const auto mark = [&] {
+        rig.decks->seek(0, 2, 20000 + 5000 * cue);
+        rig.run(20);
+        rig.decks->hotCue(0, 2, cue++);
+        rig.run(70);
+        rig.samples.workers().drain();
+    };
+    const auto block = [&] {
+        fs::rename(songs, away);
+        std::ofstream(songs) << "in the way";
+    };
+    mark();
+    CHECK(said == 0);
+    block();
+    mark();
+    mark();
+    CHECK(said == 1);
+    fs::remove(songs);
+    fs::rename(away, songs);
+    mark();
+    CHECK(said == 1);
+    block();
+    mark();
+    CHECK(said == 2);
+    fs::remove(songs);
+    fs::rename(away, songs);
 }
 
 TEST_CASE("app: a song that is replaced while it plays fades out", "[app][deck]")
@@ -2257,6 +2308,84 @@ TEST_CASE("DriftMix manual song analysis hears past the intro and preserves DJ e
     CHECK_FALSE(index.analyze(song, alias, &store, progress, {}));
     CHECK(fs::file_size(songFile) == 10);
     CHECK((fs::last_write_time(waveFile) == beforeWave));
+}
+
+TEST_CASE("DriftMix reads a saved song analysis back after a restart, wherever the song is", "[driftmix][music]")
+{
+    const auto root = folder("driftmix-saved-analysis");
+    const auto song = root / "Samples" / "late.wav";
+    // Silent for longer than the browser's own estimate listens: only the full analysis knows this song.
+    writeSignal(song, 44100 * 43, [](int i) {
+        const double t = 6.283185307 * i / 44100;
+        return (i >= 44100 * 25 && i % 22050 < 16000 ? 7000 : 0) *
+               (std::sin(t * 261.63) + std::sin(t * 329.63) + std::sin(t * 392.0));
+    });
+    const auto store = std::make_shared<services::decks::SongStore>(root / "Songs");
+    std::atomic<float> progress {0};
+    base::SongTags full;
+    {
+        services::library::SongIndex index;
+        const auto done = index.analyze(song, "$Lib/Samples/late.wav", store.get(), progress, {});
+        REQUIRE(done);
+        full = done.value();
+        REQUIRE(full.keyName() == "8B");
+        REQUIRE(full.tempo != 0);
+    }
+    const auto moved = root / "Samples" / "renamed.wav";
+    fs::rename(song, moved);
+    {
+        services::library::SongIndex index; // a restart
+        index.setStore(store);
+        CHECK_FALSE(index.read(moved, false).complete()); // the quick look at the tags asks nobody
+        CHECK(index.read(moved, true) == full);
+        CHECK(index.read(moved, false) == full);
+        // Another song of that length has no part in it.
+        writeTone(song, 44100 * 43, 0);
+        CHECK(index.read(song, true).key == 0);
+    }
+    {
+        services::library::SongIndex index; // … and none of the store
+        CHECK(index.read(moved, true).key == 0);
+    }
+    // Cues saved from a deck leave it, and what was forgotten in SONG DATA is estimated again.
+    const auto id = store->list().front().song;
+    auto data = *store->read(id);
+    data.music = {};
+    data.cue = 4410;
+    REQUIRE(store->write(id, data, nullptr, store->turn()));
+    {
+        services::library::SongIndex index;
+        index.setStore(store);
+        CHECK(index.read(moved, true) == full);
+    }
+    store->remove(id);
+    services::library::SongIndex index;
+    index.setStore(store);
+    CHECK(index.read(moved, true).key == 0);
+}
+
+TEST_CASE("DriftMix keeps the BPM and key tags of a file over its saved analysis", "[driftmix][music]")
+{
+    const auto root = folder("driftmix-saved-tags");
+    const auto song = root / "Samples" / "tagged.wav";
+    writeTone(song, 44100 * 30, 440);
+    tagTone(song, 1, false); // a BPM tag, no key
+    const auto store = std::make_shared<services::decks::SongStore>(root / "Songs");
+    std::atomic<float> progress {0};
+    services::library::SongIndex first;
+    const auto done = first.analyze(song, "$Lib/Samples/tagged.wav", store.get(), progress, {});
+    REQUIRE(done);
+    const auto id = store->list().front().song;
+    auto data = *store->read(id);
+    data.music = {.tempo = 9000, .key = 5, .estimatedTempo = true, .estimatedKey = true, .checked = true};
+    REQUIRE(store->write(id, data, nullptr, store->turn()));
+    services::library::SongIndex index;
+    index.setStore(store);
+    const auto tags = index.read(song, true);
+    CHECK(tags.tempo == 12400);
+    CHECK_FALSE(tags.estimatedTempo);
+    CHECK(tags.key == 5);
+    CHECK(tags.estimatedKey);
 }
 
 TEST_CASE("DriftMix can park a song, play a sample and switch the channel back", "[driftmix][channel-source]")

@@ -168,6 +168,9 @@ public:
 
     services::decks::SongStore* songs() const noexcept { return songs_.get(); } // null: nothing is kept
     std::shared_ptr<services::decks::SongStore> songStore() const noexcept { return songs_; }
+    // Says it on the screen when a song's grid and cues cannot be saved: once, until a save succeeds again.
+    using Notice = std::function<void(const std::string&)>;
+    void setNotice(Notice n) { notice_ = std::move(n); }
     // The songs something is kept of, read on a worker.
     struct KnownSong
     {
@@ -278,6 +281,8 @@ private:
     services::library::StreamScheduler* sharedScheduler_ = nullptr; // non-owning when shared with SampleHost
     std::unique_ptr<services::decks::DeckStreamer> streamer_;
     std::shared_ptr<services::decks::SongStore> songs_;
+    Notice notice_;
+    bool noticed_ = false; // the last save failed, and it was said
     std::vector<std::unique_ptr<Deck>> decks_;
     // The player the engine holds a reference to per (scene, track); compared only.
     std::array<std::array<const Player*, base::kTracks>, base::kScenes> installed_ {};

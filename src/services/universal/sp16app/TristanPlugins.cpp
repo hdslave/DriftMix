@@ -8,6 +8,7 @@
 #include "base/Sha256.h"
 #include "base/os/File.h"
 #include "services/interop/sp16/Importer.h"
+#include "services/store/ProjectPluginIds.h"
 
 #include <algorithm>
 #include <charconv>
@@ -88,6 +89,7 @@ model::PluginInstrument instrumentOf(const Node& track, bool& unreadable)
     model::PluginInstrument out;
     out.id = string(&track, kId);
     out.name = string(&track, kName);
+    store::codec::migrateProjectPlugin(out);
     if (const auto text = string(&track, kState); ! text.empty() && ! out.id.empty())
     {
         const auto state = readBlock(text);
@@ -212,6 +214,14 @@ void updateTristanPlugins(Node& tree, const model::Project& project, const std::
                            Evidence::Documented);
             return;
         }
+        // The original sidecar can still name the file and descriptor used before this project was imported.
+        if (const auto* entry = store::codec::projectPluginRename(string(&node, kId)))
+        {
+            set(node, kId, from.id);
+            set(node, kName, from.name);
+            if (string(&node, kFile) == entry->oldFile)
+                set(node, kFile, std::string(entry->file));
+        }
         if (to.plugin.state == from.state)
             return;
         if (to.plugin.state.empty())
@@ -222,7 +232,7 @@ void updateTristanPlugins(Node& tree, const model::Project& project, const std::
             set(node, kState, writeBlock(bytes.value()));
         else
             report.add(Severity::Lost, where + "." + std::string(kState), "the plug-in's sound", "as it was in EMBER16",
-                       "DriftOS's own state of the plug-in was not found", Evidence::Observed);
+                       "DriftMix's own state of the plug-in was not found", Evidence::Observed);
     });
 }
 } // namespace services::interop::sp16

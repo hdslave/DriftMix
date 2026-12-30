@@ -156,11 +156,15 @@ public:
         else if (index == kRailCue)
             st.value = label("routing.headphone", railText_[1]);
     }
-    bool railFocusEnter(int detents) override
+    std::optional<int> detentsBeforeRail() const override
+    {
+        return host_ == nullptr ? 0 : host_->state().deckOrder.slotOf(host_->state().selectedTrack) - 1;
+    }
+    bool railFocusEnter() override
     {
         if (host_ == nullptr)
             return false;
-        host_->selectTrack(host_->state().deckOrder.deckAt(std::clamp(detents, 1, kTracks)));
+        host_->selectTrack(host_->state().deckOrder.deckAt(1));
         return true;
     }
 
