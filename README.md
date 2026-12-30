@@ -74,6 +74,10 @@ In **DJ SETTINGS → PADS & STRIP → TOUCH STRIP**, turn **FOLLOW SELECTED DECK
 
 In **DJ SETTINGS → PADS & STRIP**, **SHIFT LATCH** defaults to **OFF**. Turn it **ON** to press **SHIFT** once for shifted controls and again to return to normal. DriftMix remembers the setting and starts each session with Shift inactive. Computer keyboard Shift remains momentary.
 
+The pads light in the stock SP-16's colors (measured on the stock firmware for tristantinus's EMBER16). **PAD PALETTE**, in **DJ SETTINGS → PADS & STRIP**, changes that: **STOCK** is the default, **SOFT** has the paler colors of earlier builds and **AMBER** lights every pad in one color, where the selected pad is the bright one. The screen keeps its theme's colors.
+
+In SLICE mode, hot cues 1–4 light red, gold, blue and purple, the colors they have on the screen. Set **HOT CUE PAD COLOR** to **DECK COLOR** to light them all in the deck's color instead. **SLICE PAD COLOR** does the same for the slices of a channel set to **SAMPLE**, which use the deck's color unless you choose **PER SLICE**.
+
 **PROJECT** recalls or saves a set. **SAVE AS PACKAGE** collects its audio. **SONG DATA** manages cached analysis. Scene import, export and copy are under **SCENE TOOLS**. The inherited offline sampler renderer is unavailable for DJ sets.
 
 ## Loading music
