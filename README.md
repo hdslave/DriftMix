@@ -1,7 +1,7 @@
 # DriftMix
 
 DriftMix is a four-deck DJ application for the TORAIZ SP-16. It branches from [DriftOS](https://github.com/hdslave/DriftOS/commit/3dd33a7ece871b69d619fc15d7bdf4464eb430f2).
-Reliable, uninterrupted four-deck playback is a primary design goal. This 0.1.0 development build needs a physical SP-16 check before live use.
+Reliable, uninterrupted four-deck playback is a primary design goal. This 0.1.0-alpha needs a physical SP-16 check before live use.
 
 [![DriftMix HOME with four decks in the themes DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)](docs/manual/images/home.png)
 

@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
+import os
 from pathlib import Path
 import re
 import sys
@@ -22,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PDF = HERE / "DriftMix User Manual.pdf"
 VERSION = re.search(r"^project\(driftmix VERSION (\S+)", (ROOT / "CMakeLists.txt").read_text(), re.M)[1]
+VERSION += os.environ.get("SP16_RELEASE_SUFFIX", "")
 FONTS = ROOT / "resources/fonts"
 for name, variant in [("Inter", "Regular"), ("InterBold", "SemiBold"),
                       ("InterLight", "Light"), ("InterMedium", "Medium")]:

@@ -9,12 +9,18 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      suffix:
+        description: The end of the version, as the release's tag will have it
+        type: choice
+        options: [none, -alpha, -experimental]
+        default: none
 
 permissions:
   contents: read
 
 env:
-  SP16_RELEASE_SUFFIX: ${{ github.ref_type == 'tag' && (endsWith(github.ref_name, '-alpha') && '-alpha' || endsWith(github.ref_name, '-experimental') && '-experimental') || '' }}
+  SP16_RELEASE_SUFFIX: ${{ (inputs.suffix != 'none' && inputs.suffix) || github.ref_type == 'tag' && (endsWith(github.ref_name, '-alpha') && '-alpha' || endsWith(github.ref_name, '-experimental') && '-experimental') || '' }}
 
 concurrency:
   group: ci-${{ github.ref }}

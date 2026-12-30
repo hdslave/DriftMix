@@ -13,14 +13,14 @@ DriftMix turns the TORAIZ SP-16 into a four-deck DJ player and mixer. It plays s
 
 ![HOME in the SP-16 CLASSIC theme. Deck 1 is selected, decks 1 to 3 play and deck 4 is paused.](images/home.png)
 
-> Version 0.1.0 is a development build. Try every feature you plan to use on your own SP-16 before you play in public.
+> Version 0.1.0-alpha is a test version. Try every feature you plan to use on your own SP-16 before you play in public.
 
 ## Set up the stick {stick}
 
 DriftMix is an extra program for a stick that already has a start menu. The start menu of DriftOS 0.0.8 or later installs it from a folder named `updates`.
 
 1. Copy the whole stick to your computer as a backup. Do not format it.
-2. Put `driftmix-0.1.0.zip` in the folder `updates` on the stick. **Leave it zipped.** If Safari unpacked it, use the folder it made.
+2. Put `driftmix-0.1.0-alpha.zip` in the folder `updates` on the stick. **Leave it zipped.** If Safari unpacked it, use the folder it made.
 3. Copy your songs to `PIONEER DJ SAMPLER/Samples` on the stick. Folders inside it are fine.
 4. Eject the stick on the computer before you pull it out.
 5. Switch the SP-16 on without the stick. Wait for its usual home screen, then insert the stick.
