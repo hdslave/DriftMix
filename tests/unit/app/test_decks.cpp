@@ -4912,13 +4912,24 @@ public:
     std::uint64_t changeCount() noexcept override { return second ? 3 : present ? 1 : 2; }
     bool saw(int status, int note, int value)
     {
-        std::array<std::uint8_t, 3> b {};
+        std::array<std::uint8_t, 1> b {};
         std::int64_t ns = 0;
-        while (lamps->read(b, ns) == 3)
-            if (b[0] == status && b[1] == note && (value < 0 ? b[2] > 0 : b[2] == value))
+        while (lamps->read(b, ns) == 1)
+        {
+            if (b[0] & 0x80)
+                lampBytes = 0;
+            lamp[lampBytes++] = b[0];
+            if (lampBytes < lamp.size())
+                continue;
+            lampBytes = 0;
+            if (lamp[0] == status && lamp[1] == note && (value < 0 ? lamp[2] > 0 : lamp[2] == value))
                 return true;
+        }
         return false;
     }
+    // The MIDI writer's thread adds a message byte by byte, so saw() can meet half of one. The next call reads on.
+    std::array<std::uint8_t, 3> lamp {};
+    std::size_t lampBytes = 0;
 };
 } // namespace
 
