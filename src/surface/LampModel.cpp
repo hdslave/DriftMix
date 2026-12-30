@@ -98,7 +98,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         p.soloed = look.soloed;
         p.anySolo = anySolo;
         if (mode == LampPadMode::Scale && look.deck)
-            p.root = pad == 0; // original key
+            p.root = base::padKey(pad, shift_) == 0; // the song's own key
         else if (mode == LampPadMode::Scale)
             p.root = feed.linkedScene == scene && feed.linkedTrack == selected
                          ? (feed.linkedRootPads >> pad & 1u) != 0

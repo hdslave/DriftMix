@@ -29,6 +29,10 @@ inline constexpr int kEffectTelemetry = 8; // four dynamic gain changes and four
 inline constexpr int kLegacyInsertsPerTrack = 3; // fixed front-panel MIDI CC aliases
 inline constexpr int kInsertsPerTrack = 6;       // stable device addresses inside a track rack
 inline constexpr int kPads = 16;
+// SCALE on a song: each pad is a key, a semitone apart. The song's own key is pad 5, so there is room on both sides of it
+// to tune by hand. With SHIFT the pads go down from it instead, from pad 1.
+inline constexpr int kOwnKeyPad = 4;
+constexpr int padKey(int pad, bool shift) noexcept { return shift ? -pad : pad - kOwnKeyPad; }
 inline constexpr int kMidiChannels = 16;
 inline constexpr int kMidiNotesPerStep = 8;   // NOTE + NOTE2..8
 inline constexpr int kArrangerRows = 999;     // A: arranger rows

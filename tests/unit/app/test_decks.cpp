@@ -1797,14 +1797,16 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
     CHECK(rig.status(1).playing);
 
     tap(C::PadModeScale);
-    tap(C::Pad4);
+    tap(C::Pad1);
+    CHECK(rig.status(1).key == -4);
+    tap(C::Pad8);
     CHECK(rig.status(1).key == 3);
     down(C::Shift);
     tap(C::Pad3);
     up(C::Shift);
     CHECK(rig.status(1).key == -2);
     tap(C::Pad16);
-    CHECK(rig.status(1).key == 15);
+    CHECK(rig.status(1).key == 11);
     down(C::Shift);
     tap(C::Pad13);
     up(C::Shift);
@@ -1818,7 +1820,7 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
         REQUIRE(host->writeScreenshot(path));
     };
     capture(gui::screens::kDeckScreen, APP_ARTIFACT_DIR "/driftmix-player.ppm");
-    tap(C::Pad1);
+    tap(C::Pad5);
     CHECK(rig.status(1).key == 0);
     REQUIRE(shell.command({"mixer.filter", 5}));
     REQUIRE(shell.command({"afs.toggleActive"}));
@@ -5100,8 +5102,8 @@ TEST_CASE("DDJ connection orders the screen, panel and direct hits without movin
         CHECK(rig.track(0, 2).deck.hotCues.front().pad == 0);
         tap(C::PadModeScale);
         tap(C::Pad2);
-        CHECK(rig.status(2).key == 1);
-        tap(C::Pad1);
+        CHECK(rig.status(2).key == -3);
+        tap(C::Pad5);
         CHECK(rig.status(2).key == 0);
         send({K::Press, C::Pad2, 110});
         connect(false);

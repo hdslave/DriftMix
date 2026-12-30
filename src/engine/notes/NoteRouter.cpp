@@ -228,12 +228,12 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
         // Selection never starts a note or toggles a player, including the direct panel path.
         if (suppressPadPresses_ || pads_.mode == PadMode::Track)
             return true;
-        // Sixteen absolute pitch offsets. Pad 1 always restores the original key.
+        // Sixteen absolute pitch offsets around the song's own key.
         if (pads_.mode == PadMode::Scale && settings_[scene_][pads_.selected].type == TrackType::Deck)
         {
             e.track = pads_.selected;
             e.deck = DeckPad::Key;
-            e.semitones = clampSemis(pads_.shift ? -pad : pad);
+            e.semitones = clampSemis(base::padKey(pad, pads_.shift));
             return push(e);
         }
         if (pads_.shift && pads_.mode != PadMode::Mute) // SHIFT + pad: pause that track (A p.89)
