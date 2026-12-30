@@ -264,6 +264,17 @@ BENCH(bench_fx_kernel_osc, 600)
     });
 }
 
+// A silent channel strip and a hit on the last frame both need the full scan.
+BENCH(fx_silence_scan, 500)
+{
+    alignas(16) float l[N]{}, r[N]{};
+    state.run([&] {
+        r[N - 1] = r[N - 1] == 0.0f ? 0.25f : 0.0f;
+        bench::clobberMemory();
+        bench::doNotOptimize(dsp::vec::silent(l, r, N));
+    });
+}
+
 // Every registered effect, alone and through its processor in each slot kind (one line each).
 BENCH(fx_effects_off_insert, 200)
 {
@@ -614,6 +625,31 @@ BENCH(fx_dynamiceq_fallback, 31000)
         bench::doNotOptimize(buf.l[5]);
     });
 }
+
+// Full-wet sends have a fixed -3 dB wet gain once the activation ramp ends.
+void wetReverb(bench::State& state, std::string_view id)
+{
+    const auto* d = ::fx::EffectRegistry::builtin().find(id);
+    auto effect = d->create();
+    effect->prepare(44100.0, N);
+    Buffers buf;
+    ::fx::FxShell slot;
+    slot.prepare(*effect, d->shell, 44100.0, ::fx::SlotKind::Send, buf.cl, buf.cr);
+    for (int k = 0; k < 6; ++k)
+        slot.setParam(k, k == 5 ? 1.0f : 0.5f);
+    slot.activate(false);
+    const auto ctx = context();
+    const Buffers input;
+    state.run([&] {
+        std::memcpy(buf.l, input.l, sizeof buf.l);
+        std::memcpy(buf.r, input.r, sizeof buf.r);
+        slot.process(buf.l, buf.r, ctx);
+        bench::doNotOptimize(buf.l[0]);
+    });
+}
+
+BENCH(fx_reverb_wet_send, 40000) { wetReverb(state, "reverb"); }
+BENCH(fx_reversereverb_wet_send, 12000) { wetReverb(state, "reversereverb"); }
 
 // Repeated TIME edits keep both tap positions running while SHAPE and TONE are automated.
 BENCH(fx_reversereverb_sweep, 12000)
