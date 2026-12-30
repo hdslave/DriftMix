@@ -243,7 +243,10 @@ TEST_CASE("app: samples go to the sampler's folder on the stick, and a link of e
     fs::create_directories(olderFile.parent_path()); // filled by earlier versions
     fs::create_directories(legacyFile.parent_path());
     CHECK(locations() == std::vector<std::string>{"Library", "USB SAMPLES", "OLDER USB SAMPLES"});
-    for (const auto& file : {usbFile, olderFile, legacyFile})
+    const auto songFile = stick / "Tracks" / "Friday" / "Deck Tone.wav"; // the user's folder, beside Plugins
+    fs::create_directories(songFile.parent_path());
+    CHECK(locations() == std::vector<std::string>{"Library", "TRACKS", "USB SAMPLES", "OLDER USB SAMPLES"});
+    for (const auto& file : {songFile, usbFile, olderFile, legacyFile})
         writeTone(file, 44100);
     REQUIRE(rig.samples.setVolumes({{"$Ext:STICK", stick, "USB", true, true}}, nullptr));
     CHECK(rig.samples.samplesDirectory() == usbFile.parent_path());
@@ -258,9 +261,15 @@ TEST_CASE("app: samples go to the sampler's folder on the stick, and a link of e
     CHECK(newPath == "$Ext:DriftOSSamples/USB Tone.wav");
     CHECK(lib::modelPathOf(olderFile, roots) == "$Ext:DriftOSBootSamples/Older Tone.wav");
     CHECK(lib::resolveSamplePath(newPath, roots) == usbFile);
+    const auto songPath = lib::modelPathOf(songFile, roots);
+    CHECK(songPath == "$Ext:DriftMixTracks/Friday/Deck Tone.wav");
+    CHECK(lib::resolveSamplePath(songPath, roots) == songFile);
+    const auto found = rig.samples.library().searchNow("deck tone"); // once, though the whole stick is a location too
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].aliasPath == songPath);
     CHECK(lib::resolveSamplePath("$Lib/Samples/Library Tone.wav", roots) == legacyFile);
     for (const auto& reference : {std::string("$Lib/Samples/Library Tone.wav"),
-                                  std::string("$Ext:DriftOSBootSamples/Older Tone.wav"), newPath})
+                                  std::string("$Ext:DriftOSBootSamples/Older Tone.wav"), newPath, songPath})
     {
         auto song = model::newSamplerProject();
         song->samples.push_back({"tone", reference, "Tone", {}});

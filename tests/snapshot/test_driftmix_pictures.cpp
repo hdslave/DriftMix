@@ -273,7 +273,7 @@ struct Set : snapshot::ShellFixture // decks 1 and 2 in the mix, 3 cued in the h
                                                      {"Nine Lanterns - Second Ferry.wav", 125, 15, 355},
                                                      {"Sable & Co - Low Tide.mp3", 126, 13, 402},
                                                      {"Sable & Co - Tin Roof.mp3", 123, 18, 290}}};
-        rows.push_back({.kind = Row::Kind::OpenFolder, .name = "USB SAMPLES", .usb = true});
+        rows.push_back({.kind = Row::Kind::OpenFolder, .name = "TRACKS", .usb = true});
         rows.push_back({.level = 1, .kind = Row::Kind::OpenFolder, .name = "Friday set", .usb = true});
         info.resize(2);
         music.reserve(files.size());

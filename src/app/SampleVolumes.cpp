@@ -4,6 +4,7 @@
 #include "services/library/Locations.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <system_error>
 
@@ -100,7 +101,7 @@ fs::path filesDriveRoot(const hal::Volume& volume)
 std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes, const fs::path& dataDir,
                                            const fs::path& bootUsbRoot)
 {
-    std::vector<lib::Location> out;
+    std::vector<lib::Location> out, songs; // songs: the Tracks folders, for the decks
     std::vector<std::size_t> samplers; // indexes of removable volumes shown as "Samples"
     std::vector<std::string> labels;
     for (const auto& v : volumes)
@@ -152,10 +153,16 @@ std::vector<lib::Location> sampleLocations(std::span<const hal::Volume> volumes,
             labels.push_back(volumeDisplayLabel(v));
         }
         out.push_back(std::move(l));
+        if (v.id == "internal" || boot) // the boot stick's Tracks is app/SampleHost's
+            continue;
+        if (auto folder = stick::listed(v.mountPoint, stick::kSongs); isDir(folder))
+            songs.push_back({out.back().alias + "-Tracks", std::move(folder), "TRACKS (" + volumeDisplayLabel(v) + ")",
+                             true, true});
     }
     if (samplers.size() > 1) // "Samples (USB)", "Samples (USB 2)"
         for (std::size_t i = 0; i < samplers.size(); ++i)
             out[samplers[i]].name = "Samples (" + labels[i] + ")";
+    std::ranges::move(songs, std::back_inserter(out));
     return out;
 }
 } // namespace app

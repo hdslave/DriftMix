@@ -87,13 +87,14 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
 }
 
 // An alias keeps its folder for good, so the references of every earlier version still resolve: $Lib is the data
-// directory, $Ext:DriftOSBootSamples the stick's own Samples folder. The stick's are the stick's and the internal
-// storage's are its own whichever of the two DriftOS was started from, so a project finds its samples from both. Neither
-// stands in for the other: takes are numbered in each, so the same name there is another recording. BROWSE shows those
-// that exist.
+// directory, $Ext:DriftOSBootSamples the stick's own Samples folder and $Ext:DriftMixTracks its Tracks folder, where
+// the songs for the decks go. The stick's are the stick's and the internal storage's are its own whichever of the two
+// DriftOS was started from, so a project finds its samples from both. Neither stands in for the other: takes are
+// numbered in each, so the same name there is another recording. BROWSE shows those that exist.
 void SampleHost::addOwnLocations()
 {
     const auto usb = place_->stickRoot();
+    browser_->addLocation({"$Ext:DriftMixTracks", stick::listed(usb, stick::kSongs), "TRACKS", false, false});
     browser_->addLocation({"$Ext:DriftOSSamples", stick::player(usb, stick::kSamples), "USB SAMPLES", false, false});
     browser_->addLocation({"$Ext:DriftOSRenders", stick::player(usb, stick::kRenders), "USB RENDERS", false, false});
     browser_->addLocation(

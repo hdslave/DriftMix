@@ -170,7 +170,7 @@ class PackageTest(unittest.TestCase):
             with self.subTest(text=name):
                 for step in (r"\bupdates\b", r"start menu of DriftOS 0\.0\.8 or later|the one of DriftOS 0\.0\.8 or later",
                              r"[Dd]o not format", r"[Dd]o not unpack it|Leave it zipped", r"without (it|the stick)",
-                             r"PIONEER DJ SAMPLER/Samples", r"SHIFT \+ BACK", r"rear (\*\*)?POWER"):
+                             r"folder named `?Tracks`? at the top of the stick", r"SHIFT \+ BACK", r"rear (\*\*)?POWER"):
                     self.assertTrue(re.search(step, text), step)
                 self.assertNotIn("autoexec.bin", text)
 

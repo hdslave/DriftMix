@@ -5,7 +5,8 @@
 //     (else the stock folder, else the disk), named "Samples";
 //   - a removable volume is "$Ext:<label>", rooted at its PIONEER DJ SAMPLER/Samples/ (firmware 1.6 and later), else
 //     its TORAIZ/Samples/ (before 1.6), else the whole volume. It is named "Samples" ("Samples (<label>)" when two or
-//     more volumes have such a folder), or the label when it has none.
+//     more volumes have such a folder), or the label when it has none. Its Tracks/, if it has one, is a location of its
+//     own after all of these, "$Ext:<label>-Tracks", named "TRACKS (<label>)".
 // The stick DriftOS runs from is shown whole, under its label: its own Samples folders are locations beside it
 // (app/SampleHost). The folders a volume's alias could have stood for before are its olderRoots.
 // Every one is read-only (the app writes only to $Lib and the boot stick's own locations). The data volume, and a

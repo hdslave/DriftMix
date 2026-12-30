@@ -131,6 +131,34 @@ TEST_CASE("sample volumes: the stick DriftOS runs from is shown whole; a volume'
     CHECK(l[1].olderRoots == std::vector<fs::path> {other}); // before it had that folder
 }
 
+TEST_CASE("sample volumes: another stick's Tracks folder is a place of its own", "[app][library]")
+{
+    TempDir t;
+    const auto boot = t.path / "sda1", sampler = t.path / "sdb1", bare = t.path / "sdc1", without = t.path / "sdd1";
+    fs::create_directories(boot / "Tracks");
+    fs::create_directories(sampler / "PIONEER DJ SAMPLER" / "Samples");
+    fs::create_directories(sampler / "tracks"); // as the stick lists it
+    fs::create_directories(bare / "Tracks");
+    fs::create_directories(without / "loops");
+    const std::vector<hal::Volume> vols {
+        volume("media:sda1", "sda1", boot, true), volume("media:sdb1", "sdb1", sampler, true),
+        volume("media:sdc1", "MUSIC", bare, true), volume("media:sdd1", "sdd1", without, true)};
+    const auto l = app::sampleLocations(vols, "/root/data/driftmix", boot);
+    REQUIRE(l.size() == 6); // the four sticks as before, then the songs of two: the boot stick's are SampleHost's
+    CHECK(l[0].root == boot);
+    CHECK(l[1].name == "Samples");
+    CHECK(l[2].root == bare); // a set that names a song through the whole stick still finds it
+    CHECK(l[3].root == without);
+    CHECK(l[4].alias == "$Ext:sdb1-Tracks");
+    CHECK(l[4].root == sampler / "tracks");
+    CHECK(l[4].name == "TRACKS (USB 2)");
+    CHECK(l[5].alias == "$Ext:MUSIC-Tracks");
+    CHECK(l[5].root == bare / "Tracks");
+    CHECK(l[5].name == "TRACKS (MUSIC)");
+    for (const auto* songs : {&l[4], &l[5]})
+        CHECK((songs->readOnly && songs->removable));
+}
+
 TEST_CASE("FILES keeps internal browsing inside the sampler folder and opens a whole USB stick", "[files-ui]")
 {
     TempDir t;

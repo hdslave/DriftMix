@@ -17,7 +17,7 @@ SP-16 itself.
 
 1. Copy the whole stick to your computer as a backup. Do not format it.
 2. Put `driftmix-<version>.zip` in the folder `updates` on the stick, as it is. **Do not unpack it.** If Safari has unpacked it, use the folder it made.
-3. Copy your songs to `PIONEER DJ SAMPLER/Samples` on the stick. **BROWSE** lists them under **USB SAMPLES**.
+3. Make a folder named `Tracks` at the top of the stick, next to `Plugins`, and copy your songs into it. **BROWSE** lists them under **TRACKS**.
 4. Eject the stick. Turn your speakers down, switch the SP-16 on without the stick and wait for the stock home screen. Then insert it.
 5. Turn **SELECT** to **DriftMix** and press it. **DJ SETTINGS → INFO** shows the version.
 

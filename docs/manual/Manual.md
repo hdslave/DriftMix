@@ -21,7 +21,7 @@ DriftMix is an extra program for a stick that already has a start menu. The star
 
 1. Copy the whole stick to your computer as a backup. Do not format it.
 2. Put `driftmix-0.1.0-alpha.zip` in the folder `updates` on the stick. **Leave it zipped.** If Safari unpacked it, use the folder it made.
-3. Copy your songs to `PIONEER DJ SAMPLER/Samples` on the stick. Folders inside it are fine.
+3. Make a folder named `Tracks` at the top of the stick, next to `Plugins`, and copy your songs into it. Folders inside it are fine.
 4. Eject the stick on the computer before you pull it out.
 5. Switch the SP-16 on without the stick. Wait for its usual home screen, then insert the stick.
 
@@ -393,6 +393,7 @@ Turn knob 4, **HARMONIC FILTER**, to a key. Only songs whose key fits stay in th
 DriftMix plays WAV, AIFF, FLAC and MP3 files in stereo. Use 44.1 kHz files for the least work.
 
 | Folder on the stick | Shown in BROWSE as |
+| `Tracks` at the top of the stick, for your songs | **TRACKS** |
 | `PIONEER DJ SAMPLER/Samples` | **USB SAMPLES** |
 | `PIONEER DJ SAMPLER/RenderedAudio` | **USB RENDERS** |
 | `Samples` at the top of the stick | **OLDER USB SAMPLES** |
@@ -623,7 +624,7 @@ Plug-ins are shared by every program on the stick, in the folder `Plugins`. Drif
 | **A strip is grey** | The deck is muted |
 | **The filter does nothing** | Press **ACTIVE** on the panel |
 | **A jump stutters** | The place was not in memory yet. Use a hot cue there |
-| **Songs are missing** | They must be in `PIONEER DJ SAMPLER/Samples`. Is a **HARMONIC FILTER** on? |
+| **Songs are missing** | They must be in `Tracks` at the top of the stick. Is a **HARMONIC FILTER** on? |
 
 To report a fault, note the version from **DJ SETTINGS > INFO** and what you did, and keep the file `data/bootmenu/log.txt` from the stick.
 

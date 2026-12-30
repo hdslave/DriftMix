@@ -91,7 +91,8 @@ Nothing is installed on the SP-16. Without the stick it starts as it always did.
 
 SONGS
 
-Copy WAV, AIFF, FLAC or MP3 files to PIONEER DJ SAMPLER/Samples on the stick. BROWSE shows them under USB SAMPLES.
+Make a folder named Tracks at the top of the stick, next to Plugins, and copy your WAV, AIFF, FLAC or MP3 files into it.
+BROWSE shows them under TRACKS.
 
 
 IF IT DOES NOT START
