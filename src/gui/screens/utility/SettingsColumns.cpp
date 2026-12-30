@@ -103,7 +103,9 @@ constexpr std::string_view kMonitor[] = {"Master + Headphones", "Master", "Headp
 constexpr std::string_view kPreCount[] = {"OFF", "1 BAR", "2 BARS"};                            // SEQ-044
 constexpr std::string_view kBrightness[] = {"NORMAL", "DIMMED 1", "DIMMED 2", "DIMMED 3"};      // UI-159
 constexpr std::string_view kMutedBrightness[] = {"OFF", "FAINT", "LOW", "MEDIUM", "HIGH"};      // own: mutedPadLevel
-constexpr std::string_view kSlicePadColour[] = {"PER CUE", "DECK COLOR"};                   // own: LampModel
+constexpr std::string_view kPadPalette[] = {"STOCK", "SOFT", "AMBER"};                       // own: surface::PadPalette
+constexpr std::string_view kHotCuePadColour[] = {"PER CUE", "DECK COLOR"};                  // own: app/SurfaceHost
+constexpr std::string_view kSlicePadColour[] = {"PER SLICE", "DECK COLOR"};                 // own: LampModel
 constexpr std::string_view kBpmPolicy[] = {"APPLY", "ASK", "IGNORE"};                           // SCN-005
 constexpr std::string_view kAutosave[] = {"OFF", "1 min", "5 min"};                             // PRJ-030
 constexpr std::string_view kSaveTo[] = {"USB STICK", "INTERNAL"};
@@ -142,6 +144,8 @@ APP_LABELS(lMonitor, kMonitor)
 APP_LABELS(lPreCount, kPreCount)
 APP_LABELS(lBrightness, kBrightness)
 APP_LABELS(lMutedBrightness, kMutedBrightness)
+APP_LABELS(lPadPalette, kPadPalette)
+APP_LABELS(lHotCuePadColour, kHotCuePadColour)
 APP_LABELS(lSlicePadColour, kSlicePadColour)
 APP_LABELS(lBpmPolicy, kBpmPolicy)
 APP_LABELS(lAutosave, kAutosave)
@@ -302,9 +306,15 @@ constexpr Setting kSettings[] = {
     // like every lamp (surface::mutedPadLevel; app/SurfaceHost).
     choice("lamps.mutedBrightness", "MUTE LED BRIGHTNESS", lMutedBrightness, 0),
     choice("lamps.motionSteps", "MOTION STEP LEDS", lOffOn, 0, Kind::Bool),
-    // SLICE PAD COLOR (own): in SLICE pad mode each pad lights in the track's colour (TRACK COLOR, the default: as
-    // stock, and a palette of sixteen would look like TRACK mode's pads) or in its slice's (PER SLICE). A slice given a
-    // PAD COLOR of its own shows it either way (surface::LampModel; app/SurfaceHost).
+    // PAD PALETTE (own): the light of the PAD COLORs on the pads and step keys, as on the stock unit (STOCK, the
+    // default), paler (SOFT) or all one color (AMBER). The screen keeps its theme's (surface::ledColour).
+    choice("lamps.padPalette", "PAD PALETTE", lPadPalette, 0),
+    // HOT CUE PAD COLOR (own): on a song deck, SLICE lights each hot cue's pad in the cue's colour on the screen (PER
+    // CUE, the default) or all of them in the deck's (DECK COLOR). The screen keeps the cues' (app/SurfaceHost).
+    choice("lamps.hotCuePadColour", "HOT CUE PAD COLOR", lHotCuePadColour, 0),
+    // SLICE PAD COLOR (own): on a SAMPLE channel, SLICE lights each slice's pad in the deck's colour (DECK COLOR, the
+    // default: as stock, and a palette of sixteen would look like TRACK mode's pads) or in its slice's (PER SLICE). A
+    // slice given a PAD COLOR of its own shows it either way (surface::LampModel; app/SurfaceHost).
     choice("lamps.slicePadColour", "SLICE PAD COLOR", lSlicePadColour, 1),
     // Flash on steps and MIDI notes as well as presses in PLAY, TRACK and MUTE (surface::LampModel).
     choice("lamps.trigFlash", "PAD TRIG FLASH", lOffOn, 1, Kind::Bool),

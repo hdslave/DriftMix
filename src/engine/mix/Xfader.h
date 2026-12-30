@@ -2,8 +2,8 @@
 // all the time and the fader sets how much of each is heard (xfadeGains: no dip — both at full level in the middle,
 // each side fading out over its half with a quarter cosine). Each track is in group A or B per pattern (model::Pattern::xfadeB, installed with the scene image:
 // setGroups); a pattern switch moves the tracks with it. Each group has its own high-pass (HP A / HP B, 0 = off), a
-// 12 dB/oct Butterworth per track. AUTO moves the fader by itself to the other side over 1, 2, 4 or 8 lengths of the
-// pattern that plays, counted on the transport's position (stopped: in time at the tempo); a fader move stops it.
+// 12 dB/oct Butterworth per track; one that comes on or goes off fades over kXfadeHpFadeBlocks. AUTO moves the fader by
+// itself to the other side over 1, 2, 4 or 8 lengths of the pattern that plays, counted on the transport's position (stopped: in time at the tempo); a fader move stops it.
 //
 // The mixer calls process(track, l, r) on every sounding track after its insert FX, before its fader, pan and send
 // (mix::Hooks::xfader), so the sends follow the crossfader too. The position arrives as XfField::Pos, from the touch
@@ -30,6 +30,7 @@ namespace engine::mix
 inline constexpr std::uint16_t kXfadeDefaultB = base::kDeckGroupB;
 inline constexpr int kXfadeAutoLengths[] = {1, 2, 4, 8}; // AUTO LENGTH: pattern lengths
 inline constexpr float kXfadeHpMinHz = 20.0f, kXfadeHpMaxHz = 4000.0f;
+inline constexpr int kXfadeHpFadeBlocks = 8; // about 12 ms: the bass a high-pass takes away or gives back must not click
 // The HP knob 0–100: 0 = off, 1–100 = kXfadeHpMinHz … kXfadeHpMaxHz exponentially.
 float xfadeHpHz(float knob) noexcept;
 // The two groups' gains at a fader position 0 (A) … 1 (B): A at 1 up to the middle, then cos down to 0 at B; B the
@@ -68,11 +69,16 @@ public:
     bool enabled() const noexcept { return enabled_; }
     bool active() const noexcept { return engaged_ && enabled_; } // the crossfader shapes the tracks
 
-    // A disengaged track may still have its last gain ramp back to unity.
+    // A disengaged track may still have its last gain ramp back to unity, and its high-pass to fade out.
     bool bypassed(std::size_t track) const noexcept
     {
-        return ! active() && tracks_[track & (kTracks - 1)].gain == 1.0f;
+        const auto& tr = tracks_[track & (kTracks - 1)];
+        return ! active() && tr.gain == 1.0f && tr.wet == 0.0f;
     }
+
+    // Tracks a and b exchanged lanes (Engine::exchangeTracks): their sides in the scene and, when `live`, the gain and
+    // the high-pass each plays through.
+    void exchangeTracks(int scene, int a, int b, bool live) noexcept;
 
     // Block start: the scene / pattern that play, the transport, and the pattern's length in quarters (AUTO).
     void beginBlock(int scene, int pattern, const BlockContext& ctx, double patternQuarters) noexcept;
@@ -109,8 +115,11 @@ private:
     {
         bool touched = false;
         const Biquad* hp = nullptr;
+        float wet = 0.0f; // the high-pass's share at the end of the block
     };
     Pass begin(std::size_t t) noexcept;
+    bool fading(const Pass& p, std::size_t t) const noexcept { return p.wet != tracks_[t].wet; }
+    void filter(const Pass& p, std::size_t t, float* l, float* r) noexcept;
     void finish(std::size_t t, float* l, float* r) noexcept;
     void updateHp(int group) noexcept;
     void setPos(float p) noexcept;
@@ -122,13 +131,14 @@ private:
     int curve_ = 0;
     float pos_ = 0.5f, gainA_ = 1.0f, gainB_ = 1.0f;
     float hpKnob_[2]{}, hpHz_[2]{}, resQ_[2]{0.70710678f, 0.70710678f};
-    Biquad hp_[2]{};
+    Biquad hp_[2]{}; // a group's that is off keeps its last one, for the tracks that fade out of it
     // Per-track state written during the fork-join parallel pass, isolated to its own cache line.
     struct alignas(kCacheLine) TrackState
     {
         State state {};
         float gain = 1.0f;      // track's gain at the end of the last block (the ramps' start)
-        bool filtering = false;
+        float wet = 0.0f;       // its high-pass's share then: 0 the dry track, 1 all of it
+        std::uint8_t group = 0; // whose high-pass that is
         bool processed = false; // process() ran for it since the last beginBlock (else: no ramp)
     };
     std::array<TrackState, kTracks> tracks_ {};

@@ -27,6 +27,7 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
     std::swap(pluginKeys_[sc][ia], pluginKeys_[sc][ib]);
     std::swap(playback_.at(s, a), playback_.at(s, b));
     mixer_.exchangeTracks(s, a, b, live);
+    xfader_.exchangeTracks(s, a, b, live); // the side, and the gain and high-pass each plays through
     router_.exchangeTracks(s, a, b, live);
     lfos_.exchangeTracks(s, a, b, live);
     perf_.exchangeTracks(s, a, b, live);
