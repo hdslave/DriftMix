@@ -213,8 +213,14 @@ void Ddj1000::begin(DeckHost& decks, std::uint64_t attachment, bool ddjAudio)
     if (sentCross_ >= 0 && engine_)
     {
         const auto& feed = engine_->shownFeed();
-        if (feed.xfadeEngaged && std::lround(feed.xfadePos * 16383) == sentCross_)
-            sentCross_ = -1; // a subsequent move on the panel owns the pickup target again
+        // A panel or strip move can supersede our command in the same drain.
+        // Its exact value may never appear. Wait for a whole mixer snapshot
+        // after the queue drains, since clock-only updates also advance blocks.
+        if ((feed.xfadeEngaged && std::lround(feed.xfadePos * 16383) == sentCross_) ||
+            (crossDrainedAt_ && static_cast<std::int32_t>(feed.publishes - *crossDrainedAt_) > 0))
+            sentCross_ = -1;
+        else if (! crossDrainedAt_ && engine_->bridge().drainedBlock() > crossPostedAt_)
+            crossDrainedAt_ = engine_->engine().uiPublishes();
     }
     internal_ = internal;
     project_ = decks.bus_.generation();
@@ -919,7 +925,11 @@ bool Ddj1000::finish(DeckHost& decks, midi::PortManager& ports, int slot, std::i
         const float position = static_cast<float>(pendingCross_) / 16383.0f;
         if (engine_->bridge().control(engine::bridge::ControlId::Xfade, position, false,
                                       static_cast<int>(engine::mix::XfField::Pos)))
+        {
             sentCross_ = pendingCross_;
+            crossPostedAt_ = engine_->bridge().engineBlock();
+            crossDrainedAt_.reset();
+        }
         else
         {
             sentCross_ = -1;
@@ -973,7 +983,17 @@ bool Ddj1000::finish(DeckHost& decks, midi::PortManager& ports, int slot, std::i
                                 ? decks.status(decks.scene_, i) : DeckStatus {};
         if (session)
         {
-            const bool audible = player && state.playing && ! lane.line && scene.tracks[index].volume > 0;
+            // Follow the engine's gates even through a quiet passage. An external
+            // mix has no software trim or information about the hardware faders.
+            bool audible = player && state.playing && ! lane.line;
+            if (internal_ && engine_)
+            {
+                const auto& feed = engine_->shownFeed();
+                audible &= (feed.audibleMask & (1u << i)) && feed.trackLive.volume[index] > 0 &&
+                           feed.xfadeGain[index] > 0 && live_.controls.strip[index].trim > -1;
+            }
+            else
+                audible &= scene.tracks[index].volume > 0;
             display_->publish(session, i, jogs_[index].update(i, lane.ticket, status, track, audible));
         }
         if (! stats.feedback)

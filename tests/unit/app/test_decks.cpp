@@ -5227,6 +5227,40 @@ TEST_CASE("DDJ-1000 through a USB host port drives four players and gets indepen
         CHECK(system.display.active == 0);
         CHECK_FALSE(system.display.screens[2].wave);
     }
+    SECTION("the jog on-air bit follows the internal mix while the decks keep playing")
+    {
+        system.display.active = 1;
+        send({0x90, 11, 127, 0x92, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && rig.status(2).playing; }));
+        const auto onAir = [&] {
+            rig.run(4);
+            frame();
+            frame();
+            unsigned mask = 0;
+            for (std::size_t i = 0; i < 4; ++i)
+                if (system.display.screens[i].live[3] & 2)
+                    mask |= 1u << i;
+            return mask;
+        };
+        REQUIRE(onAir() == 5);
+        const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+        for (auto id : {params::ParamId::TrackMute, params::ParamId::TrackSolo, params::ParamId::TrackVolume})
+        {
+            const bool fader = id == params::ParamId::TrackVolume;
+            REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(id, scope, fader ? 0 : 1)));
+            CHECK(onAir() == (id == params::ParamId::TrackSolo ? 1 : 4));
+            REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(id, scope, fader ? 100 : 0)));
+            CHECK(onAir() == 5);
+        }
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0});
+        REQUIRE(until([&] { return mix.strip[0].trim == -1; }));
+        CHECK(onAir() == 4);
+        send({0xb6, 31, 64, 0xb6, 63, 0, 0xb6, 31, 0, 0xb6, 63, 0});
+        REQUIRE(until([&] { return rig.engine.shownFeed().xfadeEngaged; }));
+        CHECK(onAir() == 0);
+        CHECK(rig.status(0).playing);
+        CHECK(rig.status(2).playing);
+    }
     SECTION("Shift clear, pad banks, key shift, key reset and jog readback use the addressed deck")
     {
         send({0x9d, 15, 127, 0x9d, 15, 0});
@@ -5534,6 +5568,32 @@ TEST_CASE("DDJ-1000 through a USB host port drives four players and gets indepen
         CHECK(mix.scene == 1);
         CHECK(mix.strip[0].trim == -1);
         CHECK(rig.run(4) < 0.00001f);
+    }
+    SECTION("a panel move in the same audio block takes pickup back from the DDJ")
+    {
+        const auto move = [&](std::uint8_t high) {
+            const auto before = midi.ports().stats(2).messagesIn;
+            send({0xb6, 31, high, 0xb6, 63, 0, 0xf8});
+            REQUIRE(rig.wait([&] { return midi.ports().stats(2).messagesIn == before + 3; }));
+            frame();
+        };
+        move(64);
+        move(32);
+        // Both messages reach the engine. No UI snapshot ever shows the intermediate position.
+        REQUIRE(rig.engine.bridge().control(engine::bridge::ControlId::Xfade, 0.75f, false,
+                                            static_cast<int>(engine::mix::XfField::Pos)));
+        for (int i = 0; i < 4; ++i)
+        {
+            rig.run(4);
+            frame();
+            REQUIRE(rig.engine.shownFeed().xfadePos == 0.75f);
+        }
+        move(20);
+        rig.run(4);
+        CHECK(rig.engine.feed().xfadePos == 0.75f);
+        move(110);
+        rig.run(4);
+        CHECK(std::lround(rig.engine.feed().xfadePos * 16383) == 110 * 128);
     }
     SECTION("DDJ crossfader reaches both stops when the feed is one frame behind")
     {
@@ -6609,6 +6669,49 @@ TEST_CASE("live DJ strip response and effect isolation at the engine block size"
             CHECK(std::ranges::all_of(l, [](float v) { return v == 0; }));
             CHECK(std::ranges::all_of(r, [](float v) { return v == 0; }));
         }
+    }
+    SECTION("full trim cut silences stored audio and cannot resurrect it on pickup")
+    {
+        const bool roll = GENERATE(false, true);
+        const bool immediate = GENERATE(false, true);
+        c.strip[0].color = roll ? 0.0f : -0.75f;
+        c.color = Dj::Color::Dub;
+        c.beat = Dj::Beat::Roll;
+        c.on = roll;
+        c.target = 0;
+        c.division = 0;
+        c.depth = 1;
+        dj.publish(c);
+        const auto render = [&](float sample) {
+            std::fill_n(l, n, sample);
+            std::fill_n(r, n, -sample);
+            REQUIRE(block());
+            dj.process(0, l, r);
+            float peak = 0;
+            for (int i = 0; i < n; ++i)
+                peak = std::max({peak, std::abs(l[i]), std::abs(r[i])});
+            return peak;
+        };
+        for (int i = 0; i < 220; ++i)
+            render(0.25f);
+        REQUIRE(render(0.25f) > 0.1f);
+        c.strip[0].trim = -1;
+        dj.publish(c);
+        CHECK(render(0.25f) > 0.1f); // fade over one block
+        CHECK(l[n - 1] == 0);
+        CHECK(r[n - 1] == 0);
+        if (! immediate)
+        {
+            CHECK(render(0.25f) == 0);
+            CHECK(dj.liveTracks() == 0);
+        }
+        c.strip[0].trim = 0;
+        dj.publish(c);
+        float leaked = 0;
+        for (int i = 0; i < 220; ++i)
+            leaked = std::max(leaked, render(0));
+        CHECK(leaked == 0);
+        CHECK(render(0.25f) > 0.1f);
     }
     SECTION("pitch change keeps a playing source audible while the new delay heads fill")
     {

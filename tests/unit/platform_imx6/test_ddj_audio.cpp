@@ -431,6 +431,7 @@ TEST_CASE("DDJ jog worker waits for performance input and replaces transfers on 
     }
     SECTION("live and static packets are interleaved, then MIDI mode stops output")
     {
+        const bool pressure = GENERATE(false, true);
         input[1] = 0x20;
         REQUIRE(::write(pair[1], input.data(), input.size()) == 64);
         REQUIRE(wait([&] { return display->session() != 0; }));
@@ -451,6 +452,24 @@ TEST_CASE("DDJ jog worker waits for performance input and replaces transfers on 
         }
         base::os::sleepForNs(5'000'000);
         CHECK(::read(pair[1], msg.data(), msg.size()) == -1);
+        if (pressure)
+        {
+            // Fill the nonblocking writer before publishing. A short stall must
+            // not tear down graphics or consume a static packet that never went out.
+            std::size_t queued = 0;
+            while (::write(pair[0], msg.data(), msg.size()) == 65)
+                ++queued;
+            REQUIRE(errno == EAGAIN);
+            REQUIRE(queued > 0);
+            for (int n = 0; n < 5; ++n)
+            {
+                display->publish(session, 0, screens[0]);
+                base::os::sleepForNs(1'000'000);
+            }
+            REQUIRE(display->session() == session);
+            for (std::size_t i = 0; i < queued; ++i)
+                REQUIRE(::read(pair[1], msg.data(), msg.size()) == 65);
+        }
         std::array<int, 4> done {};
         const auto all = wait([&] {
             for (int i = 0; i < 4; ++i)

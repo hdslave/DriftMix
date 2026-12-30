@@ -9,6 +9,7 @@
 #include <array>
 #include <bitset>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -112,6 +113,8 @@ private:
     std::array<Lane, base::kDecks> lanes_ {};
     Slider cross_, blend_;
     int pendingCross_ = -1, sentCross_ = -1;
+    std::uint64_t crossPostedAt_ = 0;
+    std::optional<std::uint32_t> crossDrainedAt_;
     int scene_ = -1;
     bool internal_ = false, ddjAudio_ = false;
     EngineHost* engine_;
