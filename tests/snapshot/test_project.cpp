@@ -7,6 +7,9 @@ TEST_CASE("snapshot.project: PROJECT renders its action rows", "[snapshot]")
 {
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("project"));
+    // The page remembers its row for the whole run; the picture has the first one.
+    fx.shell->dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, std::int16_t {-20}}, fx.now += 10);
+    fx.settle();
     const auto d = fx.against("project");
     INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
     CHECK(d.same());

@@ -72,7 +72,7 @@ set_tests_properties("app: app-info note" PROPERTIES LABELS "unit:app" PASS_REGU
 add_test(NAME "app: app-info icon" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info icon" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info icon: sha256 04147ce52bd990413ead44038d79f7c7b01ebeba91fe3232927ccc74bffd2e5b")
+                     "app-info icon: sha256 87cd63d8743baac4cdb4472cb3e955593a012569c45a5f369d28a8c16bab633a")
 
 # UNIVERSAL PROJECT LOADING's table of the other apps' revisions (src/services/universal/upstreams.tsv): its format and
 # rules files only; what changed upstream is tools/universal-drift.py's job, run by hand (it needs the network).
@@ -98,6 +98,7 @@ app_clap_fixture(clap_hold_fixture fixtures/clap/HoldFixture.cpp)
 app_clap_fixture(clap_screen1_fixture fixtures/clap/Screen1Fixture.cpp)
 app_clap_fixture(clap_pad_fixture fixtures/clap/PadFixture.cpp)
 app_clap_fixture(clap_slink_fixture fixtures/clap/SlinkFixture.cpp)
+app_clap_fixture(clap_state_fixture fixtures/clap/StateFixture.cpp)
 app_clap_fixture(clap_crash_fixture fixtures/clap/BadFixture.cpp)
 target_compile_definitions(clap_crash_fixture PRIVATE FIXTURE_CRASH=1)
 app_clap_fixture(clap_hang_fixture fixtures/clap/BadFixture.cpp)
@@ -173,7 +174,7 @@ if(TARGET tests_app AND TARGET clap_probe_tool)
     # app/PluginHost mounts the CLAP test plug-ins through the scanner's probe (an instrument, the effects; the SDK's
     # example synth: remote controls and a screen; the org.sixteen.screen/1 fixture: a knob bank; for the PLUGIN page).
     add_dependencies(tests_app clap_behaviour_fixture clap_effect_fixture sp16_example_synth clap_screen1_fixture
-                     clap_pad_fixture clap_slink_fixture clap_probe_tool)
+                     clap_pad_fixture clap_slink_fixture clap_state_fixture clap_probe_tool)
     target_compile_definitions(tests_app PRIVATE CLAP_PROBE_TOOL="$<TARGET_FILE:clap_probe_tool>"
                                                  CLAP_FIXTURE_DIR="${APP_CLAP_FIXTURE_DIR}")
     target_include_directories(tests_app PRIVATE ${PROJECT_SOURCE_DIR}/sdk/sp16-clap/example)

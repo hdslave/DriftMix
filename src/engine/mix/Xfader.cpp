@@ -1,14 +1,19 @@
 #include "engine/mix/Xfader.h"
 #include "base/Crossfade.h"
+#include "engine/ExchangeBits.h"
+#include "engine/mix/RouterKernels.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <utility>
 
 namespace engine::mix
 {
 namespace
 {
 constexpr float kHalfPi = 1.57079632679f;
+constexpr float kHpFadeStep = 1.0f / static_cast<float>(kXfadeHpFadeBlocks);
 float clamp01(float v) noexcept
 {
     return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
@@ -41,6 +46,18 @@ void Xfader::setGroups(int scene, int pattern, std::uint16_t groupB) noexcept
            [static_cast<std::size_t>(pattern & (base::kPatterns - 1))] = groupB;
 }
 
+void Xfader::exchangeTracks(int scene, int a, int b, bool live) noexcept
+{
+    a &= kTracks - 1;
+    b &= kTracks - 1;
+    for (auto& g : groups_[static_cast<std::size_t>(scene & (base::kScenes - 1))])
+        g = exchangeBits(g, a, b);
+    if (! live || a == b)
+        return;
+    groupB_ = exchangeBits(groupB_, a, b);
+    std::swap(tracks_[static_cast<std::size_t>(a)], tracks_[static_cast<std::size_t>(b)]);
+}
+
 float xfadeResQ(float knob) noexcept
 {
     const float k = std::isfinite(knob) ? std::clamp(knob, 0.0f, 100.0f) : 0.0f;
@@ -50,7 +67,8 @@ float xfadeResQ(float knob) noexcept
 
 void Xfader::updateHp(int group) noexcept
 {
-    hp_[group] = highPass(hpHz_[group], resQ_[group], sampleRate_);
+    if (hpHz_[group] > 0.0f)
+        hp_[group] = highPass(hpHz_[group], resQ_[group], sampleRate_);
 }
 
 Xfader::Biquad Xfader::highPass(float hz, float res, double sampleRate) noexcept
@@ -134,7 +152,7 @@ void Xfader::onField(XfField field, float value) noexcept
     case XfField::Engage:
         engaged_ = engaged_ || value >= 0.5f;
         break;
-    case XfField::Enable: // OFF: untouched (the gains ramp back to 1 over a block), AUTO and the strip stop
+    case XfField::Enable: // OFF: untouched (the gains ramp back to 1, the high-passes fade out), AUTO and the strip stop
         enabled_ = value >= 0.5f;
         if (! enabled_)
         {
@@ -168,12 +186,17 @@ void Xfader::beginBlock(int scene, int pattern, const BlockContext& ctx, double 
                      [static_cast<std::size_t>(pattern & (base::kPatterns - 1))];
     if (auto_)
         advanceAuto(ctx, patternQuarters);
-    // A track that did not sound last block starts at its gain (no ramp from an old one when it comes in).
+    // A track that did not sound last block starts at its gain and in its high-pass (no ramp from an old one, and no old
+    // ringing, when it comes in).
     for (int t = 0; t < base::kDecks; ++t)
     {
         auto& tr = tracks_[static_cast<std::size_t>(t)];
         if (! tr.processed)
+        {
             tr.gain = gain(t);
+            tr.wet = filters(t) ? 1.0f : 0.0f;
+            tr.state = {};
+        }
         tr.processed = false;
     }
 }
@@ -198,7 +221,7 @@ void Xfader::advanceAuto(const BlockContext& ctx, double patternQuarters) noexce
 }
 
 // The first half of a track's block: whether the crossfader touches it at all, and its group's high-pass when that
-// runs (the state cleared when it comes back on: no old ringing).
+// runs or still fades out (the state cleared when it comes back on: no old ringing).
 Xfader::Pass Xfader::begin(std::size_t t) noexcept
 {
     auto& tr = tracks_[t];
@@ -208,15 +231,35 @@ Xfader::Pass Xfader::begin(std::size_t t) noexcept
     const int g = ((groupB_ >> t) & 1u) != 0 ? 1 : 0;
     if (active() && hpHz_[g] > 0.0f)
     {
-        if (! tr.filtering)
-        {
+        if (tr.wet == 0.0f)
             tr.state = {};
-            tr.filtering = true;
-        }
-        return {true, &hp_[g]};
+        tr.group = static_cast<std::uint8_t>(g); // another group's goes on from the state it finds
+        return {true, &hp_[g], std::min(1.0f, tr.wet + kHpFadeStep)};
     }
-    tr.filtering = false;
-    return {true, nullptr};
+    if (tr.wet == 0.0f)
+        return {true, nullptr};
+    return {true, &hp_[tr.group], std::max(0.0f, tr.wet - kHpFadeStep)};
+}
+
+// The high-pass over one track, cross-faded with the dry track while it comes on or goes off.
+void Xfader::filter(const Pass& p, std::size_t t, float* l, float* r) noexcept
+{
+    auto& tr = tracks_[t];
+    if (! fading(p, t))
+    {
+        xfk::vector::highPass(*p.hp, tr.state, l, r, kBlockFrames);
+        return;
+    }
+    alignas(16) float dryL[kBlockFrames], dryR[kBlockFrames];
+    std::memcpy(dryL, l, sizeof dryL);
+    std::memcpy(dryR, r, sizeof dryR);
+    xfk::vector::highPass(*p.hp, tr.state, l, r, kBlockFrames);
+    const float step = (p.wet - tr.wet) / static_cast<float>(kBlockFrames);
+    xfk::vector::ramp(tr.wet, step, l, r, kBlockFrames);
+    xfk::vector::ramp(1.0f - tr.wet, -step, dryL, dryR, kBlockFrames);
+    routing::add(l, dryL, kBlockFrames);
+    routing::add(r, dryR, kBlockFrames);
+    tr.wet = p.wet;
 }
 
 // The second half: the group's gain, ramped from the last block's over this one.
@@ -238,7 +281,7 @@ void Xfader::process(int track, float* l, float* r) noexcept
     if (! p.touched)
         return;
     if (p.hp != nullptr)
-        xfk::vector::highPass(*p.hp, tracks_[t].state, l, r, kBlockFrames);
+        filter(p, t, l, r);
     finish(t, l, r);
 }
 
@@ -246,14 +289,14 @@ void Xfader::processPair(int trackA, float* la, float* ra, int trackB, float* lb
 {
     const auto a = static_cast<std::size_t>(trackA & (kTracks - 1)), b = static_cast<std::size_t>(trackB & (kTracks - 1));
     const Pass pa = begin(a), pb = begin(b);
-    if (pa.hp != nullptr && pb.hp != nullptr && a != b)
+    if (pa.hp != nullptr && pb.hp != nullptr && a != b && ! fading(pa, a) && ! fading(pb, b))
         xfk::vector::highPassPair(*pa.hp, tracks_[a].state, la, ra, *pb.hp, tracks_[b].state, lb, rb, kBlockFrames);
     else
     {
         if (pa.hp != nullptr)
-            xfk::vector::highPass(*pa.hp, tracks_[a].state, la, ra, kBlockFrames);
+            filter(pa, a, la, ra);
         if (pb.hp != nullptr)
-            xfk::vector::highPass(*pb.hp, tracks_[b].state, lb, rb, kBlockFrames);
+            filter(pb, b, lb, rb);
     }
     if (pa.touched)
         finish(a, la, ra);

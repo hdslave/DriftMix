@@ -609,6 +609,22 @@ TEST_CASE("seq.record: the grid of every PAD QUANTIZE unit", "[seq][record]")
     CHECK((q.step == 5 && q.offset48 == -47));
 }
 
+TEST_CASE("seq.record: a partial last interval snaps to the nearer line or the loop start", "[seq][record][timing-correct]")
+{
+    // Five sixteenths end halfway through an eighth. The next pass starts a fresh grid.
+    const auto before = engine::seq::quantizeHit(4.49, 5, 96, 0);
+    CHECK_FALSE(before.wrapped);
+    CHECK(before.step == 4);
+    CHECK(before.offset48 == 0);
+    for (const int grid : {96, 64, 32}) // 1/8, 1/8T, 1/16T
+    {
+        const auto end = engine::seq::quantizeHit(4.9, 5, grid, 0);
+        CHECK(end.wrapped);
+        CHECK(end.step == 0);
+        CHECK(end.offset48 == 0);
+    }
+}
+
 TEST_CASE("seq.record: ERASE held removes the track's triggers as the playhead passes", "[seq][record]")
 {
     Rig r;
@@ -649,6 +665,45 @@ TEST_CASE("seq.record: PAD STARTS SEQ — the first hit while stopped and armed 
     r.run(4);
     for (const auto& h : r.of(NoteKind::On, 2))
         CHECK(h.e.source == NoteSource::Pad); // the two live hits; no sequencer step
+}
+
+TEST_CASE("seq.record: disarming before a corrected hit keeps just the live strike until the next loop",
+          "[seq][record][timing-correct]")
+{
+    const bool own = GENERATE(false, true);
+    const bool wrap = GENERATE(false, true);
+    INFO("own grid " << own << " wrap " << wrap);
+    Rig r;
+    auto p = pattern(16, 0, {}); // lint-ok: steps
+    if (own)
+        p.loops.length[0] = 12;
+    const double loop = own ? 3.0 : 4.0;
+    const double target = wrap ? loop : 1.0;
+    const int step = wrap ? 0 : 4;
+    r.setPattern(0, 0, p);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.seq.setRecordArmed(true);
+    r.clock.play();
+    r.runUntilPpq(target - 0.1); // 50 ms early at 120 BPM
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    REQUIRE(r.hits.size() == 1);
+    CHECK(r.hits.front().frame == r.lastBlockStart);
+    CHECK(r.hits.front().e.source == NoteSource::Pad);
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 1);
+    REQUIRE(rec.front().step == step);
+    CHECK(rec.front().offset48 == 0);
+    r.step({{.pad = 0, .track = 0, .velocity = 0}});
+    p.cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+    r.setPattern(0, 0, p);
+    r.seq.setRecordArmed(false); // playback continues
+    r.runUntilPpq(target + 0.1);
+    CHECK(r.of(NoteKind::On).size() == 1);
+    r.runUntilPpq(target + loop + 0.1);
+    const auto ons = r.of(NoteKind::On);
+    REQUIRE(ons.size() == 2);
+    CHECK(ons.back().e.source == NoteSource::Sequencer);
+    CHECK(ons.back().frame == frameOf(target + loop));
 }
 
 TEST_CASE("seq.record: a stop forgets the hits recorded ahead of their steps, take after take", "[seq][record][idle]")
@@ -1013,6 +1068,96 @@ TEST_CASE("seq.gate: STOP and pause send every pending Off at once; a lone PARAM
     REQUIRE(offs.size() == 1);
     CHECK(offs[0].frame == stopAt);
     CHECK(r.seq.pendingOffs() == 0);
+}
+
+TEST_CASE("seq.gate: pending STOP releases survive an immediate restart without displacing new steps", "[seq][gate]")
+{
+    const int steps = GENERATE(20, 64); // 1/32 steps: 80 and 256 notes held on the four channels
+    const int queued = GENERATE(0, 32);
+    const int bpm = GENERATE(120, 300);
+    Rig r;
+    model::Pattern p;
+    p.length = 16; // lint-ok: steps
+    for (int t = 0; t < base::kDecks; ++t)
+    {
+        p.loops.rate[static_cast<std::size_t>(t)] = model::TrackRate::ThirtySecond;
+        for (int s = 0; s < p.length; ++s)
+            p.cells[t][s].trig = model::Trig::Full;
+        p.cells[t][1].offset = -23; // just under a 1/32 step: the second hit is in block two at 120 BPM, block one at 300
+        r.seq.setGateSteps(0, t, 64.0f); // lint-ok: steps
+    }
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq((steps - 1) * 0.125 + 0.05);
+    const auto firstRun = r.of(NoteKind::On);
+    REQUIRE(firstRun.size() == static_cast<std::size_t>(steps * base::kDecks));
+    r.clock.stop();
+    r.step();
+    REQUIRE(r.of(NoteKind::Off).size() == engine::notes::NoteRouter::kMaxEvents);
+    r.clock.bpm = bpm;
+    r.clock.play();
+    for (int i = 0; i < queued; ++i)
+    {
+        NoteEvent e;
+        e.kind = NoteKind::Expr;
+        REQUIRE(r.router.push(e));
+    }
+    r.run(2);
+    CHECK(r.of(NoteKind::On).size() == firstRun.size() + 2 * base::kDecks);
+    r.run(2); // four blocks have room for 192 old Offs, 32 queued events and both hits on every channel
+    CHECK(r.seq.pendingOffs() == 2 * base::kDecks);
+    const auto offs = r.of(NoteKind::Off);
+    REQUIRE(offs.size() == firstRun.size());
+    std::map<std::int32_t, int> paired;
+    for (const auto& hit : firstRun)
+        ++paired[hit.e.noteId];
+    for (const auto& off : offs)
+    {
+        CHECK(off.e.frame == 0);
+        --paired[off.e.noteId];
+    }
+    for (const auto& [id, balance] : paired)
+        CHECK(balance == 0);
+}
+
+TEST_CASE("seq.gate: repeated STOP and restart keep deferred gates through a track swap and count-in", "[seq][gate]")
+{
+    Rig r;
+    constexpr int capacity = engine::notes::NoteRouter::kMaxEvents;
+    const auto fill = [&] {
+        while (r.router.pending() < capacity)
+        {
+            NoteEvent e;
+            e.kind = NoteKind::Expr;
+            REQUIRE(r.router.push(e));
+        }
+    };
+    r.clock.play();
+    r.step();
+    for (int i = 0; i < 3; ++i)
+    {
+        for (int j = 0; j < capacity; ++j)
+            r.seq.scheduleOff(0, r.router.newNoteId(), 100000, r.router, true);
+        r.clock.stop();
+        fill();
+        r.step(); // no slots to send the old notes
+        r.clock.play();
+        fill();
+        r.step(); // still no slots, start again with the releases pending
+        REQUIRE(r.seq.pendingOffs() == (i + 1) * capacity);
+    }
+    r.seq.exchangeTracks(0, 0, 1, true);
+    r.clock.preCount = true;
+    r.run(3);
+    CHECK(r.seq.pendingOffs() == 0);
+    const auto offs = r.of(NoteKind::Off, 1);
+    REQUIRE(offs.size() == 3 * capacity);
+    std::map<std::int32_t, int> ids;
+    for (const auto& off : offs)
+    {
+        CHECK(off.e.dry);
+        CHECK(++ids[off.e.noteId] == 1);
+    }
 }
 
 TEST_CASE("seq.gate: a full Off heap sends its earliest Off early; every On still gets its Off", "[seq][gate]")

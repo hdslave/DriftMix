@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lay out the editable DriftOS manual with ReportLab."""
+"""Lay out the editable DriftMix manual with ReportLab."""
 from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
@@ -17,10 +17,11 @@ from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph, Table, TableStyle
 
 from cover import cover, tracked, SPECTRUM
-from diagrams import draw_figure
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+PDF = HERE / "DriftMix User Manual.pdf"
+VERSION = re.search(r"^project\(driftmix VERSION (\S+)", (ROOT / "CMakeLists.txt").read_text(), re.M)[1]
 FONTS = ROOT / "resources/fonts"
 for name, variant in [("Inter", "Regular"), ("InterBold", "SemiBold"),
                       ("InterLight", "Light"), ("InterMedium", "Medium")]:
@@ -39,7 +40,6 @@ ACCENTS = list(map(HexColor, (
     "#AF3826", "#AF4516", "#995116", "#826216", "#477026", "#136E54", "#006E73",
     "#00638A", "#2559A4", "#5246A3", "#774398", "#973876", "#A33151",
 )))
-REVISION = (HERE / "REVISION").read_text().strip()
 source = (HERE / "Manual.md").read_text()
 pages, chapters = [], defaultdict(list)
 for section in re.split(r"(?m)^# ", source)[1:]:
@@ -68,8 +68,6 @@ if len(titles) != len(pages):
 
 toc_for = {ch: i//2 for i, column in enumerate(contents) for ch in column}
 photo_ids = {slug: i+1 for i, slug in enumerate(s for _, _, s, c in pages if "![" in c)}
-if len(contents) != 4:
-    raise ValueError("Check the chapter split before printing the contents")
 
 
 def style(size, leading, *, font="Inter", color=TEXT):
@@ -123,7 +121,7 @@ def sheet(canvas, page, chapter=None):
         canvas.roundRect(M+4.6*(i%4), 747+4.6*(i//4), 3.5, 3.5, .72, fill=1, stroke=0)
     name = f"{n:02d}   /   {chapter.upper()}" if n else "TORAIZ SP-16"
     tracked(canvas, M+28, 752, name, "InterBold", 9.6, .55, accent if n else INK)
-    tracked(canvas, RIGHT, 752, "DriftOS   /   User Manual", "InterMedium", 9.5, .12, MUTED, True)
+    tracked(canvas, RIGHT, 752, "DriftMix   /   User Manual", "InterMedium", 9.5, .12, MUTED, True)
     link(canvas, "cover", RIGHT-126, 745, 126, 22)
     rule(canvas, M, 735, BODY)
     rule(canvas, M, 52, BODY)
@@ -152,14 +150,6 @@ def toc(c):
         c.addOutlineEntry(f"Contents  /  {number+1}", f"contents{number}")
         sheet(c, number+2)
         text(c, "Contents", M-2, 680, "InterBold", 37)
-        tracked(c, RIGHT-171, 687, "CHAPTERS", "Mono", 9.7, .28, MUTED, True)
-        for i, label in enumerate(["01 to 06", "07 to 13"]):
-            x = RIGHT-155+i*84
-            text(c, label, x+5, 686, "InterBold" if i == number else "Inter", 11.5,
-                 LINK if i == number else MUTED)
-            if i == number:
-                rule(c, x, 678, 62, LINK, 1.5)
-            link(c, f"contents{i}", x, 674, 70, 28)
         width = (BODY-28)/2
         for col, group in enumerate(contents[number*2:number*2+2]):
             x, y = M+col*(width+28), 634
@@ -230,8 +220,6 @@ def sequence(content):
         elif block.startswith("!["):
             caption, filename = re.fullmatch(r"!\[(.*)\]\((.*)\)", block).groups()
             yield "photo", (caption, filename)
-        elif block.startswith("@"):
-            yield "diagram", block[1:]
         elif re.match(r"1\. ", block):
             for line in block.splitlines():
                 yield "step", line.split(". ", 1)
@@ -260,27 +248,18 @@ SPECS = (
 )
 
 
-def plugin_rows():
-    names = {"Anvil":"Percussion synth", "Cortex Filter":"Stereo filter effect", "Echelon":"Synth and sequencer",
-             "Fonic":"Monophonic drum synth", "Foundry":"808, 909 and 606 drum machine",
-             "Kerf":"Monophonic subtractive synth",
-             "Machine":"Multi-engine synthesizer and kit", "Mist":"Eight-voice Super Saw", "MoonBass":"Kick synth",
-             "Mystik":"Hand percussion",
-             "Nexus":"Macro oscillator synth", "Reverie":"Pad and chord synth", "Slink":"Acid bass and sequencer",
-             "Zilla":"Vocal harmony and vocoder"}
-    roster = (ROOT/"tools/bundled-plugins.tsv").read_text().splitlines()
-    return [["Plug-in", "Version", "Sound"]] + [
-        [name, ver, names[name]] for name, ver, *_ in
-        (line.split("\t") for line in roster if line and not line.startswith("#"))]
+# The first cell of a table's heading row.
+HEADINGS = {"On the screen", "To do this", "Control", "Key", "Mode", "Knob", "Place", "Badge on HOME", "Outputs", "Choice",
+            "In the list", "From 8A, try", "Folder on the stick", "Source", "Message", "Switch", "Channels", "Page", "Setting",
+            "Press", "What you notice", "Word"}
 
 
 def make_table(rows, slug, spec):
-    label_widths = {"keys": 193, "silent": 171, "timefx": 134, "audioprefs": 155,
-                    "glossary": 134, "platform": 140, "utility": 104, "midifx": 92,
-                    "offset": 106, "types": 103, "pads": 85, "chance": 83, "locks": 84}
+    label_widths = {"keys": 226, "trouble": 176, "key": 176, "linkcue": 196, "linksend": 196, "files": 226,
+                    "load": 184, "start": 170, "strip": 172, "line": 134, "xfader": 134, "analyse": 80, "sort": 92}
     first = label_widths.get(slug, 125)
-    widths = [first, BODY-first] if len(rows[0]) == 2 else [106, 109, BODY-215]
-    header = slug in {"keys", "bundle"}
+    widths = [first, BODY-first] if len(rows[0]) == 2 else [92, 206, BODY-298]
+    header = rows[0][0].find("**") < 0 and rows[0][0] in HEADINGS
     if any(len(row) != len(widths) for row in rows):
         raise ValueError("Mismatched table cells on " + slug)
     size = spec.table
@@ -344,18 +323,6 @@ def photo(canvas, value, slug, inline_caption, y, draw):
 def block(canvas, kind, value, y, slug, spec, accent, inline_caption, draw):
     if kind == "photo":
         return photo(canvas, value, slug, inline_caption, y, draw)
-    if kind == "diagram" and value == "booticon":
-        if draw:
-            canvas.drawImage(ImageReader(str(ROOT/"resources/icons/app-icon.png")), M, y-66, 66, 66)
-            text(canvas, "DriftOS in the boot menu", M+82, y-22, "InterBold", 13)
-            text(canvas, "Look for the red D when you insert the USB stick.", M+82, y-43, "Inter", 11.6, MUTED)
-        return 66
-    if kind == "diagram" and value == "bundle":
-        kind, value = "table", plugin_rows()
-    if kind == "diagram":
-        if draw:
-            draw_figure(canvas, value, M, y-116, BODY, 116)
-        return 116
     if kind == "table":
         table = make_table(value, slug, spec)
         _, height = table.wrap(BODY, H)
@@ -409,7 +376,7 @@ def layout(canvas, slug, blocks, spec, accent, inline_caption, draw=False):
 
 
 def render(canvas):
-    cover(canvas, REVISION)
+    cover(canvas, VERSION)
     toc(canvas)
     last_chapter = None
     for chapter, title, slug, content in pages:
@@ -429,7 +396,7 @@ def render(canvas):
         if slug in ("indexam", "indexnz"):
             index(canvas, slug, blocks[0][1])
         else:
-            if blocks[0][0] == "text" and slug != "platform":
+            if blocks[0][0] == "text":
                 blocks[0] = ("lead", blocks[0][1])
             choices = [(i, True) for i in range(len(SPECS))]
             if slug in photo_ids:
@@ -447,13 +414,12 @@ def render(canvas):
 
 
 if __name__ == "__main__":
-    output = sys.argv[1] if len(sys.argv) > 1 else str(ROOT/"deliverables/manual/DriftOS User Manual.pdf")
-    Path(output).parent.mkdir(parents=True, exist_ok=True)
+    output = sys.argv[1] if len(sys.argv) > 1 else str(PDF)
     pdf = Canvas(output, pagesize=(W,H), pageCompression=1, invariant=True)
-    pdf.setTitle("DriftOS User Manual")
-    pdf.setCreator("DriftOS manual layout")
-    pdf.setAuthor("DriftOS documentation")
-    pdf.setSubject("DriftOS 0.0.7 release " + REVISION)
+    pdf.setTitle("DriftMix User Manual")
+    pdf.setCreator("DriftMix manual layout")
+    pdf.setAuthor("DriftMix documentation")
+    pdf.setSubject("DriftMix " + VERSION)
     render(pdf)
     pdf.save()
     print(f"{len(pages)} topics, {toc_pages} contents pages")

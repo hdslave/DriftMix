@@ -123,7 +123,7 @@ std::string_view take(std::string_view& s, char delimiter)
 Bank scaleBank(const char* title, int tonic, std::array<int, 7> scale, int firstVoices = 3)
 {
     const auto note = [&](int degree) { return tonic + scale[degree % 7] + 12 * (degree / 7); };
-    Bank bank{title, "DriftOS - Scales", {}};
+    Bank bank{title, "DriftMix - Scales", {}};
     for (int voices = firstVoices; voices <= 4; ++voices)
         for (int i = 0; i < 8; ++i)
         {
@@ -139,7 +139,7 @@ Bank scaleBank(const char* title, int tonic, std::array<int, 7> scale, int first
 std::vector<Bank> factoryBanks()
 {
     auto first = scaleBank("First light", 48, {0, 2, 4, 5, 7, 9, 11}, 4);
-    first.category = "DriftOS";
+    first.category = "DriftMix";
     std::vector<Bank> banks;
     banks.push_back(std::move(first));
     banks.push_back(scaleBank("G major", 43, {0, 2, 4, 5, 7, 9, 11}));
@@ -151,22 +151,22 @@ std::vector<Bank> factoryBanks()
     banks.push_back(scaleBank("E Locrian", 52, {0, 1, 3, 5, 6, 8, 10}));
 
     // Progressions use the lower eight pads, leaving the upper rows for kept voicings.
-    banks.push_back({"Velvet", "DriftOS - Soul",
+    banks.push_back({"Velvet", "DriftMix - Soul",
                      {{{48, 55, 59, 62, 64}, 0, {}}, {{47, 54, 57, 62, 66}, 11, {}},
                       {{40, 52, 56, 59, 62}, 4, {}}, {{45, 52, 55, 59, 60}, 9, {}},
                       {{41, 48, 52, 55, 57}, 5, {}}, {{40, 47, 50, 54, 55}, 4, {}},
                       {{38, 45, 48, 52, 53}, 2, {}}, {{43, 50, 53, 59, 64}, 7, {}}}});
-    banks.push_back({"Afterglow", "DriftOS - House",
+    banks.push_back({"Afterglow", "DriftMix - House",
                      {{{41, 48, 51, 56, 60}, 5, {}}, {{44, 51, 55, 60, 63}, 8, {}},
                       {{46, 53, 56, 60, 61}, 10, {}}, {{48, 55, 58, 62, 63}, 0, {}},
                       {{49, 56, 60, 63, 65}, 1, {}}, {{51, 58, 61, 65, 67}, 3, {}},
                       {{43, 49, 53, 58}, 7, {}}, {{48, 55, 58, 64}, 0, {}}}});
-    banks.push_back({"Suspended", "DriftOS - Ambient",
+    banks.push_back({"Suspended", "DriftMix - Ambient",
                      {{{50, 57, 64, 69}, 2, {}}, {{48, 55, 62, 67}, 0, {}},
                       {{43, 50, 57, 62}, 7, {}}, {{45, 52, 59, 64}, 9, {}},
                       {{50, 57, 62, 67}, 2, {}}, {{48, 55, 60, 65}, 0, {}},
                       {{43, 50, 55, 60}, 7, {}}, {{45, 52, 57, 62}, 9, {}}}});
-    banks.push_back({"Turnaround", "DriftOS - Blues",
+    banks.push_back({"Turnaround", "DriftMix - Blues",
                      {{{48, 52, 55, 58}, 0, {}}, {{41, 48, 51, 57}, 5, {}},
                       {{48, 52, 55, 58, 62}, 0, {}}, {{42, 48, 51, 57}, 6, {}},
                       {{43, 48, 52, 58}, 0, {}}, {{45, 49, 52, 55}, 9, {}},

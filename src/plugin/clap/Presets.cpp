@@ -93,7 +93,7 @@ clap_preset_discovery_indexer_t indexer(Crawl& c)
 {
     clap_preset_discovery_indexer_t ix {};
     ix.clap_version = CLAP_VERSION;
-    ix.name = "DriftOS";
+    ix.name = "DriftMix";
     ix.vendor = "hdslave";
     ix.url = "";
     ix.version = "2";

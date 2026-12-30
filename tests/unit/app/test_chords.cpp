@@ -191,8 +191,8 @@ TEST_CASE("Chord set browser groups Reverie pads and scrolls by touch", "[app][c
     frame();
     auto* list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
     REQUIRE(list);
-    CHECK(list->rowCount() == 293); // 12 DriftOS sets, 272 Reverie sets, 9 section headers
-    CHECK(drew("DriftOS"));
+    CHECK(list->rowCount() == 293); // 12 DriftMix sets, 272 Reverie sets, 9 section headers
+    CHECK(drew("DriftMix"));
     host.control({Press, Shift}, now++);
     host.control({Turn, Selector, 6}, now++);
     frame();
