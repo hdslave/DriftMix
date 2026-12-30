@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as d:
         for rel in ["AppRun", "driftmix.desktop", "driftmix.png", "usr/bin/driftmix",
                     "usr/share/applications/driftmix.desktop", "usr/share/icons/hicolor/512x512/apps/driftmix.png",
                     "usr/share/driftmix/resources/atlas", "usr/share/driftmix/resources/controllers",
-                    "usr/share/driftos/resources/film/driftos-boot.film",
+                    "usr/share/driftmix/resources/film/driftos-boot.film",
                     "usr/share/doc/driftmix/LICENSE", "usr/share/doc/driftmix/LICENSING.md",
                     "usr/share/doc/driftmix/THIRD_PARTY.md", "usr/share/doc/driftmix/CLAP-LICENSE.txt",
                     "usr/share/doc/driftmix/ZLIB-LICENSE.txt", "usr/share/doc/driftmix/FDLIBM-LICENSE.txt",
