@@ -1807,6 +1807,8 @@ TEST_CASE("Frame area: SAVE AS asks before replacing a same-named internal proje
     gui::TextMeasure measure;
     const gui::tokens::Palette palette {};
     gui::UiContext context {palette, measure, 0.0, focus};
+    // The page remembers its row for the whole run, and a test before this one may have left another: go to the first.
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, -20}, context));
     REQUIRE(body->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 3}, context));
     REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, context));
     REQUIRE(host.dialog.title == "SAVE AS");

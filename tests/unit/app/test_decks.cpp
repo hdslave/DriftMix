@@ -252,7 +252,10 @@ struct Rig
     }
     template <typename Done> bool wait(Done done)
     {
-        for (int i = 0; i < 3000; ++i)
+        // The song reader rests between its pieces of work, for as long on a fast computer as on a slow one, while the
+        // turns of this loop get shorter: turns alone gave up on two songs of 10 s.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        for (int i = 0; i < 3000 || std::chrono::steady_clock::now() < until; ++i)
         {
             samples.workers().drain();
             run(1);
