@@ -6409,9 +6409,9 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
             const float gain = -1.0f - static_cast<float>(t);
             const std::array<float, 3> expected {gain, gain, gain};
             CHECK(rig.engine.engine().mixer().strip(0, t).eq == expected);
-            CHECK(rig.track(0, t).eqLow == gain);
-            CHECK(rig.track(0, t).eqMid == gain);
-            CHECK(rig.track(0, t).eqHigh == gain);
+            CHECK(rig.track(0, t).eqLow == static_cast<double>(gain));
+            CHECK(rig.track(0, t).eqMid == static_cast<double>(gain));
+            CHECK(rig.track(0, t).eqHigh == static_cast<double>(gain));
         }
     for (int c = 0; c < 4; ++c)
     {
