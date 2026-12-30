@@ -328,6 +328,10 @@ TEST_CASE("app: REC never writes a slice played under a finger", "[slice-sound][
     r.press(hal::Control::Pad3); // the pad is recorded
     frames(8);
     CHECK(triggers() == 1);
+    frames(24); // some steps later
+    r.press(hal::Control::Pad9); // and one of the twelve without a channel
+    frames(8);
+    CHECK(triggers() == 2);
 }
 
 TEST_CASE("app: a slice copied to a pad says so, and what is left to do", "[slice-sound][chop]")

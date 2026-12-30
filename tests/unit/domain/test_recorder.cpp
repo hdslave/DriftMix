@@ -1545,16 +1545,16 @@ TEST_CASE("end to end: a step entered after a SCALE pad holds what REC stores fo
         TrackType type;
         std::array<int, 3> notes; // NOTE, NOTE2, NOTE3
         int scale, area, degrees, root, transpose;
-        int recorded; // of the four performance pads
+        int recorded; // of the sixteen pads
     };
     constexpr int kDrums = model::scales::kDrumMap, kFoundry = -1;
     const auto c = GENERATE_COPY(values<Case>({
-        {"SAMPLE", TrackType::Sample, {60, 0, 0}, 2, -1, 0, 3, 5, 4},
-        {"PLUGIN chromatic", TrackType::Plugin, {60, 0, 0}, 0, 0, 0, 60, 0, 4},
+        {"SAMPLE", TrackType::Sample, {60, 0, 0}, 2, -1, 0, 3, 5, 16},
+        {"PLUGIN chromatic", TrackType::Plugin, {60, 0, 0}, 0, 0, 0, 60, 0, 16},
         {"PLUGIN past the notes a step holds", TrackType::Plugin, {48, 0, 0}, 0, 1, 7, 90, -5, 2}, // 118–119, then none
-        {"PLUGIN DRUM MAP", TrackType::Plugin, {60, 4, 7}, kDrums, 0, 0, 60, 0, 3}, // pad 3 is OFF
-        {"PLUGIN with a chord", TrackType::Plugin, {57, 3, 7}, 5, -1, 2, 62, 7, 4},
-        {"Foundry", TrackType::Plugin, {60, 0, 0}, kFoundry, 0, 0, 36, 0, 4},
+        {"PLUGIN DRUM MAP", TrackType::Plugin, {60, 4, 7}, kDrums, 0, 0, 60, 0, 15}, // pad 3 is OFF
+        {"PLUGIN with a chord", TrackType::Plugin, {57, 3, 7}, 5, -1, 2, 62, 7, 16},
+        {"Foundry", TrackType::Plugin, {60, 0, 0}, kFoundry, 0, 0, 36, 0, 16},
     }));
     CAPTURE(c.name);
     constexpr int kTrack = 3;
@@ -1596,7 +1596,7 @@ TEST_CASE("end to end: a step entered after a SCALE pad holds what REC stores fo
 
     const domain::TrackPattern at {0, 0, kTrack};
     int recorded = 0;
-    for (int pad = 0; pad < base::kDecks; ++pad)
+    for (int pad = 0; pad < base::kPads; ++pad)
     {
         CAPTURE(pad);
         const auto pitch = domain::scalePadSemitones(image, pad);

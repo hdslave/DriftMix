@@ -334,12 +334,6 @@ TEST_CASE("app: BROWSE installs a playable loop grid and keeps cuts only for the
     {
         CAPTURE(pad);
         CHECK(slices->starts[static_cast<std::size_t>(pad)] == pad * 88200 / base::kPads);
-        if (! base::deckIndex(pad))
-        {
-            REQUIRE(bridge.postNote({.pad = static_cast<std::int8_t>(pad), .velocity = 127}));
-            CHECK(rig.run(8) < 1e-6f);
-            continue;
-        }
         REQUIRE(bridge.postNote({.pad = static_cast<std::int8_t>(pad), .velocity = 127}));
         CHECK(rig.run(8) > 0.01f);
         CHECK(rig.engine.engine().sources().sample(0).playingSlice() == pad);
