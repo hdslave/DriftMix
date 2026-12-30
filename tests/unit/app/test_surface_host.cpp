@@ -86,6 +86,11 @@ struct Rig
     }
     std::string_view screen() { return gui.shell().current().id; }
     bool frame() { return gui.surface().frame(now, nullptr); }
+    void eightBars()
+    {
+        gui.shell().values().set("seq.barMode", 0, 1);
+        frame();
+    }
 };
 } // namespace
 
@@ -821,6 +826,7 @@ TEST_CASE("surface in the app: GENERATE and STEP accept consecutive panel edits 
 TEST_CASE("surface in the app: eight-bar selection follows playback and shares step-lock targets with SEQUENCE")
 {
     Rig r;
+    r.eightBars();
     r.bus.replaceProject(model::newSamplerProject());
     r.shiftTap(Control::Pattern);
     r.shiftTap(Control::Bar4);
@@ -889,6 +895,7 @@ TEST_CASE("surface in the app: eight-bar selection follows playback and shares s
 TEST_CASE("surface in the app: Follow stays on the audible bar through wrap and redraws on external STOP")
 {
     Rig r;
+    r.eightBars();
     REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, 128));
     auto& state = r.gui.shell().state();
     r.frame();
@@ -929,6 +936,7 @@ TEST_CASE("surface in the app: Sequence Follow overrides either bar mode", "[seq
 {
     const auto mode = GENERATE(model::BarMode::Four, model::BarMode::Eight);
     Rig r;
+    r.eightBars();
     auto& surface = r.gui.surface();
     auto& shell = r.gui.shell();
     auto& values = shell.values();
@@ -984,6 +992,7 @@ TEST_CASE("surface in the app: Sequence Follow waits for physical and touch step
 {
     const auto mode = GENERATE(model::BarMode::Four, model::BarMode::Eight);
     Rig r;
+    r.eightBars();
     r.bus.replaceProject(model::newSamplerProject());
     auto& surface = r.gui.surface();
     auto& shell = r.gui.shell();
@@ -1042,6 +1051,7 @@ TEST_CASE("surface in the app: switching tracks cancels a SEQUENCE touch and res
 {
     const bool longPress = GENERATE(false, true);
     Rig r;
+    r.gui.shell().values().set(base::BarSelection::kFollowSetting, 0, static_cast<float>(base::SequenceFollow::On));
     auto& shell = r.gui.shell();
     auto& state = shell.state();
     auto& surface = r.gui.surface();
@@ -1110,6 +1120,7 @@ TEST_CASE("surface in the app: an idle SEQUENCE touch reaches long-press and a p
 TEST_CASE("surface in the app: BAR still selects an edit page while PATTERN takes the step keys")
 {
     Rig r;
+    r.eightBars();
     REQUIRE(r.gui.surface().router().performer().setPatternLength(0, 0, 128));
     auto& shell = r.gui.shell();
     REQUIRE(shell.open("track.sequence"));
@@ -1912,20 +1923,14 @@ TEST_CASE("surface in the app: REC INTO OFF LANE is TURN ON by default and LEAVE
     CHECK(r.gui.surface().recorder().offLaneTurnsOn());
 }
 
-TEST_CASE("surface in the app: BAR MODE is 8 BARS by default and 4 BARS from UTILITY", "[bar-mode]")
+TEST_CASE("surface in the app: BAR MODE starts at four bars and allows eight", "[bar-mode]")
 {
     Rig r;
     auto& values = r.gui.shell().values();
-    CHECK(values.get("seq.barMode", 0) == 1); // 8 BARS
+    CHECK(values.get("seq.barMode", 0) == 0);
     r.frame();
     auto& perf = r.gui.surface().performer();
-    CHECK(perf.barMode() == model::BarMode::Eight);
-    CHECK(r.gui.surface().recorder().maxPatternSteps() == base::kStepsPerPattern);
     REQUIRE(perf.setPatternLength(0, 0, base::kStepsPerPattern));
-
-    values.set("seq.barMode", 0, 0); // 4 BARS
-    r.now += 2000;
-    r.frame();
     CHECK(perf.barMode() == model::BarMode::Four);
     CHECK(r.gui.surface().recorder().maxPatternSteps() == 64);
     CHECK(perf.patternLength(0, 0) == 64);
@@ -1937,6 +1942,9 @@ TEST_CASE("surface in the app: BAR MODE is 8 BARS by default and 4 BARS from UTI
     r.now += 2000;
     r.frame();
     CHECK(perf.barMode() == model::BarMode::Eight);
+    CHECK(r.gui.surface().recorder().maxPatternSteps() == base::kStepsPerPattern);
+    CHECK(perf.patternLength(0, 0) == 64);
+    REQUIRE(perf.setPatternLength(0, 0, base::kStepsPerPattern));
     CHECK(perf.patternLength(0, 0) == base::kStepsPerPattern);
     r.shiftTap(Control::Bar2); // bar 6
     CHECK(r.gui.shell().state().bars.shown() == 5);
@@ -1945,6 +1953,7 @@ TEST_CASE("surface in the app: BAR MODE is 8 BARS by default and 4 BARS from UTI
 TEST_CASE("surface in the app: the header's bar counter follows LENGTH, the audible bar and BAR MODE", "[bar-counter]")
 {
     Rig r;
+    r.eightBars();
     auto& state = r.gui.shell().state();
     auto& perf = r.gui.surface().performer();
     r.frame();

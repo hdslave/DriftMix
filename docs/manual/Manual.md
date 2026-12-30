@@ -572,11 +572,15 @@ DriftMix can follow MIDI clock and send its own. Each part has its own switch in
 
 The sequencer starts with the first synced deck, at that song's bar and beat. It stops when the last deck stops. **SHIFT + PLAY** and **SHIFT + STOP** work it by hand.
 
+### Count four or eight bars
+
+DriftMix starts in **4 BARS**. The four blue markers under **BPM / CLOCK** and the blue BAR keys count bars 1–4, then repeat.
+
+Choose **8 BARS** in **DJ SETTINGS > DECKS > MIDI SEQUENCER > BAR MODE**. DriftMix remembers your choice. Switching back to four keeps the steps in bars 5–8.
+
 ### Pump one deck from another
 
 Put steps on deck 1. Load **Ducker** in deck 2's chain and choose deck 1 as its source. Leave **STEP OUT** off.
-
-The strip under **BPM / CLOCK** counts bars. **BAR MODE** in **DJ SETTINGS > DECKS** switches it between 4 and 8 bars.
 
 ## DriftNet {driftnet}
 

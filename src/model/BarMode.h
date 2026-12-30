@@ -1,8 +1,6 @@
-// BAR MODE (UTILITY › PLAYBACK › SEQUENCE, seq.barMode, a machine preference, not saved with the project):
-//
-//   8 BARS  (the default) a pattern runs for up to 128 steps; SHIFT + BAR reaches bars 5–8.
-//   4 BARS  works as stock: every pattern plays, shows and edits at most its first 64 steps, and the panel and the
-//           screens show no bars 5–8. A longer LENGTH stays stored with its steps, and comes back in 8 BARS.
+// BAR MODE (DJ SETTINGS › DECKS › MIDI SEQUENCER, seq.barMode) is a machine preference.
+// DriftMix defaults to 4 BARS. It plays, shows and edits the first 64 steps at most.
+// In 8 BARS, SHIFT + BAR reaches bars 5–8 again, including their stored steps and length.
 //
 // Everything that plays or shows a pattern reads its length through playedSteps(); only an edit of LENGTH writes the
 // stored one.
@@ -18,7 +16,7 @@ namespace model
 {
 enum class BarMode : std::uint8_t { Four, Eight }; // seq.barMode 0 / 1
 
-inline constexpr BarMode kDefaultBarMode = BarMode::Eight;
+inline constexpr BarMode kDefaultBarMode = BarMode::Four;
 
 constexpr BarMode barModeOf(int setting) noexcept
 {

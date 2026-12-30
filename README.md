@@ -379,7 +379,7 @@ For live qualification on an SP-16, compare the same four-song set with diagnost
 
 ## Sync and MIDI
 
-The strip under **BPM / CLOCK** shows the current bar of the deck clock. Choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → BAR MODE**. **4 BARS** uses four blue markers and the blue BAR keys. **8 BARS** uses the green position lamps for bars 1–4 and the blue keys for 5–8. At reduced panel brightness only the current lamp lights. Pattern and length editing retain their own lamp feedback. The clock keeps counting through deck loops and while the sequencer is stopped.
+DriftMix defaults to **4 BARS**. The four blue markers under **BPM / CLOCK** and the blue BAR keys count bars 1–4, then start again. To use all eight bars, choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → BAR MODE → 8 BARS**. The green position lamps then show bars 1–4 and the blue keys show bars 5–8. DriftMix remembers your choice. Switching to four bars keeps steps 65–128 stored for when you switch back. At reduced panel brightness only the current lamp lights. Pattern and length editing retain their own lamp feedback. The clock keeps counting through deck loops and while the sequencer is stopped.
 
 With **INTERNAL** selected, start any deck with **SYNC** on and a beat grid. The MIDI sequencer starts at that song’s bar, beat and fraction of a beat, keeping the project BPM. Starting another deck or wrapping a loop keeps the count going. Pausing or stopping the last playing deck stops the sequencer and lets the next synced deck lead. Holding **CUE** alone leaves it stopped. A manually started sequencer or an external clock keeps control.
 

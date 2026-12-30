@@ -1,7 +1,7 @@
 // The v2 side of the snapshot comparison: a Shell with every screen, a table ParamSource over the parameter catalogue
 // (catalogue defaults and the default project's pad colours, as v1's fixture read its ParamRegistry defaults) and v1's
 // demo tracks (v1 tests/snapshot/frame/Fixture.h homeTracks), settled with two frames one second apart as v1's capture
-// did. The reference frames use DARK, so the fixture selects DARK unless a test asks for the app's default.
+// did. The reference frames use DARK and 8 BARS. Other fixtures use the app's defaults.
 #pragma once
 
 #include "gui/core/Columns.h"
@@ -322,7 +322,10 @@ struct ShellFixture
     explicit ShellFixture(bool darkReference = true)
     {
         if (darkReference)
-            values.set("ui.theme", 0, 0); // a saved DARK: the reference frames' palette
+        {
+            values.set("ui.theme", 0, 0);
+            values.set("seq.barMode", 0, 1);
+        }
         gui::screens::registerAll(screens, bodies);
         gui::screens::registerPopups(popups);
         gui::ShellConfig cfg;
@@ -339,6 +342,9 @@ struct ShellFixture
             return it == views.end() ? nullptr : it->second;
         };
         shell = std::make_unique<gui::Shell>(std::move(cfg));
+        // SurfaceHost normally projects BAR MODE into the header. This fixture runs the shell alone.
+        if (darkReference)
+            shell->state().maxBars = base::kBarsPerPattern;
         homeTracks(shell->state());
         settle();
     }

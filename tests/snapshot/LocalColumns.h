@@ -72,6 +72,7 @@ struct LocalFixture
             return it == base.views.end() ? nullptr : it->second;
         };
         shell = std::make_unique<gui::Shell>(std::move(cfg));
+        shell->state().maxBars = base.shell->state().maxBars;
         homeTracks(shell->state());
         settle();
     }

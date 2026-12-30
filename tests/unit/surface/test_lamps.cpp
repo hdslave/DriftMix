@@ -408,6 +408,7 @@ TEST_CASE("lamp frame: PATTERN mode shows the current, pending and recorded patt
 TEST_CASE("lamp frame: eight bar lamps show the edit page, playing bar and LENGTH")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     REQUIRE(r.perf.setPatternLength(0, 0, 96));
     const auto frame = [&](int step, double phase) {
         r.router.setPlayStep(step);
@@ -441,6 +442,7 @@ TEST_CASE("lamp frame: eight bar lamps show the edit page, playing bar and LENGT
 TEST_CASE("lamp frame: BAR MODE 4 BARS lights the stock bar lamps", "[bar-mode]")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     REQUIRE(r.perf.setPatternLength(0, 0, 128)); // made in 8 BARS: four bars are played
     r.perf.setBarMode(model::BarMode::Four);
     const auto frame = [&](int step, double phase) {
