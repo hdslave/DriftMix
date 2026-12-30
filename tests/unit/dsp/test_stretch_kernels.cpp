@@ -597,12 +597,13 @@ TEST_CASE("stretch: in spread mode the output does not depend on when the parts 
         r[static_cast<std::size_t>(i)] = what == 2 ? -x : 0.8f * x + 0.1f * std::sin(0.047f * t);
     }
     for (const int tier : {0, 1})
-        for (const int key : {-12, -5, 1, 7, 12})
+        for (const int key : {-15, -12, -5, 1, 7, 12, 15})
         {
             CAPTURE(tier, key);
             const double ratio = std::exp2(key / 12.0);
-            const auto early = runSpread(l, r, ratio, tier, 90000, false, true);
-            const auto late = runSpread(l, r, ratio, tier, 90000, true, true);
+            const int frames = std::min(90000, static_cast<int>(185000 * ratio)); // of what kIn holds
+            const auto early = runSpread(l, r, ratio, tier, frames, false, true);
+            const auto late = runSpread(l, r, ratio, tier, frames, true, true);
             CHECK(early.fed > late.fed);
             CHECK(std::memcmp(early.l.data(), late.l.data(), late.l.size() * sizeof(float)) == 0);
             CHECK(std::memcmp(early.r.data(), late.r.data(), late.r.size() * sizeof(float)) == 0);
@@ -631,7 +632,7 @@ TEST_CASE("stretch: in spread mode a start plays the input as it comes and goes 
             peak = std::max(peak, std::abs(x[i]));
         return peak;
     };
-    for (const int key : {-12, -7, -1, 1, 7, 12})
+    for (const int key : {-15, -12, -7, -1, 1, 7, 12, 15})
     {
         CAPTURE(key);
         const double ratio = std::exp2(key / 12.0);
@@ -642,7 +643,7 @@ TEST_CASE("stretch: in spread mode a start plays the input as it comes and goes 
         CHECK(steepest(out.r) < 1.15f * steepest(r));
         CHECK(loudest(out.l, 3000) > 0.9f * loudest(l, 0)); // both go on sounding
         CHECK(loudest(out.r, 3000) > 0.9f * loudest(r, 0));
-        CHECK(out.mostFed <= 600); // of 1,540 to 3,080 for the first grain
+        CHECK(out.mostFed <= (key < -12 ? 680 : 600)); // of 1,540 to 3,660 for the first grain
     }
 }
 
@@ -684,7 +685,7 @@ TEST_CASE("stretch: in spread mode a reset() at any part of a grain leaves nothi
         return out;
     };
     for (const bool reference : {false, true})
-        for (const int key : {-12, -7, -3, 3, 4, 7, 12}) // each with its parts at other calls
+        for (const int key : {-15, -12, -7, -3, 3, 4, 7, 12, 15}) // each with its parts at other calls
         {
             const auto ready = [&](dsp::stretch::WsolaStretcher& s) {
                 s.setSpread(true);
@@ -712,14 +713,14 @@ TEST_CASE("stretch: in spread mode a hit in the first hops sounds when the ratio
 {
     std::mt19937 rng(5);
     std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
-    for (const int key : {-12, -5, -2, 2, 5, 12})
+    for (const int key : {-15, -12, -5, -2, 2, 5, 12, 15})
         for (int k = 0; k < 46; ++k)
         {
             const double ratio = std::exp2(key / 12.0);
             const int at = 40 + k / 2 * 97;
             const bool high = k % 2 != 0; // the song starts at the top of a slow swell, which is no hit
             CAPTURE(key, at, high);
-            std::vector<float> l(16000), r(16000);
+            std::vector<float> l(20000), r(20000);
             for (int i = 0; i < static_cast<int>(l.size()); ++i)
             {
                 const auto t = static_cast<float>(i);
@@ -776,7 +777,7 @@ TEST_CASE("stretch: in spread mode reading and the parts of grains are shared ou
     float a[64], b[64];
     float* const to[2] = {a, b};
     for (const bool easy : {false, true})
-        for (const double ratio : {0.5, 0.75, 1.2, 1.5, 2.0})
+        for (const double ratio : {0.4204, 0.5, 0.75, 1.2, 1.5, 2.0, 2.3784})
         {
             CAPTURE(easy, ratio);
             Parts s;

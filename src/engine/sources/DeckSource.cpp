@@ -100,7 +100,7 @@ DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t fra
     shifter_.reset(static_cast<dsp::stretch::GrainStretcher*>(shifter.release()));
     shifter_->setSpread(true);
     shifter_->prepare(base::kEngineRate, kBlockFrames, 2);
-    reach_ = shifter_->geometry().window * 3 + 8 * kBlockFrames; // (at the highest key; and a block's)
+    reach_ = shifter_->geometry().window * 7 / 2 + 8 * kBlockFrames; // (at the highest key; and a block's)
     for (auto& in : shiftIn_)
         in.resize(static_cast<std::size_t>(shifter_->maxInputFrames())); // rt-ok: as above
     pad_->build(::fx::EffectRegistry::builtin());

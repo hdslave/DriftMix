@@ -3244,3 +3244,68 @@ TEST_CASE("DriftMix inactive pads cannot select, trigger or light", "[driftmix]"
     r.tap(Control::Pad4);
     CHECK(r.shell.selected == 3);
 }
+
+TEST_CASE("DriftMix SCALE plays the selected channel from all sixteen pads", "[driftmix]")
+{
+    Rig r;
+    scaleTrack(r, 2, model::TrackType::Plugin);
+    surface::LampFrame lamps;
+    const auto lit = [&](Control pad) {
+        r.router.lamps(lamps, {}, r.now);
+        return lamps[pad].mode != surface::LampMode::Off;
+    };
+    r.tap(Control::PadModeScale);
+    for (int t = 1; t <= base::kPads; ++t)
+    {
+        CAPTURE(t);
+        CHECK(lit(hal::pad(t)));
+        r.tap(hal::pad(t));
+        CHECK(r.playedTracks() == std::vector<int> {2});
+    }
+    CHECK(r.shell.selected == 2);
+
+    // A pad held while the mode changes still ends its note.
+    r.press(Control::Pad9);
+    CHECK(r.playedTracks().size() == 1);
+    r.tap(Control::PadModeScale);
+    REQUIRE(r.router.pads().mode() == PadMode::Play);
+    CHECK_FALSE(lit(Control::Pad9));
+    r.release(Control::Pad9);
+    runBlocks(*r.engine, 1);
+    int ended = 0;
+    for (const auto& n : r.engine->router().blockEvents())
+        ended += n.kind == engine::notes::NoteKind::Off && n.pad == 8 && n.track == 2;
+    CHECK(ended == 1);
+
+    // Held keys turn the pads into channels again, and only four of those exist.
+    for (const bool silent : {false, true})
+        for (const auto key : {Control::PadModeMute, Control::PadModeTrack})
+        {
+            CAPTURE(silent, static_cast<int>(key));
+            r.silent(silent);
+            if (r.router.pads().mode() != PadMode::Scale)
+                r.tap(Control::PadModeScale);
+            REQUIRE(lit(Control::Pad9));
+            r.press(key);
+            r.tap(Control::Pad9);
+            CHECK_FALSE(lit(Control::Pad9));
+            r.release(key);
+            CHECK(r.playedTracks().empty());
+            CHECK(r.shell.selected == 2);
+            for (int t = 0; t < base::kTracks; ++t)
+                CHECK_FALSE(r.track(t).mute);
+        }
+
+    // A screen that takes or shares the pads knows them as channels: it gets no others.
+    if (r.router.pads().mode() != PadMode::Scale)
+        r.tap(Control::PadModeScale);
+    (void) r.playedTracks();
+    const auto forwarded = r.shell.forwarded.size();
+    r.shell.capture = surface::kCapturePads;
+    r.tap(Control::Pad9);
+    CHECK(r.playedTracks().empty());
+    r.shell.capture = surface::kSharePads;
+    r.tap(Control::Pad9);
+    CHECK(r.playedTracks() == std::vector<int> {2});
+    CHECK(r.shell.forwarded.size() == forwarded);
+}

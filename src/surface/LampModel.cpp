@@ -76,7 +76,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     const bool scalePlayback = mode == LampPadMode::Scale && feed.scaleScene == scene && feed.scaleTrack == selected;
     for (int pad = 0; pad < base::kPads; ++pad)
     {
-        if (! base::deckIndex(pad))
+        if (! pads_.live(pad))
         {
             f[hal::pad(pad + 1)] = {};
             continue;

@@ -940,7 +940,7 @@ TEST_CASE("deck: SCALE pads move the pitch and leave the tempo", "[engine][deck]
     (void) player.run(10);
     deck.setPlaying(true);
     (void) player.run(200);
-    for (const int key : {12, 7, -5, -12})
+    for (const int key : {15, 12, 7, -5, -12, -15})
     {
         CAPTURE(key);
         player.pad(DeckPad::Key, key);
@@ -953,9 +953,9 @@ TEST_CASE("deck: SCALE pads move the pitch and leave the tempo", "[engine][deck]
         CHECK(peak(out) > 0.4f);
         CHECK(peak(out) < 0.65f);
     }
-    player.pad(DeckPad::Key, 14); // one octave of it is out of reach: the same note below
+    player.pad(DeckPad::Key, 17); // one octave of it is out of reach: the same note below
     (void) player.run(4);
-    CHECK(deck.state().key == 2);
+    CHECK(deck.state().key == 5);
 
     // Back at 0 it is the song itself again, to the sample.
     player.pad(DeckPad::Key, 0);
@@ -986,7 +986,7 @@ TEST_CASE("deck: with the key moved the song stays at its playhead when the spee
     (void) player.run(10);
     deck.setPlaying(true);
     (void) player.run(20);
-    for (const int key : {5, -7})
+    for (const int key : {5, -7, 15, -15})
     {
         player.pad(DeckPad::Key, key);
         double tempo = 0;
@@ -1127,6 +1127,32 @@ TEST_CASE("deck: SLICE and SCALE pads reach the selected DECK track through the 
         rig.pad(2, 100);
         rig.run(4);
         CHECK(a.deck->state().key != three);
+        // Each of the sixteen pads is a key of its own, and with SHIFT one below.
+        for (const bool shift : {false, true})
+        {
+            router.setShift(shift);
+            for (int pad = 0; pad < base::kPads; ++pad)
+            {
+                CAPTURE(shift, pad);
+                rig.pad(pad, 100);
+                rig.pad(pad, 0);
+                rig.run(4);
+                CHECK(a.deck->state().key == (shift ? -pad : pad));
+            }
+        }
+        router.setShift(false);
+        CHECK(a.deck->state().playing);
+        // Anywhere else pads 5-16 have no channel.
+        for (const auto mode : {engine::notes::PadMode::Play, engine::notes::PadMode::Slice})
+        {
+            router.setPadMode(mode);
+            rig.pad(8, 100);
+            rig.pad(8, 0);
+            rig.run(4);
+            CHECK(a.deck->state().key == -15);
+            CHECK(a.deck->state().playing);
+            CHECK_FALSE(a.deck->nextMark(mark));
+        }
     }
 }
 
@@ -1264,7 +1290,7 @@ TEST_CASE("deck: a synced song that had to wait for its file starts on the beat"
 TEST_CASE("deck: another key asks for no more of the song than it reads", "[engine][deck][key]")
 {
     for (const double tempo : {-30.0, 0.0, 40.0})
-        for (const int key : {-12, 5, 12})
+        for (const int key : {-15, -12, 5, 12, 15})
         {
             CAPTURE(tempo, key);
             Song song(2000000, 44100, tone(200)), whole(2000000, 44100, tone(200));
@@ -1309,7 +1335,7 @@ TEST_CASE("deck: another key asks for no more of the song than it reads", "[engi
 
 TEST_CASE("deck: with the key moved the hand comes and goes without a click", "[engine][deck][scratch][key]")
 {
-    for (const int key : {-7, 3, 12})
+    for (const int key : {-15, -7, 3, 12, 15})
     {
         CAPTURE(key);
         Song song(2000000, 44100, tone(150));
@@ -1349,7 +1375,7 @@ TEST_CASE("deck: another key is heard at once, without a click", "[engine][deck]
     (void) player.run(100);
     const auto steepest = [](int key) { return static_cast<float>(0.5 * 2.0 * kPi * 300.0 / 44100.0 * std::exp2(key / 12.0)); };
     int was = 0;
-    for (const int key : {7, -5, 12, -12, 3, 0, -7})
+    for (const int key : {7, -5, 12, -12, 3, 0, -7, 15, -15})
     {
         CAPTURE(was, key);
         auto all = player.run(3);

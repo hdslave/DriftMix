@@ -47,7 +47,7 @@ PadFeel PadTriggers::feel() const noexcept
 
 void PadTriggers::padHit(base::PadIndex pad, int velocity, std::int64_t timeNs) noexcept
 {
-    if (! pad.valid() || ! base::deckIndex(pad.value()) || silent_.load(std::memory_order_relaxed))
+    if (! pad.valid() || silent_.load(std::memory_order_relaxed))
         return;
     const int v = padVelocity(velocity, feel());
     if (v <= 0)
@@ -65,7 +65,7 @@ void PadTriggers::padHit(base::PadIndex pad, int velocity, std::int64_t timeNs) 
 
 void PadTriggers::padRelease(base::PadIndex pad, std::int64_t) noexcept
 {
-    if (! pad.valid() || ! base::deckIndex(pad.value()))
+    if (! pad.valid())
         return;
     auto& held = held_[static_cast<std::size_t>(pad.value())];
     if (! bridge_.postNote(note(held.valid() ? held : pad, 0)))

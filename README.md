@@ -172,15 +172,15 @@ With **one active DDJ-1000 controller input**, the SP-16 follows the mixer from 
 
 If the controller input disappears, DriftMix returns to **1 · 2 · 3 · 4**. Reconnection restores mixer order. Lift a held pad or screen touch to finish a pending change. Audio selection and jog graphics are independent.
 
-| Mode | Pads 1–4 | With SHIFT |
+| Mode | Pads | With SHIFT |
 | --- | --- | --- |
 | TRACK | Select the channel without triggering or stopping it. | Select the channel. |
 | PLAY | Toggle the matching deck or trigger its instrument or sample. | Pause the deck or stop the note. |
 | MUTE | Toggle mute on that channel. Tap MUTE to stay in this mode or hold MUTE while tapping pads to return to the previous mode on release. | Mute the other mixer channels. Repeat to unmute all four. |
 | SLICE | Store or recall hot cues 1–4 on the selected player. | Clear that cue. |
-| SCALE | Set the selected player's key to 0, +1, +2 or +3 semitones. Pad 1 restores the original pitch. | Set 0, −1, −2 or −3 semitones. |
+| SCALE | All sixteen pads set the selected player's key, one semitone a pad: pad 1 restores the original pitch, pad 2 is +1 and pad 16 is +15. On an instrument or sample they play its scale. | The same downward, 0 to −15 semitones. |
 
-Pitch changes leave playback tempo alone. Choose another player with the numbered keys in the header. The touchscreen gives access to all sixteen hot cue slots. Pads 5–16 stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
+Pitch changes leave playback tempo alone. Choose another player with the numbered keys in the header. The touchscreen gives access to all sixteen hot cue slots. Pads 5–16 work in SCALE. In the other modes they stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
 
 ### Stacked waves
 

@@ -496,7 +496,7 @@ TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layo
     r.router.lamps(f, feed, 100.0);
     CHECK(f[Control::Pad3].mode == LampMode::Flash);
     CHECK(resolve(f[Control::Pad3], 100.0).rgb == lampcolour::white);
-    CHECK(f[Control::Pad9].mode == LampMode::Off); // the next root lies outside the active pads
+    CHECK(f[Control::Pad9].mode == LampMode::On); // the next root, among the pads that only SCALE lights
     CHECK(f[Control::Pad1].mode == LampMode::Dim);
 
     feed.scaleTrack = 1;

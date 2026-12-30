@@ -45,7 +45,7 @@ private:
     engine::bridge::EngineBridge& bridge_;
     std::atomic<bool> mixerLayout_ {false};
     // Reader thread only. A mode or connection change between a hit and lift cannot redirect the lift.
-    std::array<base::PadIndex, base::kDecks> held_ {};
+    std::array<base::PadIndex, base::kPads> held_ {};
     std::atomic<bool> silent_ {false};
     std::atomic<std::uint32_t> feel_ {static_cast<std::uint32_t>(VelocityCurve::Linear) | 100u << 8};
     std::atomic<std::uint64_t> hits_ {0}, dropped_ {0};

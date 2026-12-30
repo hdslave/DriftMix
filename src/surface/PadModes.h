@@ -112,6 +112,11 @@ public:
     {
         return ! muteDown_ && ! latching_ && (mode_ == domain::PadMode::Slice || mode_ == domain::PadMode::Scale);
     }
+    // Pads 1-4 stand for the channels. The other twelve play only in SCALE, where every pad is the selected channel's.
+    bool live(int pad) const noexcept
+    {
+        return base::deckIndex(pad) || (mode_ == domain::PadMode::Scale && padsShowSelected() && ! trackHeld_);
+    }
     double lastTrackHitMs(int track) const noexcept { return lastHit_[static_cast<std::size_t>(track & (base::kTracks - 1))]; }
     double lastPadHitMs(int pad) const noexcept { return lastPadHit_[static_cast<std::size_t>(pad & (base::kPads - 1))]; }
 

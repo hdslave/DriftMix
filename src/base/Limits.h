@@ -8,7 +8,7 @@ namespace base
 {
 inline constexpr int kScenes = 16;            // BM: 16 scenes per project
 inline constexpr int kTracks = 16;            // Serialized scene and DriftNet channel layout.
-inline constexpr int kDecks = 4;              // Only these addresses have song players or pad control.
+inline constexpr int kDecks = 4;              // Only these addresses have song players, and pads of their own.
 inline constexpr int kLineTrack = kDecks; // zero-based fifth strip, stereo input only
 inline constexpr int kLineDevices = 3;
 inline constexpr unsigned kDeckMask = (1u << kDecks) - 1u;

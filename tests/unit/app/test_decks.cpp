@@ -1788,6 +1788,12 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
     tap(C::Pad3);
     up(C::Shift);
     CHECK(rig.status(1).key == -2);
+    tap(C::Pad16);
+    CHECK(rig.status(1).key == 15);
+    down(C::Shift);
+    tap(C::Pad13);
+    up(C::Shift);
+    CHECK(rig.status(1).key == -12);
     CHECK(rig.status(1).playing);
     CHECK(rig.status(2).key == 0);
     const auto capture = [&](std::string_view id, const char* path) {

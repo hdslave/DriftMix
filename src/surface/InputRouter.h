@@ -143,6 +143,7 @@ private:
     void followScreen(); // the pad modes the current screen asks for (kSliceMode, kNoTrackMode)
     void checkStripMode(double nowMs);
     void endStripMode();
+    bool padReaches(const hal::ControlEvent& e) noexcept;
     void latchShift(hal::ControlEvent e, double nowMs);
     void finishBack(double nowMs);
     bool chord(const Chord& ch, const hal::ControlEvent& e, double nowMs);
@@ -155,6 +156,7 @@ private:
     StepKeys steps_;
     EncoderAccel accel_;
     SurfaceOptions options_ {};
+    std::array<std::uint16_t, 256> scalePads_ {}; // pads 5-16 pressed in SCALE, until release
     std::array<std::uint16_t, 256> capturedPads_ {}; // presses owned by the foreground editor until release
     std::array<std::uint16_t, 256> shellStepKeys_ {}; // step releases follow the shell's presses from the same source
     std::bitset<256> shiftDown_; // physical presses by source, independent of the effective modifier

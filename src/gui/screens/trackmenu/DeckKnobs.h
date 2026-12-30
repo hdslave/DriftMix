@@ -29,7 +29,7 @@ public:
 
 private:
     static constexpr int kTempo = 0, kSeek = 1, kKey = 2;
-    static constexpr int kKeys = 12; // semitones, up and down
+    static constexpr int kKeys = base::kPads - 1; // semitones, up and down, as the SCALE pads
     const DeckView* view() const { return host_ != nullptr ? host_->viewAs<DeckView>(kDeckView) : nullptr; }
 
     ScreenHost* host_;

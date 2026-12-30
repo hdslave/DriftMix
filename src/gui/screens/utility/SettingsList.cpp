@@ -186,7 +186,7 @@ constexpr RowSpec kPadGuide[] = {
     {kInfo, "TRACK", {}, {}, "=SELECT ONLY"},
     {kInfo, "MUTE", {}, {}, "=MUTE CHANNELS 1-4"},
     {kInfo, "SLICE", {}, {}, "=HOT CUES 1-4"},
-    {kInfo, "SCALE", {}, {}, "=0 TO +3 / SHIFT 0 TO -3"},
+    {kInfo, "SCALE", {}, {}, "=0 TO +15 / SHIFT 0 TO -15"},
     {kValue, "TRACK PAD BEHAVIOR", "pads.trackMode"},
 };
 constexpr RowSpec kPadRows[] = {
