@@ -92,7 +92,14 @@ struct DeckView
         none.fill(kNoCue);
         return none;
     }
-    static int colourOf(int hotCue) noexcept { return hotCue + 1; } // the pad colour it has in SLICE, 1 … 16
+    // The PAD COLOR of a hot cue, 1 … 16, on the screen and on its pad. Pads 1–4 are RED, GOLD, SKY BLUE and ORCHID,
+    // which stay apart on dim pads at every brightness and PAD PALETTE but AMBER. The other rows of four on the
+    // screen are spread the same way, and all sixteen differ.
+    static constexpr int colourOf(int hotCue) noexcept
+    {
+        constexpr std::array<int, base::kPads> kColours {1, 5, 11, 14, 2, 6, 9, 12, 3, 7, 10, 15, 4, 8, 13, 16};
+        return kColours[static_cast<std::size_t>(hotCue)];
+    }
     bool ready() const noexcept { return state == State::Ready; }
     int beatOfBar(double at) const noexcept
     {
