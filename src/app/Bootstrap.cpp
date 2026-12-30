@@ -656,6 +656,7 @@ int run(hal::PlatformSettings settings)
         bus, engine->bridge(), samples.workers(), map, [&samples] { return samples.tracks().roots(); },
         [p = plugins.get()](int scene, int track) { return p != nullptr && p->tracks().mounted(scene, track); },
         std::filesystem::path(paths.data) / "System" / "Songs", &samples.scheduler());
+    samples.songCards().index()->setStore(decks->songStore());
 
     // A track exchange moves the two tracks' plug-ins and decks with them (the engine moves their instruments in the
     // same block).
@@ -754,6 +755,12 @@ int run(hal::PlatformSettings settings)
                     if (gui) // it goes first at quit
                         gui->shell().showToast(text);
                 });
+        decks->setNotice(
+            [&gui](const std::string& text)
+            {
+                if (gui)
+                    gui->shell().showToast(text);
+            });
         if (plugins) // why an edit's instrument check refused it, or what it did not restore, from any view or key
             plugins->setNotice(
                 [&gui](const std::string& text)

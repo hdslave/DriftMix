@@ -24,6 +24,8 @@ public:
     explicit SongIndex(std::shared_ptr<const AnalysisLoad> load = {});
     ~SongIndex();
     bool held() const noexcept { return load_ && load_->hold(); }
+    // Where analyze() keeps its results. read() asks here before it listens to a song.
+    void setStore(std::shared_ptr<const decks::SongStore>);
 
     using Cancel = std::function<bool()>;
     base::SongTags read(const std::filesystem::path&, bool analyse, const Cancel& cancelled = {});
@@ -37,6 +39,7 @@ private:
     base::SongTags remember(const std::filesystem::path&, std::filesystem::file_time_type, std::uintmax_t,
                             base::SongTags, bool full);
     std::shared_ptr<const AnalysisLoad> load_;
+    std::shared_ptr<const decks::SongStore> store_; // under mutex_
     std::mutex analysisMutex_;
     struct Analysis;
     std::unique_ptr<Analysis> paused_; // at most one interrupted excerpt, no open file
