@@ -375,7 +375,7 @@ TEST_CASE("EMBER16: every setting that is not used is reported once, and named f
     CHECK(report.toText().find("step word 25") == std::string::npos);
     const auto notices = report.notices();
     REQUIRE(notices.size() == 1);
-    CHECK(notices[0].starts_with("EMBER16 settings that DriftOS does not use: "));
+    CHECK(notices[0].starts_with("EMBER16 settings that DriftMix does not use: "));
     CHECK(notices[0].find(" more.") != std::string::npos);
     CHECK(notices[0].size() < 180);
 

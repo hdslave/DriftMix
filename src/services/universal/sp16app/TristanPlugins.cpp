@@ -222,7 +222,7 @@ void updateTristanPlugins(Node& tree, const model::Project& project, const std::
             set(node, kState, writeBlock(bytes.value()));
         else
             report.add(Severity::Lost, where + "." + std::string(kState), "the plug-in's sound", "as it was in EMBER16",
-                       "DriftOS's own state of the plug-in was not found", Evidence::Observed);
+                       "DriftMix's own state of the plug-in was not found", Evidence::Observed);
     });
 }
 } // namespace services::interop::sp16

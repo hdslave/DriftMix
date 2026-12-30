@@ -1738,7 +1738,7 @@ TEST_CASE("Frame area: the notice of an unsaved import is titled PROJECT NOT SAV
     CHECK(host.message.lines[0].starts_with("Hardcore House is open, but DriftMix could not save its copy: "));
 }
 
-TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that DriftOS does not use", "[stock-project][ember16]")
+TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that DriftMix does not use", "[stock-project][ember16]")
 {
     namespace sp = services::interop::sp16;
     UnsavedRig rig("ember16-notice");
@@ -1773,7 +1773,7 @@ TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that 
     {
         CHECK(host.message.title == "PROJECT IMPORTED");
         REQUIRE(host.message.lines.size() == 1);
-        CHECK(host.message.lines[0] == "EMBER16 settings that DriftOS does not use: Euclid.");
+        CHECK(host.message.lines[0] == "EMBER16 settings that DriftMix does not use: Euclid.");
     }
     else
         CHECK(host.message.title.empty());

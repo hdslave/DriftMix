@@ -407,7 +407,7 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     if (extensions.restored || extensions.noteSteps > 0)
     {
         if (extensions.restored && ! options.settingsNote.empty())
-            im.value().report.add(Severity::Info, "DriftOS settings", "not in the stock file", "restored", options.settingsNote,
+            im.value().report.add(Severity::Info, "DriftMix settings", "not in the stock file", "restored", options.settingsNote,
                                   Evidence::Observed);
         auto rebased = makeProjectSidecar(p, tree.value(), -1, extensions.layout);
         if (! rebased)

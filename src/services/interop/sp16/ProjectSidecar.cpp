@@ -759,9 +759,9 @@ ProjectExtras restoreExtras(const Node& stock, std::span<const std::byte> sideca
         return true;
     };
     const auto left = [&](const char* where) { // nothing of them could be used
-        report.add(Severity::Lost, where, "DriftOS settings", "—", "they belong to an earlier state of the project",
+        report.add(Severity::Lost, where, "DriftMix settings", "—", "they belong to an earlier state of the project",
                    Evidence::Observed);
-        report.notice("DriftOS settings could not be matched with the changes made in the other app. They were left out.");
+        report.notice("DriftMix settings could not be matched with the changes made in the other app. They were left out.");
     };
     const auto keepSteps = [&](std::span<const std::byte> bytes, const char* where) {
         result.noteSteps = restoreUneditedSteps(bytes, project);
@@ -777,7 +777,7 @@ ProjectExtras restoreExtras(const Node& stock, std::span<const std::byte> sideca
     const auto kind = sidecarKind(sidecar);
     result.keepSidecar = ! sidecar.empty() && kind == SidecarKind::Foreign;
     const bool nativeFirst = kind == SidecarKind::Repacked || (kind == SidecarKind::Native && extra != nullptr);
-    constexpr auto kInline = "DriftOS inline settings";
+    constexpr auto kInline = "DriftMix inline settings";
     const bool usable = extra != nullptr && extra->t == Var::T::Binary && ! hasContainerMagic(extra->bin);
     if (usable && merge(extra->bin, stock, false, kInline))
         return result;
@@ -799,7 +799,7 @@ ProjectExtras restoreExtras(const Node& stock, std::span<const std::byte> sideca
         if (const auto read = withTristanExtras(sidecar, stock, project); read)
             if (const auto* kept = read->prop(kInlineExtras); kept != nullptr && kept->t == Var::T::Binary && isDriftSidecar(kept->bin))
             {
-                constexpr auto kKept = "DriftOS settings in the EMBER16 sidecar";
+                constexpr auto kKept = "DriftMix settings in the EMBER16 sidecar";
                 if (merge(kept->bin, read.value(), true, kKept))
                     return result;
                 left(kKept);
@@ -808,7 +808,7 @@ ProjectExtras restoreExtras(const Node& stock, std::span<const std::byte> sideca
     if (! sidecar.empty() && ! nativeFirst && apply(sidecar, "Project sidecar"))
         return result;
     if (! (sameProject && keepSteps(sidecar, "Project sidecar")) && extra != nullptr && extra->t == Var::T::Binary)
-        keepSteps(extra->bin, "DriftOS inline settings");
+        keepSteps(extra->bin, "DriftMix inline settings");
     return result;
 }
 } // namespace

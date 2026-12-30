@@ -265,9 +265,9 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     auto& tp = out.props;
     const char* mode = in.type == TrackType::Thru ? "Thru" : isMidi(in.type) ? "Midi" : "Sample";
     if (in.type == TrackType::Plugin)
-        c.lost(path + ".trackMode", "PLUGIN", "Sample", "no stock counterpart (the plug-in stays in the DriftOS project)", As);
+        c.lost(path + ".trackMode", "PLUGIN", "Sample", "no stock counterpart (the plug-in stays in the DriftMix project)", As);
     if (in.type == TrackType::Deck)
-        c.lost(path + ".trackMode", "DECK", "Sample", "no stock counterpart (the song stays in the DriftOS project)", As);
+        c.lost(path + ".trackMode", "DECK", "Sample", "no stock counterpart (the song stays in the DriftMix project)", As);
     tp.trackMode = styled(mode, "TrackMode_", orig.props.trackMode, false);
     if (in.triggerMode == model::TriggerMode::Toggle)
         c.lost(path + ".triggerMode", "TOGGLE", "OneShot", "TOGGLE has no stock counterpart", As);

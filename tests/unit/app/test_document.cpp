@@ -1049,7 +1049,7 @@ TEST_CASE("document: a project never saved that stops the program at every start
         d.start(0);
         CHECK(tempo(d) == model::ProjectSettings {}.tempo);
         CHECK_FALSE(d.bus().dirty());
-        CHECK(d.startNotice() == "The last project was not reopened because DriftOS stopped twice soon after opening "
+        CHECK(d.startNotice() == "The last project was not reopened because DriftMix stopped twice soon after opening "
                                  "it. It was never saved, so it is in the project list as \"Recovered 2\".");
         d.frame(0, false); // the new project's first frame drops the copy that is not its own
         REQUIRE(d.open(dir / "Projects" / "Recovered 2.sixteen"));
@@ -1087,7 +1087,7 @@ TEST_CASE("document: a saved project set aside is named as one to open; a copy t
         app::Document d(options);
         d.start(0);
         CHECK(d.bundle().empty());
-        CHECK(d.startNotice() == "The last project was not reopened because DriftOS stopped while loading it. You can "
+        CHECK(d.startNotice() == "The last project was not reopened because DriftMix stopped while loading it. You can "
                                  "open it from the project list, as it was last saved.");
 
         const auto file = dir / "Projects" / "Untitled.sixteen";
@@ -1096,7 +1096,7 @@ TEST_CASE("document: a saved project set aside is named as one to open; a copy t
         fs::create_directories(dir / "System" / "resuming");
         app::Document next(options);
         next.start(0);
-        CHECK(next.startNotice() == "The last project was not reopened because DriftOS stopped while loading it.");
+        CHECK(next.startNotice() == "The last project was not reopened because DriftMix stopped while loading it.");
         return;
     }
     std::ofstream(dir / "System" / "autosave" / "untitled" / "Untitled.sixteen" / "manifest.cbor") << "torn";

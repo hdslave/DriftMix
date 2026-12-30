@@ -107,32 +107,101 @@ class PackageTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / "tools/stick-package.py"), str(self.app), *options],
                               env=self.env, capture_output=True, text=True)
 
-    def test_driftmix_archive_for_an_existing_launcher(self):
-        # Run the app-only packager in a private tree, without touching a real unit build.
+    def driftmix_release(self, app=None):
+        """DriftMix's own packager in a private tree, without touching a real unit build."""
         tools = self.root / "tools"
-        tools.mkdir()
+        tools.mkdir(exist_ok=True)
         script = tools / "driftmix-app.py"
         shutil.copyfile(ROOT / "tools" / script.name, script)
-        for rel in ("tools/stick-package.py", "packaging", "resources", "THIRD_PARTY.md"):
-            (self.root / rel).symlink_to(ROOT / rel)
-        out = self.root / "deliverables/unit-armel"
-        out.mkdir(parents=True)
-        app = app_elf()
-        ini = (ROOT / "packaging/driftmix/app.ini").read_bytes()
-        (out / "driftmix").write_bytes(app)
-        (out / "app.ini").write_bytes(ini)
-        result = subprocess.run([sys.executable, str(script)], env=self.env, capture_output=True, text=True)
+        for rel in ("tools/stick-package.py", "packaging", "resources", "docs", "THIRD_PARTY.md"):
+            if not (self.root / rel).exists():
+                (self.root / rel).symlink_to(ROOT / rel)
+        unit = self.root / "deliverables/unit-armel"
+        unit.mkdir(parents=True, exist_ok=True)
+        (unit / "driftmix").write_bytes(app or app_elf())
+        (unit / "app.ini").write_bytes((ROOT / "packaging/driftmix/app.ini").read_bytes())
+        return lambda *options: subprocess.run([sys.executable, str(script), *options], env=self.env, capture_output=True,
+                                               text=True)
+
+    def test_driftmix_release_files(self):
+        release = self.driftmix_release()
+        result = release()
         self.assertEqual(result.returncode, 0, result.stderr)
-        with zipfile.ZipFile(out / "DriftMix-app.zip") as archive:
-            folder = "apps/driftmix/"
-            self.assertCountEqual(archive.namelist(), [folder + name for name in
-                                  ("driftmix", "app.ini", "MIDI/presets.tsv", "Chords/MIDI.tsv", "LICENSES.txt",
-                                   "THIRD_PARTY.md")])
-            self.assertEqual(archive.read(folder + "driftmix"), app)
-            self.assertEqual(archive.read(folder + "app.ini"), ini)
-            self.assertIn(b"prefix=DRIFTMIX_", ini.splitlines())
-            self.assertIn(b"exe=driftmix", ini.splitlines())
+        self.assertCountEqual([path.name for path in self.output.iterdir()], [ZIP_NAME, DOCS_NAME, SUM_NAME])
+        sums = {name: sha for sha, name in (line.split() for line in (self.output / SUM_NAME).read_text().splitlines())}
+        self.assertEqual(sums, {name: hashlib.sha256((self.output / name).read_bytes()).hexdigest()
+                                for name in (ZIP_NAME, DOCS_NAME)})
+        folder = "apps/driftmix/"
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
             self.assertTrue(archive.getinfo(folder + "driftmix").external_attr >> 16 & 0o111)
+        self.assertCountEqual(files, [LIST, *(folder + name for name in ("driftmix", "app.ini", "MIDI/presets.tsv",
+                              "Chords/MIDI.tsv", "LICENSES.txt", "THIRD_PARTY.md"))])
+        self.assertEqual(files[folder + "driftmix"], app_elf())
+        self.assertIn(b"prefix=DRIFTMIX_", files[folder + "app.ini"].splitlines())
+        self.assertIn(b"exe=driftmix", files[folder + "app.ini"].splitlines())
+        with zipfile.ZipFile(self.output / DOCS_NAME) as archive:
+            self.assertCountEqual(archive.namelist(), ["INSTALL.txt", "LICENSES.txt", f"{DISPLAY} User Manual.pdf"])
+            self.assertIn(ZIP_NAME, archive.read("INSTALL.txt").decode())
+        first = {path.name: path.read_bytes() for path in self.output.iterdir()}
+        self.assertEqual(release().returncode, 0)
+        self.assertEqual({path.name: path.read_bytes() for path in self.output.iterdir()}, first)  # reproducible
+
+        # --check reads the finished ZIP again, as CI does before a release.
+        self.assertEqual(release("--check", str(self.output / ZIP_NAME)).returncode, 0)
+        broken = {"a changed program": {folder + "driftmix": app_elf() + b"x"}, "a folder with settings": {"data/x": b"x"},
+                  "a start menu": {BOOT_IMAGE: b"x"}, "no list": {LIST: None},
+                  "another version": {LIST: files[LIST].replace(VERSION.encode(), b"9.9.9")}}
+        for what, change in broken.items():
+            with self.subTest(what):
+                with zipfile.ZipFile(self.root / "broken.zip", "w") as archive:
+                    for name, body in (files | change).items():
+                        if body is not None:
+                            archive.writestr(name, body)
+                self.assertEqual(release("--check", str(self.root / "broken.zip")).returncode, 1)
+
+    def test_driftmix_texts_agree_on_how_to_add_it_to_a_stick(self):
+        self.assertEqual(self.driftmix_release()().returncode, 0)
+        with zipfile.ZipFile(self.output / DOCS_NAME) as archive:
+            texts = {"INSTALL.txt": archive.read("INSTALL.txt").decode()}
+        for path in ("README.md", "docs/manual/Manual.md"):
+            texts[path] = (ROOT / path).read_text(encoding="utf-8")
+        for name, text in texts.items():
+            with self.subTest(text=name):
+                for step in (r"\bupdates\b", r"start menu of DriftOS 0\.0\.8 or later|the one of DriftOS 0\.0\.8 or later",
+                             r"[Dd]o not format", r"[Dd]o not unpack it|Leave it zipped", r"without (it|the stick)",
+                             r"PIONEER DJ SAMPLER/Samples", r"SHIFT \+ BACK", r"rear (\*\*)?POWER"):
+                    self.assertTrue(re.search(step, text), step)
+                self.assertNotIn("autoexec.bin", text)
+
+    def test_driftmix_release_refuses_another_program(self):
+        for app in (app_elf(version="0.0.1"), app_elf(app_id="io.github.hdslave.driftos"), app_elf(machine=62)):
+            self.assertEqual(self.driftmix_release(app)().returncode, 1)
+            self.assertFalse(self.output.exists())
+
+    def test_the_launcher_installs_driftmix(self):
+        """The ZIP in updates beside DriftOS, as an addition and then as an update of a changed copy."""
+        launcher = self.root / "launcher"
+        subprocess.run(["sh", str(ROOT / "boot/build.sh"), "host", str(launcher)], check=True)
+        self.assertEqual(self.driftmix_release()().returncode, 0)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            files = {name: archive.read(name) for name in archive.namelist() if name != LIST}
+        own = {"autoexec.bin": b"the menu", "apps/driftos/driftos": b"the sampler", "Plugins/Mine.clap": b"my plug-in",
+               "data/driftmix/settings": b"mine", "PIONEER DJ SAMPLER/Samples/Song.wav": b"song"}
+        stick = self.root / "stick"
+        for path, body in own.items():
+            (stick / path).parent.mkdir(parents=True, exist_ok=True)
+            (stick / path).write_bytes(body)
+        (stick / "updates").mkdir()
+        for before in (None, b"an older version"):
+            if before is not None:
+                (stick / "apps/driftmix/driftmix").write_bytes(before)
+            shutil.copy(self.output / ZIP_NAME, stick / "updates")
+            run = subprocess.run([str(launcher), "install", "--stick", str(stick)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            self.assertEqual(list((stick / "updates").iterdir()), [])
+            for path, body in (own | files).items():
+                self.assertEqual((stick / path).read_bytes(), body, path)
 
     def test_repository_bundle_matches_documented_releases(self):
         pins = packager.read_pins(ROOT / "tools/bundled-plugins.tsv")
@@ -174,7 +243,7 @@ class PackageTest(unittest.TestCase):
 
     def test_texts_agree_on_how_to_prepare_and_update_a_stick(self):
         texts = {"INSTALL.txt": " ".join(packager.install_text(packager.identity()).split())}
-        for path in ("README-DriftOS.md", "docs/manual/Manual.md", "docs/quest/README.md", "docs/quest/index.html"):
+        for path in ("README-DriftOS.md", "docs/quest/README.md", "docs/quest/index.html"):
             texts[path] = (ROOT / path).read_text(encoding="utf-8")
         for name, text in texts.items():
             with self.subTest(text=name):

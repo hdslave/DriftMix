@@ -14,13 +14,13 @@
 #   EMU_TONE=1 runs the diagnostic tone and checks that it stays on MAIN.
 #   EMU_PAD_CHECK=1 checks the saved high pad threshold and sensitivity in the disposable container.
 #   EMU_STANDBY=panel checks the SP-16 running-panel handoff with an active-low POWER input.
-#   EMU_STANDBY=starting checks POWER switched off between the boot menu and DriftOS's first panel reading.
+#   EMU_STANDBY=starting checks POWER switched off between the boot menu and DriftMix's first panel reading.
 #   EMU_STANDBY=failing takes the data folder away before POWER: the unit still switches off.
 #   EMU_STANDBY=frozen blocks the UI before POWER: the unit still switches off.
-#   EMU_STANDBY=alone starts without a boot menu that takes the request: DriftOS asks the panel for the standby itself.
+#   EMU_STANDBY=alone starts without a boot menu that takes the request: DriftMix asks the panel for the standby itself.
 #   EMU_STANDBY=quit leaves by the console, without POWER.
 #   EMU_APP_BINARY / EMU_OUTPUT_DIR override the executable or evidence directory. The default executable is the one for
-#   the stick, deliverables/unit-armel/driftos: build/unit-armel can hold an older one when another machine built it.
+#   the stick, deliverables/unit-armel/driftmix: build/unit-armel can hold an older one when another machine built it.
 #   EMU_APP_ARGS="--audio_inputs=-1 …" adds arguments to the app's command line.
 #
 # The emulator checkout is mounted read-only; only its shim/djsdev.c is compiled (against the sysroot's glibc 2.13).
@@ -35,7 +35,7 @@ emu=$(cd "${1:?usage: scripts/emu-smoke.sh <djs1000-emulator checkout> [seconds]
 secs=${2:-30}
 image=${3:-sp16-toolchain:v2-gcc13}
 root=$(cd "$(dirname "$0")/.." && pwd)
-app=${EMU_APP_BINARY:-"$root/deliverables/unit-armel/driftos"}
+app=${EMU_APP_BINARY:-"$root/deliverables/unit-armel/driftmix"}
 test -x "$app" || { echo "no unit build at $app: run scripts/unit-build.sh first" >&2; exit 1; }
 echo "testing $app ($(ls -l "$app" | awk '{ print $6, $7, $8 }'), SHA-256 $( (sha256sum "$app" 2>/dev/null || shasum -a 256 "$app") | cut -c1-12))"
 if [ -z "${EMU_APP_BINARY:-}" ]; then
@@ -78,8 +78,8 @@ docker run --rm -v "$app":/application:ro -v "$root/scripts/emu-smoke-probe.py":
   [ "$TONE" != 1 ] || tone_arg=--test_tone=440
   pad_arg=
   if [ "$PAD_CHECK" = 1 ]; then
-    mkdir -p /root/data/driftos/System
-    printf "pads.threshold 0 16\npads.sensitivity 0 16\n" >/root/data/driftos/System/settings.txt
+    mkdir -p /root/data/driftmix/System
+    printf "pads.threshold 0 16\npads.sensitivity 0 16\n" >/root/data/driftmix/System/settings.txt
     pad_arg=--high-pads
   fi
   mkfifo /tmp/smoke-console
@@ -171,7 +171,7 @@ if [ "$standby" = quit ]; then
 else
   check "POWER is switched off"         'POWER key: saving, then standby'
   check "the app quits for standby"     'app: quit \(standby\)'
-  if grep -qE 'staying on:' "$log"; then echo "FAIL  DriftOS stayed on"; status=1; fi
+  if grep -qE 'staying on:' "$log"; then echo "FAIL  DriftMix stayed on"; status=1; fi
 fi
 case "$standby" in
   allow|panel|failing)
@@ -181,7 +181,7 @@ case "$standby" in
     check "the receipt is written"      'the standby receipt exists'
     check "exit status 76 for the launcher" '^exit status 76$' ;;
   alone)
-    check "DriftOS switches off itself" 'switching off without it'
+    check "DriftMix switches off itself" 'switching off without it'
     check "an ordinary exit status"     '^exit status 0$' ;;
 esac
 check "the audio loop ran, no xruns"    'audio: stopped after [1-9][0-9]* periods, 0 xruns'

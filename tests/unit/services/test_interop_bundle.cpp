@@ -607,7 +607,7 @@ TEST_CASE("prj bundle: an unknown inline enum leaves later bars and the foreign 
     CHECK(actual.patterns[0].locks[0].slot == model::LockSlot::Pitch);
     CHECK(imported->report.toJson().find("unknown value: 201") != std::string::npos);
     CHECK(imported->report.toJson().find("unknown value: 200") != std::string::npos);
-    CHECK(imported->report.toJson().find("DriftOS inline settings › scenes[0].patterns[0].loops.reset") != std::string::npos);
+    CHECK(imported->report.toJson().find("DriftMix inline settings › scenes[0].patterns[0].loops.reset") != std::string::npos);
     const auto archived = readExportSource(*imported->project, bundle);
     REQUIRE(archived);
     CHECK(archived->foreignSidecar == foreign);

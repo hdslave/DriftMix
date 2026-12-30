@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DriftMix
+GenericName=DJ performance app
+Comment=Four-deck DJ app for the TORAIZ SP-16, running on the desktop
+Exec=driftmix
+Icon=driftmix
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=DJ;deck;mixer;beatmatch;MIDI;JACK;
+StartupWMClass=driftmix

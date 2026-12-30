@@ -11,14 +11,18 @@ run everything from the repository root.
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |
 | `universal-drift.py` | UNIVERSAL PROJECT LOADING: what changed in freesp16, LiveSP16 and EMBER16 since the revisions in `src/services/universal/upstreams.tsv` (`--fetch`, `--bump APP`; [guide](../src/services/universal/README.md#when-another-app-changes)) |
 | `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
+| `driftmix-app.py` | DriftMix's release files: the program ZIP for a stick's `updates` folder, the ZIP with the manual, and the checksums ([Run on the SP-16](../README.md#run-on-the-sp-16)) |
+| `driftmix-pictures.py` | the README's theme slideshow and the manual's pictures, from the frames of `tests_snapshot '[driftmix-pictures]'` |
 | [`driftos-setup/`](driftos-setup/README.md) | source of the desktop installer that shipped up to 0.0.7; no longer built or released |
 | `stick-package.py`, `bundled-plugins.tsv`, `shipped-plugins.tsv`, `retired-plugins.tsv` | package the unit executable, the [launcher](../boot/README.md) and the pinned CLAP releases and write checksums through `scripts/stick-package.sh` |
 
-## The release ZIPs
+## The DriftOS stick package
+
+DriftMix ships through `driftmix-app.py`. This packager is inherited from DriftOS. DriftMix uses its checks, and its tests still run.
 
 Run `scripts/stick-package.sh --identity` to print the app name and version. After a unit build,
-`scripts/stick-package.sh` creates the DriftOS ZIP, the manuals' ZIP, the sampler program, the LV2 and Serd notices and a
-checksum file in `deliverables/package/`. The [README](../README.md#development-builds) explains how to use the
+`scripts/stick-package.sh` creates a ZIP with the start menu and plug-ins, the manuals' ZIP, the sampler program, the LV2 and Serd notices and a
+checksum file in `deliverables/package/`. The [DriftOS README](../README-DriftOS.md#development-builds) explains how to use the
 `stick-package` CI artifact.
 
 `driftos-<version>.zip` holds `package.txt`, `autoexec.bin` (the launcher), `app/` and `plugins/`.
@@ -27,12 +31,12 @@ checksum file in `deliverables/package/`. The [README](../README.md#development-
 only `.clap` files. The packager refuses any other path, and `scripts/stick-package.sh --check-zip <zip>` checks a finished ZIP; CI runs it again on the release.
 
 `driftos-<version>-docs.zip` holds the manual, `INSTALL.txt`, `PLUGINS.txt`, `LICENSES.txt`, the audio check and a folder
-with the documents of each plug-in. Check the generated instructions against the [README](../README.md#run-on-the-sp-16) and
+with the documents of each plug-in. Check the generated instructions against the [DriftOS README](../README-DriftOS.md#run-on-the-sp-16) and
 [Quest](../docs/quest/README.md#chapter-01-start-from-a-stick). The interactive manual lives in the source tree.
 
 The source link in Web Display and `INSTALL.txt` uses the matching release archive for a tagged build
 and the exact commit for a GitHub Actions development build. The release source archive preserves the
-link in `SOURCE-URL.txt`. For a custom build, set `DRIFTOS_SOURCE_URL` to the HTTP or HTTPS location of its
+link in `SOURCE-URL.txt`. For a custom build, set `DRIFTMIX_SOURCE_URL` to the HTTP or HTTPS location of its
 matching source when configuring CMake or running `scripts/unit-build.sh`. Set the same value when
 packaging. Use `scripts/stick-package.sh --source-url` to check the resolved link.
 

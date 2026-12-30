@@ -1262,11 +1262,11 @@ TEST_CASE("SHIFT + turn moves the device under the selector's ring, not the one 
             b.tap(b.deviceX(0), b.kDeviceY);
             REQUIRE(b.chain(scope) == Chain {first, second});
         }
-        const auto withSpace = b.bus.project();
+        const auto withSpace = std::make_unique<model::Project>(b.bus.project()); // 4 MB: a second one fills the stack
         b.turn(2);
         b.shiftTurn(-1);
         b.shiftTurn(1);
-        CHECK(b.bus.project() == withSpace);
+        CHECK(b.bus.project() == *withSpace);
         CHECK(b.shell().state().rackSlot == first);
     }
     SECTION("with the ring on a rack key it is the open device that moves")
