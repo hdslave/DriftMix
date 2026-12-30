@@ -3277,6 +3277,8 @@ TEST_CASE("DriftMix SLICE plays the selected channel from all sixteen pads", "[d
     {
         CAPTURE(static_cast<int>(key));
         r.silent(true);
+        if (r.router.pads().mode() != PadMode::Slice) // MUTE let go without a gesture is the mode key
+            r.tap(Control::PadModeSlice);
         REQUIRE(r.router.pads().mode() == PadMode::Slice);
         r.press(key);
         r.tap(Control::Pad9);
@@ -3284,7 +3286,8 @@ TEST_CASE("DriftMix SLICE plays the selected channel from all sixteen pads", "[d
         r.release(key);
         CHECK(r.playedTracks().empty());
     }
-    r.tap(Control::PadModeSlice);
+    if (r.router.pads().mode() == PadMode::Slice)
+        r.tap(Control::PadModeSlice);
     REQUIRE(r.router.pads().mode() != PadMode::Slice);
     r.tap(Control::Pad9);
     CHECK_FALSE(lit(Control::Pad9));
