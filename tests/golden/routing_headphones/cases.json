@@ -225,11 +225,11 @@
     },
     {
       "id": "mode_correction",
-      "description": "MASTER in M + 6CH -> 8CH plays OUT 1-2: the same selector input as in the reference (CueMaster and Cue12 = in2/3), so no headphone dip, only the gates open; mono 1 requested in 8CH is corrected to MASTER in M + 6CH (our choice)",
+      "description": "OUT 1-2 is corrected to MASTER in M + 6CH and plays again in 8CH: the same selector input as in the reference (CueMaster and Cue12 = in2/3), so no headphone dip, only the gates open; mono 1 requested in 8CH is corrected to MASTER in M + 6CH (our choice). MASTER requested in 8CH is the internal mix here: test_headphone_router.cpp",
       "blocks": 22,
       "params": {
         "mode": 0,
-        "cue": 0,
+        "cue": 1,
         "level": 127,
         "events": [
           {"block": 3, "mode": 1},
