@@ -392,8 +392,9 @@ TEST_CASE("DriftMix preview yields to deck pressure and cannot leak across a man
     REQUIRE(f.engine.installed);
     CHECK(f.engine.installed->frames == 44100);
     CHECK((fs::last_write_time(song) == stamp));
-    f.preview.onPlay = [](const dsp::SampleBuffer*) { return false; };
+    const auto play = std::exchange(f.preview.onPlay, [](const dsp::SampleBuffer*) { return false; });
     CHECK_FALSE(f.preview.suspendForAnalysis(std::make_shared<const fs::path>(song)));
     CHECK_FALSE(f.preview.suspended());
     CHECK(f.preview.playing() == song);
+    f.preview.onPlay = play; // or the fixture's stop() is refused too and the installed song is never freed
 }
