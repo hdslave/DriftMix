@@ -1,4 +1,5 @@
 #include "engine/mix/Mixer.h"
+#include "engine/mix/DjEffects.h"
 #include "engine/mix/Xfader.h"
 
 #include "engine/ExchangeBits.h"
@@ -1189,7 +1190,7 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     }
     // No return, monitor, click, preview, FX or gain changes: the cleared master meter already matches.
     if (silentTracks_ && ! returnActive_ && monitorL_ == nullptr && ! b.auxActive && ! b.masterAuxActive &&
-        h.masterFx == nullptr && h.xyFx == nullptr && returnRoute_.idle() && masterRamp_.idle() && trimRamp_.idle())
+        h.masterFx == nullptr && h.xyFx == nullptr && ! h.dj && returnRoute_.idle() && masterRamp_.idle() && trimRamp_.idle())
     {
         b.master.clear();
         return;
@@ -1239,6 +1240,8 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     }
     if (xyTracks_ == 0 && h.xyFx != nullptr) // XY FX (freesp16): the whole bus as it reaches the master fader
         h.xyFx->process(m.l, m.r);
+    if (h.dj)
+        h.dj->process(DjEffects::kMaster, m.l, m.r);
     applyGain(masterRamp_, busGain_, m, m);
     if (b.auxActive) // post-master additions (preview, metronome)
     {

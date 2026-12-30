@@ -135,7 +135,7 @@ public:
             return true;
         }
         for (int t = 0; t < base::kDecks; ++t)
-            if (contains(chip(t), x, y))
+            if (contains(chip(host_->state().deckOrder.slotOf(t + 1) - 1), x, y))
             {
                 const auto* v = view();
                 if (v != nullptr && v->toggle)
@@ -205,7 +205,7 @@ private:
         dl.text(32, CapMid{184}, Align::Left, TextStyleId::Label, p.text2, "TAP A DECK TO SWITCH SIDES");
         for (int t = 0; t < base::kDecks; ++t)
         {
-            const auto r = chip(t);
+            const auto r = chip(host_->state().deckOrder.slotOf(t + 1) - 1);
             const bool b = v != nullptr && ((v->groupB >> t) & 1u) != 0;
             const auto ink = b ? p.warn : p.accent;
             dl.fill(r, p.surface2, tk::radiusS);

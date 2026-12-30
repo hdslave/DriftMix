@@ -13,6 +13,7 @@
 
 namespace hal
 {
+class DdjDisplay;
 enum class MidiPortKind : std::uint8_t
 {
     DinUart,   // the unit's DIN sockets
@@ -69,6 +70,7 @@ class MidiSystem
 {
 public:
     virtual ~MidiSystem() = default;
+    virtual DdjDisplay* ddjDisplay() { return nullptr; } // optional, owned by the system [message]
     virtual std::vector<MidiPortInfo> list() = 0;                                       // [message]
     virtual base::Result<std::unique_ptr<MidiPort>> open(const std::string& id) = 0;   // [message]
     virtual int changeHandle() const noexcept { return -1; }

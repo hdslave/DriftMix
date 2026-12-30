@@ -20,6 +20,8 @@ struct ChannelStripModel
         Output
     };
     int track = 1;
+    int slot = 0; // physical column, or 0 to follow the track number
+    int column() const noexcept { return slot ? slot : track; }
     float levelDb[2] = {-120.0f, -120.0f}, peakDb[2] = {-120.0f, -120.0f};
     float faderDb = 0; // track volume in dB (fader marker)
     float volume01 = 0; // Classic fader position on its linear control scale

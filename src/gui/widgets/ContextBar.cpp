@@ -393,7 +393,7 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     else
         for (int i = 0; i < base::kDecks; ++i)
         {
-            const float x = hp.x + hp.w * (static_cast<float>(i) + 0.5f) / base::kDecks;
+            const float x = hp.x + hp.w * (static_cast<float>(m.deckOrder.slotOf(i + 1) - 1) + 0.5f) / base::kDecks;
             dl.text(x, CapMid{midY + 13}, Align::Centre, TextStyleId::ValueS,
                     (m.cue.pads & (1 << i)) != 0 ? p.warn : p.text3, std::string_view("1234").substr(i, 1));
         }
@@ -405,10 +405,11 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     }
     for (int i = 0; i < base::kDecks; ++i)
     {
-        const auto r = performanceMenu(i);
+        const int slot = m.deckOrder.slotOf(i + 1) - 1;
+        const auto r = performanceMenu(slot);
         const auto& deck = m.decks[static_cast<std::size_t>(i)];
         const auto ink = deck.muted ? p.text3 : theme::trackColour(p, deck.colour, false);
-        face(r, ContextBar::Menu0 + i);
+        face(r, ContextBar::Menu0 + slot);
         if (m.track == i + 1)
             dl.stroke(grid::inset(r), deck.muted ? p.text2 : ink, 2 * grid::px, tk::radiusM);
         dl.fill({r.x + 10, r.y + 12, 7, r.h - 24}, ink, 3);

@@ -7,6 +7,7 @@
 #include "edit/CommandBus.h"
 #include "engine/Topology.h"
 #include "hal/Audio.h"
+#include "hal/DdjAudio.h"
 #include "model/InputCodes.h"
 #include "model/Project.h"
 
@@ -18,6 +19,8 @@ namespace app
 {
 namespace
 {
+constexpr int kDdjFadeMs = 1000;
+constexpr int kDdjMaxRetries = 3;
 constexpr std::string_view kInterfacePref = "audio.interface";
 constexpr std::string_view kInterfaceNamePref = "audio.interfaceName"; // shown while it is not connected
 
@@ -114,6 +117,16 @@ bool ExtAudioHost::select(int option)
     if (option < 0 || option > static_cast<int>(c.size()))
         return false;
     const auto& choice = c[static_cast<std::size_t>(option - 1)];
+    if (choice.key == hal::kDdj1000AudioId)
+    {
+        // A fixed master/cue pair has no editable channel map. Keep other devices' maps intact.
+        ++deviceRevision_;
+        outputScope_ = 0;
+        if (choice.connected)
+            settings_.setText(kInterfaceNamePref, choice.label);
+        settings_.setText(kInterfacePref, choice.key);
+        return true;
+    }
     // Scope zero held the old, unused global map. Tie real routes to the device id, never to
     // the order of discovery or to the last interface that happened to be connected.
     auto devices = settings_.list("audio.outputDevices");
@@ -154,8 +167,8 @@ std::string ExtAudioHost::routingText() const
     static_assert(std::size(kPortNames) == engine::kPorts);
     std::string out;
     const auto add = [&](std::string part) { out += (out.empty() ? "" : " \xC2\xB7 ") + part; };
-    const auto route =
-        manager_->routing().routeFor(st->id, true, usbMask_, st->inputs, st->outputs, directAssignments_);
+    const auto directMask = st->id == hal::kDdj1000AudioId ? 0 : directAssignments_;
+    const auto route = manager_->routing().routeFor(st->id, true, usbMask_, st->inputs, st->outputs, directMask);
     std::string direct;
     for (int c = 0; c < st->outputs && c < audio::bridge::kMaxDeviceChannels; ++c)
     {
@@ -214,15 +227,22 @@ std::uint64_t ExtAudioHost::usbInputsOf(const model::Project& p) noexcept
 
 void ExtAudioHost::syncOutputMap(bool changedDevice)
 {
-    if (wanted_.empty() || outputScope_ == 0 || (! changedDevice && outputRevision_ == settings_.revision()))
+    const bool ddj = wanted_ == hal::kDdj1000AudioId;
+    if (wanted_.empty() || (! ddj && outputScope_ == 0) || (! changedDevice && outputRevision_ == settings_.revision()))
         return;
     outputRevision_ = settings_.revision();
     static constexpr std::string_view keys[] = {
         "audio.out.main", "audio.out.assign34", "audio.out.assign56", "audio.out.assign78", "audio.out.phones"};
     static_assert(std::size(keys) == static_cast<int>(engine::OutPort::Phones) + 1);
     decltype(outputPairs_) pairs {};
-    for (std::size_t p = 0; p < pairs.size(); ++p)
-        pairs[p] = static_cast<int>(std::lround(settings_.get(keys[p], outputScope_)));
+    if (ddj)
+    {
+        pairs[static_cast<int>(engine::OutPort::Main)] = 1;
+        pairs[static_cast<int>(engine::OutPort::Phones)] = 2;
+    }
+    else
+        for (std::size_t p = 0; p < pairs.size(); ++p)
+            pairs[p] = static_cast<int>(std::lround(settings_.get(keys[p], outputScope_)));
     if (! changedDevice && pairs == outputPairs_)
         return;
     outputPairs_ = pairs;
@@ -250,7 +270,10 @@ void ExtAudioHost::frame(double nowMs)
     if (changedDevice)
     {
         wanted_ = key;
-        manager_->setWanted(key.empty() ? std::vector<std::string> {} : std::vector<std::string> {key}, key);
+        ddjOpened_ = false;
+        ddjRetries_ = 0;
+        manager_->setWanted(key.empty() ? std::vector<std::string> {} : std::vector<std::string> {key}, key,
+                            key == hal::kDdj1000AudioId ? kDdjFadeMs : 0);
         APP_LOG_INFO("audio", "interface: %s", key.empty() ? "INTERNAL" : key.c_str());
     }
     syncOutputMap(changedDevice);
@@ -260,6 +283,9 @@ void ExtAudioHost::frame(double nowMs)
     if (projectChanged)
         projectUsb_ = usbInputsOf(bus_->project());
     usbMask_ = projectUsb_ | extra_ | usbInputsOf(tapSource);
+    const bool ddj = wanted_ == hal::kDdj1000AudioId;
+    if (ddj)
+        usbMask_ = 0; // capture supplies packet timing only
     manager_->setUsbInputMask(usbMask_);
     std::uint16_t direct = projectChanged ? std::uint16_t {0} : directAssignments_;
     if (projectChanged)
@@ -271,12 +297,24 @@ void ExtAudioHost::frame(double nowMs)
                     direct = static_cast<std::uint16_t>(direct | (1u << assignment));
             }
     directAssignments_ = direct;
-    manager_->setUsbDirectAssignments(directAssignments_);
+    manager_->setUsbDirectAssignments(ddj ? 0 : directAssignments_);
     if (change == lastChange_ && nowMs - lastPollMs_ < kPollMs)
         return;
     lastChange_ = change;
     lastPollMs_ = nowMs;
     manager_->poll();
+    if (ddjRetries_ > 0)
+    {
+        // Opening the handle alone is not recovery. A broken feedback clock can
+        // stop a new stream before it plays a single frame. Bound that loop too.
+        const auto st = status();
+        // A confirmed removal ends this run of faults, even during priming.
+        const bool absent = std::none_of(listed_.begin(), listed_.end(), [](const auto& d) {
+            return d.present && d.id == hal::kDdj1000AudioId;
+        });
+        if (absent || ! st || (st->bridge.playFill > 0 && ! st->bridge.playbackFadingIn))
+            ddjRetries_ = 0;
+    }
     for (const auto& e : manager_->takeEvents())
     {
         ++deviceRevision_;
@@ -294,7 +332,34 @@ void ExtAudioHost::frame(double nowMs)
         else
             APP_LOG_INFO("audio", "%s", text.c_str());
         // Only the chosen interface concerns the user (the others are merely listed); a reopen ends in Running.
-        if (notice_ && e.device == wanted_ && e.kind != audio::DeviceEvent::Kind::Restarting)
+        if (e.device != wanted_ || e.kind == audio::DeviceEvent::Kind::Restarting)
+            continue;
+        if (e.device == hal::kDdj1000AudioId)
+        {
+            using Kind = audio::DeviceEvent::Kind;
+            if (e.kind == Kind::Running)
+            {
+                if (ddjOpened_)
+                    ++ddjRetries_;
+                text = ddjOpened_ ? "DDJ audio returning" : "Starting DDJ audio";
+                ddjOpened_ = true;
+            }
+            else if (e.kind == Kind::OpenFailed || e.kind == Kind::Disconnected)
+            {
+                // Keep the selected id. DeviceManager retires the old bridge before
+                // it can open another and spaces attempts at least four seconds apart.
+                if (e.kind == Kind::OpenFailed)
+                    ++ddjRetries_;
+                if (! ddjOpened_ || ddjRetries_ >= kDdjMaxRetries)
+                {
+                    select(0);
+                    text = e.kind == Kind::OpenFailed ? e.message + " — INTERNAL" : "DDJ audio stopped — INTERNAL";
+                }
+                else
+                    text = e.kind == Kind::OpenFailed ? "DDJ audio retry pending" : "Waiting for DDJ audio";
+            }
+        }
+        if (notice_)
             notice_(text);
     }
 }

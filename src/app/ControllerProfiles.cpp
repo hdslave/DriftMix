@@ -39,6 +39,15 @@ std::vector<Profile> makeProfiles()
                   b(Cc, 10, hal::knob(base::kKnobs)), b(Cc, 71, Control::Knob1, Encoding::Absolute, base::kKnobs),
                   b(Realtime, 0xFA, Control::Play), b(Realtime, 0xFB, Control::Play),
                   b(Realtime, 0xFC, Control::Stop)}});
+    // The two browsers share the panel selector. Keep every binding on the browser channel:
+    // the same notes on the deck and pad channels belong to the dedicated Ddj1000 handler.
+    p.push_back({kDdj, "DDJ-1000", 7,
+                 {b(Cc, 64, Control::Selector, Encoding::TwosComplement),
+                  b(Cc, 100, Control::Selector, Encoding::TwosComplement),
+                  b(Note, 70, Control::SelectorPush), b(Note, 71, Control::SelectorPush),
+                  b(Note, 72, Control::SelectorPush), b(Note, 73, Control::SelectorPush),
+                  b(Note, 101, Control::Back), b(Note, 102, Control::Back),
+                  b(Note, 122, Control::ExtBrowse)}});
     return p;
 }
 
@@ -53,6 +62,15 @@ Control offset(Control c, int index) noexcept
     return static_cast<Control>(static_cast<int>(c) + index);
 }
 } // namespace
+
+bool ddjPort(std::string_view name)
+{
+    for (auto prefix : {"Pioneer DJ ", "Pioneer "})
+        if (name.starts_with(prefix))
+            name.remove_prefix(std::string_view(prefix).size());
+    // ALSA card name or MIDI subport. The SRT uses a different protocol.
+    return name == "DDJ-1000" || name.starts_with("DDJ-1000 MIDI ") || name == "DDJ-1000 MIDI";
+}
 
 std::span<const Profile> builtinProfiles()
 {
@@ -170,10 +188,10 @@ const Binding* Mapper::find(Source s, int number, int channel, int& index) const
     return nullptr;
 }
 
-void Mapper::map(const midi::TapMessage& m, std::uint8_t source, std::vector<hal::ControlEvent>& out)
+bool Mapper::map(const midi::TapMessage& m, std::uint8_t source, std::vector<hal::ControlEvent>& out)
 {
     if (m.size == 0)
-        return;
+        return false;
     const int status = m.bytes[0], hi = status & 0xF0, ch = (status & 0x0F) + 1; // lint-ok: MIDI channel nibble
     const int d1 = m.size > 1 ? m.bytes[1] : 0, d2 = m.size > 2 ? m.bytes[2] : 0;
     int index = 0;
@@ -185,7 +203,7 @@ void Mapper::map(const midi::TapMessage& m, std::uint8_t source, std::vector<hal
             emit(*b, 0, 127, 7, true, m.timeNs, source, out);
             emit(*b, 0, 0, 7, false, m.timeNs, source, out);
         }
-        return;
+        return b != nullptr;
     }
     switch (hi)
     {
@@ -208,6 +226,7 @@ void Mapper::map(const midi::TapMessage& m, std::uint8_t source, std::vector<hal
         break;
     default: break;
     }
+    return b != nullptr;
 }
 
 void Mapper::emit(const Binding& b, int index, int value, int bits, bool on, std::int64_t t, std::uint8_t source,

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "hal/Midi.h"
+#include "platform/imx6/io/DdjDisplay.h"
 #include "platform/shared/linux/system/Uevent.h"
 
 #include <string>
@@ -21,7 +22,16 @@ struct UnitMidiPort
 class Imx6MidiSystem final : public hal::MidiSystem
 {
 public:
-    Imx6MidiSystem() = default;
+    explicit Imx6MidiSystem(const base::threads::ThreadMap& map) : map_(map) {}
+    hal::DdjDisplay* ddjDisplay() override
+    {
+        if (! attempted_)
+        {
+            attempted_ = true;
+            display_ = io::startDdjDisplay(map_);
+        }
+        return display_.get();
+    }
     std::vector<hal::MidiPortInfo> list() override;
     base::Result<std::unique_ptr<hal::MidiPort>> open(const std::string& id) override;
     int changeHandle() const noexcept override { return watch_.handle(); }
@@ -30,6 +40,9 @@ public:
     base::Result<void> setUsbDeviceMode(hal::UsbDeviceMode mode) override;
 
 private:
+    const base::threads::ThreadMap& map_;
+    std::unique_ptr<hal::DdjDisplay> display_;
+    bool attempted_ = false;
     shared::linux_sys::HotplugWatch watch_ {"sound"};
     std::vector<UnitMidiPort> listed_; // by the last list(): open() asks every sound card again only for another id
 };

@@ -1,5 +1,6 @@
 #include "domain/PadTriggers.h"
 
+#include "base/DeckOrder.h"
 #include "base/Limits.h"
 #include "engine/bridge/EngineBridge.h"
 
@@ -51,15 +52,25 @@ void PadTriggers::padHit(base::PadIndex pad, int velocity, std::int64_t timeNs) 
     const int v = padVelocity(velocity, feel());
     if (v <= 0)
         return;
-    if (bridge_.postNote(note(pad, v, timeNs)))
+    const base::DeckOrder order {mixerLayout_.load(std::memory_order_relaxed)};
+    const base::PadIndex target {order.indexAt(pad.value())};
+    if (bridge_.postNote(note(target, v, timeNs)))
+    {
+        held_[static_cast<std::size_t>(pad.value())] = target;
         hits_.fetch_add(1, std::memory_order_relaxed);
+    }
     else
         dropped_.fetch_add(1, std::memory_order_relaxed);
 }
 
 void PadTriggers::padRelease(base::PadIndex pad, std::int64_t) noexcept
 {
-    if (pad.valid() && base::deckIndex(pad.value()) && ! bridge_.postNote(note(pad, 0)))
+    if (! pad.valid() || ! base::deckIndex(pad.value()))
+        return;
+    auto& held = held_[static_cast<std::size_t>(pad.value())];
+    if (! bridge_.postNote(note(held.valid() ? held : pad, 0)))
         dropped_.fetch_add(1, std::memory_order_relaxed);
+    else
+        held = {};
 }
 } // namespace domain

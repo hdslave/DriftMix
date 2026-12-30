@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using engine::Engine;
@@ -2019,6 +2020,25 @@ TEST_CASE("deck: slip returns from pause, scratch and a held hot cue", "[engine]
     CHECK(d.state().position == 702 * kBlockFrames);
 }
 
+TEST_CASE("deck: a command flood cannot strand a held hot cue", "[engine][deck][driftmix][ddj]")
+{
+    Song song(300000, 44100, tone(215), 18);
+    Player player(song);
+    auto& deck = *song.deck;
+    deck.loop(base::LoopAction::Slip);
+    deck.setPlaying(true);
+    player.run(20);
+    deck.setHotCue(3, 11000);
+    deck.holdHotCue(3, true);
+    player.run(10);
+    REQUIRE(deck.state().position == 11000 + 10 * kBlockFrames);
+    for (int i = 0; i < 40; ++i)
+        deck.setKey(0);
+    deck.holdHotCue(3, false);
+    player.run(1);
+    CHECK(deck.state().position == 31 * kBlockFrames);
+}
+
 TEST_CASE("deck: four independent loop transports share one audio callback", "[engine][deck][driftmix]")
 {
     using A = base::LoopAction;
@@ -2333,4 +2353,31 @@ TEST_CASE("deck: grid changes respect the window limit and free loop marks", "[e
     CHECK(d.state().loop.out == manual.out);
     CHECK(d.state().loop.active);
     CHECK_FALSE(d.state().waiting);
+}
+
+TEST_CASE("deck: joined audio workers can exchange a deck with live mixer commands", "[driftmix][deck][deck-handoff]")
+{
+    Song song(44100, 44100, tone(330));
+    Player player(song);
+    song.serve();
+    song.deck->setPlaying(true);
+    for (int i = 0; i < 4; ++i)
+    {
+        song.deck->hotCue(i);
+        REQUIRE(song.deck->pad(engine::fxbank::XyField::X, 0.1f * static_cast<float>(i)));
+        std::vector<float> out;
+        const auto render = [&] { out = player.run(2, false); };
+        if ((i & 1) == 0)
+            render();
+        else
+        {
+            std::thread helper(render);
+            helper.join();
+        }
+        REQUIRE(peak(out) > 0.01f);
+        DeckSource::Mark mark;
+        REQUIRE(song.deck->nextMark(mark));
+        CHECK(mark.hotCue == i);
+        CHECK_FALSE(song.deck->nextMark(mark));
+    }
 }

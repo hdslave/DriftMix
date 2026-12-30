@@ -8,6 +8,7 @@
 #pragma once
 
 #include "base/CueSelection.h"
+#include "base/DeckOrder.h"
 #include "base/Limits.h"
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
@@ -22,6 +23,7 @@ namespace gui
 {
 struct ContextBarModel
 {
+    base::DeckOrder deckOrder {};
     ContextBarKind kind = ContextBarKind::Menu;
     bool back = false; // slot A shows BACK (PROJECT pages and track screens, UI-343)
     std::string_view bpm = "120.0", quantize = "1/16", scene = "01", pattern = "01", position = "001:01:01";

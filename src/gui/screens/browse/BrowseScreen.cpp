@@ -455,7 +455,7 @@ public:
                 auto& text = columnText_[kLoadTo];
                 std::snprintf(text.data(), text.size(), "%d%s", deck, v->line ? "  IN 1-2" : v->locked ? "  LOCK" : "");
                 c.spec = &kDeckTarget;
-                c.value = static_cast<float>(deck - 1);
+                c.value = static_cast<float>(host_->state().deckOrder.slotOf(deck) - 1);
                 c.valueText = v->line || v->deck ? text.data() : "PICK DECK";
                 return;
             }
@@ -512,12 +512,16 @@ public:
                 const int step = detents < 0 ? -1 : 1;
                 const int current = host_->state().selectedTrack;
                 int target = current;
-                for (int t = current + step; detents && t >= 1 && t <= base::kDecks; t += step)
+                const auto order = host_->state().deckOrder;
+                for (int i = order.slotOf(current) + step; detents && i >= 1 && i <= base::kDecks; i += step)
+                {
+                    const int t = order.deckAt(i);
                     if (v->deckTargets & (1u << (t - 1)))
                     {
                         target = t;
                         detents -= step;
                     }
+                }
                 if (target != current)
                     host_->selectTrack(target);
                 return true;

@@ -13,6 +13,7 @@
 #include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/setslice/SliceView.h"
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/miditrack/ChordView.h"
@@ -428,15 +429,59 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
 SurfaceHost::~SurfaceHost()
 {
     if (engine_)
+    {
+        engine_->triggers().setMixerLayout(false);
         engine_->triggers().setSilent(false);
+    }
     if (engine_ != nullptr && exchangeHook_ != 0)
         engine_->sync().removeExchangeHook(exchangeHook_);
     if (engine_ != nullptr && unpostedHook_ != 0)
         engine_->sync().removeExchangeHook(unpostedHook_);
 }
 
-void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
+void SurfaceHost::setMixerLayout(bool connected)
 {
+    auto& order = shell_.state().deckOrder;
+    // Reconsider each frame. Never move a touch target or a held pad under the performer's hand.
+    if (order.mixer == connected || touching_ || std::any_of(down_.begin(), down_.end(), [](unsigned v) { return v; }))
+        return;
+    order.mixer = connected;
+    changed_ = true;
+    lampsMs_ = -1e12;
+    updatePadsSilent();
+}
+
+bool SurfaceHost::deckPads() const
+{
+    const auto& pads = router_.pads();
+    return shell_.state().deckOrder.mixer &&
+           (pads.trackHeld() || (! pads.padsShowSelected() && !(port_->captures() & surface::kCapturePads)));
+}
+
+void SurfaceHost::control(const hal::ControlEvent& raw, double nowMs)
+{
+    auto e = raw;
+    if (gui::touch::isTouch(e))
+        touching_ = e.value != gui::touch::kUp;
+    if (hal::isPad(e.control) && e.source < hal::kSourceMidi && hal::indexOf(e.control) <= base::kDecks)
+    {
+        const int slot = hal::indexOf(e.control);
+        const auto bit = 1u << (slot - 1);
+        auto& down = down_[e.source];
+        auto& mapped = reordered_[e.source];
+        if (e.kind == hal::ControlEvent::Kind::Press)
+        {
+            down |= bit;
+            mapped = deckPads() ? mapped | bit : mapped & ~bit;
+        }
+        if (mapped & bit)
+            e.control = hal::pad(shell_.state().deckOrder.deckAt(slot));
+        if (e.kind == hal::ControlEvent::Kind::Release)
+        {
+            down &= ~bit;
+            mapped &= ~bit;
+        }
+    }
     nowMs_ = std::max(nowMs_, nowMs);
     const bool latched = router_.shiftLatched();
     // Selection and the next strip event can arrive in the same display period.
@@ -459,8 +504,13 @@ void SurfaceHost::holdPads(bool on)
 
 void SurfaceHost::updatePadsSilent()
 {
+    const bool mixer = deckPads();
+    router_.setDeckOrder({mixer});
     if (engine_)
+    {
+        engine_->triggers().setMixerLayout(mixer);
         engine_->triggers().setSilent(padsHeld_ || perf_.padsSilent());
+    }
 }
 
 void SurfaceHost::readSettings()

@@ -1,7 +1,7 @@
 # DriftMix
 
 DriftMix is a four-deck DJ application for the TORAIZ SP-16. It branches from [DriftOS](https://github.com/hdslave/DriftOS/commit/3dd33a7ece871b69d619fc15d7bdf4464eb430f2).
-This 0.1.0 development build needs a physical SP-16 check before live use.
+Reliable, uninterrupted four-deck playback is a primary design goal. This 0.1.0 development build needs a physical SP-16 check before live use.
 
 ## Play a set
 
@@ -11,7 +11,7 @@ This 0.1.0 development build needs a physical SP-16 check before live use.
 4. Use the header to reach **BPM**, **CLOCK**, **XFADER** and **HP / LINK CUE** from a player, the mixer or the device chain. Preset controls take the place of the numbered player keys while editing a preset. **CLOCK** shows the source and warns if sync is lost.
 5. On **HOME**, tap anywhere on a fader to set that channel’s level immediately. Drag to ride the level. Tap a channel’s **FX** to edit its insert chain. The knobs on HOME, MIXER and both wave views control **Volume · EQ Low · EQ Mid · EQ High · Tempo · Master**. Hold **SHIFT** for **Pan · Send A · Send B · Return A · Return B · Headphones**. On the project and settings screens, SHIFT knobs 4 and 5 select the send tap and return routing.
 6. Cue a deck before bringing it in. Lower the deck fader, press **HP CUE** next to **FILTER** on its strip, then play. **HP CUE** can sum several decks with a line input or a [LINK CUE](#link-cue) preview. Drag the blend or turn the selector from cue to master. **SPLIT** puts mono cue on the left and mono master on the right. **CLEAR CUE** restores the normal headphones. The deck cue taps precede inserts, mute, crossfade and level. Local browser previews play only in headphones.
-7. **XFADER** starts centered. Move left to hear **A · decks 1 and 2** or right to hear **B · decks 3 and 4**. New patterns follow the pad order. Tap a deck to change its side for that pattern. Existing assignments stay as saved. To change an alternating setup, tap decks 2 and 3 once each and save the set. **FULL CENTRE** keeps both sides at unity in the middle. **EQUAL POWER** brings each side to about −3 dB there. **CUT** opens each side in 4% of travel. Use the group high-pass filters and resonance, assign the touch strip or use **AUTO** over 1, 2, 4 or 8 pattern lengths. The screen shows the duration in beats for the playing grid, then the beats left. A manual move takes over. Bypass the crossfader for independent level rides.
+7. **XFADER** starts centered. Move left to hear **A · decks 1 and 2** or right to hear **B · decks 3 and 4**. New patterns follow deck numbers even if the physical layout changes. Tap a deck to change its side for that pattern. Existing assignments stay as saved. To change an alternating setup, tap decks 2 and 3 once each and save the set. **FULL CENTRE** keeps both sides at unity in the middle. **EQUAL POWER** brings each side to about −3 dB there. **CUT** opens each side in 4% of travel. Use the group high-pass filters and resonance, assign the touch strip or use **AUTO** over 1, 2, 4 or 8 pattern lengths. The screen shows the duration in beats for the playing grid, then the beats left. A manual move takes over. Bypass the crossfader for independent level rides.
 
 To swap a channel, select it with **TRACK** and a pad, then tap **SOURCE** and choose **DECK**, **PLUGIN** or **SAMPLE**. Pause a playing deck first and disconnect any input routed to that channel. Use **PICK** for a plug-in or **LOAD** for a sample. Tap **EDIT PLUGIN** or **EDIT SAMPLE** in the waveform area to open the track menu. **SEQ** opens the sequencer. Returning to **DECK** recalls the assigned song. Source changes clear that channel’s motion lanes and returning to a deck trims the insert chain to three devices. Undo restores the change.
 
@@ -28,6 +28,10 @@ On HOME and MIXER, **XY** beside **A** or **B** glows green for a held deck pad 
 The **LOW**, **MID** and **HIGH** indicators above **HP CUE** and **FILTER** show the EQ on every channel. The center mark is flat. Color to the left shows a cut and color to the right shows a boost. Knobs 2–4 shape the selected channel in 0.5 dB steps from −15 to +15 dB. LOW and HIGH are shelves at 200 Hz and 4 kHz. MID is centered at 1 kHz. Turn toward flat and the knob catches at **0 dB**, even in a fast sweep. Pause briefly or keep turning to go through the center. Each move eases in and out over about 10 ms. Once all three bands reach 0 dB the EQ passes the audio through unchanged. The EQ follows inserts and feeds both sends and the fader. The dry headphone cue stays independent. Each channel saves its EQ with the project and keeps all its insert slots.
 
 ### Performance pads
+
+With **one active DDJ-1000 controller input**, the SP-16 follows the mixer from left to right, **3 · 1 · 2 · 4**. The header, mixer, four stacked waveforms and channel assignments follow that order. The first four pads and their lights follow it in TRACK, PLAY and MUTE. SLICE and SCALE keep the cue and pitch positions below. Deck colours, songs, routing and saved crossfader sides stay with their deck numbers.
+
+If the controller input disappears, DriftMix returns to **1 · 2 · 3 · 4**. Reconnection restores mixer order. Lift a held pad or screen touch to finish a pending change. Audio selection and jog graphics are independent.
 
 | Mode | Pads 1–4 | With SHIFT |
 | --- | --- | --- |
@@ -163,6 +167,69 @@ The preview follows the headphone level, blend and **SPLIT**. It takes no deck a
 
 Only preview audio is sent. Decks, master and headphone mixes stay local to this feature. Without a listening mixer the preview stays silent. Use a trusted, isolated network. Protected sessions are unsupported.
 
+## DDJ-1000 over a USB hub (experimental)
+
+Use the **original DDJ-1000** with **one USB connection**. Keep both power adapters connected. With the equipment off, connect the upstream cable of a self-powered high-speed USB 2.0 data hub to the top SP-16 USB-A socket. Use a hub that does not feed power upstream. Put the launch stick in downstream port 1 and use a standard USB-A to USB-B data cable from port 2 to the DDJ socket marked **USB A**. Leave the DDJ socket marked USB B and the SP-16 rear USB port free. The manuals exclude hubs from normal support. Check boot and song loading with the stick alone on the hub before adding the controller. Keep the hub powered and the stick connected until shutdown.
+
+1. Set all four DDJ input selectors to **USB A**. Set DriftMix MIXER to **INTERNAL**. This mixes the four decks, sends and master effects in DriftMix. Leave the line inputs disconnected and start with master and headphone levels down.
+2. Check the additional port under **SYNC I/O → MIDI PORTS**, with **IN** enabled. Under **SYNC I/O → MIDI SETUP → CONTROLLERS**, check for **DDJ-1000**. For an unfamiliar port name, choose **CONTROLLER** and the **DDJ-1000** profile on that port only. **INSTRUMENT** disables the mapping.
+3. Watch **DECK INPUT** while pressing PLAY, CUE and pads on layers 1/3 and 2/4. The count advances for recognised deck commands, including with empty players. A mixer move alone should leave it unchanged. Use the SP-16 browser to load songs.
+4. In **DJ SETTINGS → AUDIO → AUDIO DEVICE → AUDIO INTERFACE**, select **DDJ-1000 USB (TEST)** and press the selector to commit. This is a separate setting from the mixer mode. Repeat after each launch. To stop the stream, select **INTERNAL** here.
+5. Allow about a second for **PRIMING DDJ AUDIO**. Look for **RUNNING** at 44.1 kHz with four outputs and **MAIN 1/2 · PHONES 3/4**. The SP-16 stays the master clock for the engine. The DDJ receives a copy of the stereo mix and an independent headphone feed. USB channel assignments are fixed for this profile.
+6. Keep the DDJ master and headphone controls at minimum and the headphones off your ears. Move the SP-16 MAIN control above its mute position. It can unmute the USB master at full digital level and also affects cue level. Bring up listening levels gradually at the DDJ. Test one deck quietly through the DDJ master. On a second playing deck, lower its fader and enable its channel CUE. Set **HP CUE** to cue only and listen at the DDJ headphones. Verify that the second deck stays out of the master. Then check four decks while loading another song from the stick. Stop on distortion, a storage error or rising DROPS. Lower levels and return AUDIO INTERFACE to INTERNAL before normal shutdown.
+
+This test uses the existing kernel's USB device API, with one DDJ on the high-speed bus. It needs access to the USB device node and an unclaimed audio interface. It never detaches a kernel driver. If the first open fails, AUDIO INTERFACE returns to INTERNAL. Lower levels before trying again. After a successful open, USB audio can resume automatically. Select INTERNAL to cancel it. **RUNNING** confirms software activity. Check actual sound at both outputs separately.
+
+The [Linux transport measurements](https://github.com/ntamas94/pioneered-by-ntamas/blob/main/ddj1000-linux/audio/DRIVER.md) and [Linux sound configuration](https://github.com/ntamas94/pioneered-by-ntamas/tree/main/ddj1000-linux) describe six packed 24-bit playback channels. DriftMix leaves 5/6 silent. This setup cannot give each of the four DDJ strips its own independent stereo return. The DDJ input stream supplies clock feedback only. Hardware validation is pending.
+
+If you see **Use one DDJ USB port**, stop and lower the levels. Two enabled DDJ controller inputs suspend deck control. Use only the USB A connection for the next startup. Pioneer [describes the USB output pairs](https://community.pioneerdj.com/hc/en-us/community/posts/22977309422105-Pioneer-DDJ-1000-Questions) as master, booth and phones. Connecting a second port has no documented way to address four individual mixer strips.
+
+Move continuous controls through the matching on-screen setting to take control. After switching sync off, pick up tempo again. If the deck is outside ±10%, use DriftMix to bring it back in range first.
+
+| DDJ control | DriftMix action |
+| --- | --- |
+| PLAY, CUE | Toggle the addressed deck, return to cue or preview while held |
+| HOT CUE, both pages | Set an empty cue or play a stored cue. **Shift pad clears a stored cue** |
+| IN, OUT, 4 BEAT LOOP/EXIT, SHIFT + 4 BEAT | Mark a loop, start a four-beat loop on a grid, exit or reloop |
+| QUANTIZE, SLIP, BEAT SYNC | Toggle the corresponding deck setting. Sync follows DriftMix's tempo source |
+| TEMPO, jog top, rim | Pick up the current tempo within ±10% with sync off. Scratch on touch, bend with the rim. Jog sensitivity is provisional |
+| Browser selectors, BACK, VIEW | Turn or confirm the current SP-16 selection, go back, open the browser for the selected track |
+| Beat Jump, Beat Loop, Keyboard and Key Shift | Jump on a grid, loop by length, play from cue at a new pitch or shift pitch in place. KEY RESET returns to zero |
+| Pad FX 1 and 2 | Hold to use an idle Beat processor. Release to restore the strip |
+| Channel faders and headphone CUE | INTERNAL with USB A selected. Move each fader through its current level. Channel CUE selects pre-fader monitoring |
+| TRIM, HI, MID, LOW | Pick up each knob at noon. Trim runs from mute through unity to +6 dB. The EQ offers ±15 dB at 100 Hz, 1 kHz and 8 kHz |
+| SOUND COLOR FX and COLOR | Select DUB ECHO, PITCH, NOISE or FILTER. Press again to turn it off. Pick up each deck's COLOR knob at noon. FILTER sweeps low-pass to the left and high-pass to the right |
+| BEAT FX selector, CH SELECT, BEAT arrows | Select the effect and CH 1–4. The arrows change the division from 1/16 to 4 beats. Starts on ECHO at 1/2 beat. Timed effects follow project BPM, with a four-second delay limit |
+| LEVEL/DEPTH and ON/OFF | Starts dry and off. Turn LEVEL/DEPTH down, press ON/OFF once and raise the knob slowly. MIC and SAMPLER disable software Beat FX |
+| HEADPHONES MIXING | INTERNAL. Move through the current HP CUE balance between cue and master. Split mono stays under SP-16 control |
+| Crossfader | INTERNAL. Pick up the current position, initially the center. Uses the A/B groups, enable setting and curve in DriftMix |
+| Channel meters | INTERNAL with USB A selected. Post-fader peaks from DriftMix, updated at most 20 times per second |
+| Buttons, pads and jog displays | State lights, stored cue pads, elapsed time, platter and cue position, sync and grid-based BPM |
+
+Watch **DDJ MIXER** under CONTROLLERS for pickup and the last change. Move the effect and channel selectors away and back to report their positions. The hardware may send no initial values. The channel path is live trim → live EQ → Color → channel Beat FX → cue tap → existing inserts → saved deck EQ → fader. The DDJ knobs leave the saved deck EQ and insert slots alone.
+
+Live strip settings follow the physical strips across deck layers and scenes in the same INTERNAL project. Switching to LINE or USB B holds that strip's trim (including mute), EQ and Color, ignores knob movement and turns off Beat FX targeted at that strip. Return to USB A and pick up each control independently. Changing projects, selecting EXTERNAL or changing away from the DDJ profile or role clears the live strip settings.
+
+If **DECK INPUT** shows **MIDI DROPS**, the MIDI parser reported damage or the queue overflowed. DriftMix discards the affected batch, releases jog holds, preview CUE and momentary Pad FX, and keeps the mix and loaded songs. Pick up the controls at their held positions. The next deck action replaces the warning. **MIDI INPUT LOST** means the MIDI connection failed. **MIDI RETRY** means the port could not reopen yet. DriftMix tries again on the next scan. USB audio has its own status and recovery controls.
+
+If the DDJ is unplugged, **DISCONNECTED** and **MIX HELD** appear under CONTROLLERS. DriftMix keeps the live mix in memory. It releases the jogs and momentary preview CUE, while latched headphone cue selections stay in place. If two DDJ inputs are present, control pauses until only one remains. Reconnect a single controller with the same MIDI name, even if its slot changed. If the new slot has **IN** disabled, the mix stays held until you enable **IN** under MIDI PORTS. DriftMix cannot distinguish two units with the same port name. A different deck controller name starts a fresh mix.
+
+Turn each moved control slowly through its held position. **DDJ MIXER** shows **TURN LEFT**, **TURN RIGHT** or **PICK UP CENTER** for trim, EQ, Color and Beat FX depth. For muted trim, turn fully left first. Match the channel and effect selectors to the active Beat FX, or switch the effect off. If prompted, return the strip to USB A. The faders, tempo and headphone balance follow their current DriftMix values.
+
+A single damaged USB clock packet uses an estimated frame count. A missed output packet is counted and skipped so later sound stays on time. Two bad packets in one transfer or faults in consecutive transfers in the same direction trigger stream recovery. A device loss still stops the stream immediately.
+
+**USB audio returns automatically** if the DDJ stream was opened this session and **DDJ-1000 USB (TEST)** is still selected. DriftMix waits for a single compatible interface. A quick reconnect waits out the four-second interval from the loss. Once the clock is ready and the buffer has filled, **FADING IN** brings master and headphones from silence to the current mix together over one second. Audio can return before MIDI pickup. The DDJ's physical level knobs still set the listening level. Keep them low when reconnecting.
+
+Select **INTERNAL** or another AUDIO INTERFACE to cancel automatic return. Three failed restarts while the DDJ stays listed return the selection to INTERNAL. Check the connection and lower levels before selecting the DDJ again. To clear the held mix separately, lower levels and change the DDJ's ROLE to INSTRUMENT. This can restore unity gain.
+
+**MASTER** uses the DDJ's own Beat FX when DDJ-1000 USB (TEST) is selected. DriftMix shows **MASTER FX / DDJ** and bypasses its own master Beat FX to avoid doubling. With another audio output, DriftMix processes MASTER before the master fader. Turn Beat FX off before changing the audio output or target. The [Mixxx hardware notes](https://github.com/mixxxdj/mixxx/wiki/Ddj-1000#differences-between-midi-mode-and-hid-mode) describe limitations of the DDJ's Beat display and button. Use the DriftMix readout for software effects. Verify the hardware master effect separately at low level.
+
+DriftMix has its own versions of the fourteen Beat positions. LOW CUT ECHO, ECHO, MULTI TAP DELAY and SPIRAL use filtered, plain, tapped and stereo feedback. REVERB and PHASER use the DriftMix processors. TRANS chops the signal. JET, FLANGER and the two MOBIUS positions sweep a short delay. For PITCH the arrows change the interval, for REVERB they change decay. ROLL repeats the captured slice and SLIP ROLL refreshes it every second slice. Hard stop clears captured audio. NOISE follows the source level. When you engage PITCH, the unshifted signal plays for about 41 ms while the delay fills, then fades into the shifted signal over one block.
+
+All four decks can use trim, three-band EQ and individual COLOR amounts together. The strips share one Color type. Channel Beat FX processes one selected deck at a time. For an SP-16 performance check, launch with `audio_diagnostics=1`, play four decks, move every EQ band and COLOR knob off center, select a Color type and enable Beat FX on a channel with some depth. On exit, look for `DDJ four decks` in the log. The report covers only 64-frame callbacks meeting those conditions. Check elapsed time, caller CPU, consecutive periods over 1.451 ms, MAIN errors and USB drops together. Caller CPU excludes the helper and the USB thread. Repeat with diagnostics off. Hardware timing is still unverified.
+
+The [DDJ-1000 MIDI message list](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-1000/DDJ-1000_MIDI_Message_List_E1.pdf) defines the messages. Use DriftMix for the crossfader group assignments. The profile leaves master and headphone volume controls alone. Check **JOG DISPLAY** under CONTROLLERS. Expect MIDI readouts on a normal hub connection. **MIDI / NO HID** means the display interface was unavailable. **MIDI / HID IDLE** means the last open succeeded without an active graphics session. The experimental **HID / GRAPHICS** path draws a 600-column song overview and beat grid only if the DDJ is already in performance mode and the kernel exposes its HID interface. DriftMix cannot activate that mode on a standalone cold plug. See the [control, lamp and display inventory](docs/DDJ-1000.md) for pad layouts, limitations and hardware checks. The SRT model is unsupported. The [selector behaviour reported by Mixxx](https://github.com/mixxxdj/mixxx/wiki/Ddj-1000) and the hub itself need a physical check.
+
 ## Sync and MIDI
 
 The strip under **BPM / CLOCK** shows the current bar of the deck clock. Choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → BAR MODE**. **4 BARS** uses four blue markers and the blue BAR keys. **8 BARS** uses the green position lamps for bars 1–4 and the blue keys for 5–8. At reduced panel brightness only the current lamp lights. Pattern and length editing retain their own lamp feedback. The clock keeps counting through deck loops and while the sequencer is stopped.
@@ -184,6 +251,12 @@ The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`
 Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After a successful build, `python3 -B tools/driftmix-app.py` verifies the ARM application and produces `deliverables/unit-armel/DriftMix-app.zip` for an existing compatible launcher. This local test package contains only the application folder. It excludes the launcher, firmware, external plug-ins, user settings and songs.
 
 The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). The remaining upstream tests and [original manual](README-DriftOS.md) describe a sixteen-track sampler. Its release downloads and installer target DriftOS.
+
+### Four-deck reliability
+
+Run the `[ddj-audio]` cases in `tests_driftmix` when changing the mixer, deck engine or USB audio path. The stress case keeps four players, four Color processors, pre-fader cue and a channel Beat effect active while sweeping all twelve EQ bands every audio block. The tests also cover moving one or two knobs at performance speed. Check for silent gaps, invalid samples, lost cue isolation, playback drops and ring overflows. Keep the automated sweep even when normal use moves fewer controls.
+
+For live qualification on an SP-16, compare the same four-song set with diagnostics on and off. Include sustained knob sweeps, browsing and replacing a stopped deck while the others play. Investigate consecutive late callbacks, shrinking output queues, missed wakes or USB errors before treating the build as ready to perform. Host tests and ARM instruction counts alone cannot establish that a live set will play uninterrupted.
 
 ## Upstream reference
 

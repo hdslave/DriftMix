@@ -214,7 +214,7 @@ void channelEq(DrawList& dl, const UiContext& ctx, ScreenHost& host, int track, 
     constexpr float px = grid::px;
     constexpr int step = (grid::width - kControls) / 3;
     constexpr int extent = step / 2 - 5; // four pixels of padding and half of the centre mark
-    const auto r = grid::rect(track - 1, kControls, grid::width, kEqTop, kCueTop);
+    const auto r = grid::rect(host.state().deckOrder.slotOf(track) - 1, kControls, grid::width, kEqTop, kCueTop);
     constexpr float y = (kCueRow - 8) * px;
     const auto& p = ctx.palette;
     const auto flatText = theme::mix(p.bg, p.text2, 0.64f);
@@ -267,12 +267,13 @@ public:
             const bool muted = host_->state().tracks[index].muted;
             const auto& controls = muted ? mutedControls : ctx;
             const auto& p = controls.palette;
-            const auto r = card(t);
+            const int slot = host_->state().deckOrder.slotOf(t);
+            const auto r = card(slot);
             const float x = r.x;
             const auto ink = muted ? p.text1 : theme::trackColour(p, padColour(*host_, t), false);
             const bool selected = host_->state().selectedTrack == t;
             dl.fill(r, p.surface1, 4);
-            const auto load = button(t - 1, Load);
+            const auto load = button(slot - 1, Load);
             const bool art = d.song && d.song->cover.pixels;
             if (art)
                 dl.image({x, r.y, kHeader, kHeader}, muted ? greyCovers_[index].get(*d.song) : d.song->cover,
@@ -328,11 +329,11 @@ public:
             else
                 dl.text(left, r.y + 50, Align::Left, style, p.text1, title, 0, {left, right});
             Button::draw(dl, controls, load, {d.line ? "IN 1-2" : d.plugin ? "PICK" : "LOAD", ButtonStyle::Plain});
-            timeline(dl, controls, d, t - 1, ink);
+            timeline(dl, controls, d, slot - 1, ink);
             strip(dl, controls, t, x, selected, ink);
             channelEq(dl, controls, *host_, t, ink);
             const auto key = [&](Key which, std::string_view text, bool on, std::uint32_t colour) {
-                const auto b = button(t - 1, which);
+                const auto b = button(slot - 1, which);
                 draw::controlFace(dl, p, b, on ? colour : p.surface2, tokens::radiusS);
                 dl.text(b.x + b.w / 2, CapMid {b.y + b.h / 2}, Align::Centre, controlLabelStyle(ctx, text, b.w),
                         on ? p.bg : p.text1, text);
@@ -341,19 +342,19 @@ public:
             key(Filter, "FILTER", assigned && mixer->filterActive, p.accent);
             key(Fx, "FX", false, p.accent);
             if (d.plugin || d.sample)
-                Button::draw(dl, controls, button(t - 1, Sync), {"SEQ", ButtonStyle::Plain});
+                Button::draw(dl, controls, button(slot - 1, Sync), {"SEQ", ButtonStyle::Plain});
             else if (d.line)
-                Button::draw(dl, controls, button(t - 1, Sync), {"LIVE", ButtonStyle::Primary});
+                Button::draw(dl, controls, button(slot - 1, Sync), {"LIVE", ButtonStyle::Primary});
             else
             {
                 const bool takeTempo = host_->state().shift;
-                Button::draw(dl, controls, button(t - 1, Sync), {takeTempo ? "BPM" : "SYNC",
+                Button::draw(dl, controls, button(slot - 1, Sync), {takeTempo ? "BPM" : "SYNC",
                     d.sync ? ButtonStyle::Primary : ButtonStyle::Plain, ! d.ready() ||
                     (takeTempo && (d.bpm() <= 0 || ! host_->state().syncBadge.empty()))});
             }
             // Continuous rules cover the rounded inner corners where the keys meet.
-            const auto fx = button(t - 1, Fx);
-            const auto filter = button(t - 1, Filter);
+            const auto fx = button(slot - 1, Fx);
+            const auto filter = button(slot - 1, Filter);
             constexpr float px = grid::px;
             dl.fill({fx.x, kFxTop - px, filter.right() - fx.x, 2 * px}, p.border);
             dl.fill({filter.x - px, kCueTop, 2 * px, kEnd - kCueTop}, p.border);
@@ -383,7 +384,7 @@ public:
         const int selected = host_->state().selectedTrack;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            host_->selectTrack(((selected - 1 + e.value) % base::kDecks + base::kDecks) % base::kDecks + 1);
+            host_->selectTrack(host_->state().deckOrder.step(selected, e.value));
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -405,16 +406,17 @@ public:
                 return activate(i);
         for (int t = 1; t <= base::kDecks; ++t)
         {
-            const auto r = card(t);
+            const int slot = host_->state().deckOrder.slotOf(t);
+            const auto r = card(slot);
             if (! contains(r, x, y))
                 continue;
             host_->selectTrack(t);
             const auto* mixer = host_->viewAs<MixerView>("mixer");
             const bool line = mixer && mixer->line.route == t;
-            const auto hit = [&](Key k) { return contains(button(t - 1, k), x, y); };
+            const auto hit = [&](Key k) { return contains(button(slot - 1, k), x, y); };
             const auto* source = host_->viewAs<DeckView>(kDeckView);
             const bool instrument = source && (source->plugin || source->sample);
-            const bool waveform = contains(waveBounds(t - 1), x, y);
+            const bool waveform = contains(waveBounds(slot - 1), x, y);
             const bool header = y < r.y + kHeader && ! hit(Load);
             if (instrument && (waveform || header))
                 return host_->open("track.menu");
@@ -586,7 +588,8 @@ public:
         dl.text(1240, CapMid {193}, Align::Right, TextStyleId::Body, p.text2, note);
         constexpr std::string_view routes[] = {"OFF", "DECK 1", "DECK 2", "DECK 3", "DECK 4", "5 THRU"};
         for (int i = 0; i <= base::LineInput::kThru; ++i)
-            Button::draw(dl, ctx, destination(i), {routes[i], style(line.route == i), i == base::LineInput::kThru && external});
+            Button::draw(dl, ctx, destination(host_->state().deckOrder.slotOf(i)),
+                         {routes[i], style(line.route == i), i == base::LineInput::kThru && external});
         dl.fill({16, 358, 1248, 160}, p.surface1, 8);
         const bool muted = thru ? line.mute : line.route && trackFlag(*host_, "track.mute", line.route);
         const int level = thru ? line.level :
@@ -624,7 +627,7 @@ public:
             return true;
         const auto x = touch::x(e), y = touch::y(e);
         for (int i = 0; i <= base::LineInput::kThru; ++i)
-            if (contains(destination(i), x, y))
+            if (contains(destination(host_->state().deckOrder.slotOf(i)), x, y))
             {
                 if (! host_->command({"mixer.line", i, line.level, line.mute}))
                     host_->showToast("Track 5 needs INTERNAL mixer mode");

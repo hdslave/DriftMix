@@ -67,8 +67,11 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     const int scene = perf_.currentScene();
     const int selected = shell_.selectedTrack();
     const bool anySolo = perf_.anySolo(scene);
-    const bool onSelected = pads_.padsShowSelected();
-    const auto mode = pads_.latching() ? LampPadMode::Mute : lampMode(pads_.mode(), pads_.muteHeld());
+    const bool picking = deckOrder_.mixer && pads_.trackHeld();
+    const bool onSelected = pads_.padsShowSelected() && ! picking;
+    const auto mode = pads_.latching() ? LampPadMode::Mute
+                     : picking        ? lampMode(domain::PadMode::Track, false)
+                                      : lampMode(pads_.mode(), pads_.muteHeld());
     const auto armed = static_cast<std::uint16_t>(perf_.armedToMute() | perf_.armedToUnmute());
     const bool scalePlayback = mode == LampPadMode::Scale && feed.scaleScene == scene && feed.scaleTrack == selected;
     for (int pad = 0; pad < base::kPads; ++pad)
@@ -78,7 +81,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
             f[hal::pad(pad + 1)] = {};
             continue;
         }
-        const int track = onSelected ? selected : pad;
+        const int track = onSelected ? selected : deckOrder_.indexAt(pad);
         const auto look = perf_.track(scene, track);
         PadLamp p;
         p.hasContent = look.hasContent;

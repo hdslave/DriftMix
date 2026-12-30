@@ -9,13 +9,16 @@
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 #include "edit/CommandBus.h"
+#include "engine/Topology.h"
 #include "gui/screens/sampling/SamplingView.h"
+#include "hal/DdjAudio.h"
 #include "model/InputCodes.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <vector>
 
@@ -30,12 +33,8 @@ struct FakeDevice final : hal::AudioDevice
     const hal::AudioFormat& format() const noexcept override { return format_; }
     std::span<const hal::ChannelInfo> inputs() const noexcept override { return {}; }
     std::span<const hal::ChannelInfo> outputs() const noexcept override { return {}; }
-    base::Result<void> start(hal::AudioCallback& cb) override
-    {
-        cb.prepare(format_);
-        return {};
-    }
-    void stop() override {}
+    base::Result<void> start(hal::AudioCallback& cb) override;
+    void stop() override;
     hal::AudioStats stats() const noexcept override { return {}; }
     bool lost() const noexcept override;
 
@@ -49,6 +48,8 @@ struct FakeSystem final : hal::AudioSystem
     std::vector<hal::AudioDeviceInfo> devices;
     std::uint64_t changes = 0;
     int opens = 0;
+    bool failOpen = false, streamFault = false;
+    hal::AudioCallback* sink = nullptr;
 
     FakeSystem()
     {
@@ -66,6 +67,8 @@ struct FakeSystem final : hal::AudioSystem
     base::Result<std::unique_ptr<hal::AudioDevice>> open(const hal::AudioRequest& rq) override
     {
         ++opens;
+        if (failOpen)
+            return base::Error {"DDJ audio interface busy", "held by another driver"};
         return std::unique_ptr<hal::AudioDevice>(std::make_unique<FakeDevice>(*this, rq));
     }
     std::uint64_t changeCount() noexcept override { return changes; }
@@ -94,14 +97,26 @@ FakeDevice::FakeDevice(FakeSystem& s, const hal::AudioRequest& rq) : sys(s)
 {
     info_.id = rq.id;
     format_.rate = rq.rate;
-    format_.periodFrames = rq.periodFrames;
+    format_.periodFrames = rq.id == hal::kDdj1000AudioId ? 192 : rq.periodFrames;
     format_.periods = rq.periods;
     format_.inputChannels = rq.inputChannels < 0 ? 4 : rq.inputChannels;
     format_.outputChannels = rq.outputChannels < 0 ? 4 : rq.outputChannels;
 }
+base::Result<void> FakeDevice::start(hal::AudioCallback& cb)
+{
+    cb.prepare(format_);
+    if (info_.id == hal::kDdj1000AudioId)
+        sys.sink = &cb;
+    return {};
+}
+void FakeDevice::stop()
+{
+    if (info_.id == hal::kDdj1000AudioId)
+        sys.sink = nullptr;
+}
 bool FakeDevice::lost() const noexcept
 {
-    return ! sys.present(info_.id);
+    return sys.streamFault || ! sys.present(info_.id);
 }
 
 struct Rig
@@ -407,4 +422,306 @@ TEST_CASE("ExtAudioHost: the app always starts on INTERNAL; the interface is cho
     REQUIRE(r.host->select(1)); // the user's switch: opens at once
     r.step();
     CHECK(r.sys.opens == 1);
+}
+
+TEST_CASE("ExtAudioHost: select the DDJ from DJ SETTINGS and keep the output pairs fixed", "[driftmix][ddj-audio]")
+{
+    Rig r;
+    r.sys.plug();
+    auto& ddj = r.sys.devices.back();
+    ddj.id = hal::kDdj1000AudioId;
+    ddj.layouts.front().inputChannels = 0;
+    r.step();
+    gui::screens::utility::forgetUtilityFocus();
+    app::AppContext context;
+    context.settings = &r.settings;
+    context.extAudio = r.host.get();
+    app::GuiHost gui(r.bus, &r.engine, "", {}, context);
+    auto& shell = gui.shell();
+    shell.state().reduceMotion = true;
+    using Kind = hal::ControlEvent::Kind;
+    using hal::Control;
+    double now = 1000;
+    const auto push = [&] {
+        gui.control({Kind::Press, Control::SelectorPush}, ++now);
+        gui.control({Kind::Release, Control::SelectorPush}, ++now);
+    };
+    REQUIRE(shell.open("utility.audio"));
+    gui.control({Kind::Turn, Control::Selector, 1}, ++now);
+    push();
+    REQUIRE(shell.current().id == "utility.audioDevice");
+    push();
+    gui.control({Kind::Turn, Control::Selector, 1}, ++now);
+    CHECK(r.host->chosen().empty());
+    push();
+    REQUIRE(r.host->chosen() == hal::kDdj1000AudioId);
+    r.untilRunning();
+    REQUIRE(r.host->routingText() == "MAIN 1/2 \xC2\xB7 PHONES 3/4");
+    CHECK(r.sys.opens == 1);
+    gui.control({Kind::Turn, Control::Selector, 2}, ++now);
+    push();
+    CHECK(shell.current().id == "utility.audioDevice");
+    CHECK(r.host->outputScope() == 0);
+}
+
+TEST_CASE("ExtAudioHost: DDJ mirrors master and cue without changing another device's map", "[driftmix][ddj-audio]")
+{
+    Rig r;
+    r.step();
+    r.sys.plug();
+    r.step();
+    REQUIRE(r.host->select(1));
+    const auto other = r.host->outputScope();
+    r.settings.set("audio.out.main", other, 2);
+    r.settings.set("audio.out.assign34", other, 0);
+    r.untilRunning();
+    r.sys.plug();
+    auto& ddj = r.sys.devices.back();
+    ddj.id = hal::kDdj1000AudioId;
+    ddj.layouts.front().inputChannels = 0;
+    r.step();
+    REQUIRE(r.host->select(2));
+    r.step();
+    r.untilRunning();
+    CHECK(r.host->outputScope() == 0);
+    CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 PHONES 3/4");
+    CHECK(r.host->status()->inputs == 0);
+    REQUIRE(r.host->select(1));
+    r.step();
+    r.untilRunning();
+    CHECK(r.host->outputScope() == other);
+    CHECK(r.host->routingText() == "MAIN 3/4");
+}
+
+TEST_CASE("ExtAudioHost: DDJ reconnect respects the chosen output and limits failed starts",
+          "[driftmix][ddj-audio][ddj-return]")
+{
+    Rig r;
+    r.step();
+    const auto plug = [&] {
+        r.sys.plug();
+        auto& d = r.sys.devices.back();
+        d.id = hal::kDdj1000AudioId;
+        d.name = "DDJ-1000 USB (TEST)";
+        d.layouts.front().inputChannels = 0;
+        r.step();
+    };
+    const auto advance = [&](int steps) {
+        for (int i = 0; i < steps; ++i)
+            r.step();
+    };
+    plug();
+    REQUIRE(r.host->select(1));
+    const auto start = [&] {
+        r.untilRunning();
+        REQUIRE(r.sys.opens == 1);
+        REQUIRE_FALSE(r.host->routingText().empty());
+    };
+    const auto unplug = [&] {
+        start();
+        r.sys.unplug();
+        r.step();
+        CHECK(r.host->chosen() == hal::kDdj1000AudioId);
+        CHECK(r.host->routingText().empty());
+    };
+    SECTION("a failed initial open still needs a deliberate selection")
+    {
+        r.sys.failOpen = true;
+        r.step();
+        r.sys.failOpen = false;
+        advance(35);
+        CHECK(r.host->chosen().empty());
+        CHECK(r.sys.opens == 1);
+        REQUIRE(r.host->select(1));
+        r.untilRunning();
+        CHECK(r.sys.opens == 2);
+        CHECK_FALSE(r.host->routingText().empty());
+    }
+    SECTION("a fault with no missing enumeration cannot cycle the device indefinitely")
+    {
+        start();
+        r.sys.streamFault = true;
+        advance(120);
+        CHECK(r.sys.opens == 4);
+        CHECK(r.host->chosen().empty());
+        CHECK(r.notices.back().find("INTERNAL") != std::string::npos);
+    }
+    SECTION("no attempts while absent, a busy first reopen and new slot order")
+    {
+        unplug();
+        advance(60);
+        CHECK(r.sys.opens == 1);
+        CHECK_FALSE(r.host->status());
+        r.sys.plug(); // an unrelated interface must not receive the DDJ feed
+        r.step();
+        CHECK(r.sys.opens == 1);
+        r.sys.failOpen = true;
+        plug();
+        CHECK(r.sys.opens == 2);
+        CHECK(r.host->chosen() == hal::kDdj1000AudioId);
+        r.sys.failOpen = false;
+        advance(19);
+        CHECK(r.sys.opens == 2);
+        r.untilRunning();
+        CHECK(r.sys.opens == 3);
+        CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 PHONES 3/4");
+    }
+    SECTION("quick replug waits for the previous stream to retire and the hold-off to expire")
+    {
+        unplug();
+        plug();
+        advance(18);
+        CHECK(r.sys.opens == 1);
+        r.untilRunning();
+        CHECK(r.sys.opens == 2);
+        CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 PHONES 3/4");
+    }
+    SECTION("separate physical removals during priming do not exhaust the fault budget")
+    {
+        start();
+        for (int cycle = 0; cycle < 5; ++cycle)
+        {
+            CAPTURE(cycle);
+            r.sys.unplug();
+            r.step();
+            REQUIRE(r.host->chosen() == hal::kDdj1000AudioId);
+            plug();
+            r.untilRunning();
+            CHECK(r.sys.opens == cycle + 2);
+            CHECK_FALSE(r.host->routingText().empty());
+        }
+    }
+    SECTION("an explicit switch to INTERNAL cancels the pending reopen")
+    {
+        unplug();
+        REQUIRE(r.host->select(0));
+        plug();
+        advance(35);
+        CHECK(r.host->chosen().empty());
+        CHECK(r.sys.opens == 1);
+    }
+    SECTION("a different interface takes priority even if the DDJ comes back")
+    {
+        unplug();
+        r.sys.plug();
+        r.step();
+        REQUIRE(r.host->select(1));
+        plug();
+        advance(35);
+        CHECK(r.host->chosen() == "usb:AudioFuse|1c75:af02");
+        CHECK(r.sys.opens == 2);
+    }
+    SECTION("three unsuccessful reopens disarm automatic return")
+    {
+        unplug();
+        r.sys.failOpen = true;
+        plug();
+        advance(90);
+        r.sys.failOpen = false;
+        advance(35);
+        CHECK(r.sys.opens == 4);
+        CHECK(r.host->chosen().empty());
+        CHECK(r.notices.back().find("INTERNAL") != std::string::npos);
+    }
+}
+
+TEST_CASE("ExtAudioHost: each DDJ return ramps master and phones from silence after priming",
+          "[driftmix][ddj-audio][ddj-return]")
+{
+    Rig r;
+    r.host->manager().setMaster({44100, 64});
+    r.sys.plug();
+    auto ddj = r.sys.devices.back();
+    ddj.id = hal::kDdj1000AudioId;
+    ddj.layouts.front().inputChannels = 0;
+    r.sys.devices.back() = ddj;
+    r.step();
+    REQUIRE(r.host->select(1));
+    r.untilRunning();
+    REQUIRE(r.sys.sink);
+    // Four distinct levels through the real routing, converter and bridge. Device
+    // feedback alternates 176/177 frames. Count only frames after the silent prime.
+    constexpr std::array levels {0.5f, -0.25f, 0.125f, -0.375f};
+    std::array<std::array<float, 64>, 4> sources {};
+    std::array<const float*, engine::kOutputChannels> mix {};
+    std::array<std::array<float, 192>, 4> usb {};
+    std::array<float*, 4> wires {};
+    for (int c = 0; c < 4; ++c)
+    {
+        sources[c].fill(levels[c]);
+        mix[c < 2 ? c : 2 * static_cast<int>(engine::OutPort::Phones) + c - 2] = sources[c].data();
+        wires[c] = usb[c].data();
+    }
+    for (int pass = 0; pass < 4; ++pass)
+    {
+        CAPTURE(pass);
+        if (pass)
+        {
+            r.sys.unplug();
+            r.step();
+            r.sys.devices.push_back(ddj);
+            ++r.sys.changes;
+            r.untilRunning();
+            REQUIRE(r.host->chosen() == hal::kDdj1000AudioId);
+            REQUIRE(r.sys.sink);
+        }
+        REQUIRE(r.sys.opens == pass + 1);
+        const auto start = r.nowNs;
+        int rendered = 0, played = 0;
+        double error = 0, step = 0, previous = 0;
+        bool finite = true, sawFade = false;
+        // Unplug partway through the first return. The next one must start from zero.
+        const int periods = pass == 1 ? 360 : 600;
+        auto& bridges = r.host->bridges();
+        for (int p = 0; p < periods; ++p)
+        {
+            const int due = (p + 1) * 44100 / 250;
+            while (rendered + 64 <= due)
+            {
+                rendered += 64;
+                bridges.beginPeriod(64, r.period++, start + rendered * 1'000'000'000LL / 44100);
+                bridges.endPeriod(mix.data(), engine::kOutputChannels, 64);
+            }
+            r.nowNs = start + (p + 1) * 4'000'000LL;
+            r.nowMs += 4;
+            const int n = due - p * 44100 / 250;
+            r.sys.sink->process({{}, wires, n, static_cast<std::uint64_t>(p), r.nowNs});
+            if (p % 25 == 0)
+                r.host->frame(r.nowMs);
+            const auto state = r.host->status();
+            REQUIRE(state);
+            const bool primed = state->bridge.playFill > 0;
+            sawFade = sawFade || (primed && state->bridge.playbackFadingIn);
+            for (int i = 0; i < n; ++i)
+            {
+                const double u = std::min(1.0, played / 44100.0);
+                const double gain = pass == 0 ? std::min(1.0, (played + 1) / 256.0) : u * u * (3 - 2 * u);
+                for (int c = 0; c < 4; ++c)
+                {
+                    const double sample = wires[c][i] / levels[c];
+                    finite = finite && std::isfinite(sample);
+                    error = std::max(error, std::abs(sample - (primed ? gain : 0.0)));
+                }
+                const double current = wires[0][i] / levels[0];
+                step = std::max(step, std::abs(current - previous));
+                previous = current;
+                if (primed)
+                    ++played;
+            }
+        }
+        CHECK(finite);
+        CHECK(sawFade == (pass > 0));
+        CHECK(r.host->status()->bridge.playbackFadingIn == (pass == 1));
+        CHECK(error < 0.0001);
+        CHECK(step < (pass ? 0.00005 : 0.004));
+        CHECK(r.host->status()->bridge.playDrops == 0);
+        CHECK(r.host->status()->bridge.overflows == 0);
+        if (pass == 1)
+            CHECK((played > 0 && played < 44100));
+        else
+        {
+            CHECK(played > 44100);
+            CHECK(std::abs(previous - 1) < 0.0001);
+        }
+    }
 }

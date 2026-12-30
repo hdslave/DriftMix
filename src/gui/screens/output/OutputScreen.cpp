@@ -108,10 +108,11 @@ public:
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            const int t = host_->state().selectedTrack + e.value;
+            const auto& state = host_->state();
+            const int t = state.deckOrder.slotOf(state.selectedTrack) + e.value;
             if (t < 1)
                 return false; // back into the rail (HP CUE)
-            host_->selectTrack(std::min(t, kTracks));
+            host_->selectTrack(state.deckOrder.deckAt(std::min(t, kTracks)));
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -159,7 +160,7 @@ public:
     {
         if (host_ == nullptr)
             return false;
-        host_->selectTrack(std::clamp(detents, 1, kTracks));
+        host_->selectTrack(host_->state().deckOrder.deckAt(std::clamp(detents, 1, kTracks)));
         return true;
     }
 
@@ -231,6 +232,7 @@ private:
     {
         ChannelStripModel m;
         m.track = t;
+        m.slot = host_->state().deckOrder.slotOf(t);
         m.variant = ChannelStripModel::Variant::Output;
         auto& h = *host_;
         const auto& s = h.state().tracks[static_cast<std::size_t>((t - 1) & (kTracks - 1))];
@@ -392,16 +394,17 @@ private:
         fader_.end();
         for (int t = 1; t <= kTracks; ++t)
         {
-            const auto r = ChannelStrip::rect(t);
+            const int slot = host_->state().deckOrder.slotOf(t);
+            const auto r = ChannelStrip::rect(slot);
             if (! contains({r.x - 2, r.y, ChannelStrip::kPitch, r.h}, x, y))
                 continue;
             const bool wasSelected = host_->state().selectedTrack == t;
             host_->selectTrack(t);
             std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
             if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan"}, mark);
-                lane >= 0 && contains(ChannelStrip::motionBadge(t, false, false), x, y))
+                lane >= 0 && contains(ChannelStrip::motionBadge(slot, false, false), x, y))
                 host_->command({"motion.open", t - 1, lane, host_->state().shift ? 1 : 0});
-            else if (contains(ChannelStrip::meterRect(t), x, y) && wasSelected)
+            else if (contains(ChannelStrip::meterRect(slot), x, y) && wasSelected)
             {
                 // The selected track's fader: a drag moves it from its marker (UID-561). Another track's only selects.
                 fader_.begin(t, y, markerY(trackParam(*host_, "track.volume", t, 100)));

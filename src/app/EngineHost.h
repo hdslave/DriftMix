@@ -89,6 +89,13 @@ public:
     bool startDspHelper(const base::threads::ThreadMap& map, bool adaptive, bool timing);
     void stopDspHelper() noexcept;
     void reportDspTiming() const noexcept; // after audio stops
+    struct DjTiming
+    {
+        base::rt::TimingHistogram elapsed, callerCpu;
+        std::uint64_t over = 0, consecutive = 0, longest = 0, peakPeriod = 0;
+        std::int64_t peakNs = 0;
+    };
+    const DjTiming& djTiming() const noexcept { return djTiming_; } // after audio stops
     void audioThreadReady(bool qualified) noexcept override;
 
     // hal::AudioCallback
@@ -97,6 +104,8 @@ public:
     bool filterLoopInUse() const noexcept override { return engine_->analogFilter().loopInUse(); }
 
 private:
+    void measureDjPeriod(std::uint64_t period, std::int64_t start, std::int64_t cpuStart) noexcept;
+    DjTiming djTiming_;
     std::unique_ptr<engine::Engine> engine_;
     engine::UiFeed shown_ {}; // takeFeed(): the UI frame's snapshot
     std::unique_ptr<engine::bridge::EngineBridge> bridge_;

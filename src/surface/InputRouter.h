@@ -25,6 +25,7 @@
 #pragma once
 
 #include "base/Compiler.h"
+#include "base/DeckOrder.h"
 #include "domain/Performer.h"
 #include "hal/Controls.h"
 #include "surface/Encoders.h"
@@ -109,6 +110,7 @@ public:
     const SurfaceOptions& options() const noexcept { return options_; }
     void handle(const hal::ControlEvent& e, double nowMs);
     void setDirectPads(bool on) noexcept;
+    void setDeckOrder(base::DeckOrder order) noexcept { deckOrder_ = order; }
     bool directPads() const noexcept { return direct_; }
     void frame(double nowMs);
     void setPlayStep(int step) noexcept { steps_.setPlayStep(step); }
@@ -159,6 +161,7 @@ private:
     bool shiftLatched_ = false;
     bool shift_ = false;
     bool direct_ = false;
+    base::DeckOrder deckOrder_ {};
     std::optional<std::uint8_t> stripModeSource_;
     // GATE PLAY: the devices holding STOP, and the one whose PLAY press started the gate (its PLAY let go first ends
     // the cue, its STOP let go first latches it).

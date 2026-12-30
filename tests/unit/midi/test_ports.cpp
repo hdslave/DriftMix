@@ -355,3 +355,49 @@ TEST_CASE("ports: a tapped input (a controller port) goes to takeTapped, not to 
     CHECK_FALSE(hub.popIn(0, e));
     CHECK(pm.takeTapped(3, buf) == 0); // nothing attached there
 }
+
+TEST_CASE("ports: deck messages wake the panel and clock traffic stays out of the controller queue")
+{
+    MidiHub hub;
+    const auto map = base::threads::desktopThreadMap();
+    base::os::Event wake;
+    midi::PortManager pm(hub, map, &wake);
+    platform::shared::LoopbackMidiSystem sys(1);
+    midi::PortOptions options;
+    options.tap = options.surface = true;
+    REQUIRE(pm.attach(0, loop(sys, 1), options).ok());
+    REQUIRE(hub.outputMask() == 0);
+    writeAll(*pm.port(0), {0xf8, 0xfe, 0x90, 11, 127, 0xb0, 34, 68, 0x90, 11, 0});
+    const auto until = base::os::monotonicNs() + 1000 * kMs;
+    std::array<midi::TapMessage, 8> buffer {};
+    std::size_t count = 0;
+    std::uint64_t signals = 0;
+    while (base::os::monotonicNs() < until && (count < 3 || ! signals))
+    {
+        count += pm.takeTapped(0, std::span {buffer}.subspan(count));
+        signals += wake.consume();
+        base::os::sleepForNs(200'000);
+    }
+    REQUIRE(signals > 0);
+    REQUIRE(count == 3);
+    CHECK(buffer[0].bytes[0] == 0x90);
+    CHECK(buffer[1].bytes[0] == 0xb0);
+    CHECK(buffer[2].bytes[2] == 0);
+    CHECK(pm.stats(0).inDropped == 0);
+    MidiInEvent input;
+    CHECK_FALSE(hub.popIn(0, input));
+
+    // A missing release can be the last thing the controller sends. No complete
+    // channel message follows to wake the panel on its behalf.
+    writeAll(*pm.port(0), {0x90, 12, 0x91});
+    const auto deadline = base::os::monotonicNs() + 1000 * kMs;
+    bool notified = false;
+    while (base::os::monotonicNs() < deadline && ! notified)
+    {
+        notified = wake.consume() != 0;
+        base::os::sleepForNs(200'000);
+    }
+    CHECK(notified);
+    CHECK(pm.stats(0).parseDropped == 1);
+    CHECK(pm.takeTapped(0, buffer) == 0);
+}

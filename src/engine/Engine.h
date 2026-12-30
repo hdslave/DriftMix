@@ -42,6 +42,7 @@
 #include "engine/fx/XyFx.h"
 #include "engine/midi_rt/MidiStage.h"
 #include "engine/mix/MasterMeter.h"
+#include "engine/mix/DjEffects.h"
 #include "engine/mix/Mixer.h"
 #include "engine/mix/OutputRouterStage.h"
 #include "engine/mix/PeakCarry.h"
@@ -290,6 +291,7 @@ public:
         std::uint64_t slowestDrainAtBlock = 0;
     };
     void setDspTiming(bool on) noexcept { measureDsp_ = on; }
+    bool dspTimingEnabled() const noexcept { return measureDsp_; }
     const DspTiming& dspTiming() const noexcept { return dspTiming_; } // read after audio stops
     double sampleRate() const noexcept { return config_.sampleRate; }
 
@@ -326,6 +328,7 @@ public:
     mix::MasterMeter& masterMeter() noexcept { return masterMeter_; } // MASTER METER
     mix::SignalScope& signalScope() noexcept { return signalScope_; } // OSCILLOSCOPE
     voice::stretch::StretcherBank& stretchBank() noexcept { return stretch_; }
+    mix::DjEffects& djEffects() noexcept { return djEffects_; }
     mix::Mixer& mixer() noexcept { return mixer_; }
     mix::TrackSlots& tracks() noexcept { return slots_; }
     mix::OutputRouterStage& outputs() noexcept { return outputs_; }
@@ -588,6 +591,7 @@ private:
     bool stockPlayback_ = false;
     void refreshSoundModeOutput() noexcept;
     mix::Mixer mixer_;
+    mix::DjEffects djEffects_;
     notes::NoteRouter router_;
     mod::ModMatrix matrix_;
     mod::LfoStage lfos_;

@@ -55,6 +55,8 @@ struct Profile
     std::vector<Binding> in;
 };
 
+inline constexpr std::string_view kDdj = "ddj-1000";
+bool ddjPort(std::string_view name);
 std::span<const Profile> builtinProfiles();
 const Profile* findProfile(std::string_view id);
 
@@ -86,7 +88,7 @@ public:
     void setResponse(const PadResponse& r) { velocity_ = velocityTable(r); }
     void setTrim(int pad0, int trim) noexcept;
     // One message of the port → events (appended); `source` = hal::kSourceMidi + slot.
-    void map(const midi::TapMessage& m, std::uint8_t source, std::vector<hal::ControlEvent>& out);
+    bool map(const midi::TapMessage& m, std::uint8_t source, std::vector<hal::ControlEvent>& out);
     int lastVelocity() const noexcept { return lastVelocity_; }
 
 private:

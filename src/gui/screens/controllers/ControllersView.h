@@ -33,6 +33,9 @@ struct ControllerPort
     int curve = 3;           // PAD CURVE: 0–6 = HARD 3 … SOFT 3, 7 = FIXED
     int threshold = 5, sensitivity = 5, fixedVelocity = 100;
     std::array<int, base::kPads> trim {}; // PAD TRIM, −20…+20 velocity
+    std::string deckInput {}; // last deck control and count on a deck controller
+    std::string mixerText {};
+    std::string jogText {};
     int lastVelocity = 0;                 // VELOCITY TEST: the last hit (0 = none)
 };
 

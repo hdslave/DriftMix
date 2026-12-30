@@ -122,6 +122,8 @@ private:
     std::uint16_t directAssignments_ = 0;
     std::uint64_t usbMask_ = 0; // the USB inputs last routed (the project's | extra_)
     std::string wanted_ = "\x01"; // what the manager was told (never a real id at first)
+    bool ddjOpened_ = false; // only an interface opened this session may return automatically
+    int ddjRetries_ = 0;     // consecutive unsuccessful reopens while the interface stays listed
     double lastPollMs_ = -1e18;
     std::uint64_t lastChange_ = ~std::uint64_t {0};
     std::vector<hal::AudioDeviceInfo> listed_;

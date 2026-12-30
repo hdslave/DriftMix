@@ -63,7 +63,7 @@ void channelStrip(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m
     const bool output = m.variant == ChannelStripModel::Variant::Output;
     if (classic)
     {
-        const auto well = ChannelStrip::classicWell(m.track, m.showHold);
+        const auto well = ChannelStrip::classicWell(m.column(), m.showHold);
         const float cx = well.x + well.w / 2;
         arcDot(dl, p, cx, ChannelStrip::kClassicSendY, ChannelStrip::kClassicSendRadius, m.send01, m.liveSend01, 6);
         const auto pan = ChannelStrip::classicPanTrack(well);
@@ -74,7 +74,7 @@ void channelStrip(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m
         faderMark(dl, p, bars.x, bars.w, y(m.volume01), y(m.liveVolume01));
         return;
     }
-    const auto r = ChannelStrip::rect(m.track);
+    const auto r = ChannelStrip::rect(m.column());
     const float cx = r.x + ChannelStrip::kW / 2;
     if (! output)
         arcDot(dl, p, cx, 192, 12, m.send01, m.liveSend01, 6);

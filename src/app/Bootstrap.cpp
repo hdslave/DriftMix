@@ -643,8 +643,6 @@ int run(hal::PlatformSettings settings)
                                            platform.inputWake());
     if (midi)
         samples.setLinkAudition(midi->proDjLink().auditionTarget());
-    // The MIDI controllers (ports whose ROLE is CONTROLLER drive the logical controls).
-    ControllerHost controllers(midi.get(), utility);
     // KEYBOARD MAP: the user's key bindings live in the preferences.
     auto* keys = platform.keyBindings();
     if (keys != nullptr)
@@ -656,6 +654,8 @@ int run(hal::PlatformSettings settings)
         bus, engine->bridge(), samples.workers(), map, [&samples] { return samples.tracks().roots(); },
         [p = plugins.get()](int scene, int track) { return p != nullptr && p->tracks().mounted(scene, track); },
         std::filesystem::path(paths.data) / "System" / "Songs", &samples.scheduler());
+
+    ControllerHost controllers(midi.get(), utility, decks.get(), engine.get());
 
     // A track exchange moves the two tracks' plug-ins and decks with them (the engine moves their instruments in the
     // same block).

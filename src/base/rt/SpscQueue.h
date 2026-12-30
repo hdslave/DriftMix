@@ -79,12 +79,26 @@ public:
         return head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_acquire);
     }
 
-    void releaseOwnership() noexcept
+    // Release only the side that is changing hands. The caller must synchronize with the next
+    // owner (e.g. a worker join). The opposite endpoint can stay live and keeps its owner check.
+    void releaseProducer() noexcept
     {
 #if APP_RT_CHECKS
         producer_.store(nullptr);
+#endif
+    }
+
+    void releaseConsumer() noexcept
+    {
+#if APP_RT_CHECKS
         consumer_.store(nullptr);
 #endif
+    }
+
+    void releaseOwnership() noexcept
+    {
+        releaseProducer();
+        releaseConsumer();
     }
 
 private:

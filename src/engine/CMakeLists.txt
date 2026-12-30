@@ -21,6 +21,7 @@ app_module(engine
         midi_rt/MidiStage.cpp
         midi_rt/OutScheduler.cpp
         midi_rt/TxTrack.cpp
+        mix/DjEffects.cpp
         mix/HeadphoneRouter.cpp
         mix/LinkCue.cpp
         mix/InputMonitor.cpp

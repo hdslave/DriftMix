@@ -1,0 +1,482 @@
+// Synthetic descriptors and usbfs completions. Exercise the actual playback worker on a socket.
+#include "base/os/Time.h"
+#include "platform/imx6/io/DdjAudio.h"
+#include "platform/imx6/io/DdjDisplay.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <linux/usbdevice_fs.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <limits>
+
+namespace
+{
+namespace io = platform::imx6::io;
+constexpr std::uint8_t descriptors[] = {
+    18, 1, 0, 2, 0, 0, 0, 64, 0x73, 0x2b, 0x20, 0, 1, 0, 1, 2, 3, 1,
+    9, 2, 41, 0, 1, 1, 0, 0xc0, 0,
+    9, 4, 0, 0, 0, 0xff, 0, 0, 0,
+    9, 4, 0, 1, 2, 0xff, 0, 0, 0,
+    7, 5, 1, 5, 0, 4, 2,
+    7, 5, 0x82, 5, 0, 4, 2};
+
+struct Source final : hal::AudioCallback
+{
+    int channels = 0, frames = 0;
+    std::atomic<bool> ended {false};
+    void prepare(const hal::AudioFormat& f) override { channels = f.outputChannels; }
+    void process(const hal::AudioIO& b) noexcept override
+    {
+        // The fourth channel changes at every frame, including across packet and transfer boundaries.
+        constexpr float cueRight[] = {-0.5f, std::numeric_limits<float>::quiet_NaN(), 1.0f,
+                                      std::numeric_limits<float>::infinity(), -1.5f};
+        for (int i = 0; i < b.frames; ++i)
+        {
+            b.outputs[0][i] = 1.5f;
+            b.outputs[1][i] = -1.0f;
+            b.outputs[2][i] = 0.5f;
+            b.outputs[3][i] = cueRight[frames++ % 5];
+        }
+    }
+    void stopped() noexcept override { ended = true; }
+};
+
+struct Bus
+{
+    enum Fault
+    {
+        None, Busy, Rate, Submit, Short, Packet, Silent, Warmup, ShortOut, TotalOut, TotalIn,
+        WrongRate, Stale, Interrupted, Reordered, LossAfterStart, Alt, Stop,
+        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn
+    } fault = None;
+    int retries = 0, readBytes = 0, maxWrite = 0, checkedFrames = 0;
+    std::atomic<bool> primed {false};
+    bool ok = true;
+    int claims = 0, alt = 0, sets = 0, releases = 0, cancelled = 0, sent = 0, packets = 0, completions = 0;
+    std::array<usbdevfs_urb*, 16> queue {};
+    int count = 0;
+    static inline Bus* bus = nullptr;
+    base::threads::ThreadMap map = base::threads::desktopThreadMap();
+
+    io::DdjResult open(std::span<const std::uint8_t> bytes = descriptors)
+    {
+        int fds[2];
+        REQUIRE(::socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fds) == 0);
+        REQUIRE(::write(fds[0], bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
+        bus = this;
+        sender = fds[0];
+        return io::adoptDdj(fds[1], map, [](int, unsigned long cmd, void* data) noexcept {
+            return bus->handle(cmd, data);
+        });
+    }
+    int sender = -1;
+    ~Bus() { if (sender >= 0) ::close(sender); }
+
+    int handle(unsigned long cmd, void* data) noexcept
+    {
+        if (cmd == USBDEVFS_CLAIMINTERFACE || cmd == USBDEVFS_RELEASEINTERFACE)
+        {
+            ok &= *static_cast<unsigned*>(data) == 0 && alt == 0;
+            if (cmd == USBDEVFS_RELEASEINTERFACE)
+                ++releases;
+            else
+            {
+                ++claims;
+                if (fault == Busy)
+                    return -1;
+            }
+        }
+        else if (cmd == USBDEVFS_SETINTERFACE)
+        {
+            auto& a = *static_cast<usbdevfs_setinterface*>(data);
+            ok &= a.interface == 0 && a.altsetting == static_cast<unsigned>(1 - alt) && claims == 1;
+            if (fault == Alt)
+                return -1;
+            alt = a.altsetting;
+            ++sets;
+        }
+        else if (cmd == USBDEVFS_CONTROL)
+        {
+            auto& c = *static_cast<usbdevfs_ctrltransfer*>(data);
+            auto* rate = static_cast<unsigned char*>(c.data);
+            ok &= alt == 1 && c.bRequestType == 0x22 && c.bRequest == 1 && c.wValue == 0x100 &&
+                  c.wIndex == 0x82 && c.wLength == 3 && rate[0] == 0x44 && rate[1] == 0xac && rate[2] == 0;
+            return fault == Rate ? 2 : 3;
+        }
+        else if (cmd == USBDEVFS_SUBMITURB)
+        {
+            if (fault == Submit && count == 3)
+                return -1;
+            auto* u = static_cast<usbdevfs_urb*>(data);
+            if (count >= 16 || u->number_of_packets != 16 || (u->endpoint != 1 && u->endpoint != 0x82))
+            {
+                ok = false;
+                return -1;
+            }
+            ok &= u->type == USBDEVFS_URB_TYPE_ISO && u->flags == USBDEVFS_URB_ISO_ASAP && alt == 1;
+            for (int i = 0; i < count; ++i)
+                ok &= queue[i] != u;
+            queue[count++] = u;
+            if (count == 6)
+                primed = true;
+            if (u->endpoint == 1)
+            {
+                maxWrite = std::max(maxWrite, u->buffer_length);
+                auto* bytes = static_cast<const std::uint8_t*>(u->buffer);
+                if (sent++ < (fault == Warmup ? 4 : 3) || fault == Silent)
+                    ok &= std::all_of(bytes, bytes + u->buffer_length, [](auto c) { return c == 0; });
+                else
+                {
+                    std::uint8_t sample[] = {255,255,127, 1,0,128, 0,0,64, 0,0,0, 0,0,0, 0,0,0};
+                    constexpr unsigned right[] = {0xc00000, 0, 0x7fffff, 0, 0x800001};
+                    int len = 0;
+                    for (int p = 0; p < 16; ++p)
+                    {
+                        const int n = framesAt(packets++);
+                        ok &= u->iso_frame_desc[p].length == static_cast<unsigned>(n * 18);
+                        len += n * 18;
+                    }
+                    ok &= u->buffer_length == len;
+                    for (int off = 0; off < len; off += 18)
+                    {
+                        const auto cue = right[checkedFrames++ % 5];
+                        for (int j = 0; j < 3; ++j)
+                            sample[9 + j] = static_cast<std::uint8_t>(cue >> (8 * j));
+                        ok &= std::equal(std::begin(sample), std::end(sample), bytes + off);
+                    }
+                }
+            }
+        }
+        else if (cmd == USBDEVFS_REAPURBNDELAY)
+        {
+            if (fault == Stale || fault == Stop || (fault == Interrupted && retries < 2))
+            {
+                errno = ++retries == 1 ? EINTR : EAGAIN;
+                return -1;
+            }
+            if (! count || completions++ == (fault == Warmup ? 502 : 500))
+            {
+                errno = ENODEV;
+                return -1;
+            }
+            // Let the three already queued output completions arrive in a burst.
+            int at = 0;
+            if (fault == Reordered && completions <= 3)
+                while (at + 1 < count && queue[at]->endpoint != 1)
+                    ++at;
+            auto* u = queue[at];
+            for (int i = at + 1; i < count; ++i)
+                queue[i - 1] = queue[i];
+            --count;
+            *static_cast<void**>(data) = u;
+            if (u->endpoint == 0x82)
+            {
+                readBytes += u->buffer_length;
+                for (int p = 0; p < 16; ++p)
+                {
+                    ok &= u->iso_frame_desc[p].length >= 432 && u->iso_frame_desc[p].length <= 1024;
+                    u->iso_frame_desc[p].actual_length = framesAt(packets + p) * 36;
+                }
+                if (fault == Silent || (fault == Warmup && completions == 1) ||
+                    (fault == LossAfterStart && completions > 1))
+                    u->iso_frame_desc[0].actual_length = 0;
+                if (fault == Short)
+                    u->iso_frame_desc[5].actual_length = 395;
+                if (fault == Packet)
+                    u->iso_frame_desc[13].status = 1;
+                if ((fault == OneShortIn && packets == 32) ||
+                    (fault == Separated && (packets == 32 || packets == 64)))
+                    u->iso_frame_desc[7].actual_length = 395; // includes a 12-frame interval
+                if (fault == OneBadIn && packets == 32)
+                {
+                    u->iso_frame_desc[7].actual_length = 0;
+                    u->iso_frame_desc[7].status = 1;
+                    u->error_count = 1; // aggregate and descriptor refer to the same fault
+                }
+                if (fault == TwoIn)
+                    u->iso_frame_desc[4].status = u->iso_frame_desc[5].status = 1;
+            }
+            else
+            {
+                for (int p = 0; p < 16; ++p)
+                    u->iso_frame_desc[p].actual_length = u->iso_frame_desc[p].length;
+                if (fault == ShortOut || (fault == OneShortOut && completions == 8))
+                    --u->iso_frame_desc[7].actual_length;
+                if (fault == OneBadOut && completions == 8)
+                    u->iso_frame_desc[3].status = 1;
+            }
+            u->actual_length = 0;
+            for (int p = 0; p < 16; ++p)
+                u->actual_length += u->iso_frame_desc[p].actual_length;
+            if ((fault == TotalIn && u->endpoint == 0x82) || (fault == TotalOut && u->endpoint == 1))
+                --u->actual_length;
+        }
+        else if (cmd == USBDEVFS_DISCARDURB)
+        {
+            auto i = std::find(queue.begin(), queue.begin() + count, data);
+            if (i == queue.begin() + count || alt != 1)
+                ok = false;
+            else
+                *i = nullptr;
+            ++cancelled;
+        }
+        else
+            ok = false;
+        return 0;
+    }
+
+    int framesAt(int p) const
+    {
+        if (fault == WrongRate)
+            return 11;
+        if (p == 2 || p == 3)
+            return p == 2 ? 10 : 12;
+        return p % 40 == 39 ? 12 : 11;
+    }
+};
+} // namespace
+
+TEST_CASE("DDJ: restrict audio setup to the expected interface and release on errors", "[ddj-audio]")
+{
+    Bus b;
+    SECTION("other product") { auto bytes = std::to_array(descriptors); bytes[10]++; CHECK_FALSE(b.open(bytes)); }
+    SECTION("wrong interval") { auto bytes = std::to_array(descriptors); bytes.back()++; CHECK_FALSE(b.open(bytes)); }
+    SECTION("truncated") { CHECK_FALSE(b.open(std::span(descriptors).first(52))); }
+    SECTION("invalid descriptor length") { auto bytes = std::to_array(descriptors); bytes[36] = 0; CHECK_FALSE(b.open(bytes)); }
+    SECTION("duplicate idle alternate")
+    {
+        auto bytes = std::to_array(descriptors);
+        std::array<std::uint8_t, sizeof(descriptors) + 9> extra {};
+        std::copy(bytes.begin(), bytes.end(), extra.begin());
+        std::copy_n(bytes.begin() + 27, 9, extra.begin() + bytes.size());
+        extra[20] += 9;
+        CHECK_FALSE(b.open(extra));
+    }
+    SECTION("alternate fails") { b.fault = Bus::Alt; CHECK_FALSE(b.open()); }
+    SECTION("claimed by kernel") { b.fault = Bus::Busy; CHECK_FALSE(b.open()); }
+    SECTION("short control write") { b.fault = Bus::Rate; CHECK_FALSE(b.open()); }
+    CHECK(b.ok);
+    CHECK(b.claims == (b.fault == Bus::None ? 0 : 1));
+    CHECK(b.sets == (b.fault == Bus::Rate ? 2 : 0));
+    CHECK(b.releases == (b.fault == Bus::Rate || b.fault == Bus::Alt ? 1 : 0));
+    CHECK(b.alt == 0);
+}
+
+TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent", "[ddj-audio]")
+{
+    Bus b;
+    SECTION("one second then unplug") {}
+    SECTION("OUT burst before IN feedback") { b.fault = Bus::Reordered; }
+    SECTION("transient interruptions") { b.fault = Bus::Interrupted; }
+    SECTION("empty packet before the clock starts") { b.fault = Bus::Warmup; }
+    SECTION("clock never starts") { b.fault = Bus::Silent; }
+    SECTION("one short feedback packet") { b.fault = Bus::OneShortIn; }
+    SECTION("one missed feedback packet") { b.fault = Bus::OneBadIn; }
+    SECTION("one short output packet") { b.fault = Bus::OneShortOut; }
+    SECTION("one failed output packet") { b.fault = Bus::OneBadOut; }
+    SECTION("two faults with clean feedback in between") { b.fault = Bus::Separated; }
+    SECTION("queue failure") { b.fault = Bus::Submit; }
+    Source audio;
+    auto d = b.open();
+    REQUIRE(d);
+    auto& device = *d.value();
+    REQUIRE_FALSE(device.info().canBeMaster);
+    CHECK(device.inputs().empty());
+    CHECK(device.outputs().size() == 4);
+    REQUIRE(device.start(audio));
+    for (int n = 0; n < 1000 && ! audio.ended; ++n)
+        base::os::sleepForNs(1'000'000);
+    device.stop();
+    device.stop();
+    REQUIRE(audio.ended.load());
+    CHECK(device.lost());
+    CHECK(b.ok);
+    CHECK(audio.channels == 4);
+    const bool played = b.fault != Bus::Silent && b.fault != Bus::Submit;
+    if (played)
+    {
+        const unsigned faults = b.fault == Bus::Separated ? 2u :
+            (b.fault == Bus::OneShortIn || b.fault == Bus::OneBadIn ||
+             b.fault == Bus::OneShortOut || b.fault == Bus::OneBadOut) ? 1u : 0u;
+        CHECK(device.stats().xruns == faults + 1); // final unplug
+        CHECK(b.maxWrite <= 16 * 216);
+        CHECK(b.readBytes == (250 + (b.fault == Bus::Warmup)) * 8192);
+    }
+    CHECK(audio.frames == (played ? 44100 : 0));
+    CHECK(b.checkedFrames == audio.frames);
+    CHECK(b.packets == (played ? 4000 : 0));
+    CHECK(b.cancelled == b.count);
+    CHECK(b.releases == 1);
+    CHECK(b.alt == 0);
+}
+
+TEST_CASE("DDJ: reject broken clock and partial completion reports", "[ddj-audio][ddj-review]")
+{
+    Bus b;
+    int expectedPeriods = 0;
+    SECTION("short feedback") { b.fault = Bus::Short; expectedPeriods = 1; }
+    SECTION("missed packet") { b.fault = Bus::Packet; expectedPeriods = 1; }
+    SECTION("two missed packets in one transfer") { b.fault = Bus::TwoIn; }
+    SECTION("short OUT packet") { b.fault = Bus::ShortOut; expectedPeriods = 2; }
+    SECTION("short OUT total") { b.fault = Bus::TotalOut; expectedPeriods = 2; }
+    SECTION("bad IN total") { b.fault = Bus::TotalIn; expectedPeriods = 1; }
+    SECTION("clock yields exactly 44000 Hz") { b.fault = Bus::WrongRate; expectedPeriods = 124; }
+    SECTION("feedback lost after playback starts") { b.fault = Bus::LossAfterStart; expectedPeriods = 2; }
+    SECTION("ready but no completions") { b.fault = Bus::Stale; }
+    Source audio;
+    auto d = b.open();
+    REQUIRE(d);
+    auto& device = *d.value();
+    REQUIRE(device.start(audio));
+    for (int n = 0; n < 1000 && ! audio.ended; ++n)
+        base::os::sleepForNs(1'000'000);
+    device.stop();
+    CHECK(audio.ended.load());
+    CHECK(device.lost());
+    CHECK(b.ok);
+    CHECK(b.cancelled == b.count);
+    CHECK(b.releases == 1);
+    CHECK(b.alt == 0);
+    CHECK(b.packets == expectedPeriods * 16);
+    CHECK(device.stats().periods == static_cast<std::uint64_t>(expectedPeriods));
+    if (b.fault == Bus::Stale)
+        CHECK(b.retries < 200);
+}
+
+TEST_CASE("DDJ: deliberate stop releases all queued USB requests exactly once", "[ddj-audio]")
+{
+    Bus b;
+    b.fault = Bus::Stop;
+    Source audio;
+    auto d = b.open();
+    REQUIRE(d);
+    auto& device = *d.value();
+    REQUIRE(device.start(audio));
+    for (int n = 0; n < 500 && ! b.primed; ++n)
+        base::os::sleepForNs(1'000'000);
+    REQUIRE(b.primed.load());
+    CHECK_FALSE(device.start(audio));
+    device.stop();
+    device.stop();
+    CHECK_FALSE(audio.ended.load());
+    CHECK_FALSE(device.lost());
+    CHECK(b.ok);
+    CHECK(b.cancelled == 6);
+    CHECK(b.releases == 1);
+    CHECK(b.alt == 0);
+    CHECK_FALSE(device.start(audio));
+}
+
+TEST_CASE("DDJ jog status distinguishes a missing HID device from an inactive display", "[ddj-audio][ddj-wheel]")
+{
+    base::threads::ThreadMap map;
+    auto display = io::startDdjDisplay(map, [] { return -1; });
+    REQUIRE(display);
+    using Probe = hal::DdjDisplay::Probe;
+    REQUIRE(display->probe() == Probe::Unknown);
+    REQUIRE(display->session() == 0);
+    for (int i = 0; i < 300 && display->probe() == Probe::Unknown; ++i)
+        base::os::sleepForNs(1'000'000);
+    CHECK(display->probe() == Probe::Unavailable);
+    CHECK(display->session() == 0);
+    display->disconnect();
+    CHECK(display->probe() == Probe::Unknown);
+}
+
+TEST_CASE("DDJ jog worker waits for performance input and replaces transfers on all decks", "[ddj-wheel][ddj-audio]")
+{
+    int pair[2] {};
+    REQUIRE(::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair) == 0);
+    std::atomic<int> fd {pair[0]};
+    base::threads::ThreadMap map;
+    auto display = io::startDdjDisplay(map, [&] { return fd.exchange(-1); });
+    REQUIRE(display);
+    const auto wait = [&](auto done) {
+        for (int i = 0; i < 300; ++i)
+        {
+            if (done())
+                return true;
+            base::os::sleepForNs(1'000'000);
+        }
+        return false;
+    };
+    REQUIRE(display->session() == 0);
+    REQUIRE(wait([&] { return fd.load() < 0; }));
+    REQUIRE(wait([&] { return display->probe() == hal::DdjDisplay::Probe::Opened; }));
+    base::os::sleepForNs(10'000'000);
+    REQUIRE(display->session() == 0);
+    std::array<std::uint8_t, 65> msg {};
+    CHECK(::read(pair[1], msg.data(), msg.size()) == -1);
+    hal::DdjReport input {};
+    SECTION("zero and malformed input cannot activate the screen")
+    {
+        REQUIRE(::write(pair[1], input.data(), input.size()) == 64);
+        REQUIRE(wait([&] { return ::read(pair[1], msg.data(), msg.size()) == 0; }));
+        CHECK(display->session() == 0);
+    }
+    SECTION("short packet with performance prefix is rejected")
+    {
+        input[1] = 0x20;
+        REQUIRE(::write(pair[1], input.data(), 2) == 2);
+        REQUIRE(wait([&] { return ::read(pair[1], msg.data(), msg.size()) == 0; }));
+        CHECK(display->session() == 0);
+    }
+    SECTION("live and static packets are interleaved, then MIDI mode stops output")
+    {
+        input[1] = 0x20;
+        REQUIRE(::write(pair[1], input.data(), input.size()) == 64);
+        REQUIRE(wait([&] { return display->session() != 0; }));
+        const auto session = display->session();
+        std::array<hal::DdjScreen, 4> screens;
+        for (std::size_t i = 0; i < screens.size(); ++i)
+        {
+            auto& s = screens[i];
+            const auto addr = static_cast<std::uint8_t>((i + 1) << 4);
+            const auto transfer = [addr](std::uint8_t type) {
+                return std::make_shared<std::vector<hal::DdjReport>>(1, hal::DdjReport {addr, type, 1, 0, 1});
+            };
+            s.live = {addr, 0x21};
+            s.grid = transfer(0x2f);
+            s.cues = transfer(0x30);
+            s.wave = transfer(0x2c);
+            display->publish(session + 1, static_cast<int>(i), s);
+        }
+        base::os::sleepForNs(5'000'000);
+        CHECK(::read(pair[1], msg.data(), msg.size()) == -1);
+        std::array<int, 4> done {};
+        const auto all = wait([&] {
+            for (int i = 0; i < 4; ++i)
+                display->publish(session, i, screens[static_cast<std::size_t>(i)]);
+            while (const auto length = ::read(pair[1], msg.data(), msg.size()))
+            {
+                if (length < 0)
+                    break;
+                REQUIRE(length == 65);
+                REQUIRE(msg[0] == 0);
+                REQUIRE(msg[1] >= 16);
+                REQUIRE(msg[1] <= 64);
+                if (msg[2] == 0x21)
+                    continue;
+                auto& progress = done[static_cast<std::size_t>(msg[1] / 16 - 1)];
+                constexpr std::array order {0x2f, 0x30, 0x2c};
+                REQUIRE(progress < 3);
+                CHECK(msg[2] == order[static_cast<std::size_t>(progress)]);
+                ++progress;
+            }
+            return std::all_of(done.begin(), done.end(), [](int n) { return n == 3; });
+        });
+        REQUIRE(all);
+        input[1] = 0;
+        REQUIRE(::write(pair[1], input.data(), input.size()) == 64);
+        REQUIRE(wait([&] { return display->session() == 0; }));
+        display->disconnect();
+    }
+    display.reset();
+    ::close(pair[1]);
+}

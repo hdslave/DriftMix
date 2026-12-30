@@ -1,0 +1,551 @@
+#include "platform/imx6/io/DdjAudio.h"
+
+#include "base/Log.h"
+#include "base/os/Time.h"
+#include "base/rt/RealtimeContract.h"
+#include "base/threads/Spawn.h"
+#include "platform/shared/audio/PcmFormat.h"
+#include "platform/shared/audio/PlanarBuffers.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <linux/usbdevice_fs.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <new>
+
+namespace platform::imx6::io
+{
+namespace
+{
+constexpr unsigned kIn = 0x82, kOut = 0x01;
+constexpr int kPackets = 16; // high speed, interval 2: 16 x 250 us = 4 ms
+constexpr int kMaxFrames = 12 * kPackets;
+constexpr int kDepth = 3;
+constexpr int kInBytes = 12 * 3, kOutBytes = 6 * 3;
+constexpr int kMaxPacket = 1024; // endpoint descriptor
+// usbfs clears and copies the full IN buffer on each completion, including packet padding.
+// Allow 80 bytes beyond the largest valid 432-byte packet and stay within two 4 KiB pages.
+constexpr int kReadPacket = 512;
+static_assert(12 * kInBytes <= kReadPacket && kReadPacket <= kMaxPacket);
+constexpr int kWindow = 125; // half a second at four milliseconds per transfer
+constexpr int kNominalFrames = 22050;
+constexpr int kTolerance = 32; // bridge tracking range plus packet-boundary jitter
+constexpr int kTimeoutMs = 40;
+
+struct Address
+{
+    int bus = 0, device = 0, speed = 0;
+};
+
+int number(const std::string& path, int radix = 10)
+{
+    std::ifstream file(path);
+    int n = 0;
+    if (radix == 16)
+        file >> std::hex;
+    return file >> n ? n : -1;
+}
+
+Address findDdj()
+{
+    Address found;
+    constexpr auto root = "/sys/bus/usb/devices/";
+    DIR* dir = ::opendir(root);
+    if (! dir)
+        return {};
+    while (const auto* entry = ::readdir(dir))
+    {
+        const auto* name = entry->d_name;
+        if (name[0] < '0' || name[0] > '9' || std::strchr(name, ':'))
+            continue;
+        const auto dirName = std::string(root) + name + "/";
+        if (number(dirName + "idVendor", 16) != 0x2b73 || number(dirName + "idProduct", 16) != 0x0020)
+            continue;
+        const int bus = number(dirName + "busnum"), device = number(dirName + "devnum");
+        if (bus < 1 || bus > 999 || device < 1 || device > 127)
+            continue;
+        if (found.bus != 0)
+        {
+            found = {}; // ambiguous: never choose between two connected sound cards with the same id
+            break;
+        }
+        found = {bus, device, number(dirName + "speed")};
+    }
+    ::closedir(dir);
+    return found;
+}
+
+// Check the opened node again, including the complete streaming alternate, before any write.
+// The fixed format and implicit feedback are described in the public DDJ-1000 Linux capture notes.
+bool matches(std::span<const std::uint8_t> bytes)
+{
+    if (bytes.size() < 27 || bytes[0] != 18 || bytes[1] != 1 || bytes[8] != 0x73 || bytes[9] != 0x2b ||
+        bytes[10] != 0x20 || bytes[11] != 0 || bytes[17] != 1)
+        return false;
+    bytes = bytes.subspan(18);
+    if (bytes[0] != 9 || bytes[1] != 2 || bytes.size() != std::size_t(bytes[2] | (bytes[3] << 8)))
+        return false;
+    bytes = bytes.subspan(9);
+    bool idle = false, streaming = false, target = false, in = false, out = false;
+    while (! bytes.empty())
+    {
+        const auto n = bytes.front();
+        if (n < 2 || n > bytes.size() || bytes[1] == 1 || bytes[1] == 2)
+            return false;
+        if (bytes[1] == 4)
+        {
+            if (n < 9)
+                return false;
+            target = bytes[2] == 0 && bytes[3] == 1;
+            if (bytes[2] == 0 && bytes[3] == 0)
+            {
+                if (idle || bytes[4] != 0)
+                    return false;
+                idle = true;
+            }
+            if (target)
+            {
+                if (streaming || bytes[4] != 2 || bytes[5] != 0xff)
+                    return false;
+                streaming = true;
+            }
+        }
+        else if (target && bytes[1] == 5)
+        {
+            if (n < 7 || bytes[3] != 5 || (bytes[4] | (bytes[5] << 8)) != kMaxPacket || bytes[6] != 2)
+                return false;
+            if (bytes[2] == kIn && ! in)
+                in = true;
+            else if (bytes[2] == kOut && ! out)
+                out = true;
+            else
+                return false;
+        }
+        bytes = bytes.subspan(n);
+    }
+    return idle && streaming && in && out;
+}
+
+// usbdevfs_urb ends with a variable-sized array. Both it and its buffer must keep their
+// addresses until reap or close. The period thread never allocates or moves a transfer.
+struct Transfer
+{
+    alignas(usbdevfs_urb) std::byte storage[sizeof(usbdevfs_urb) + kPackets * sizeof(usbdevfs_iso_packet_desc)] {};
+    usbdevfs_urb* urb = ::new (storage) usbdevfs_urb {};
+    bool pending = false;
+
+    void bind(unsigned ep, std::uint8_t* data) noexcept
+    {
+        urb->type = USBDEVFS_URB_TYPE_ISO;
+        urb->endpoint = ep;
+        urb->flags = USBDEVFS_URB_ISO_ASAP;
+        urb->buffer = data;
+        urb->number_of_packets = kPackets;
+    }
+
+    void reset() noexcept
+    {
+        urb->buffer_length = 0;
+        urb->status = urb->error_count = urb->actual_length = 0;
+        for (int i = 0; i < kPackets; ++i)
+            urb->iso_frame_desc[i] = {};
+    }
+
+    void packet(int i, unsigned length)
+    {
+        urb->iso_frame_desc[i].length = length;
+        urb->buffer_length += static_cast<int>(length);
+    }
+};
+
+class DdjDevice final : public hal::AudioDevice
+{
+public:
+    DdjDevice(int fd, const base::threads::ThreadMap& map, UsbIoctl usb) : fd_(fd), map_(map), usb_(usb) {}
+    ~DdjDevice() override { stop(); }
+
+    base::Result<void> configure()
+    {
+        for (int i = 0; i < kDepth; ++i)
+            transfers_[i].bind(kIn, reads_[i].data());
+        for (int i = 0; i < 2 * kDepth; ++i)
+            transfers_[kDepth + i].bind(kOut, writes_[i].data());
+        std::array<std::uint8_t, 4096> bytes {};
+        const auto n = ::read(fd_, bytes.data(), bytes.size());
+        if (n <= 0 || ! matches({bytes.data(), static_cast<std::size_t>(n)}))
+            return base::Result<void>::failure("DDJ USB descriptors differ");
+        if (usb_(fd_, USBDEVFS_CLAIMINTERFACE, &interface_) < 0)
+            return base::Result<void>::failure("DDJ audio interface busy or unavailable", std::strerror(errno));
+        claimed_ = true;
+        usbdevfs_setinterface alt {0, 1};
+        if (usb_(fd_, USBDEVFS_SETINTERFACE, &alt) < 0)
+            return base::Result<void>::failure("DDJ audio alternate failed", std::strerror(errno));
+        active_ = true;
+        std::uint8_t rate[] = {0x44, 0xac, 0}; // 44100, SET_CUR on the clock source
+        usbdevfs_ctrltransfer cur {0x22, 1, 0x0100, kIn, 3, 250, rate};
+        const int result = usb_(fd_, USBDEVFS_CONTROL, &cur);
+        if (result != 3)
+            return base::Result<void>::failure("DDJ 44.1 kHz setup failed",
+                                               result < 0 ? std::strerror(errno) : "short transfer");
+        return {};
+    }
+
+    const hal::AudioDeviceInfo& info() const noexcept override { return info_; }
+    const hal::AudioFormat& format() const noexcept override { return format_; }
+    std::span<const hal::ChannelInfo> inputs() const noexcept override { return {}; }
+    std::span<const hal::ChannelInfo> outputs() const noexcept override { return names_; }
+    bool lost() const noexcept override { return lost_.load(); }
+    hal::AudioStats stats() const noexcept override
+    {
+        // Report packet discontinuities as well as a terminal stream loss.
+        return {periods_.load(), packetErrors_.load(std::memory_order_relaxed) + (lost() ? 1u : 0u)};
+    }
+
+    base::Result<void> start(hal::AudioCallback& callback) override
+    {
+        if (! active_ || thread_.joinable())
+            return base::Result<void>::failure("DDJ audio is closed or running");
+        callback.prepare(format_);
+        buffers_.allocate(0, 4, kMaxFrames);
+        auto t = base::threads::spawn(map_, base::threads::Role::UsbAudio, [this, &callback] { run(callback); });
+        if (! t)
+            return t.error();
+        thread_ = std::move(t.value());
+        return {};
+    }
+
+    void stop() override
+    {
+        quit_.store(true);
+        if (thread_.joinable())
+            thread_.join();
+        if (fd_ < 0)
+            return;
+        if (active_)
+            APP_LOG_INFO("audio", "DDJ USB %s detail=%d periods=%llu frames=%llu startup_silence=%d packet_errors=%llu",
+                         reason_, detail_, static_cast<unsigned long long>(periods_.load()),
+                         static_cast<unsigned long long>(framesSent_), warmup_,
+                         static_cast<unsigned long long>(packetErrors_.load()));
+        for (auto& t : transfers_)
+            if (t.pending)
+                usb_(fd_, USBDEVFS_DISCARDURB, t.urb);
+        if (active_)
+        {
+            usbdevfs_setinterface alt {0, 0};
+            usb_(fd_, USBDEVFS_SETINTERFACE, &alt);
+            active_ = false;
+        }
+        if (claimed_)
+            usb_(fd_, USBDEVFS_RELEASEINTERFACE, &interface_);
+        ::close(fd_); // usbfs drops any remaining completions before the buffers can go
+        fd_ = -1;
+    }
+
+private:
+    // Worker diagnostics are read and logged only after the message thread has joined it.
+    bool fail(const char* reason, int detail) noexcept
+    {
+        reason_ = reason;
+        detail_ = detail;
+        return false;
+    }
+
+    bool submit(Transfer& t) noexcept
+    {
+        t.pending = usb_(fd_, USBDEVFS_SUBMITURB, t.urb) == 0;
+        return t.pending || fail(t.urb->endpoint == kIn ? "submit IN" : "submit OUT", errno);
+    }
+
+    bool receive(Transfer& t) noexcept
+    {
+        t.reset();
+        for (int i = 0; i < kPackets; ++i)
+            t.packet(i, kReadPacket);
+        return submit(t);
+    }
+
+    bool silence(Transfer& t, int index) noexcept
+    {
+        // The buffers are zero until the first valid feedback block. 44100 / 4000 = 11 + 1/40.
+        t.reset();
+        for (int p = 0; p < kPackets; ++p)
+            t.packet(p, (11 + ((index * kPackets + p + 1) % 40 == 0)) * kOutBytes);
+        return submit(t);
+    }
+
+    bool prime() noexcept
+    {
+        // Queue silence before feedback arrives. Both endpoints share the same alternate.
+        for (int i = 0; i < kDepth; ++i)
+        {
+            if (! receive(transfers_[i]) || ! silence(transfers_[kDepth + i], i))
+                return false;
+        }
+        return true;
+    }
+
+    // IN and OUT completions can interleave or arrive in bursts. One clean
+    // transfer in the same direction restores the single-packet allowance.
+    bool packetsOk(bool input, int errors) noexcept
+    {
+        bool& previous = input ? lastInBad_ : lastOutBad_;
+        if (errors)
+            packetErrors_.fetch_add(static_cast<unsigned>(errors), std::memory_order_relaxed);
+        if (errors > 1 || (errors && previous))
+            return fail(input ? "repeated IN packet faults" : "repeated OUT packet faults", errors);
+        previous = errors != 0;
+        return true;
+    }
+
+    bool playback(Transfer& input, hal::AudioCallback& callback) noexcept
+    {
+        // Each 12-channel capture frame clocks one 6-channel playback frame. Capture
+        // samples never enter the mixer. Preserve the individual packet lengths.
+        Transfer* output = nullptr;
+        for (int i = kDepth; i < static_cast<int>(transfers_.size()); ++i)
+            if (! transfers_[i].pending)
+            {
+                output = &transfers_[i];
+                break;
+            }
+        if (! output)
+            return fail("no free OUT transfer", 0);
+        output->reset();
+        bool empty = false;
+        int frames = 0, errors = 0, received = 0;
+        for (int i = 0; i < kPackets; ++i)
+        {
+            const auto& packet = input.urb->iso_frame_desc[i];
+            const unsigned bytes = packet.actual_length;
+            if (bytes > packet.length)
+                return fail("oversize feedback", static_cast<int>(bytes));
+            received += static_cast<int>(bytes);
+            if (! packet.status && bytes == 0 && framesSent_ == 0 && warmup_ < 8)
+            {
+                empty = true;
+                continue;
+            }
+            int n = static_cast<int>(bytes / kInBytes);
+            if (packet.status || bytes % kInBytes || n < 10 || n > 12)
+            {
+                // Only the frame count is consumed. Reconstruct one interval at
+                // 44.1 kHz and keep the surrounding valid feedback untouched.
+                ++errors;
+                n = 11 + ((windowPeriods_ * kPackets + i + 1) % 40 == 0);
+            }
+            frames += n;
+            output->packet(i, n * kOutBytes);
+        }
+        if (! errors && input.urb->actual_length != received)
+            errors = 1;
+        if (! packetsOk(true, std::max(errors, input.urb->error_count)))
+            return false;
+        // An unchanging 11 frames per packet looks legal but would run at 44,000 Hz.
+        // Reject it during bridge priming, before silently drifting or overrunning the ring.
+        if (! empty)
+        {
+            windowFrames_ += frames;
+            if (++windowPeriods_ == kWindow)
+            {
+                if (std::abs(windowFrames_ - kNominalFrames) > kTolerance)
+                    return fail("clock frames per half second", windowFrames_);
+                windowFrames_ = windowPeriods_ = 0;
+            }
+        }
+        if (! receive(input))
+            return false;
+        if (empty)
+            return silence(*output, kDepth + warmup_++);
+        const auto period = periods_.load(std::memory_order_relaxed);
+        auto io = buffers_.io(period, base::os::monotonicNs());
+        io.frames = frames;
+        callback.process(io);
+        auto* dst = static_cast<std::uint8_t*>(output->urb->buffer);
+        for (int i = 0; i < frames; ++i)
+        {
+            for (auto* channel : io.outputs)
+            {
+                const float sample = channel[i];
+                const auto s = static_cast<std::uint32_t>(shared::toS24(std::isfinite(sample) ? sample : 0.0f));
+                *dst++ = static_cast<std::uint8_t>(s);
+                *dst++ = static_cast<std::uint8_t>(s >> 8);
+                *dst++ = static_cast<std::uint8_t>(s >> 16);
+            }
+            for (int j = 0; j < 6; ++j)
+                *dst++ = 0; // unused third stereo pair
+        }
+        if (! submit(*output))
+            return false;
+        framesSent_ += static_cast<unsigned>(frames);
+        periods_.store(period + 1, std::memory_order_relaxed);
+        return true;
+    }
+
+    // A readiness notification can race a nonblocking reap. A stream of stale events
+    // must not spin forever at USB-audio priority, even when poll keeps waking.
+    bool retry() noexcept
+    {
+        const auto now = base::os::monotonicNs();
+        if (! stalledSince_)
+            stalledSince_ = now;
+        else if (now - stalledSince_ >= kTimeoutMs * 1'000'000LL)
+            return fail("no completions", 0);
+        else
+            ::poll(nullptr, 0, 1);
+        return true;
+    }
+
+    bool reap(hal::AudioCallback& callback) noexcept
+    {
+        void* done = nullptr;
+        if (usb_(fd_, USBDEVFS_REAPURBNDELAY, &done) < 0)
+            return (errno == EAGAIN || errno == EINTR) ? retry() : fail("reap", errno);
+        stalledSince_ = 0;
+        for (auto& t : transfers_)
+        {
+            if (done != t.urb || ! t.pending)
+                continue;
+            t.pending = false;
+            if (t.urb->status)
+                return fail("transfer", t.urb->status);
+            if (t.urb->actual_length < 0 || t.urb->actual_length > t.urb->buffer_length ||
+                t.urb->error_count < 0 || t.urb->error_count > kPackets)
+                return fail("invalid transfer", t.urb->actual_length);
+            if (t.urb->endpoint == kIn)
+                return playback(t, callback);
+            // An OUT packet already missed its deadline. Never replay old
+            // samples. The next scheduled packet continues on the same clock.
+            int errors = 0;
+            for (int i = 0; i < kPackets; ++i)
+            {
+                const auto& packet = t.urb->iso_frame_desc[i];
+                if (packet.actual_length > packet.length)
+                    return fail("oversize OUT", static_cast<int>(packet.actual_length));
+                if (packet.status || packet.actual_length != packet.length)
+                    ++errors;
+            }
+            if (! errors && t.urb->actual_length != t.urb->buffer_length)
+                errors = 1;
+            return packetsOk(false, std::max(errors, t.urb->error_count));
+        }
+        return fail("unknown completion", 0);
+    }
+
+    void run(hal::AudioCallback& callback) noexcept
+    {
+        const base::rt::ScopedRealtimeThread guard;
+        if (prime())
+        {
+            while (! quit_.load())
+            {
+                pollfd pollFd {fd_, POLLOUT, 0};
+                const int r = ::poll(&pollFd, 1, kTimeoutMs);
+                if (r < 0 && errno == EINTR)
+                {
+                    if (! retry())
+                        break;
+                    continue;
+                }
+                if (r <= 0 || (pollFd.revents & (POLLERR | POLLHUP | POLLNVAL)))
+                {
+                    fail(r == 0 ? "timeout" : "poll", r < 0 ? errno : pollFd.revents);
+                    break;
+                }
+                if (! reap(callback))
+                    break;
+            }
+        }
+        if (! quit_.load())
+        {
+            lost_.store(true);
+            callback.stopped();
+        }
+    }
+
+    int fd_;
+    const base::threads::ThreadMap& map_;
+    UsbIoctl usb_;
+    unsigned interface_ = 0;
+    bool claimed_ = false, active_ = false;
+    const hal::AudioDeviceInfo info_ = ddjInfo();
+    const hal::AudioFormat format_ {44100, kMaxFrames, kDepth, 0, 4, hal::SampleFormat::S24_3LE};
+    const std::array<hal::ChannelInfo, 4> names_ {{{"MASTER L"}, {"MASTER R"}, {"CUE L"}, {"CUE R"}}};
+    base::os::Thread thread_;
+    std::atomic<bool> quit_ {false}, lost_ {false};
+    std::atomic<std::uint64_t> periods_ {0}, packetErrors_ {0};
+    bool lastInBad_ = false, lastOutBad_ = false;
+    const char* reason_ = "stopped";
+    int detail_ = 0, warmup_ = 0;
+    int windowFrames_ = 0, windowPeriods_ = 0;
+    std::int64_t stalledSince_ = 0;
+    std::uint64_t framesSent_ = 0;
+    shared::PlanarBuffers buffers_;
+    std::array<Transfer, 3 * kDepth> transfers_ {};
+    std::array<std::array<std::uint8_t, kPackets * kReadPacket>, kDepth> reads_ {};
+    std::array<std::array<std::uint8_t, kMaxFrames * kOutBytes>, 2 * kDepth> writes_ {};
+};
+} // namespace
+
+bool ddjPresent() { return findDdj().bus != 0; }
+
+hal::AudioDeviceInfo ddjInfo()
+{
+    return {hal::kDdj1000AudioId, "DDJ-1000 USB (TEST)", hal::AudioDeviceKind::Usb,
+            {{44100, 0, 4, {hal::SampleFormat::S24_3LE}}}, false};
+}
+
+DdjResult adoptDdj(int fd, const base::threads::ThreadMap& map, UsbIoctl usb)
+{
+    auto device = std::make_unique<DdjDevice>(fd, map, usb);
+    if (auto configured = device->configure(); ! configured)
+        return configured.error();
+    return std::unique_ptr<hal::AudioDevice>(std::move(device));
+}
+
+DdjResult openDdj(const hal::AudioRequest& request, const base::threads::ThreadMap& map)
+{
+    if (request.id != hal::kDdj1000AudioId || ! request.secondary || request.rate != 44100 ||
+        request.inputChannels > 0 || (request.outputChannels != -1 && request.outputChannels != 4))
+        return DdjResult::failure("DDJ requires secondary 44.1 kHz playback");
+    const auto a = findDdj();
+    if (! a.bus || a.speed != 480)
+        return DdjResult::failure("DDJ requires one high-speed USB connection");
+    char path[64];
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        if (kind == 0)
+            std::snprintf(path, sizeof path, "/dev/bus/usb/%03d/%03d", a.bus, a.device);
+        else
+            std::snprintf(path, sizeof path, "/dev/usbdev%d.%d", a.bus, a.device);
+        struct stat st {};
+        const auto expected = makedev(189, (a.bus - 1) * 128 + a.device - 1);
+        if (::stat(path, &st) != 0 || ! S_ISCHR(st.st_mode) || st.st_rdev != expected)
+            continue;
+        const int fd = ::open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0)
+            return DdjResult::failure("DDJ USB open failed", std::strerror(errno));
+        if (::fstat(fd, &st) != 0 || ! S_ISCHR(st.st_mode) || st.st_rdev != expected)
+        {
+            ::close(fd);
+            return DdjResult::failure("DDJ USB device changed", path);
+        }
+        APP_LOG_INFO("audio", "DDJ USB %s speed=%d", path, a.speed);
+        return adoptDdj(fd, map, [](int handle, unsigned long cmd, void* arg) noexcept {
+            return ::ioctl(handle, cmd, arg);
+        });
+    }
+    return DdjResult::failure("DDJ USB device node missing", path);
+}
+} // namespace platform::imx6::io

@@ -3,6 +3,7 @@
 
 #include "deck/platforms/sp16/boards/Djs1000Board.h"
 #include "platform/imx6/io/CodecMap.h"
+#include "platform/imx6/io/DdjAudio.h"
 #include "platform/shared/Settings.h"
 #include "platform/shared/audio/SoftwareDevices.h"
 #include "platform/shared/linux/audio/AlsaCards.h"
@@ -112,8 +113,14 @@ std::vector<hal::AudioDeviceInfo> Imx6AudioSystem::list()
         d.layouts = alsa::rateLayouts(
             alsa::parseUsbStream(alsa::readProcText("/proc/asound/card" + std::to_string(c.index) + "/stream0")),
             alsa::kCandidateRates);
+        // The stock driver can list a MIDI-only DDJ card. It has no PCM to open.
+        if (d.layouts.empty() && alsa::readProcText("/proc/asound/card" + std::to_string(c.index) + "/usbid")
+                                     .starts_with("2b73:0020"))
+            continue;
         out.push_back(std::move(d));
     }
+    if (! djs_ && io::ddjPresent())
+        out.push_back(io::ddjInfo());
     for (auto& s : shared::softwareDevices())
         out.push_back(std::move(s));
     return out;
@@ -135,6 +142,8 @@ base::Result<std::unique_ptr<hal::AudioDevice>> Imx6AudioSystem::open(const hal:
             return d.error();
         return std::unique_ptr<hal::AudioDevice>(std::move(d.value()));
     }
+    if (! djs_ && request.id == hal::kDdj1000AudioId)
+        return io::openDdj(request, map_);
     if (request.id.starts_with("alsa:"))
     {
         hal::AudioDeviceInfo info;

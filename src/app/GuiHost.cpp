@@ -1,6 +1,7 @@
 #include "app/GuiHost.h"
 #include "params/Params.h"
 
+#include "app/ControllerHost.h"
 #include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "app/PluginHost.h"
@@ -454,6 +455,7 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         context_.plugins->takeMotion(feed.scene, [&](int track, const domain::PluginTarget& target, double value) {
             surface_->motionGesture(target, feed.scene, track, value, nowMs);
         });
+    surface_->setMixerLayout(context_.controllers && context_.controllers->ddjConnected());
     const bool input = surface_->frame(nowMs, live ? &feed : nullptr);
     router_.frame(nowMs);
     midiMap_->frame();

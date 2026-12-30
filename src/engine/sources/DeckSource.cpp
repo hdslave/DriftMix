@@ -1409,6 +1409,12 @@ bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
     hitCount_ = 0;
     sounds = playPad(ctx, from, l, r, sounds);
     publish();
+    // The adaptive split can assign the next block to a different worker after the join.
+    // Only the render ends move. The controller thread still owns the other four ends.
+    commands_.releaseConsumer();
+    reports_.releaseConsumer();
+    padFields_.releaseConsumer();
+    marks_.releaseProducer();
     return sounds;
 }
 

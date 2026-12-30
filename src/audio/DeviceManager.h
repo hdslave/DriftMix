@@ -101,7 +101,8 @@ public:
     void setMaster(const MasterInfo& master) { master_ = master; }
     RoutingMatrix& routing() noexcept { return routing_; }
     // The devices to run as secondaries; `current` is the interface whose capture feeds the engine's USB inputs.
-    void setWanted(std::vector<std::string> ids, std::string current);
+    // Optional extra fade on subsequent opens of current. The first open uses the normal bridge ramp.
+    void setWanted(std::vector<std::string> ids, std::string current, int reopenFadeMs = 0);
     void refreshRoutes(); // publish changes to routing() on running bridges, without reopening devices
     void setUsbDirectAssignments(std::uint16_t assignments);
     void setUsbInputMask(std::uint64_t mask); // the USB inputs the project uses (re-routes running bridges)
@@ -165,6 +166,7 @@ private:
     RoutingMatrix routing_;
     std::vector<std::string> wanted_;
     std::string current_;
+    int reopenFadeMs_ = 0;
     std::uint64_t usbMask_ = 0;
     std::uint16_t usbDirectAssignments_ = 0;
     std::map<std::string, Entry> devices_;

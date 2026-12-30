@@ -1,6 +1,8 @@
 // DECK tracks in the application's wiring (app/DeckHost.h): BROWSE puts a song on the track in one undo step, the
 // host opens it on a worker, streams it and installs its player; the model is followed over undo, scenes, a track
 // exchange and another project; four songs can play at once; and the TRACK MENU of a DECK track plays and seeks it.
+#include "app/ControllerHost.h"
+#include "app/MidiHost.h"
 #include "app/DeckHost.h"
 #include "app/Document.h"
 #include "SongArtworkFixture.h"
@@ -8,8 +10,8 @@
 #include "unit/services/CompressedFixtures.h"
 #include "services/library/SongArtwork.h"
 #include "app/EngineHost.h"
+#include "app/ExtAudioHost.h"
 #include "app/GuiHost.h"
-#include "app/MidiHost.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
@@ -26,13 +28,16 @@
 
 #include "base/XyTracks.h"
 #include "base/threads/ThreadMap.h"
+#include "base/os/Event.h"
 #include "base/os/Memory.h"
+#include "base/os/Time.h"
 #include "domain/FxEdits.h"
 #include "domain/SampleEdits.h"
 #include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
+#include "engine/parallel/ForkJoin.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Layout.h"
 #include "gui/widgets/BarCounter.h"
@@ -46,6 +51,7 @@
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/screens/xfader/XfaderView.h"
+#include "hal/DdjAudio.h"
 #include "model/Project.h"
 #include "services/decks/SongScan.h"
 #include "services/store/ModelCodec.h"
@@ -53,6 +59,8 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -202,8 +210,10 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
 
 struct Rig
 {
-    explicit Rig(const char* name, int inputs = 0)
-        : lib(folder(name)), samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }), engine(2, inputs, 44100),
+    explicit Rig(const char* name, int inputs = 0, bool unitAudio = false)
+        : lib(folder(name)), samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }),
+          engine(unitAudio ? 10 : 2, inputs, 44100, unitAudio ? app::EngineHost::ChannelMap::UnitCodecs
+                                                         : app::EngineHost::ChannelMap::Desktop),
           decks(std::make_unique<app::DeckHost>(bus, engine.bridge(), samples.workers(), base::threads::ThreadMap {},
                                                 [this] { return samples.tracks().roots(); }, app::DeckHost::Occupied {},
                                                 lib / "Songs", &samples.scheduler()))
@@ -4693,5 +4703,1986 @@ TEST_CASE("DriftMix corrects half tempo and triplet errors on separated pulses",
         const auto result = index.read(path, true);
         CHECK(std::abs(int(result.tempo) - bpm * 100) <= 50);
         CHECK(result.keyName() == (bpm == 112 ? "7A" : bpm == 170 ? "11B" : "3A"));
+    }
+}
+
+namespace
+{
+// Two one-way queues. In particular, outgoing lamps must never simulate button presses.
+class TestDdj final : public hal::MidiSystem
+{
+public:
+    hal::MidiPortInfo info {"usb:2", "Pioneer DJ DDJ-1000 MIDI 1", hal::MidiPortKind::UsbHost, true, true, 2};
+    struct Display final : hal::DdjDisplay
+    {
+        std::array<hal::DdjScreen, base::kDecks> screens {};
+        std::uint64_t active = 0;
+        Probe last = Probe::Unknown;
+        Probe probe() const noexcept override { return last; }
+        std::uint64_t session() override { return active; }
+        void publish(std::uint64_t id, int deck, const hal::DdjScreen& screen) override
+        {
+            REQUIRE(id == active);
+            screens[static_cast<std::size_t>(deck)] = screen;
+        }
+        void disconnect() override { active = 0; screens = {}; }
+    } display;
+    hal::DdjDisplay* ddjDisplay() override { return &display; }
+    TestDdj* second = nullptr;
+    bool busy = false;
+    std::atomic<bool> failAfterRead {false};
+    std::atomic<bool> failWrites {false};
+    std::atomic<int> refused {0};
+    std::unique_ptr<platform::shared::LoopbackMidiPort> keys, lamps;
+    bool present = true;
+
+    struct Port final : hal::MidiPort
+    {
+        explicit Port(TestDdj& device) : owner(device) {}
+        const hal::MidiPortInfo& info() const noexcept override { return owner.info; }
+        int inputHandle() const noexcept override { return owner.keys->inputHandle(); }
+        int read(std::span<std::uint8_t> b, std::int64_t& ns) noexcept override
+        {
+            if (failed)
+                return -1; // the device still enumerates and lost() stays false
+            const int n = owner.keys->read(b, ns);
+            failed = n > 0 && owner.failAfterRead.exchange(false);
+            return n;
+        }
+        int write(std::span<const std::uint8_t> b) noexcept override
+        {
+            if (! gone.load() && ! owner.failWrites.load())
+                return owner.lamps->write(b);
+            ++owner.refused;
+            gone.store(true);
+            return -1;
+        }
+        bool lost() const noexcept override { return gone.load(); }
+        TestDdj& owner;
+        bool failed = false;
+        std::atomic<bool> gone {false};
+    };
+    std::vector<hal::MidiPortInfo> list() override
+    {
+        if (present && second)
+            return {info, second->info};
+        if (present)
+            return {info};
+        return {};
+    }
+    base::Result<std::unique_ptr<hal::MidiPort>> open(const std::string& id) override
+    {
+        if (second && id == second->info.id)
+            return second->open(id);
+        if (busy)
+            return base::Result<std::unique_ptr<hal::MidiPort>>::failure("MIDI busy");
+        keys = std::make_unique<platform::shared::LoopbackMidiPort>(info);
+        lamps = std::make_unique<platform::shared::LoopbackMidiPort>(info);
+        return std::unique_ptr<hal::MidiPort>(std::make_unique<Port>(*this));
+    }
+    std::uint64_t changeCount() noexcept override { return second ? 3 : present ? 1 : 2; }
+    bool saw(int status, int note, int value)
+    {
+        std::array<std::uint8_t, 3> b {};
+        std::int64_t ns = 0;
+        while (lamps->read(b, ns) == 3)
+            if (b[0] == status && b[1] == note && (value < 0 ? b[2] > 0 : b[2] == value))
+                return true;
+        return false;
+    }
+};
+} // namespace
+
+TEST_CASE("DDJ connection orders the screen, panel and direct hits without moving songs", "[driftmix][ddj-layout]")
+{
+    Rig rig("ddj-layout");
+    rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}});
+    for (int t = 0; t < base::kDecks; ++t)
+        REQUIRE(rig.ready(t));
+    TestDdj system;
+    system.present = false;
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    base::threads::ThreadMap map;
+    app::MidiHost midi(system, rig.engine, map, settings, &rig.bus);
+    app::ControllerHost controllers(&midi, settings, rig.decks.get(), &rig.engine);
+    app::AppContext context;
+    context.settings = &settings;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    context.midi = &midi;
+    context.controllers = &controllers;
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                               fs::path {}, context);
+    auto& shell = host->shell();
+    const auto& ui = shell.state();
+    platform::shared::MemorySurface screen({800, 480});
+    platform::shared::QueuedPanel panel;
+    REQUIRE(rig.engine.attachPanel(panel).ok());
+    double now = 1000;
+    const auto draw = [&] {
+        rig.run(4);
+        controllers.frame({});
+        midi.frame(now);
+        host->frame(screen, now += 50);
+    };
+    const auto connect = [&](bool on) {
+        system.present = on;
+        midi.rescan();
+        for (int n = 0; n < 3; ++n)
+            draw();
+        REQUIRE(controllers.ddjConnected() == on);
+    };
+    const auto open = [&](std::string_view id) {
+        REQUIRE(shell.open(id));
+        for (int n = 0; n < 7; ++n)
+            draw();
+    };
+    using C = hal::Control;
+    using K = hal::ControlEvent::Kind;
+    using T = hal::TouchEvent::Kind;
+    const auto send = [&](hal::ControlEvent e) {
+        REQUIRE(panel.inject(e));
+        REQUIRE(panel.pop(e));
+        host->control(e, ++now);
+    };
+    const auto tap = [&](C c) {
+        send({K::Press, c, 100});
+        send({K::Release, c});
+        draw();
+    };
+    const auto finger = [&](T kind, int x, int y) {
+        host->touch({kind, static_cast<int>(std::lround(x / gui::touch::kToCanvas)),
+                     static_cast<int>(std::lround(y / gui::touch::kToCanvas))}, ++now);
+    };
+    const auto touch = [&](int x, int y) {
+        finger(T::Down, x, y);
+        finger(T::Up, x, y);
+        draw();
+    };
+    const auto lamps = [&] {
+        surface::LampFrame frame;
+        host->surface().router().lamps(frame, {}, now);
+        return frame;
+    };
+    open("home");
+    REQUIRE_FALSE(ui.deckOrder.mixer);
+    const auto before = lamps();
+    connect(true);
+    REQUIRE(ui.deckOrder.mixer);
+    const auto after = lamps();
+    constexpr int layout[] = {3, 1, 2, 4};
+    for (int i = 0; i < base::kDecks; ++i)
+    {
+        CHECK(ui.deckOrder.deckAt(i + 1) == layout[i]);
+        CHECK(ui.deckOrder.slotOf(layout[i]) == i + 1);
+        CHECK(after[hal::pad(i + 1)] == before[hal::pad(layout[i])]);
+    }
+    CHECK(ui.deckOrder.deckAt(5) == 5);
+    CHECK(ui.deckOrder.slotOf(0) == 0);
+    CHECK(after[C::Pad5].mode == surface::LampMode::Off);
+
+    SECTION("fast path, pad select, mute, cues and pitch")
+    {
+        tap(C::PadModeTrack);
+        for (int i = 0; i < base::kDecks; ++i)
+        {
+            tap(hal::pad(i + 1));
+            CHECK(ui.selectedTrack == layout[i]);
+            CHECK_FALSE(rig.status(layout[i] - 1).playing);
+        }
+        tap(C::Pad1);
+        tap(C::PadModeTrack);
+        tap(C::Pad1);
+        REQUIRE(rig.status(2).playing);
+        CHECK_FALSE(rig.status(0).playing);
+        send({K::Press, C::PadModeMute, 100});
+        tap(C::Pad1);
+        send({K::Release, C::PadModeMute});
+        CHECK(shell.values().get("track.mute", 2) == 1);
+        CHECK(shell.values().get("track.mute", 0) == 0);
+        tap(C::PadModeSlice);
+        tap(C::Pad1);
+        REQUIRE(rig.track(0, 2).deck.hotCues.size() == 1);
+        CHECK(rig.track(0, 2).deck.hotCues.front().pad == 0);
+        tap(C::PadModeScale);
+        tap(C::Pad2);
+        CHECK(rig.status(2).key == 1);
+        tap(C::Pad1);
+        CHECK(rig.status(2).key == 0);
+        send({K::Press, C::Pad2, 110});
+        connect(false);
+        CHECK(ui.deckOrder.mixer);
+        send({K::Release, C::Pad2});
+        draw();
+        CHECK_FALSE(ui.deckOrder.mixer);
+        CHECK(ui.selectedTrack == 3);
+        CHECK(rig.status(2).playing);
+        CHECK(shell.values().get("track.mute", 2) == 1);
+        connect(true);
+        CHECK(ui.deckOrder.mixer);
+        CHECK(ui.selectedTrack == 3);
+        CHECK(rig.status(2).playing);
+        CHECK(shell.values().get("track.mute", 2) == 1);
+    }
+    SECTION("browse, crossfader, XY sends, line input and insert targets")
+    {
+        shell.selectTrack(3);
+        open("track.browse");
+        send({K::Turn, C::Knob1, 1});
+        draw();
+        CHECK(ui.selectedTrack == 1);
+        send({K::Turn, C::Knob1, -1});
+        draw();
+        CHECK(ui.selectedTrack == 3);
+        open("xfader");
+        const auto group = [&] {
+            const auto* v = shell.viewAs<gui::screens::XfaderView>(gui::screens::kXfaderView);
+            REQUIRE(v);
+            return v->groupB;
+        };
+        const auto saved = group();
+        touch(100, 260);
+        CHECK(group() == (saved ^ 4));
+        touch(100, 260);
+        CHECK(group() == saved);
+        open("xyfx");
+        shell.values().set("xy.tracks", 0, 2);
+        touch(990, 224);
+        touch(350, 310);
+        CHECK(shell.values().get("xy.tracks", 0) == 6);
+        send({K::Turn, C::Selector, 1});
+        tap(C::SelectorPush);
+        CHECK(shell.values().get("xy.tracks", 0) == 7);
+        touch(760, 580);
+        open("mixer.line");
+        touch(293, 290);
+        CHECK(rig.engine.engine().lineInput().route == 3);
+        touch(94, 290);
+        CHECK(rig.engine.engine().lineInput().route == 0);
+        open("mixer");
+        shell.selectTrack(2);
+        touch(162, 423);
+        CHECK(ui.selectedTrack == 3);
+        CHECK(shell.current().id == "mixer.busFx");
+    }
+    SECTION("touch, selector, mixer cue mask and a layout change during a gesture")
+    {
+        const auto one = shell.values().get("track.volume", ui.trackScope(1));
+        touch(90, 330);
+        REQUIRE(ui.selectedTrack == 3);
+        CHECK(shell.values().get("track.volume", ui.trackScope(1)) == one);
+        send({K::Turn, C::Selector, 1});
+        CHECK(ui.selectedTrack == 1);
+        send({K::Turn, C::Selector, -2});
+        CHECK(ui.selectedTrack == 4);
+        open("mixer");
+        REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-ddj-mixer.ppm"));
+        gui::DrawList dl;
+        shell.frame(dl, now += 50);
+        for (int i = 0; i < base::kDecks; ++i)
+        {
+            const auto name = "DECK " + std::to_string(layout[i]);
+            CHECK(std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+                return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == name &&
+                       cmd.rect.x > i * 314 && cmd.rect.x < (i + 1) * 314;
+            }));
+        }
+        touch(160, 353);
+        CHECK(ui.selectedTrack == 3);
+        CHECK(rig.engine.engine().cueSelection().pads == 4);
+        open("mixer.cue");
+        touch(100, 264);
+        CHECK(rig.engine.engine().cueSelection().pads == 0);
+        open("waves.four");
+        REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-ddj-waves.ppm"));
+        touch(1200, 190);
+        CHECK(ui.selectedTrack == 3);
+        CHECK(rig.engine.engine().cueSelection().pads == 4);
+        open("mixer");
+        touch(906, 78);
+        CHECK(ui.selectedTrack == 1);
+        open("mixer");
+        finger(T::Down, 160, 353);
+        connect(false);
+        CHECK(ui.deckOrder.mixer);
+        finger(T::Up, 160, 353);
+        draw();
+        CHECK_FALSE(ui.deckOrder.mixer);
+        touch(160, 353);
+        CHECK(ui.selectedTrack == 1);
+        CHECK(rig.engine.engine().cueSelection().pads == 1);
+        connect(true);
+        REQUIRE(ui.deckOrder.mixer);
+        touch(160, 353);
+        CHECK(ui.selectedTrack == 3);
+        CHECK(rig.engine.engine().cueSelection().pads == 5);
+    }
+    panel.stop();
+}
+
+TEST_CASE("DDJ-1000 through a USB host port drives four players and gets independent feedback", "[driftmix][ddj]")
+{
+    Rig rig("ddj-four");
+    rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}}, 2);
+    for (int t = 0; t < base::kDecks; ++t)
+        REQUIRE(rig.ready(t));
+    TestDdj system, second;
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    base::threads::ThreadMap map;
+    base::os::Event wake;
+    app::MidiHost midi(system, rig.engine, map, settings, &rig.bus, nullptr, &wake);
+    app::ControllerHost host(&midi, settings, rig.decks.get(), &rig.engine);
+    double ms = 0;
+    const auto frame = [&] {
+        host.frame([](const hal::ControlEvent&) { FAIL("DDJ must not drive panel transport"); });
+        rig.engine.takeFeed(); // the UI takes its snapshot after controller dispatch
+        midi.frame(ms += 16);
+    };
+    frame();
+    REQUIRE(midi.tapped() == 4u);
+    REQUIRE(host.connectedCount() == 1);
+    CHECK(host.profileOf(host.ports().at(0)).id == "ddj-1000");
+    CHECK((midi.wanted().routing.unitOut & 4u) == 0);
+    frame();
+    REQUIRE(host.ddjConnected());
+    const auto send = [&](std::initializer_list<std::uint8_t> bytes) {
+        REQUIRE(system.keys->write({bytes.begin(), bytes.size()}) == static_cast<int>(bytes.size()));
+    };
+    const auto until = [&](auto done) {
+        return rig.wait([&] {
+            frame();
+            return done();
+        });
+    };
+    REQUIRE(until([&] { return system.saw(0x93, 93, 0); })); // LCD show on the last loaded deck
+    REQUIRE(until([&] { return system.saw(0xb3, 20, 0); })); // position, MSB
+    REQUIRE(until([&] { return system.saw(0xb3, 52, 0); })); // position, LSB
+    using Dj = engine::mix::DjEffects;
+    const auto& mix = rig.engine.engine().djEffects().settings();
+    SECTION("DDJ jog readout, live graphics and per-layer status recover with the mode")
+    {
+        CHECK(host.ports().front().jogText == "MIDI / READOUTS");
+        system.display.last = hal::DdjDisplay::Probe::Unavailable;
+        CHECK(host.ports().front().jogText == "MIDI / NO HID");
+        system.display.last = hal::DdjDisplay::Probe::Opened;
+        CHECK(host.ports().front().jogText == "MIDI / HID IDLE");
+        CHECK(host.ddjConnected());
+        REQUIRE(until([&] { return system.saw(0xb3, 22, 39); }));
+        REQUIRE(until([&] { return system.saw(0xb3, 54, 8); }));
+        system.display.active = 1;
+        frame();
+        CHECK(host.ports().front().jogText == "HID / GRAPHICS");
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            auto& s = system.display.screens[i];
+            REQUIRE(s.live[0] == (i + 1) * 16);
+            REQUIRE(s.live[9] == 0xb4);
+            REQUIRE(s.wave);
+        }
+        const auto loaded = system.display.screens[2].wave;
+        system.display.active = 2;
+        frame();
+        CHECK(system.display.screens[2].wave != loaded);
+        system.display.active = 0;
+        REQUIRE(until([&] { return system.saw(0x92, 91, 1); }));
+        system.display.active = 3;
+        frame();
+        system.present = false;
+        midi.rescan();
+        frame();
+        CHECK(system.display.active == 0);
+        CHECK_FALSE(system.display.screens[2].wave);
+    }
+    SECTION("Shift clear, pad banks, key shift, key reset and jog readback use the addressed deck")
+    {
+        send({0x9d, 15, 127, 0x9d, 15, 0});
+        REQUIRE(until([&] { return ! rig.track(0, 3).deck.hotCues.empty(); }));
+        send({0x9e, 15, 127, 0x9e, 15, 0});
+        REQUIRE(until([&] { return rig.track(0, 3).deck.hotCues.empty(); }));
+        send({0x93, 111, 127, 0x93, 111, 0, 0x93, 51, 127, 0x93, 51, 0});
+        REQUIRE(until([&] { return system.saw(0x93, 51, 127); }));
+        send({0x9d, 127, 127, 0x9d, 127, 0});
+        REQUIRE(until([&] { return rig.status(3).key == 12 && system.saw(0x93, 74, 25); }));
+        CHECK(rig.status(1).key == 0);
+        send({0x93, 100, 127, 0x93, 100, 0});
+        REQUIRE(until([&] { return rig.status(3).key == 0; }));
+    }
+    SECTION("DDJ recovery: a pad can announce a new bank or page before its mode button")
+    {
+        send({0x99, 16, 127, 0x9d, 127, 127});
+        REQUIRE(until([&] { return rig.status(3).key == 12 && mix.on && mix.target == 1; }));
+        send({0x99, 127, 127});
+        REQUIRE(until([&] { return rig.status(1).key == 12; }));
+        CHECK_FALSE(mix.on);
+        // The original pad never sent its release. It must be playable again.
+        send({0x99, 16, 127});
+        REQUIRE(until([&] { return mix.on && mix.beat == Dj::Beat::Echo; }));
+        send({0x99, 24, 127, 0x91, 45, 127, 0x99, 16, 0, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing; }));
+        CHECK(mix.on);
+        CHECK(mix.beat == Dj::Beat::Roll);
+        send({0x99, 24, 0});
+        REQUIRE(until([&] { return ! mix.on; }));
+    }
+    SECTION("DDJ recovery: losing MIDI output keeps input, temporary FX and the separate display usable")
+    {
+        system.info.output = false;
+        midi.rescan();
+        frame();
+        REQUIRE(host.ddjConnected());
+        send({0x90, 11, 127, 0x99, 16, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && mix.on && mix.target == 1; }));
+        system.display.active = 1;
+        send({0x99, 16, 0});
+        REQUIRE(until([&] { return ! mix.on && system.display.screens[0].wave; }));
+        CHECK_FALSE(system.saw(0x90, 11, 127));
+        system.info.output = true;
+        midi.rescan();
+        REQUIRE(until([&] { return system.saw(0x90, 11, 127); }));
+        CHECK(rig.status(0).playing);
+    }
+    SECTION("Pad FX borrows an idle processor and releases on layer changes or unplug")
+    {
+        send({0x99, 16, 127});
+        REQUIRE(until([&] { return mix.on && mix.beat == Dj::Beat::Echo && mix.target == 1; }));
+        send({0x93, 114, 127});
+        REQUIRE(until([&] { return ! mix.on; }));
+        send({0x9d, 80, 127});
+        REQUIRE(until([&] { return mix.on && mix.beat == Dj::Beat::LowCut && mix.target == 3; }));
+        system.present = false;
+        midi.rescan();
+        frame();
+        CHECK_FALSE(mix.on);
+        CHECK(mix.target == Dj::kMaster);
+    }
+    SECTION("Absolute Beat FX state does not retrigger and protects a held effect on reconnect")
+    {
+        send({0x94, 18, 127, 0x94, 70, 127, 0x94, 70, 127});
+        REQUIRE(until([&] { return mix.on && system.saw(0x94, 70, 127); }));
+        send({0x97, 16, 127, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing; }));
+        CHECK(mix.target == 2);
+        system.present = false;
+        midi.rescan();
+        frame();
+        system.present = true;
+        midi.rescan();
+        frame();
+        send({0x94, 70, 0, 0x94, 70, 0, 0x92, 11, 127});
+        REQUIRE(until([&] { return rig.status(2).playing; }));
+        CHECK(mix.on);
+        send({0x94, 70, 127, 0x94, 70, 0});
+        REQUIRE(until([&] { return ! mix.on; }));
+    }
+    SECTION("DDJ strip follows SOURCE but deck buttons cannot play a recalled song")
+    {
+        const auto source = [&](model::TrackType type) {
+            REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(
+                params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex(0), base::TrackIndex(0)),
+                static_cast<double>(type))));
+            rig.run(8);
+            frame();
+        };
+        for (auto type : {model::TrackType::Sample, model::TrackType::Plugin})
+        {
+            source(type);
+            REQUIRE(rig.status(0).load == Load::Empty);
+            // Leave all three deck controls held through the switch. The strip stays live.
+            send({0x90, 11, 127, 0x90, 12, 127, 0x90, 54, 127, 0xb0, 4, 64, 0xb0, 36, 0,
+                  0xb0, 4, 0, 0xb0, 36, 0, 0x90, 84, 127});
+            REQUIRE(until([&] { return rig.engine.engine().cueSelection().pads == 1; }));
+            CHECK(mix.strip[0].trim == -1);
+            source(model::TrackType::Deck);
+            REQUIRE(rig.ready(0));
+            frame();
+            send({0x90, 11, 0, 0x90, 12, 0, 0x90, 54, 0, 0x90, 84, 0, 0x90, 84, 127, 0x90, 84, 0});
+            REQUIRE(until([&] { return rig.engine.engine().cueSelection().pads == 0; }));
+            rig.run(4);
+            CHECK_FALSE(rig.status(0).playing);
+            CHECK_FALSE(rig.status(0).cueing);
+            CHECK_FALSE(rig.status(0).held);
+            CHECK(mix.strip[0].trim == -1);
+            send({0x90, 11, 127, 0x90, 11, 0});
+            REQUIRE(until([&] { return rig.status(0).playing; }));
+            CHECK(rig.run(4) < 0.00001f);
+            send({0xb0, 4, 64, 0xb0, 36, 0});
+            REQUIRE(until([&] { return mix.strip[0].trim == 0 && rig.run(1) > 0.01f; }));
+            send({0x90, 11, 127, 0x90, 11, 0});
+            REQUIRE(until([&] { return ! rig.status(0).playing; }));
+        }
+    }
+    SECTION("DDJ unplug holds a muted strip, effects and cue until a moved controller picks up")
+    {
+        settings.setText("audio.interface", hal::kDdj1000AudioId);
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0,
+              0xb0, 11, 64, 0xb0, 43, 0, 0xb0, 11, 40, 0xb0, 43, 0,
+              0x96, 3, 127, 0x96, 3, 0, 0xb6, 23, 64, 0xb6, 55, 0, 0xb6, 23, 80, 0xb6, 55, 0,
+              0x94, 17, 127, 0x94, 36, 127, 0xb4, 2, 48, 0xb4, 34, 0, 0x94, 71, 127, 0x94, 71, 0,
+              0x91, 84, 127, 0x91, 84, 0, 0x90, 11, 127, 0x92, 54, 127, 0xb0, 4, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && rig.status(2).held && mix.on; }));
+        const auto saved = mix;
+        REQUIRE(saved.strip[0].trim == -1);
+        REQUIRE(saved.target == 1);
+        REQUIRE(saved.beat == Dj::Beat::Reverb);
+        rig.run(8);
+        REQUIRE(rig.run(4) < 0.00001f);
+        system.present = false;
+        midi.rescan();
+        settings.setText("audio.interface", ""); // manually cancelling USB return must also preserve the mix
+        for (int i = 0; i < 8; ++i)
+        {
+            frame();
+            rig.run(4);
+        }
+        CHECK_FALSE(rig.status(2).held);
+        CHECK(rig.status(0).playing);
+        CHECK(host.connectedCount() == 0);
+        CHECK_FALSE(host.startLearn(system.info.name));
+        const auto offline = host.ports();
+        CHECK((offline.size() == 1 && ! offline.front().connected() && offline.front().mixerText == "MIX HELD"));
+        CHECK(mix == saved);
+        CHECK(rig.run(4) < 0.00001f);
+        CHECK(rig.engine.engine().cueSelection().pads == 2);
+        // Come back on a new raw MIDI handle and a different host slot. First open is busy.
+        system.info.id = "usb:3";
+        system.info.fixedSlot = 3;
+        system.present = system.busy = true;
+        midi.rescan();
+        frame();
+        CHECK(mix == saved);
+        CHECK(host.ports().front().deckInput == "MIDI RETRY");
+        system.busy = false;
+        midi.rescan();
+        frame();
+        REQUIRE(host.connectedCount() == 1);
+        REQUIRE(midi.tapped() == 8u);
+        CHECK(mix == saved);
+        REQUIRE(until([&] { return system.saw(0x90, 11, 127); }));
+        send({0xb0, 36, 127, 0xb0, 4, 127, 0xb0, 36, 127, 0xb0, 11, 110, 0xb0, 43, 0,
+              0xb6, 23, 4, 0xb6, 55, 0, 0xb4, 2, 127, 0xb4, 34, 127,
+              0x94, 19, 127, 0x94, 33, 127, 0x92, 54, 127});
+        REQUIRE(until([&] { return rig.status(2).held; }));
+        CHECK(mix == saved);
+        CHECK(rig.run(4) < 0.00001f);
+        CHECK(rig.engine.engine().cueSelection().pads == 2);
+        send({0x94, 17, 127, 0x94, 36, 127, 0xb0, 11, 39, 0xb0, 43, 0, 0xb6, 23, 81, 0xb6, 55, 0,
+              0xb4, 2, 47, 0xb4, 34, 0, 0x92, 54, 0});
+        REQUIRE(until([&] { return ! rig.status(2).held; }));
+        CHECK(mix.strip[0].mid == -25.0f / 64);
+        CHECK(mix.strip[0].color > saved.strip[0].color);
+        CHECK(mix.depth == (47 * 128) / 16383.0f);
+        CHECK(mix.strip[0].trim == -1);
+        CHECK(mix.on);
+        // A second removal while trim is still waiting must keep the original mute target.
+        system.present = false;
+        midi.rescan();
+        frame();
+        system.present = true;
+        midi.rescan();
+        frame();
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0x92, 54, 127});
+        REQUIRE(until([&] { return rig.status(2).held; }));
+        CHECK(mix.strip[0].trim == -1);
+        CHECK(host.ports().front().mixerText == "D1 TRIM TURN LEFT");
+        send({0xb0, 4, 0, 0xb0, 36, 0, 0xb0, 4, 32, 0xb0, 36, 0, 0x92, 54, 0});
+        REQUIRE(until([&] { return ! rig.status(2).held; }));
+        CHECK(mix.strip[0].trim == -0.5f);
+        CHECK(rig.run(8) > 0.01f);
+    }
+    SECTION("DDJ replug waits for MIDI input without losing the held mute")
+    {
+        const bool disabled = GENERATE(false, true);
+        CAPTURE(disabled);
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0});
+        REQUIRE(until([&] { return mix.strip[0].trim == -1; }));
+        system.present = false;
+        midi.rescan();
+        frame();
+        const auto saved = mix;
+        REQUIRE(saved.strip[0].trim == -1);
+        // The new slot may have IN off, or only the output may have appeared so far.
+        system.info.id = "usb:3";
+        system.info.fixedSlot = 3;
+        if (disabled)
+            settings.set("midi.portIn", 3, 0);
+        else
+            system.info.input = false;
+        system.present = true;
+        midi.rescan();
+        frame();
+        frame();
+        CHECK(mix == saved);
+        const auto pending = host.ports();
+        REQUIRE(pending.size() == 1);
+        CHECK(pending.front().mixerText == "MIX HELD");
+        if (disabled)
+        {
+            CHECK(pending.front().deckInput == "Check MIDI PORTS / IN");
+            settings.set("midi.portIn", 3, 1);
+        }
+        else
+            system.info.input = true;
+        midi.rescan();
+        frame();
+        frame();
+        REQUIRE(midi.ports().hasInput(3));
+        CHECK(mix == saved);
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0x92, 54, 127});
+        REQUIRE(until([&] { return rig.status(2).held; }));
+        CHECK(mix == saved);
+        send({0xb0, 4, 0, 0xb0, 36, 0, 0xb0, 4, 32, 0xb0, 36, 0, 0x92, 54, 0});
+        REQUIRE(until([&] { return ! rig.status(2).held; }));
+        CHECK(mix.strip[0].trim == -0.5f);
+    }
+    SECTION("DDJ reconnect cannot flatten a strip or redirect active FX on mismatched selector reports")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0, 0x94, 16, 127, 0x94, 36, 127,
+              0xb4, 2, 48, 0xb4, 34, 0, 0x94, 71, 127, 0x94, 71, 0});
+        REQUIRE(until([&] { return mix.on && mix.strip[0].trim == -1; }));
+        const auto saved = mix;
+        // Both rescans run before the next controller frame.
+        system.present = false;
+        midi.rescan();
+        system.present = true;
+        midi.rescan();
+        frame();
+        send({0x90, 86, 127});
+        REQUIRE(until([&] { return host.ports().front().mixerText == "D1 SELECT USB A"; }));
+        CHECK(mix == saved);
+        send({0x94, 19, 127});
+        REQUIRE(until([&] { return host.ports().front().mixerText == "SELECT CH 1"; }));
+        CHECK(mix == saved);
+        send({0x94, 16, 127, 0x94, 33, 127});
+        REQUIRE(until([&] { return host.ports().front().mixerText == "SELECT REVERB"; }));
+        CHECK(mix == saved);
+        send({0x94, 36, 127, 0x90, 85, 127, 0x94, 19, 127, 0x94, 33, 127});
+        REQUIRE(until([&] { return mix.target == 3 && mix.beat == Dj::Beat::Echo; }));
+        CHECK(mix.on);
+        CHECK(mix.strip[0].trim == -1);
+        send({0x90, 86, 127, 0x91, 11, 127}); // intentional change after matching USB A
+        REQUIRE(until([&] { return rig.status(1).playing; }));
+        CHECK(mix.strip[0].trim == -1);
+    }
+    SECTION("DDJ channel selector holds muted trim, EQ and Color until independent USB A pickup")
+    {
+        const auto selector = GENERATE(std::uint8_t {86}, std::uint8_t {87});
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0,
+              0xb0, 7, 64, 0xb0, 39, 0, 0xb0, 7, 32, 0xb0, 39, 0,
+              0xb6, 23, 64, 0xb6, 55, 0, 0xb6, 23, 32, 0xb6, 55, 0, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && mix.strip[0].trim == -1 &&
+                                   mix.strip[0].hi == -0.5f && mix.strip[0].color == -0.5f; }));
+        const auto saved = mix;
+        send({0x90, selector, 127, 0xb0, 4, 99, 0xb0, 36, 0, 0xb0, 7, 99, 0xb0, 39, 0,
+              0xb6, 23, 99, 0xb6, 55, 0, 0x92, 54, 127});
+        REQUIRE(until([&] { return rig.status(2).held; }));
+        CHECK(mix == saved);
+        CHECK(rig.run(6) < 0.00001f);
+        send({0x90, 85, 127, 0xb0, 4, 100, 0xb0, 36, 0, 0xb0, 7, 100, 0xb0, 39, 0,
+              0xb6, 23, 100, 0xb6, 55, 0, 0x92, 54, 0});
+        REQUIRE(until([&] { return ! rig.status(2).held; }));
+        CHECK(mix == saved);
+        send({0xb0, 7, 24, 0xb0, 39, 0, 0xb6, 23, 80, 0xb6, 55, 0});
+        REQUIRE(until([&] { return mix.strip[0].hi == -0.625f; }));
+        CHECK(mix.strip[0].color == -0.5f);
+        CHECK(mix.strip[0].trim == -1);
+        send({0xb6, 23, 16, 0xb6, 55, 0, 0xb0, 4, 0, 0xb0, 36, 0, 0xb0, 4, 32, 0xb0, 36, 0});
+        REQUIRE(until([&] { return mix.strip[0].trim == -0.5f && mix.strip[0].color == -0.75f; }));
+    }
+    SECTION("DDJ scene handoff keeps a playing deck trimmed to silence while the panel catches up")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && mix.strip[0].trim == -1; }));
+        rig.run(4);
+        rig.scene(1);
+        REQUIRE(rig.status(0, 1).playing);
+        CHECK(rig.run(4) < 0.00001f);
+        frame();
+        CHECK(mix.scene == 1);
+        CHECK(mix.strip[0].trim == -1);
+        CHECK(rig.run(4) < 0.00001f);
+    }
+    SECTION("DDJ crossfader reaches both stops when the feed is one frame behind")
+    {
+        const auto move = [&](int position) {
+            const auto before = midi.ports().stats(2).messagesIn;
+            send({0xb6, 31, static_cast<std::uint8_t>(position >> 7),
+                  0xb6, 63, static_cast<std::uint8_t>(position & 127), 0xf8});
+            REQUIRE(rig.wait([&] { return midi.ports().stats(2).messagesIn == before + 3; }));
+            frame(); // input, enqueue, take the still-old feed, then render
+            rig.run(1);
+        };
+        move(8192);
+        for (int position : {9000, 10000, 12500, 15500, 16383, 14000, 10500, 6500, 2000, 0})
+        {
+            CAPTURE(position);
+            move(position);
+            CHECK(rig.engine.feed().xfadeEngaged);
+            CHECK(std::lround(rig.engine.feed().xfadePos * 16383) == position);
+        }
+    }
+    SECTION("DDJ unplug never carries the held mix into a new project at the same scene number")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0});
+        REQUIRE(until([&] { return mix.strip[0].trim == -1; }));
+        system.present = false;
+        midi.rescan();
+        frame();
+        CHECK(mix.strip[0].trim == -1);
+        rig.project({{0, "two"}});
+        frame();
+        CHECK(mix == Dj::Controls {});
+        system.present = true;
+        midi.rescan();
+        frame();
+        CHECK(mix == Dj::Controls {});
+    }
+    SECTION("DDJ replug uses the current fader, headphone blend, crossfader and tempo as pickup targets")
+    {
+        rig.engine.engine().setCueSelection({4, base::CueInput::Stereo, 50});
+        send({0xb0, 19, 127, 0xb0, 51, 127, 0xb0, 19, 48, 0xb0, 51, 0,
+              0xb0, 0, 64, 0xb0, 32, 0, 0xb0, 0, 32, 0xb0, 32, 0,
+              0xb6, 12, 64, 0xb6, 44, 0, 0xb6, 12, 32, 0xb6, 44, 0,
+              0xb6, 31, 64, 0xb6, 63, 0, 0xb6, 31, 32, 0xb6, 63, 0});
+        REQUIRE(until([&] { return rig.engine.feed().xfadeEngaged; }));
+        const auto cross = rig.engine.feed().xfadePos;
+        REQUIRE(rig.track(0, 0).volume == 48);
+        REQUIRE(rig.track(0, 0).deck.tempo == -5);
+        REQUIRE(rig.engine.engine().cueSelection().blend == 25);
+        system.present = false;
+        midi.rescan();
+        frame();
+        system.present = true;
+        midi.rescan();
+        frame();
+        send({0xb0, 19, 120, 0xb0, 51, 0, 0xb0, 0, 100, 0xb0, 32, 0,
+              0xb6, 12, 100, 0xb6, 44, 0, 0xb6, 31, 120, 0xb6, 63, 0, 0x92, 54, 127});
+        REQUIRE(until([&] { return rig.status(2).held; }));
+        CHECK(rig.track(0, 0).volume == 48);
+        CHECK(rig.track(0, 0).deck.tempo == -5);
+        CHECK(rig.engine.engine().cueSelection().blend == 25);
+        CHECK(rig.engine.feed().xfadePos == cross);
+        send({0xb0, 19, 36, 0xb0, 51, 0, 0xb0, 0, 16, 0xb0, 32, 0,
+              0xb6, 12, 16, 0xb6, 44, 0, 0xb6, 31, 16, 0xb6, 63, 0, 0x92, 54, 0});
+        REQUIRE(until([&] { return ! rig.status(2).held; }));
+        CHECK(rig.track(0, 0).volume == 36);
+        CHECK(rig.track(0, 0).deck.tempo == -7.5);
+        CHECK(rig.engine.engine().cueSelection().blend == 13);
+        CHECK(rig.engine.feed().xfadePos < cross);
+        CHECK(rig.engine.engine().cueSelection().pads == 4);
+    }
+    SECTION("DDJ recovery: a lost reader and busy retry preserve the mix and require pickup")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0,
+              0xb0, 7, 64, 0xb0, 39, 0, 0xb0, 7, 40, 0xb0, 39, 0,
+              0x96, 3, 127, 0x96, 3, 0, 0xb6, 23, 64, 0xb6, 55, 0, 0xb6, 23, 80, 0xb6, 55, 0,
+              0x94, 17, 127, 0xb4, 2, 48, 0xb4, 34, 0, 0x94, 71, 127, 0x94, 71, 0,
+              0x90, 11, 127, 0x92, 54, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && rig.status(2).held && mix.on; }));
+        REQUIRE(mix.strip[0].trim == -1);
+        const auto saved = mix;
+        rig.run(8);
+        REQUIRE(rig.run(4) < 0.00001f);
+        system.failAfterRead.store(true);
+        send({0x93, 11, 127});
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).lost; }));
+        frame();
+        CHECK_FALSE(host.ddjConnected());
+        rig.run(4);
+        CHECK_FALSE(rig.status(2).held);
+        CHECK_FALSE(rig.status(3).playing);
+        CHECK(mix == saved);
+        CHECK(rig.run(4) < 0.00001f);
+
+        system.busy = true;
+        for (int attempt = 0; attempt < 2; ++attempt)
+        {
+            midi.rescan();
+            frame();
+            CHECK(host.connectedCount() == 0);
+            CHECK_FALSE(host.startLearn(system.info.name));
+            const auto ports = host.ports();
+            CHECK((ports.size() == 1 && ! ports.front().connected() && ports.front().deckInput == "MIDI RETRY"));
+            CHECK(mix == saved);
+            CHECK(rig.run(4) < 0.00001f);
+        }
+        system.busy = false;
+        midi.rescan();
+        frame();
+        REQUIRE(host.connectedCount() == 1);
+        CHECK(mix == saved);
+        // First complete reports arrive far from every held value.
+        send({0xb0, 7, 100, 0xb0, 39, 0, 0xb6, 23, 10, 0xb6, 55, 0,
+              0xb4, 2, 120, 0xb4, 34, 0, 0xb0, 4, 127, 0xb0, 36, 127, 0x92, 54, 127});
+        REQUIRE(until([&] { return rig.status(2).held; }));
+        CHECK(mix == saved);
+        CHECK(host.ports().front().mixerText == "D1 TRIM TURN LEFT");
+        CHECK(rig.status(0).playing);
+        CHECK(rig.run(4) < 0.00001f);
+        send({0x92, 54, 0, 0xb4, 2, 64, 0xb4, 34, 0});
+        REQUIRE(until([&] { return ! rig.status(2).held; }));
+        CHECK(host.ports().front().mixerText == "DEPTH TURN LEFT");
+        CHECK(mix == saved);
+        // Crossing each target restores just that control. TRIM must reach mute first.
+        send({0xb0, 7, 39, 0xb0, 39, 0, 0xb6, 23, 81, 0xb6, 55, 0,
+              0xb4, 2, 48, 0xb4, 34, 0, 0xb4, 2, 45, 0xb4, 34, 0, 0x92, 54, 127});
+        REQUIRE(until([&] { return rig.status(2).held; }));
+        CHECK(mix.strip[0].hi == -25.0f / 64);
+        CHECK(mix.strip[0].color > saved.strip[0].color);
+        CHECK(mix.depth == (45 * 128) / 16383.0f);
+        CHECK(mix.strip[0].trim == -1);
+        send({0x92, 54, 0, 0xb0, 4, 0, 0xb0, 36, 0, 0xb0, 4, 32, 0xb0, 36, 0});
+        REQUIRE(until([&] { return ! rig.status(2).held; }));
+        CHECK(mix.strip[0].trim == -0.5f);
+        CHECK(rig.run(8) > 0.01f);
+    }
+    SECTION("DDJ recovery: an immediate rescan preserves the strip and releases preview")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0, 0x91, 12, 127});
+        REQUIRE(until([&] { return rig.status(1).cueing && mix.strip[0].trim == -1; }));
+        system.failAfterRead.store(true);
+        send({0x93, 11, 127});
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).lost; }));
+        midi.rescan(); // no controller frame in between
+        frame();
+        rig.run(4);
+        CHECK_FALSE(rig.status(1).cueing);
+        CHECK_FALSE(rig.status(3).playing);
+        CHECK(mix.strip[0].trim == -1);
+        system.present = false;
+        REQUIRE(until([&] { return host.connectedCount() == 0; }));
+        frame();
+        CHECK(mix.strip[0].trim == -1);
+    }
+    SECTION("DDJ recovery: a held mix cannot leak into another device or external routing")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0});
+        REQUIRE(until([&] { return mix.strip[0].trim == -1; }));
+        system.busy = true;
+        system.failAfterRead.store(true);
+        send({0x90, 11, 127});
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).lost; }));
+        midi.rescan();
+        frame();
+        REQUIRE(mix.strip[0].trim == -1);
+        SECTION("a different controller takes the same slot")
+        {
+            system.info.name = "DDJ-1000 MIDI 2";
+            system.busy = false;
+            midi.rescan();
+            frame();
+            REQUIRE(host.connectedCount() == 1);
+            CHECK(host.ports().front().name == system.info.name);
+        }
+        SECTION("the user selects EXTERNAL while the port is busy")
+        {
+            REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(
+                params::ParamId::RoutingAssign, base::Scope::ofScene(base::SceneIndex {0}), 1)));
+            frame();
+        }
+        CHECK(mix == Dj::Controls {});
+        rig.run(4);
+        CHECK_FALSE(rig.status(0).playing);
+    }
+    SECTION("DDJ recovery: an interrupted message invalidates both sides of a trim pair")
+    {
+        system.display.active = 1;
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0,
+              0x91, 12, 127, 0x92, 54, 127, 0x9d, 16, 127});
+        REQUIRE(until([&] { return mix.strip[0].trim == -1 && rig.status(1).cueing &&
+                                   rig.status(2).held && mix.on; }));
+        // Missing CUE velocity between the two halves. No queue overflow.
+        const auto wave = system.display.screens[0].wave;
+        REQUIRE(wave);
+        const auto received = midi.ports().stats(2).messagesIn;
+        send({0xb0, 4, 127, 0x91, 12, 0xb0, 36, 127, 0x93, 11, 127, 0xf8});
+        REQUIRE(rig.wait([&] {
+            const auto stats = midi.ports().stats(2);
+            return stats.parseDropped == 1 && stats.messagesIn == received + 4;
+        }));
+        CHECK(midi.ports().stats(2).inDropped == 0);
+        frame();
+        rig.run(4);
+        CHECK_FALSE(rig.status(3).playing);
+        CHECK_FALSE(rig.status(1).cueing);
+        CHECK_FALSE(rig.status(2).held);
+        CHECK_FALSE(mix.on);
+        CHECK(mix.strip[0].trim == -1);
+        CHECK(system.display.screens[0].wave == wave);
+        CHECK(host.ports()[0].deckInput == "MIDI DROPS 1");
+        send({0xb0, 36, 127, 0xb0, 4, 127, 0xb0, 36, 127, 0x93, 11, 127});
+        REQUIRE(until([&] { return rig.status(3).playing; }));
+        CHECK(mix.strip[0].trim == -1);
+    }
+    SECTION("DDJ pressure: a damaged batch cannot start playback, unmute a deck or strand a hand")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0,
+              0x90, 11, 127, 0x91, 12, 127, 0x92, 54, 127, 0xb0, 4, 127});
+        REQUIRE(until([&] { return mix.strip[0].trim == -1 && rig.status(0).playing &&
+                                   rig.status(1).cueing && rig.status(2).held; }));
+        std::vector<std::uint8_t> burst {0x93, 11, 127, 0x93, 84, 127};
+        while (burst.size() < 3 * (::midi::PortManager::kTapQueue + 1))
+            burst.insert(burst.end(), {0xb0, 1, 0});
+        REQUIRE(system.keys->write(burst) == static_cast<int>(burst.size()));
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).inDropped == 1; })); // no controller frames
+        frame();
+        rig.run(6);
+        CHECK_FALSE(rig.status(3).playing);
+        CHECK_FALSE(rig.status(1).cueing);
+        CHECK_FALSE(rig.status(2).held);
+        CHECK(rig.status(0).playing);
+        CHECK(rig.engine.engine().cueSelection().pads == 0);
+        CHECK(mix.strip[0].trim == -1);
+        CHECK(host.ports()[0].deckInput == "MIDI DROPS 1");
+        CHECK(rig.run(4) < 0.00001f);
+        // A low byte cannot complete the old trim pair. A fresh PLAY must reach the deck.
+        send({0xb0, 36, 127, 0xb0, 4, 127, 0xb0, 36, 127, 0x93, 11, 127});
+        REQUIRE(until([&] { return host.ports()[0].deckInput == "D4 PLAY / 1"; }));
+        rig.run(2);
+        CHECK(rig.status(3).playing);
+        CHECK(mix.strip[0].trim == -1);
+    }
+    SECTION("DDJ pressure: a completely full intact queue still dispatches its last message")
+    {
+        std::vector<std::uint8_t> burst;
+        while (burst.size() < 3 * (::midi::PortManager::kTapQueue - 1))
+            burst.insert(burst.end(), {0xb0, 1, 0});
+        burst.insert(burst.end(), {0x93, 11, 127});
+        REQUIRE(system.keys->write(burst) == static_cast<int>(burst.size()));
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).messagesIn == ::midi::PortManager::kTapQueue; }));
+        CHECK(midi.ports().stats(2).inDropped == 0);
+        REQUIRE(until([&] { return rig.status(3).playing; }));
+    }
+    SECTION("DDJ recovery: a failed lamp write retires the writer until rescan")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0, 0x90, 11, 127});
+        REQUIRE(until([&] { return mix.strip[0].trim == -1 && rig.status(0).playing; }));
+        const auto saved = mix;
+        REQUIRE(rig.wait([&] { return wake.consume() != 0; })); // drain the button burst's wake
+        system.failWrites.store(true);
+        // A single submission queues a pair, leaving a second write pending.
+        const auto now = base::os::monotonicNs();
+        const std::array<::midi::TapMessage, 2> pair {{{now, 3, {0xb0, 20, 1}}, {now, 3, {0xb0, 52, 2}}}};
+        REQUIRE(midi.ports().feedback(2, pair));
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).lost; }));
+        REQUIRE(rig.wait([&] { return wake.consume() != 0; })); // no more button presses to wake the panel
+        frame();
+        CHECK_FALSE(host.ddjConnected());
+        CHECK(mix == saved);
+        CHECK_FALSE(midi.ports().feedback(2, pair));
+        system.failWrites.store(false);
+        midi.rescan();
+        REQUIRE(until([&] { return host.ddjConnected() && system.saw(0x90, 11, 127); }));
+        CHECK(system.refused.load() == 1);
+        CHECK(mix == saved);
+        CHECK(rig.status(0).playing);
+    }
+    SECTION("DDJ pressure: a dead reader discards queued actions and reopens on rescan")
+    {
+        const auto attachment = midi.slots()[2]->attachment;
+        system.display.active = 1;
+        send({0x91, 12, 127});
+        REQUIRE(until([&] { return rig.status(1).cueing; }));
+        REQUIRE(system.display.screens[1].wave);
+        system.failAfterRead.store(true);
+        send({0x93, 11, 127});
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).lost; }));
+        frame();
+        rig.run(2);
+        CHECK_FALSE(rig.status(3).playing);
+        CHECK_FALSE(rig.status(1).cueing);
+        CHECK(host.ports()[0].deckInput == "MIDI INPUT LOST");
+        CHECK_FALSE(host.ddjConnected());
+        CHECK(system.display.active == 0);
+        CHECK_FALSE(system.display.screens[1].wave);
+        midi.rescan();
+        frame();
+        REQUIRE(midi.slots()[2]);
+        REQUIRE(midi.slots()[2]->attachment != attachment);
+        CHECK_FALSE(midi.ports().stats(2).lost);
+        send({0x93, 11, 127});
+        REQUIRE(until([&] { return rig.status(3).playing; }));
+    }
+    SECTION("DDJ pressure: a burst of deck commands cannot swallow CUE release")
+    {
+        send({0x90, 12, 127});
+        REQUIRE(until([&] { return rig.status(0).cueing; }));
+        std::vector<std::uint8_t> burst;
+        for (int i = 0; i < 40; ++i)
+            burst.insert(burst.end(), {0x90, 64, 127, 0x90, 64, 0});
+        burst.insert(burst.end(), {0x90, 12, 0, 0xb0, 1, 0}); // trailing CC proves CUE was queued
+        REQUIRE(system.keys->write(burst) == static_cast<int>(burst.size()));
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).messagesIn == 83; }));
+        frame();
+        rig.run(3);
+        CHECK_FALSE(rig.status(0).cueing);
+        CHECK_FALSE(rig.status(0).playing);
+        CHECK(midi.ports().stats(2).inDropped == 0);
+    }
+    SECTION("one controller reaches every EQ, trim and Color knob while all four decks play")
+    {
+        using MidiByte = std::uint8_t;
+        settings.setText("audio.interface", hal::kDdj1000AudioId);
+        send({0x90, 11, 127, 0x91, 11, 127, 0x92, 11, 127, 0x93, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && rig.status(1).playing &&
+                                   rig.status(2).playing && rig.status(3).playing; }));
+        const auto knob = [&](MidiByte status, MidiByte cc, MidiByte position) {
+            const auto fine = static_cast<MidiByte>(cc + 32);
+            send({status, cc, 64, status, fine, 0, status, cc, position, status, fine, 0});
+        };
+        send({0x96, 0, 127, 0x96, 0, 0});
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            const auto st = static_cast<MidiByte>(0xb0 + t);
+            knob(st, 4, static_cast<MidiByte>(40 + t));
+            knob(st, 7, 52);
+            knob(st, 11, 55);
+            knob(st, 15, 60);
+            knob(0xb6, static_cast<MidiByte>(23 + t), static_cast<MidiByte>(25 + t));
+        }
+        send({0x94, 19, 127, 0x94, 36, 127, 0xb4, 2, 48, 0xb4, 34, 0, 0x94, 71, 127, 0x94, 71, 0});
+        REQUIRE(until([&] { return mix.on; }));
+        CHECK(mix.target == 3);
+        CHECK(mix.color == Dj::Color::Dub);
+        CHECK(mix.beat == Dj::Beat::Reverb);
+        CHECK(host.ports()[0].deckInput == "D4 PLAY / 4");
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            CAPTURE(t);
+            const auto& strip = mix.strip[static_cast<std::size_t>(t)];
+            CHECK(strip.trim == static_cast<float>(t - 24) / 64);
+            CHECK(strip.hi == -12.0f / 64);
+            CHECK(strip.mid == -9.0f / 64);
+            CHECK(strip.low == -4.0f / 64);
+            CHECK(strip.color == static_cast<float>(t - 39) / 64);
+        }
+        REQUIRE(rig.run(8) > 0.01f);
+        // Send all twelve high bytes before any low byte. Each band has a distinct
+        // value and all twelve must arrive together at the expected settings.
+        constexpr std::array fields {&Dj::Strip::hi, &Dj::Strip::mid, &Dj::Strip::low};
+        constexpr std::array cc {7, 11, 15};
+        system.display.active = 1;
+        const auto start = midi.ports().stats(2);
+        for (int step = 0; step < 64; ++step)
+        {
+            CAPTURE(step);
+            auto expected = mix;
+            std::vector<MidiByte> burst;
+            for (bool fine : {false, true})
+                for (std::size_t t = 0; t < expected.strip.size(); ++t)
+                    for (std::size_t k = 0; k < fields.size(); ++k)
+                    {
+                        const int raw = 6500 + 47 * std::min(step, 64 - step) + static_cast<int>(t * 3 + k) * 10;
+                        expected.strip[t].*fields[k] = static_cast<float>(raw - 8192) / 8192;
+                        burst.push_back(static_cast<MidiByte>(0xb0 + t));
+                        burst.push_back(static_cast<MidiByte>(cc[k] + (fine ? 32 : 0)));
+                        burst.push_back(static_cast<MidiByte>(fine ? raw % 128 : raw / 128));
+                    }
+            REQUIRE(system.keys->write(burst) == static_cast<int>(burst.size()));
+            REQUIRE(until([&] { return mix == expected; }));
+            const float peak = rig.run(1);
+            CHECK(std::isfinite(peak));
+            CHECK(peak > 0.00001f);
+        }
+        const auto end = midi.ports().stats(2);
+        CHECK(end.messagesIn >= start.messagesIn + 64 * 24);
+        CHECK(end.inDropped == 0);
+        CHECK(end.parseDropped == 0);
+        for (int t = 0; t < base::kDecks; ++t)
+            CHECK(rig.status(t).playing);
+        // Interrupt all twelve pairs together with Beat FX latched. Neither the
+        // damaged sweep nor a clean report far from pickup may change the mix.
+        const auto held = mix;
+        const auto sweep = [&](MidiByte high, bool interrupt) {
+            std::vector<MidiByte> burst;
+            for (bool fine : {false, true})
+            {
+                if (fine && interrupt)
+                    burst.insert(burst.end(), {0x90, 12}); // interrupted CUE
+                for (int t = 0; t < base::kDecks; ++t)
+                    for (int band : cc)
+                        burst.insert(burst.end(), {static_cast<MidiByte>(0xb0 + t),
+                            static_cast<MidiByte>(band + (fine ? 32 : 0)), fine ? MidiByte {0} : high});
+            }
+            burst.push_back(0xf8); // observe completion before running the controller frame
+            const auto received = midi.ports().stats(2).messagesIn;
+            REQUIRE(system.keys->write(burst) == static_cast<int>(burst.size()));
+            REQUIRE(rig.wait([&] { return midi.ports().stats(2).messagesIn == received + 25; }));
+            frame();
+            const float peak = rig.run(1);
+            CHECK(std::isfinite(peak));
+            CHECK(peak > 0.00001f);
+        };
+        sweep(127, true);
+        CHECK(mix == held);
+        CHECK(midi.ports().stats(2).parseDropped == 1);
+        sweep(127, false);
+        CHECK(mix == held);
+        sweep(48, false);
+        auto picked = held;
+        for (auto& strip : picked.strip)
+            strip.hi = strip.mid = strip.low = -0.25f;
+        CHECK(mix == picked);
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            CHECK(rig.status(t).playing);
+            const auto& screen = system.display.screens[static_cast<std::size_t>(t)];
+            CHECK(screen.live[0] == (t + 1) * 16);
+            CHECK(screen.wave);
+        }
+        // Leave the active target. The channel Beat effect stops but all strips stay put.
+        send({0x93, 86, 127});
+        REQUIRE(until([&] { return ! mix.on; }));
+        CHECK(mix.strip == picked.strip);
+        CHECK(mix.strip[2].low != 0);
+        const auto beforeUnplug = mix;
+        system.present = false;
+        REQUIRE(until([&] { return host.connectedCount() == 0; }));
+        frame();
+        rig.run(4);
+        CHECK(mix == beforeUnplug);
+        for (int t = 0; t < base::kDecks; ++t)
+            CHECK(rig.status(t).playing);
+    }
+    SECTION("trim follows center pickup and mutes audio without changing the fader or stopping playback")
+    {
+        send({0xb0, 4, 127, 0xb0, 36, 127, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && rig.run(1) > 0.01f; }));
+        CHECK(host.ports()[0].mixerText == "D1 TRIM PICK UP CENTER");
+        CHECK(mix.strip[0].trim == 0);
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0});
+        REQUIRE(until([&] { return mix.strip[0].trim == -1; }));
+        CHECK(host.ports()[0].mixerText == "D1 TRIM MUTE");
+        rig.run(4);
+        CHECK(rig.run(6) < 0.00001f);
+        CHECK(rig.status(0).playing);
+        CHECK(rig.track(0, 0).volume == 100);
+        send({0x91, 11, 127});
+        REQUIRE(until([&] { return rig.status(1).playing && rig.run(1) > 0.01f; }));
+        send({0x90, 86, 127, 0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0, 0x92, 11, 127});
+        REQUIRE(until([&] { return rig.status(2).playing; }));
+        CHECK(mix.strip[0].trim == -1);
+        CHECK(host.ports()[0].deckInput == "D3 PLAY / 3");
+    }
+    SECTION("interleaved EQ pairs, layer changes, Color selection and per-channel pickup")
+    {
+        send({0xb1, 7, 64, 0xb2, 11, 64, 0xb3, 15, 64, 0xb1, 39, 0, 0xb3, 47, 0, 0xb2, 43, 0,
+              0xb1, 7, 0, 0xb2, 11, 127, 0xb3, 15, 0, 0xb1, 39, 0, 0xb2, 43, 127, 0xb3, 47, 0,
+              0x93, 114, 127, 0x96, 3, 127, 0x96, 3, 127, 0xb6, 26, 64, 0xb6, 58, 0,
+              0xb6, 26, 127, 0xb6, 58, 127});
+        REQUIRE(until([&] { return mix.strip[3].color == 1; }));
+        REQUIRE(until([&] { return system.saw(0x96, 3, 127); }));
+        CHECK(mix.strip[0] == Dj::Strip {});
+        CHECK(mix.strip[1].hi == -1);
+        CHECK(mix.strip[2].mid == 1);
+        CHECK(mix.strip[3].low == -1);
+        CHECK(mix.color == Dj::Color::Filter);
+        CHECK(host.ports()[0].mixerText == "D4 COLOR FILTER 100%");
+        CHECK(host.ports()[0].deckInput == "Waiting for deck input");
+        send({0x86, 3, 64, 0x96, 3, 127});
+        REQUIRE(until([&] { return system.saw(0x96, 3, 0); }));
+        CHECK(mix.color == Dj::Color::Off);
+        const auto beforeUnplug = mix;
+        system.present = false;
+        REQUIRE(until([&] { return host.connectedCount() == 0; }));
+        frame();
+        CHECK(mix == beforeUnplug);
+        host.setRole(system.info.name, app::ControllerHost::Role::Instrument);
+        frame();
+        CHECK(mix == Dj::Controls {});
+    }
+    SECTION("DDJ audio leaves hardware master FX alone and keeps software effects on the deck strips")
+    {
+        send({0x94, 20, 127, 0xb4, 2, 127, 0xb4, 34, 127, 0x94, 71, 127, 0x94, 71, 0});
+        REQUIRE(until([&] { return mix.on; }));
+        settings.setText("audio.interface", hal::kDdj1000AudioId);
+        frame();
+        CHECK_FALSE(mix.on);
+        send({0x94, 71, 127, 0x94, 71, 0, 0x94, 36, 127});
+        REQUIRE(until([&] { return mix.beat == Dj::Beat::Reverb; }));
+        CHECK_FALSE(mix.on);
+        CHECK(host.ports()[0].mixerText == "MASTER FX / DDJ");
+        send({0x94, 17, 127, 0x94, 71, 127, 0x94, 71, 0});
+        REQUIRE(until([&] { return mix.on; }));
+        CHECK(mix.target == 1);
+        send({0x94, 20, 127});
+        REQUIRE(until([&] { return mix.target == Dj::kMaster; }));
+        CHECK_FALSE(mix.on);
+        settings.setText("audio.interface", {});
+        frame();
+        CHECK_FALSE(mix.on);
+    }
+    SECTION("Beat FX controls address one strip or master, ignore duplicate edges and disable unsupported sources")
+    {
+        send({0x94, 16, 127, 0x94, 36, 127, 0x94, 75, 127, 0x94, 75, 127, 0xb4, 2, 64, 0xb4, 34, 0,
+              0x94, 71, 127, 0x94, 71, 127});
+        REQUIRE(until([&] { return system.saw(0x94, 71, 127); }));
+        CHECK(mix.target == 0);
+        CHECK(mix.beat == Dj::Beat::Reverb);
+        CHECK(mix.on);
+        CHECK(mix.division == 4);
+        CHECK(host.ports()[0].mixerText == "D1 REVERB 1 ON 50%");
+        send({0x94, 20, 127, 0x94, 16, 0, 0x94, 74, 127, 0x94, 33, 127});
+        REQUIRE(until([&] { return mix.beat == Dj::Beat::Echo; }));
+        CHECK(mix.target == Dj::kMaster);
+        CHECK(mix.division == 3);
+        CHECK(mix.on);
+        send({0x94, 21, 127, 0x84, 71, 64, 0x94, 71, 127});
+        REQUIRE(until([&] { return system.saw(0x94, 71, 0); }));
+        CHECK_FALSE(mix.on);
+        CHECK(mix.target == -1);
+        send({0x94, 19, 127, 0x94, 71, 0, 0x94, 71, 127});
+        REQUIRE(until([&] { return mix.on; }));
+        send({0x93, 87, 127, 0x94, 71, 0, 0x94, 71, 127, 0x94, 44, 127});
+        REQUIRE(until([&] { return mix.beat == Dj::Beat::Saw; }));
+        CHECK_FALSE(mix.on);
+        REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::RoutingAssign, base::Scope::ofScene(base::SceneIndex {0}), 1)));
+        frame();
+        send({0x96, 0, 127, 0x94, 20, 127, 0x94, 71, 127, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing; }));
+        CHECK(mix == Dj::Controls {});
+        CHECK(host.ports()[0].mixerText == "EXTERNAL");
+    }
+    SECTION("tempo picks up at the current speed, then tracks and re-arms after sync")
+    {
+        send({0xb0, 0, 127, 0xb0, 32, 127, 0x91, 11, 127});
+        REQUIRE(until([&] { return rig.status(1).playing; }));
+        CHECK(rig.track(0, 0).deck.tempo == 0);
+        send({0xb0, 0, 64, 0xb0, 32, 0, 0xb0, 0, 32, 0xb0, 32, 0, 0x92, 11, 127});
+        REQUIRE(until([&] { return rig.status(2).playing; }));
+        CHECK(rig.track(0, 0).deck.tempo == -5);
+        send({0x90, 88, 127, 0x90, 88, 0, 0xb0, 0, 127, 0xb0, 32, 127});
+        REQUIRE(until([&] { return rig.track(0, 0).deck.sync; }));
+        send({0x90, 88, 127, 0x90, 88, 0});
+        REQUIRE(until([&] { return ! rig.track(0, 0).deck.sync; }));
+        const auto speed = rig.track(0, 0).deck.tempo;
+        send({0xb0, 0, 0, 0xb0, 32, 0, 0x93, 11, 127});
+        REQUIRE(until([&] { return rig.status(3).playing; }));
+        CHECK(rig.track(0, 0).deck.tempo == speed);
+    }
+    SECTION("mixer pickup, headphone blend, crossfader and split cue")
+    {
+        rig.engine.engine().setCueSelection({4, base::CueInput::Stereo, 50});
+        send({0xb6, 12, 0, 0xb6, 44, 0, 0xb6, 31, 127, 0xb6, 63, 127, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing; }));
+        CHECK(rig.engine.engine().cueSelection().blend == 50);
+        CHECK_FALSE(rig.engine.feed().xfadeEngaged);
+        send({0xb6, 12, 64, 0xb6, 31, 64, 0xb6, 44, 0, 0xb6, 63, 0,
+              0xb6, 31, 0, 0xb6, 63, 0, 0xb6, 12, 127, 0xb6, 44, 127, 0x91, 11, 127});
+        REQUIRE(until([&] { return rig.status(1).playing; }));
+        const auto cue = rig.engine.engine().cueSelection();
+        CHECK(cue.blend == 100);
+        CHECK(cue.pads == 4);
+        CHECK(cue.input == base::CueInput::Stereo);
+        CHECK(rig.engine.feed().xfadeEngaged);
+        CHECK(rig.engine.feed().xfadePos == 0.0f);
+        rig.engine.engine().setCueSelection({1, base::CueInput::Off, base::CueSelection::kSplit});
+        send({0xb6, 12, 0, 0xb6, 44, 0, 0x92, 11, 127});
+        REQUIRE(until([&] { return rig.status(2).playing; }));
+        CHECK(rig.engine.engine().cueSelection().blend == base::CueSelection::kSplit);
+    }
+    SECTION("USB B and LINE release gestures and inhibit mixer input")
+    {
+        for (const auto selector : {std::uint8_t {87}, std::uint8_t {86}})
+        {
+            send({0x90, 12, 127});
+            REQUIRE(until([&] { return rig.status(0).cueing; }));
+            send({0x90, selector, 127, 0x90, 84, 127, 0x90, 84, 0,
+                  0xb0, 19, 0, 0xb0, 51, 0, 0xb0, 19, 127, 0xb0, 51, 127});
+            REQUIRE(until([&] { return ! rig.status(0).cueing; }));
+            CHECK(rig.engine.engine().cueSelection().pads == 0);
+            CHECK(rig.track(0, 0).volume == 100);
+            send({0x90, 85, 127});
+        }
+        send({0x90, 84, 127, 0x90, 84, 0});
+        REQUIRE(until([&] { return rig.engine.engine().cueSelection().pads == 1; }));
+    }
+    SECTION("a second DDJ port cannot double controls or replay them after removal")
+    {
+        send({0xb0, 4, 64, 0xb0, 36, 0, 0xb0, 4, 0, 0xb0, 36, 0, 0x91, 12, 127});
+        REQUIRE(until([&] { return rig.status(1).cueing && mix.strip[0].trim == -1; }));
+        second.info.id = "usb:3";
+        second.info.fixedSlot = 3;
+        system.second = &second;
+        REQUIRE(until([&] { return host.connectedCount() == 2; }));
+        frame();
+        send({0x90, 11, 127, 0x90, 11, 0});
+        REQUIRE(until([&] { return midi.ports().stats(2).messagesIn >= 2; }));
+        frame();
+        CHECK_FALSE(rig.status(0).playing);
+        CHECK_FALSE(host.ddjConnected());
+        CHECK(host.ports().front().deckInput == "Use one DDJ USB port");
+        CHECK_FALSE(rig.status(1).cueing);
+        CHECK(mix.strip[0].trim == -1);
+        system.second = nullptr;
+        REQUIRE(until([&] { return host.connectedCount() == 1; }));
+        frame();
+        rig.run(4);
+        CHECK_FALSE(rig.status(0).playing);
+        CHECK(mix.strip[0].trim == -1);
+        send({0x91, 11, 127});
+        REQUIRE(until([&] { return rig.status(1).playing; }));
+    }
+    SECTION("a duplicate press is one action and a real release re-arms it")
+    {
+        send({0x97, 1, 127, 0x97, 1, 127, 0x90, 11, 127, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing; }));
+        CHECK(host.ports()[0].deckInput == "D1 PLAY / 2");
+        send({0x87, 1, 64, 0x97, 1, 127, 0x91, 11, 127});
+        REQUIRE(until([&] { return rig.status(1).playing; }));
+        CHECK(host.ports()[0].deckInput == "D2 PLAY / 4");
+    }
+    SECTION("panel grab takes ownership from a DDJ touch")
+    {
+        send({0x90, 54, 127});
+        REQUIRE(until([&] { return rig.status(0).held; }));
+        rig.decks->grab(0, 0, true);
+        rig.run(4);
+        send({0x90, 54, 0, 0x92, 114, 127, 0x91, 11, 127});
+        REQUIRE(until([&] { return rig.status(1).playing; }));
+        CHECK(rig.status(0).held);
+        rig.decks->grab(0, 0, false);
+        REQUIRE(until([&] { return ! rig.status(0).held; }));
+    }
+    SECTION("stale coarse reports cannot complete an unrelated movement")
+    {
+        send({0xb1, 19, 100, 0xb1, 51, 100, 0xb1, 19, 0, 0x90, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        send({0xb1, 51, 0, 0x92, 11, 127});
+        REQUIRE(until([&] { return rig.status(2).playing; }));
+        CHECK(rig.track(0, 1).volume == 100);
+        send({0xb1, 19, 0, 0xb1, 51, 0, 0x93, 11, 127});
+        REQUIRE(until([&] { return rig.status(3).playing; }));
+        CHECK(rig.track(0, 1).volume == 0);
+    }
+    SECTION("channel meter follows the playing strip and goes dark on mute")
+    {
+        send({0x92, 11, 127});
+        REQUIRE(until([&] { return rig.status(2).playing && system.saw(0xb2, 2, -1); }));
+        send({0xb2, 19, 100, 0xb2, 51, 100, 0xb2, 19, 0, 0xb2, 51, 0});
+        REQUIRE(until([&] { return rig.track(0, 2).volume == 0 && system.saw(0xb2, 2, 0); }));
+    }
+    SECTION("deck buttons, shifted and mixer messages, pad banks, tempo and beat controls")
+    {
+        send({0x92, 11, 127, 0x92, 11, 127, 0x82, 11, 64});
+        REQUIRE(until([&] { return rig.status(2).playing && system.saw(0x92, 11, 127); }));
+        CHECK_FALSE(rig.status(0).playing);
+        CHECK_FALSE(rig.status(1).playing);
+        CHECK_FALSE(rig.status(3).playing);
+        send({0x92, 11, 127, 0x92, 11, 0, 0x90, 11, 127, 0x91, 11, 127, 0x93, 11, 127});
+        REQUIRE(until([&] { return rig.status(0).playing && rig.status(1).playing &&
+                                   ! rig.status(2).playing && rig.status(3).playing; }));
+        send({0x98, 3, 127, 0x96, 31, 127, 0xb1, 19, 0, 0x91, 84, 127, 0x97, 1, 127, 0x99, 2, 127,
+              0x9b, 3, 127, 0x9d, 15, 127, 0xb2, 0, 64, 0xb2, 32, 0, 0xb2, 0, 127, 0xb1, 32, 0, 0xb2, 32, 127,
+              0x93, 53, 127,
+              0x91, 88, 127, 0x90, 64, 127});
+        REQUIRE(until([&] { return ! rig.track(0, 3).deck.hotCues.empty() && rig.status(0).loop.slip; }));
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            const auto& track = rig.track(0, t).deck;
+            REQUIRE(track.hotCues.size() == 1);
+            CHECK(track.hotCues[0].pad == (t == 3 ? 15 : t + 1));
+            CHECK(track.tempo == (t == 2 ? 10.0 : 0.0));
+            CHECK(track.sync == (t == 1));
+            CHECK(track.quantize == (t != 3));
+        }
+        REQUIRE(until([&] { return system.saw(0x9d, 15, 1); }));
+        send({0x90, 16, 127, 0x90, 16, 0});
+        REQUIRE(until([&] { return rig.status(0).loop.pending(); }));
+        rig.run(20);
+        send({0x90, 17, 127, 0x90, 17, 0});
+        REQUIRE(until([&] { return rig.status(0).loop.active; }));
+        send({0x90, 20, 127, 0x90, 20, 0});
+        REQUIRE(until([&] { return ! rig.status(0).loop.active; }));
+    }
+    SECTION("changing to LINE releases held CUE and leaves the hardware mix alone")
+    {
+        send({0x93, 12, 127});
+        REQUIRE(until([&] { return rig.status(3).cueing; }));
+        send({0x93, 86, 127, 0x93, 84, 127, 0xb3, 19, 127, 0xb3, 51, 127, 0xb3, 19, 0, 0xb3, 51, 0});
+        REQUIRE(until([&] { return ! rig.status(3).cueing; }));
+        CHECK(rig.track(0, 3).volume == 100);
+        CHECK(rig.engine.engine().cueSelection().pads == 0);
+    }
+    SECTION("internal fader pickup and headphone CUE leave the other decks alone")
+    {
+        send({0xb1, 19, 0, 0xb1, 51, 0, 0x91, 84, 127, 0x91, 84, 0});
+        REQUIRE(until([&] { return rig.engine.engine().cueSelection().pads == 2; }));
+        CHECK(rig.track(0, 1).volume == 100);
+        send({0xb1, 19, 127, 0xb1, 51, 127, 0xb1, 19, 24, 0xb1, 51, 24});
+        REQUIRE(until([&] { return rig.track(0, 1).volume == 24; }));
+        CHECK(rig.track(0, 0).volume == 100);
+        CHECK_FALSE(rig.status(1).playing);
+        REQUIRE(until([&] { return system.saw(0x91, 84, 127); }));
+    }
+    SECTION("external analog mixing bypasses channel faders and PFL")
+    {
+        REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::RoutingAssign, base::Scope::ofScene(base::SceneIndex {0}), 1)));
+        frame();
+        send({0xb1, 19, 127, 0xb1, 51, 127, 0xb1, 19, 0, 0xb1, 51, 0, 0x91, 84, 127, 0x91, 11, 127});
+        REQUIRE(until([&] { return rig.status(1).playing; }));
+        CHECK(rig.track(0, 1).volume == 100);
+        CHECK(rig.engine.engine().cueSelection().pads == 0);
+    }
+    SECTION("the port diagnostic distinguishes deck input from the analog mixer")
+    {
+        CHECK(host.ports()[0].deckInput == "Waiting for deck input");
+        send({0xb0, 19, 99, 0xb6, 31, 127, 0x93, 11, 127, 0x93, 11, 0, 0x93, 84, 127});
+        REQUIRE(until([&] { return rig.status(3).playing; }));
+        CHECK(host.ports()[0].deckInput == "D4 PLAY / 1");
+    }
+    SECTION("independent cue holds, platter touch, changing layers and unplug")
+    {
+        send({0x90, 12, 127, 0x91, 12, 127});
+        REQUIRE(until([&] { return rig.status(0).cueing && rig.status(1).cueing; }));
+        send({0x90, 12, 0, 0x92, 54, 127, 0xb2, 34, 85});
+        REQUIRE(until([&] { return ! rig.status(0).playing && rig.status(2).held; }));
+        CHECK(rig.status(1).cueing);
+        send({0x92, 114, 127});
+        REQUIRE(until([&] { return ! rig.status(2).held; }));
+        CHECK(rig.status(1).cueing);
+        send({0x90, 54, 127});
+        REQUIRE(until([&] { return rig.status(0).held; }));
+        system.present = false;
+        REQUIRE(until([&] { return ! rig.status(0).held && ! rig.status(1).playing; }));
+        CHECK(host.connectedCount() == 0);
+        system.present = true;
+        frame();
+        INFO(midi.describe());
+        REQUIRE(host.connectedCount() == 1);
+        REQUIRE(until([&] { return system.saw(0x90, 11, 0); }));
+    }
+    SECTION("AUTO does not claim the SRT, manual assignment and instrument roles survive a rescan")
+    {
+        CHECK(app::controllers::ddjPort("DDJ-1000"));
+        CHECK_FALSE(app::controllers::ddjPort("DDJ-1000SRT"));
+        CHECK_FALSE(app::controllers::ddjPort("Pioneer DJ DDJ-1000 SRT"));
+        CHECK_FALSE(app::controllers::ddjPort("Keyboard"));
+        host.setRole(system.info.name, app::ControllerHost::Role::Instrument);
+        frame();
+        CHECK(midi.tapped() == 0);
+        CHECK_FALSE(host.ddjConnected());
+        CHECK(host.connectedCount() == 0);
+        system.present = false;
+        frame();
+        system.info.name = "USB MIDI";
+        system.present = true;
+        frame();
+        CHECK(midi.tapped() == 0);
+        host.setProfile(system.info.name, "ddj-1000");
+        frame();
+        INFO(midi.describe());
+        REQUIRE(midi.modeFor(system.info.name) == app::MidiHost::Mode::Decks);
+        REQUIRE(midi.tapped() == 4u);
+        send({0x93, 11, 127});
+        REQUIRE(until([&] { return rig.status(3).playing; }));
+    }
+}
+
+namespace
+{
+// The device period varies with feedback while the SP-16 codec runs at 64 frames.
+struct DdjMonitor final : hal::AudioSystem
+{
+    struct Device final : hal::AudioDevice
+    {
+        explicit Device(DdjMonitor& monitor) : owner(monitor) {}
+        DdjMonitor& owner;
+        hal::AudioFormat actual {44100, 192, 3, 0, 4, hal::SampleFormat::S24_3LE};
+        const hal::AudioDeviceInfo& info() const noexcept override { return owner.ddj; }
+        const hal::AudioFormat& format() const noexcept override { return actual; }
+        std::span<const hal::ChannelInfo> inputs() const noexcept override { return {}; }
+        std::span<const hal::ChannelInfo> outputs() const noexcept override { return {}; }
+        base::Result<void> start(hal::AudioCallback& callback) override
+        {
+            callback.prepare(actual);
+            owner.sink = &callback;
+            return {};
+        }
+        void stop() override { owner.sink = nullptr; }
+        hal::AudioStats stats() const noexcept override { return {}; }
+        bool lost() const noexcept override { return false; }
+    };
+    hal::AudioDeviceInfo ddj {hal::kDdj1000AudioId, "DDJ", hal::AudioDeviceKind::Usb,
+                              {{44100, 0, 4, {hal::SampleFormat::S24_3LE}}}, false};
+    hal::AudioCallback* sink = nullptr;
+    std::vector<hal::AudioDeviceInfo> list() override { return {ddj}; }
+    base::Result<std::unique_ptr<hal::AudioDevice>> open(const hal::AudioRequest& req) override
+    {
+        REQUIRE(req.secondary);
+        REQUIRE(req.id == ddj.id);
+        return std::unique_ptr<hal::AudioDevice>(std::make_unique<Device>(*this));
+    }
+};
+} // namespace
+
+TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PFL private", "[driftmix][ddj-audio]")
+{
+    // Dry, mute, serial EQ + FX, all open, UI sweeps, one and two hands, every-block stress.
+    const int profile = GENERATE(0, 1, 2, 3, 4, 5, 6, 7);
+    const bool live = profile == 1, full = profile >= 2, allOpen = profile >= 3, moving = profile >= 4;
+    CAPTURE(profile);
+    Rig rig("ddj-audio", 0, true);
+    rig.project({{0, "one"}, {1, "two"}, {2, "three"}, {3, "four"}});
+    for (int t = 0; t < 4; ++t)
+    {
+        REQUIRE(rig.ready(t));
+        const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {t});
+        const int volume = t == 1 && ! allOpen ? 0 : 70;
+        REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackVolume, scope, volume)));
+        if (profile == 7)
+        {
+            // Leave all saved EQs engaged beneath the live 12-knob sweep.
+            for (const auto band : {params::ParamId::TrackEqLow, params::ParamId::TrackEqMid, params::ParamId::TrackEqHigh})
+                REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(band, scope, -1.0 - t)));
+        }
+    }
+    if (live)
+    {
+        // Silence one cued and one on-air strip. Leave the other two on the master.
+        engine::mix::DjEffects::Controls c;
+        c.scene = 0;
+        c.strip[1].trim = c.strip[2].trim = -1;
+        c.strip[3].mid = -0.5f;
+        rig.engine.engine().djEffects().publish(c);
+    }
+    using Dj = engine::mix::DjEffects;
+    Dj::Controls mix;
+    if (full)
+    {
+        mix.scene = 0;
+        mix.on = true;
+        mix.target = 0;
+        mix.depth = 0.4f;
+        mix.division = 0;
+        mix.color = Dj::Color::Filter;
+        for (auto& strip : mix.strip)
+            strip = {-0.15f, -0.1f, 0.1f, -0.2f, -0.3f};
+        rig.engine.engine().djEffects().publish(mix);
+    }
+    rig.engine.engine().setDspTiming(profile != 0);
+    rig.engine.engine().setCueSelection({2}); // channel 2 alone in cue, even when also playing on MAIN
+    rig.run(8);
+    DdjMonitor monitor;
+    app::SettingsValues settings;
+    std::int64_t ns = 1'000'000'000;
+    app::ExtAudioHost ext(monitor, rig.engine, settings, &rig.bus, {44100, 64}, "default", [&] { return ns; });
+    ext.frame(1000);
+    REQUIRE(ext.select(1));
+    ns += 200'000'000;
+    ext.frame(1200);
+    REQUIRE(monitor.sink);
+
+    std::array<std::array<float, 64>, 10> main {};
+    std::array<float*, 10> out {};
+    for (int i = 0; i < 10; ++i)
+        out[i] = main[i].data();
+    std::array<std::array<float, 192>, 4> usb {};
+    std::array<float*, 4> wires {};
+    std::array<std::vector<float>, 4> captured;
+    for (int i = 0; i < 4; ++i)
+        wires[i] = usb[i].data();
+    const auto start = ns;
+    int rendered = 0;
+    // The clock controller measures the device's burst size for its first second.
+    // Allow 1.2 s for that and priming. Capture from 200 ms into playback through the end.
+    constexpr int warmup = 300;
+    const int periods = warmup + (moving ? 500 : 100);
+    engine::parallel::ForkJoin fork;
+    std::thread worker;
+    if (profile >= 3)
+    {
+        worker = std::thread([&] { fork.workerLoop(); });
+        while (! fork.hasWorker())
+            std::this_thread::yield();
+        rig.engine.engine().setForkJoin(&fork, engine::mix::TrackSlots::HelperSplit::Adaptive);
+    }
+    for (int p = 0; p < periods; ++p)
+    {
+        if (p == warmup)
+            for (int t = 0; t < 4; ++t)
+                rig.decks->setPlaying(0, t, true);
+        if ((profile == 5 || profile == 6) && p >= warmup && p % 4 == 0)
+        {
+            // Two-second pass with just MID on deck 2, then a separate pass adding LOW on deck 4.
+            const float u = static_cast<float>(std::abs(((p - warmup) / 4) % 64 - 32)) / 32;
+            mix.strip[1].mid = -0.08f - 0.49f * u;
+            if (profile == 6)
+                mix.strip[3].low = -0.09f - 0.45f * (1 - u);
+            rig.engine.engine().djEffects().publish(mix);
+        }
+        if (profile == 4 && p >= warmup && p % 4 == 0)
+        {
+            // A new UI snapshot every 16 ms. Exercise four pitch shifters, four EQs
+            // and one reverb before changing the Color processor with audio running.
+            const int tick = (p - warmup) / 4;
+            mix.beat = Dj::Beat::Reverb;
+            mix.target = tick < 42 ? 3 : 1;
+            mix.color = tick < 64 ? Dj::Color::Pitch : Dj::Color::Dub;
+            for (int t = 0; t < base::kDecks; ++t)
+            {
+                const float u = 0.1f + 0.01f * static_cast<float>((tick + t) % 12);
+                mix.strip[static_cast<std::size_t>(t)] = {-0.4f, -u, 0.5f * u, -0.7f * u, 2 * u};
+            }
+            rig.engine.engine().djEffects().publish(mix);
+        }
+        ns = start + (p + 1) * 4'000'000LL;
+        while (rendered + 64 <= (p + 1) * 44100 / 250)
+        {
+            if (profile == 7 && p >= warmup)
+            {
+                // Publish a different value for every band before every block, with no settling time.
+                // More frequent than the controller. Keep four pitch shifters and one reverb active.
+                const auto sweep = [rendered](int band) {
+                    return static_cast<float>(std::abs((rendered / 64 + band * 9) % 128 - 64)) / 64;
+                };
+                mix.beat = Dj::Beat::Reverb;
+                mix.target = 3;
+                mix.color = Dj::Color::Pitch;
+                for (int t = 0; t < base::kDecks; ++t)
+                    mix.strip[static_cast<std::size_t>(t)] = {-0.4f, 0.06f + 0.4f * sweep(3 * t),
+                                                              -0.05f - 0.57f * sweep(3 * t + 1),
+                                                              0.37f + 0.37f * sweep(3 * t + 2),
+                                                              (t % 2 ? 1 : -1) * (0.28f + 0.48f * sweep(t))};
+                mix.depth = 0.2f + 0.5f * sweep(13);
+                rig.engine.engine().djEffects().publish(mix);
+            }
+            rendered += 64;
+            rig.engine.process({{}, out, 64, static_cast<std::uint64_t>(rendered / 64),
+                                start + rendered * 1'000'000'000LL / 44100});
+        }
+        const int frames = (p + 1) * 44100 / 250 - p * 44100 / 250;
+        monitor.sink->process({{}, wires, frames, static_cast<std::uint64_t>(p), ns});
+        if (p >= warmup + 50)
+            for (int c = 0; c < 4; ++c)
+                captured[c].insert(captured[c].end(), wires[c], wires[c] + frames);
+    }
+    if (worker.joinable())
+    {
+        rig.engine.engine().setForkJoin(nullptr);
+        fork.stop();
+        worker.join();
+        CAPTURE(fork.forks(), fork.renderedTracks(), fork.takebacks());
+        CHECK(fork.pinnedForks() <= fork.forks());
+    }
+    const auto& timing = rig.engine.djTiming();
+    if (full)
+    {
+        // Count only the playing interval, allowing for the start event to cross a block boundary.
+        const auto expected = static_cast<std::uint64_t>((periods - warmup) * 44100 / (250 * 64));
+        CHECK(timing.elapsed.count() >= expected - 5);
+        CHECK(timing.elapsed.count() <= expected + 2);
+        CHECK(timing.longest <= timing.over);
+        CHECK(timing.over <= timing.elapsed.count());
+        CHECK(timing.peakNs > 0);
+        CHECK(timing.peakPeriod >= 826);
+    }
+    else
+        CHECK(timing.elapsed.count() == 0);
+    REQUIRE(ext.status().has_value());
+    CHECK(ext.status()->bridge.devicePeriods == static_cast<std::uint64_t>(periods));
+    CHECK(ext.status()->bridge.playDrops == 0);
+    CHECK(ext.status()->bridge.overflows == 0);
+    for (int t = 0; t < 4; ++t)
+        REQUIRE(rig.status(t).playing);
+    // 200 ms gives an integer number of cycles for each test tone, independent of phase.
+    const auto level = [&](int c, int hz) {
+        double x = 0, y = 0;
+        for (int i = 0; i < 8820; ++i)
+        {
+            const double a = i * 6.283185307179586 * hz / 44100;
+            x += static_cast<double>(captured[c][i]) * std::cos(a);
+            y += static_cast<double>(captured[c][i]) * std::sin(a);
+        }
+        return std::hypot(x, y) / 4410;
+    };
+    const auto capturedFrames = static_cast<std::size_t>((periods - warmup - 50) * 44100 / 250);
+    if (profile == 7)
+        for (int t = 0; t < base::kDecks; ++t)
+        {
+            const float gain = -1.0f - static_cast<float>(t);
+            const std::array<float, 3> expected {gain, gain, gain};
+            CHECK(rig.engine.engine().mixer().strip(0, t).eq == expected);
+            CHECK(rig.track(0, t).eqLow == gain);
+            CHECK(rig.track(0, t).eqMid == gain);
+            CHECK(rig.track(0, t).eqHigh == gain);
+        }
+    for (int c = 0; c < 4; ++c)
+    {
+        REQUIRE(captured[c].size() == capturedFrames);
+        if (moving)
+        {
+            // Pitch changes move the spectral lines. Check every captured sample
+            // and each consecutive 10 ms window instead of searching for one bin.
+            for (std::size_t startFrame = 0; startFrame < captured[c].size(); startFrame += 441)
+            {
+                float power = 0;
+                for (std::size_t i = 0; i < 441; ++i)
+                {
+                    const float v = captured[c][startFrame + i];
+                    power += v * v;
+                }
+                CHECK(std::isfinite(power));
+                CHECK(power > 0.00001f);
+            }
+            continue;
+        }
+        for (const int hz : {220, 330, 440, 550})
+        {
+            CAPTURE(c, hz, live);
+            const bool muted = live && (hz == 330 || hz == 440);
+            const bool routed = c < 2 ? allOpen || hz != 330 : hz == 330;
+            if (! muted && routed)
+                CHECK(level(c, hz) > 0.002);
+            else
+                CHECK(level(c, hz) < 0.001);
+        }
+    }
+}
+
+TEST_CASE("live DJ strip response and effect isolation at the engine block size", "[driftmix][ddj]")
+{
+    using Dj = engine::mix::DjEffects;
+    constexpr int n = base::kBlockFrames;
+    Dj dj;
+    Dj::Controls c;
+    c.scene = 0;
+    const auto block = [&] { return dj.beginBlock(120, 0, true); };
+    alignas(16) float l[n] {}, r[n] {};
+    dj.publish(c);
+    REQUIRE_FALSE(block());
+    SECTION("a muted strip cannot leak a sample before or after the new scene arrives")
+    {
+        const bool audioFirst = GENERATE(false, true);
+        c.strip[0].trim = -1;
+        c.strip[0].hi = 0.75f;
+        dj.publish(c);
+        REQUIRE(block());
+        dj.process(0, l, r);
+        for (int i = 0; i < 8; ++i)
+        {
+            if (i == (audioFirst ? 5 : 2))
+            {
+                c.scene = 1;
+                dj.publish(c);
+            }
+            std::fill_n(l, n, 1);
+            std::fill_n(r, n, -1);
+            REQUIRE(dj.beginBlock(120, i >= (audioFirst ? 2 : 5) ? 1 : 0, true));
+            dj.process(0, l, r);
+            CHECK(std::ranges::all_of(l, [](float v) { return v == 0; }));
+            CHECK(std::ranges::all_of(r, [](float v) { return v == 0; }));
+        }
+    }
+    SECTION("pitch change keeps a playing source audible while the new delay heads fill")
+    {
+        c.strip[0].color = 0.8f;
+        c.color = Dj::Color::Pitch;
+        dj.publish(c);
+        float floor = 1;
+        for (int b = 0; b < 48; ++b)
+        {
+            std::fill_n(l, n, 0.25f);
+            std::fill_n(r, n, -0.25f);
+            REQUIRE(block());
+            dj.process(0, l, r);
+            for (int i = 0; i < n; ++i)
+                floor = std::min({floor, l[i], -r[i]});
+        }
+        CHECK(floor > 0.249f);
+    }
+    SECTION("static trim has no delay tail and cannot keep empty players rendering")
+    {
+        for (auto& strip : c.strip)
+            strip.trim = -0.25f;
+        dj.publish(c);
+        REQUIRE(block());
+        for (int t = 0; t < base::kDecks; ++t)
+            dj.process(t, l, r);
+        REQUIRE(block());
+        CHECK(dj.liveTracks() == 0);
+        std::fill_n(l, n, 0.5f);
+        dj.process(0, l, r);
+        CHECK(l[0] == 0.375f);
+    }
+    SECTION("rapid Beat FX changes clear the previous target even while knobs move")
+    {
+        c.beat = Dj::Beat::Roll;
+        c.on = true;
+        c.depth = 1;
+        c.division = 0;
+        c.target = 2;
+        dj.publish(c);
+        for (int b = 0; b < 70; ++b)
+        {
+            std::fill_n(l, n, b < 12 ? 0.25f : 0.0f);
+            REQUIRE(block());
+            dj.process(2, l, r);
+        }
+        c.target = 3;
+        c.strip[2].mid = -0.2f;
+        dj.publish(c);
+        float leaked = 0;
+        for (int b = 0; b < 50; ++b)
+        {
+            std::fill_n(l, n, 0);
+            REQUIRE(block());
+            dj.process(3, l, r);
+            for (float v : l)
+                leaked += std::abs(v);
+        }
+        CHECK(leaked == 0);
+    }
+    SECTION("the three EQ bands raise and lower their respective tones and return to flat")
+    {
+        for (const int hz : {40, 1000, 16000})
+        {
+            for (const float amount : {-1.0f, 1.0f})
+            {
+                CAPTURE(hz, amount);
+                auto& strip = c.strip[2];
+                (hz == 40 ? strip.low : hz == 1000 ? strip.mid : strip.hi) = amount;
+                dj.publish(c);
+                float in = 0, out = 0;
+                for (int b = 0; b < 100; ++b)
+                {
+                    for (int i = 0; i < n; ++i)
+                        l[i] = r[i] = 0.1f * static_cast<float>(std::sin((b * n + i) * 6.283185307 * hz / 44100));
+                    if (b >= 40)
+                        for (const float x : l)
+                            in += x * x;
+                    REQUIRE(block());
+                    dj.process(2, l, r);
+                    if (b >= 40)
+                        for (const float x : l)
+                            out += x * x;
+                }
+                if (amount > 0)
+                    CHECK(out > 5 * in);
+                else
+                    CHECK(out < 0.2f * in);
+                strip = {};
+                dj.publish(c);
+                for (int b = 0; b < 20; ++b)
+                    if (block())
+                        dj.process(2, l, r);
+                CHECK_FALSE(block());
+            }
+        }
+    }
+    SECTION("all four Color and fourteen Beat positions change audio and leave other strips dry")
+    {
+        for (int mode = -4; mode < 14; ++mode)
+        {
+            CAPTURE(mode);
+            c.on = mode >= 0;
+            c.target = 3;
+            c.beat = mode < 0 ? Dj::Beat::Echo : static_cast<Dj::Beat>(mode);
+            c.depth = 0.7f;
+            c.division = 0;
+            c.color = mode < 0 ? static_cast<Dj::Color>(-mode) : Dj::Color::Off;
+            c.strip[3].color = -0.55f;
+            dj.publish(c);
+            float delta = 0, leak = 0;
+            bool stable = true;
+            for (int b = 0; b < 240; ++b)
+            {
+                float in[n];
+                for (int i = 0; i < n; ++i)
+                    in[i] = l[i] = r[i] = 0.1f * std::sin(static_cast<float>(b * n + i) * 0.137f);
+                if (! block())
+                    FAIL("active processor bypassed");
+                dj.process(1, l, r);
+                for (int i = 0; i < n; ++i)
+                    leak += std::abs(l[i] - in[i]) + std::abs(r[i] - in[i]);
+                dj.process(3, l, r);
+                for (int i = 0; i < n; ++i)
+                {
+                    stable &= std::isfinite(l[i]) && std::isfinite(r[i]) && std::abs(l[i]) < 2 && std::abs(r[i]) < 2;
+                    delta += std::abs(l[i] - in[i]);
+                }
+            }
+            CHECK(stable);
+            CHECK(leak == 0);
+            CHECK(delta > 0.1f);
+            dj.publish({});
+            CHECK_FALSE(block());
+        }
+    }
+    SECTION("hard stop clears a captured Roll without resetting the live trim")
+    {
+        c.strip[0].trim = -0.5f;
+        c.on = true;
+        c.depth = 1;
+        c.target = 0;
+        c.beat = Dj::Beat::Roll;
+        c.division = 0;
+        dj.publish(c);
+        float repeated = 0;
+        for (int b = 0; b < 50; ++b)
+        {
+            REQUIRE(dj.beginBlock(b % 2 ? 120.3 : 120, 0, true));
+            std::fill_n(l, n, b == 0 ? 0.5f : 0.0f);
+            dj.process(0, l, r);
+            if (b > 2)
+                for (float x : l)
+                    repeated += std::abs(x);
+        }
+        REQUIRE(repeated > 1);
+        dj.clearTails();
+        float after = 0;
+        for (int b = 0; b < 60; ++b)
+        {
+            REQUIRE(block());
+            std::fill_n(l, n, 0);
+            dj.process(0, l, r);
+            for (float x : l)
+                after += std::abs(x);
+        }
+        CHECK(after == 0);
+        std::fill_n(l, n, 0.5f);
+        REQUIRE(block());
+        dj.process(0, l, r);
+        CHECK(l[n - 1] == 0.25f);
+    }
+    SECTION("master echo follows BPM and cannot carry audio into a different target or scene")
+    {
+        c.on = true;
+        c.depth = 1;
+        c.division = 4;
+        dj.publish(c);
+        REQUIRE(block());
+        l[0] = 1;
+        dj.process(Dj::kMaster, l, r);
+        float echoes = 0;
+        for (int b = 1; b < 700; ++b)
+        {
+            if (b == 350)
+            {
+                c.target = 2;
+                dj.publish(c);
+            }
+            std::fill_n(l, n, 0);
+            REQUIRE(block());
+            dj.process(c.target, l, r);
+            for (int i = 0; i < n; ++i)
+            {
+                if (b * n + i == 22050)
+                    CHECK(l[i] > 0.6f);
+                else
+                    echoes += std::abs(l[i]);
+                echoes += std::abs(r[i]);
+            }
+        }
+        CHECK(echoes == 0);
+        CHECK_FALSE(dj.beginBlock(120, 1, true));
+        CHECK_FALSE(dj.beginBlock(120, 0, false));
+        c.on = false;
+        dj.publish(c);
+        CHECK_FALSE(block());
     }
 }

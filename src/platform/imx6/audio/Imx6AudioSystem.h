@@ -1,6 +1,7 @@
 // The unit's audio devices (plan §8, §13.1): "default" (= "int") the internal CodecGroup, every class-compliant USB
 // audio interface on the USB-A port ("alsa:hw:CARD=<id>,DEV=0", as master or as a bridged secondary, through the
-// shared ALSA PCM device), and the software devices (null, file, offline). Hot-plug: the kernel's sound uevents.
+// shared ALSA PCM device), the original DDJ-1000 (USB playback secondary), and the software devices
+// (null, file, offline). Hot-plug uses sound uevents plus periodic enumeration.
 //
 // Settings: main_pcm / phones_pcm / line_in_pcm / filter_loop (the send/return PCM; none = off),
 // audio_map=<port>:<L>/<R>,…, main_gain, phones_gain,

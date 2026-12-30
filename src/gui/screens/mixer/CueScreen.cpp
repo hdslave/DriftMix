@@ -215,7 +215,7 @@ private:
 
     base::CueSelection selection() const { return mixer().cue; }
 
-    static int hit(float x, float y)
+    int hit(float x, float y) const
     {
         if (contains(kBrowse, x, y))
             return kBrowseKey;
@@ -229,7 +229,7 @@ private:
             if (contains(inputKey(i + 1), x, y))
                 return kClearKey + i;
         for (int t = 1; t <= base::kDecks; ++t)
-            if (contains(pad(t), x, y))
+            if (contains(pad(host_->state().deckOrder.slotOf(t)), x, y))
                 return t;
         return 0;
     }
@@ -280,7 +280,7 @@ private:
     void drawPad(DrawList& dl, const UiContext& ctx, int t, bool on) const
     {
         const auto& p = ctx.palette;
-        const auto r = pad(t);
+        const auto r = pad(host_->state().deckOrder.slotOf(t));
         const auto& track = host_->state().tracks[static_cast<std::size_t>(t - 1)];
         const bool midi = midiMixed(*host_, t);
         const bool dim = ! on && (! track.hasContent || midi);

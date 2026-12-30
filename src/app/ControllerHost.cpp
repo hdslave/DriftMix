@@ -3,6 +3,8 @@
 #include "app/MidiHost.h"
 #include "app/SettingsValues.h"
 #include "base/Log.h"
+#include "base/os/Time.h"
+#include "hal/DdjAudio.h"
 
 #include <algorithm>
 #include <charconv>
@@ -36,9 +38,32 @@ int number(std::string_view s, int fallback)
 }
 } // namespace
 
-ControllerHost::ControllerHost(MidiHost* midi, SettingsValues& settings) : midi_(midi), settings_(settings)
+ControllerHost::ControllerHost(MidiHost* midi, SettingsValues& settings, DeckHost* decks, EngineHost* engine)
+    : midi_(midi), decks_(decks), engine_(engine), settings_(settings)
 {
     load();
+    updateModes();
+}
+
+void ControllerHost::updateModes()
+{
+    if (! midi_)
+        return;
+    using Mode = MidiHost::Mode;
+    std::map<std::string, Mode> modes;
+    for (const auto& [name, s] : saved_)
+    {
+        const bool ddj = s.profile.empty() ? controllers::ddjPort(name) : s.profile == controllers::kDdj;
+        modes[name] = s.role == Role::Instrument ? Mode::Instrument
+                    : ddj ? Mode::Decks
+                    : s.role == Role::Controller ? Mode::Panel : Mode::Instrument;
+    }
+    midi_->setControllers(std::move(modes));
+}
+
+bool ControllerHost::isController(const std::string& name) const
+{
+    return midi_ && midi_->modeFor(name) != MidiHost::Mode::Instrument;
 }
 
 void ControllerHost::load()
@@ -94,19 +119,22 @@ void ControllerHost::save()
                               std::to_string(b.number) + kSep + std::to_string(b.channel) + kSep +
                               std::string(hal::nameOf(b.control)));
     }
+    updateModes();
     settings_.setList(kPortsPref, ports);
     settings_.setList(kLearnedPref, learned);
     ++changes_;
 }
 
-std::vector<std::pair<int, std::string>> ControllerHost::inputs() const
+std::vector<std::pair<int, std::string>> ControllerHost::inputs(bool includeRetry) const
 {
     std::vector<std::pair<int, std::string>> out;
     if (midi_ == nullptr)
         return out;
     const auto& slots = midi_->slots();
     for (int i = 0; i < MidiHost::kSlots; ++i)
-        if (const auto& s = slots[static_cast<std::size_t>(i)]; s && s->attached && s->input)
+        if (const auto& s = slots[static_cast<std::size_t>(i)];
+            s && s->input &&
+            (s->attached || (includeRetry && (s->deckSession || (ddj_ && s->name == ddj_->name())))))
             out.emplace_back(i, s->name);
     return out;
 }
@@ -115,7 +143,9 @@ const controllers::Profile& ControllerHost::profileOf(const Port& p) const
 {
     if (const auto* chosen = p.profile.empty() ? nullptr : controllers::findProfile(p.profile))
         return *chosen;
-    return controllers::builtinProfiles().front(); // by port name: no built-in names a port, so Generic 16 + 8
+    if (controllers::ddjPort(p.name))
+        return *controllers::findProfile(controllers::kDdj);
+    return controllers::builtinProfiles().front();
 }
 
 void ControllerHost::configure(const std::string& port, controllers::Mapper& m) const
@@ -123,6 +153,7 @@ void ControllerHost::configure(const std::string& port, controllers::Mapper& m) 
     const auto it = saved_.find(port);
     const Saved s = it != saved_.end() ? it->second : Saved {};
     Port p;
+    p.name = port;
     p.profile = s.profile;
     m.setProfile(&profileOf(p));
     m.setResponse(s.response);
@@ -142,17 +173,47 @@ std::vector<ControllerHost::Port> ControllerHost::ports() const
             p.response = it->second.response;
             p.trim = it->second.trim;
             p.learned = it->second.learned;
-            p.controller = isController(it->second);
         }
+        p.controller = isController(p.name);
         if (const auto v = lastVelocity_.find(p.name); v != lastVelocity_.end())
             p.lastVelocity = v->second;
     };
-    for (const auto& [slot, name] : inputs())
+    for (const auto& [slot, name] : inputs(true))
     {
         Port p;
         p.name = name;
-        p.slot = slot;
+        if (midi_->slots()[static_cast<std::size_t>(slot)]->attached)
+            p.slot = slot;
         fill(p);
+        if (p.controller && profileOf(p).id == controllers::kDdj)
+        {
+            const bool same = ddj_ && ddj_->name() == name;
+            if (same)
+                p.mixerText = "MIX HELD";
+            if (ambiguousDdj_)
+                p.deckInput = "Use one DDJ USB port";
+            else if (! p.connected())
+                p.deckInput = "MIDI RETRY";
+            else if (midi_->ports().stats(slot).lost)
+                p.deckInput = "MIDI INPUT LOST";
+            else if (same && midi_->ports().hasInput(slot))
+            {
+                p.deckInput = ddj_->lastControl();
+                p.mixerText = ddj_->mixerText();
+                p.jogText = ddj_->jogText();
+            }
+            else
+                p.deckInput = "Check MIDI PORTS / IN";
+        }
+        out.push_back(std::move(p));
+    }
+    if (ddj_ && std::none_of(out.begin(), out.end(), [&](const Port& p) { return p.name == ddj_->name(); }))
+    {
+        Port p;
+        p.name = ddj_->name();
+        fill(p);
+        p.deckInput = "DISCONNECTED";
+        p.mixerText = "MIX HELD";
         out.push_back(std::move(p));
     }
     for (const auto& [name, s] : saved_)
@@ -171,7 +232,7 @@ int ControllerHost::connectedCount() const
 {
     int n = 0;
     for (const auto& [slot, name] : inputs())
-        if (const auto it = saved_.find(name); it != saved_.end() && isController(it->second))
+        if (isController(name))
             ++n;
     return n;
 }
@@ -211,8 +272,7 @@ bool ControllerHost::startLearn(const std::string& port)
 {
     const auto in = inputs();
     const bool connected = std::any_of(in.begin(), in.end(), [&](const auto& p) { return p.second == port; });
-    const auto it = saved_.find(port);
-    if (! connected || it == saved_.end() || ! isController(it->second))
+    if (! connected || ! isController(port))
         return false; // only a connected controller port's input is tapped
     learn_ = Learn::Waiting;
     learnPort_ = port;
@@ -253,20 +313,48 @@ bool ControllerHost::assignLearned(hal::Control c)
 
 void ControllerHost::frame(const Sink& sink)
 {
+    ddjConnected_ = false;
     if (midi_ == nullptr)
         return;
-    if (configured_ == changes_ && mappers_.empty() &&
-        std::ranges::none_of(saved_, [this](const auto& s) { return isController(s.second); }))
+    const auto isDeckPort = [&](int slot) {
+        const auto& port = midi_->slots()[static_cast<std::size_t>(slot)];
+        return decks_ && port && port->deckSession && port->mode == MidiHost::Mode::Decks &&
+               midi_->modeFor(port->name) == port->mode;
+    };
+    const auto tapped = midi_->tapped();
+    if (! tapped && ! ddj_)
     {
-        midi_->setTapped(0); // no port is a controller
+        ambiguousDdj_ = false;
         return;
     }
+    // USB A and B can present identical controls. Do not play two commands from one press.
+    // Drain both queues and discard the last ambiguous batch on the way back to one port.
+    int deckPorts = 0;
+    const MidiHost::Slot* owner = nullptr;
+    for (int slot = 0; slot < MidiHost::kSlots; ++slot)
+        if (isDeckPort(slot))
+        {
+            ++deckPorts;
+            owner = &*midi_->slots()[static_cast<std::size_t>(slot)];
+        }
+    const bool discardDdj = ambiguousDdj_ || deckPorts > 1;
+    ambiguousDdj_ = deckPorts > 1;
+    if (ddj_)
+    {
+        // Reconnection can land on a different slot with IN disabled. Wait for a usable
+        // input. Only a different controller, role or mixer should release the live levels.
+        const bool replaced = deckPorts == 1 && owner->name != ddj_->name();
+        if (replaced || midi_->modeFor(ddj_->name()) != MidiHost::Mode::Decks || ! ddj_->sameMix(*decks_))
+        {
+            ddj_->release(*decks_);
+            ddj_.reset();
+        }
+        else if (discardDdj || ! owner || ! owner->attached)
+            ddj_->disconnect(*decks_);
+    }
+    if (! tapped)
+        return;
     const auto in = inputs();
-    std::uint32_t mask = 0;
-    for (const auto& [slot, name] : in)
-        if (const auto it = saved_.find(name); it != saved_.end() && isController(it->second))
-            mask |= 1u << slot;
-    midi_->setTapped(mask);
     if (configured_ != changes_)
     {
         configured_ = changes_;
@@ -277,24 +365,56 @@ void ControllerHost::frame(const Sink& sink)
     std::vector<hal::ControlEvent> events;
     for (const auto& [slot, name] : in)
     {
-        if ((midi_->tapped() >> slot & 1u) == 0)
+        if ((tapped >> slot & 1u) == 0)
             continue;
+        if (discardDdj && isDeckPort(slot))
+        {
+            for (std::size_t drained = 0; drained < midi::PortManager::kTapQueue; drained += buf.size())
+                if (midi_->ports().takeTapped(slot, buf) < buf.size())
+                    break;
+            continue;
+        }
         auto [it, fresh] = mappers_.try_emplace(name);
         if (fresh)
             configure(name, it->second);
         auto& m = it->second;
-        for (std::size_t n; (n = midi_->ports().takeTapped(slot, buf)) > 0;)
-            for (std::size_t i = 0; i < n; ++i)
+        Ddj1000* ddj = nullptr;
+        if (isDeckPort(slot))
+        {
+            if (! ddj_)
+                ddj_ = std::make_unique<Ddj1000>(engine_, name);
+            ddj = ddj_.get();
+        }
+        const auto dispatch = [&](const midi::TapMessage& msg) {
+            controllers::Learned l;
+            if (learn_ == Learn::Waiting && learnPort_ == name && controllers::learnable(msg, l))
             {
-                controllers::Learned l;
-                if (learn_ == Learn::Waiting && learnPort_ == name && controllers::learnable(buf[i], l))
-                {
-                    learned_ = l;
-                    learn_ = Learn::Captured; // consumed: the control does nothing while it is learnt
-                    continue;
-                }
-                m.map(buf[i], static_cast<std::uint8_t>(hal::kSourceMidi + slot), events);
+                learned_ = l;
+                learn_ = Learn::Captured; // consumed: the control does nothing while it is learnt
+                return;
             }
+            if (! m.map(msg, static_cast<std::uint8_t>(hal::kSourceMidi + slot), events) && ddj)
+                ddj->receive(*decks_, msg);
+        };
+        if (ddj)
+        {
+            const auto before = midi_->ports().surfaceStatus(slot);
+            if (! before.connected)
+            {
+                ddj->disconnect(*decks_);
+                continue;
+            }
+            ddj->begin(*decks_, midi_->slots()[static_cast<std::size_t>(slot)]->attachment,
+                       settings_.text("audio.interface") == hal::kDdj1000AudioId);
+            ddj->display(midi_->ddjDisplay());
+            for (const auto& msg : ddj->takeInput(*decks_, midi_->ports(), slot, before.dropped))
+                dispatch(msg);
+            ddjConnected_ = ddj->finish(*decks_, midi_->ports(), slot, base::os::monotonicNs());
+        }
+        else
+            for (std::size_t n; (n = midi_->ports().takeTapped(slot, buf)) > 0;)
+                for (std::size_t i = 0; i < n; ++i)
+                    dispatch(buf[i]);
         if (m.lastVelocity() != 0)
             lastVelocity_[name] = m.lastVelocity();
     }

@@ -7,6 +7,7 @@
 
 #include "base/BarSelection.h"
 #include "base/Compiler.h"
+#include "base/DeckOrder.h"
 #include "base/FxSlot.h"
 #include "base/StepMask.h"
 #include "gui/theme/Skin.h"
@@ -91,6 +92,7 @@ template <std::size_t N> struct FixedText
 
 struct UiState
 {
+    base::DeckOrder deckOrder {};
     struct StepKeyHold
     {
         int step = 0; // pattern step (1–128), or zero when released

@@ -164,7 +164,7 @@ public:
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             if (assigning_)
-                assignmentRow_ = std::clamp(assignmentRow_ + e.value, 0, kDone);
+                assignmentRow_ = assignmentItem(std::clamp(assignmentSlot(assignmentRow_) + e.value, 0, kDone));
             else
                 turn(e.value);
             return true;
@@ -229,7 +229,7 @@ public:
             for (int i = 0; i <= kDone; ++i)
                 if (contains(assignRect(i), x, y))
                 {
-                    choose(i);
+                    choose(assignmentItem(i));
                     break;
                 }
             return true;
@@ -549,6 +549,14 @@ private:
         const auto* xf = host_->viewAs<XfaderView>(kXfaderView);
         return base::xy::resolve(selection(), xf != nullptr ? xf->groupB : 0);
     }
+    int assignmentSlot(int item) const
+    {
+        return kFirstTrack + host_->state().deckOrder.slotOf(item - kFirstTrack + 1) - 1;
+    }
+    int assignmentItem(int slot) const
+    {
+        return kFirstTrack + host_->state().deckOrder.indexAt(slot - kFirstTrack);
+    }
     void openAssignment()
     {
         pad_.release();
@@ -756,7 +764,7 @@ private:
         }
         for (int t = 0; t < base::kDecks; ++t)
         {
-            const auto r = assignRect(kFirstTrack + t);
+            const auto r = assignRect(assignmentSlot(kFirstTrack + t));
             const bool on = (drawnMask_ & (1 << t)) != 0;
             const auto ink = selection() == base::xy::kGroupB ? p.warn : p.accent;
             dl.fill(r, on ? theme::withOpacity(ink, 0.17f) : p.surface2, tk::radiusS);
@@ -779,7 +787,7 @@ private:
         const auto done = assignRect(kDone);
         dl.fill(done, p.surface3, tk::radiusS);
         dl.text(done.x + done.w / 2, CapMid{588}, Align::Centre, TextStyleId::Label, p.accent, "DONE");
-        draw::focusRing(dl, p, assignRect(assignmentRow_), tk::radiusS);
+        draw::focusRing(dl, p, assignRect(assignmentSlot(assignmentRow_)), tk::radiusS);
     }
 
     // XY FX: which output and tracks go through it.

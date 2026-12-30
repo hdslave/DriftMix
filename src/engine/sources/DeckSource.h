@@ -115,6 +115,7 @@ public:
     // CUE's and the hot cues' places as the project has them; the player sets its own at once and tells (nextMark).
     void setCuePoint(std::int64_t frame) noexcept { cue_.store(frame, std::memory_order_relaxed); }
     void setHotCue(int i, std::int64_t frame) noexcept { hot_[static_cast<std::size_t>(i)].store(frame); }
+    void togglePlay() noexcept { command({Do::Toggle}); }
     void cue(bool down) noexcept { command({down ? Do::CueDown : Do::CueUp}); }
     void hotCue(int i) noexcept { command({Do::HotCue, i}); }
     void holdHotCue(int i, bool down) noexcept { command({down ? Do::HotDown : Do::HotUp, i}); }
@@ -216,7 +217,21 @@ private:
     };
 
     ~DeckSource() override;
-    void command(Command c) noexcept { commands_.push(c); }
+    // Message thread only. Reserve the release of each accepted hold in the same FIFO.
+    // Even if a burst fills the rest, neither preview nor slip can be left latched.
+    void command(Command c) noexcept
+    {
+        const bool cue = c.what == Do::CueDown || (cueHeld_ && c.what != Do::CueUp);
+        const bool hot = c.what == Do::HotDown || (hotHeld_ && c.what != Do::HotUp);
+        const std::size_t reserved = static_cast<std::size_t>(cue) + static_cast<std::size_t>(hot);
+        if (reserved && commands_.sizeApprox() >= commands_.capacity() - reserved)
+            return;
+        if (commands_.push(c))
+        {
+            cueHeld_ = cue;
+            hotHeld_ = hot;
+        }
+    }
     void takeCommands(const BlockContext&) noexcept;
     void takeGrab(bool on, bool nudge) noexcept;
     double bend(double own) noexcept;
@@ -285,6 +300,7 @@ private:
     std::atomic<double> drag_ {0.0}; // the last report's
     base::rt::SpscQueue<Report, 128> reports_;
     // … in order
+    bool cueHeld_ = false, hotHeld_ = false; // producer's outstanding releases
     base::rt::SpscQueue<Command, 32> commands_;
     base::rt::SpscQueue<PadField, 512> padFields_;
     // both write; the project's answer follows the audio thread's own

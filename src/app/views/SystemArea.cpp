@@ -39,6 +39,7 @@
 #include "domain/Recorder.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
+#include "hal/DdjAudio.h"
 #include "engine/fx/FxModel.h"
 #include "fx/Knobs.h"
 #include "gui/core/UiState.h"
@@ -112,6 +113,10 @@ std::string stateText(const audio::DeviceStatus& st)
     case audio::DeviceState::Present:
     case audio::DeviceState::Opening: return "CONNECTING\xE2\x80\xA6";
     case audio::DeviceState::Running:
+        if (st.id == hal::kDdj1000AudioId && st.bridge.playFill == 0)
+            return st.bridge.devicePeriods == 0 ? "WAITING FOR DDJ CLOCK" : "PRIMING DDJ AUDIO";
+        if (st.bridge.playbackFadingIn)
+            return "FADING IN";
         std::snprintf(t, sizeof t, "RUNNING  %s \xC2\xB7 in %d / out %d", rateText(st.rate).c_str(), st.inputs,
                       st.outputs);
         return t;
@@ -705,7 +710,7 @@ private:
         const auto st = ext->status();
         if (! st)
         {
-            v.interfaceState = "NOT CONNECTED";
+            v.interfaceState = v.interfaceKey == hal::kDdj1000AudioId ? "WAITING FOR DDJ" : "NOT CONNECTED";
             return;
         }
         v.interfaceState = stateText(*st);

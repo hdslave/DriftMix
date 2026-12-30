@@ -80,7 +80,7 @@ private:
     Imx6Tuning tuning_;
     DjsAudioState djsAudio_;
     Imx6AudioSystem audio_;
-    Imx6MidiSystem midi_;
+    Imx6MidiSystem midi_ {map_};
     Imx6Storage storage_;
     shared::linux_sys::SysfsSensors sensors_;
     Imx6Network network_;

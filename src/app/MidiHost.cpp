@@ -1,4 +1,5 @@
 #include "app/MidiHost.h"
+#include "app/ControllerProfiles.h"
 
 #include "app/EngineHost.h"
 #include "app/LinkSync.h"
@@ -47,7 +48,7 @@ bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
            a.syncSource == b.syncSource && a.dinPort == b.dinPort && a.usbPort == b.usbPort &&
            a.clockLoss == b.clockLoss && a.clockWhileStopped == b.clockWhileStopped &&
            sameRouting(a.routing, b.routing, a.own, b.own) && a.portIn == b.portIn && a.offsetNs == b.offsetNs &&
-           a.tap == b.tap && a.pdjl == b.pdjl && a.linkCue == b.linkCue && a.linkSend == b.linkSend &&
+           a.mode == b.mode && a.pdjl == b.pdjl && a.linkCue == b.linkCue && a.linkSend == b.linkSend &&
            a.pdjlMaster == b.pdjlMaster && a.pdjlMode == b.pdjlMode && a.audioSync == b.audioSync &&
            a.audioOffsetMs == b.audioOffsetMs && a.audioSource == b.audioSource && a.linkStartStop == b.linkStartStop &&
            a.inToMidiTracks == b.inToMidiTracks;
@@ -63,6 +64,8 @@ MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::thre
     pdjl_ = std::make_unique<pdjl::ProDjLinkListener>(hub, map, &engine_.engine().outputs().headphones().linkCue());
     audio_ = std::make_unique<AudioBeatSync>(engine_.engine(), map);
 }
+
+hal::DdjDisplay* MidiHost::ddjDisplay() { return system_.ddjDisplay(); }
 
 MidiHost::~MidiHost()
 {
@@ -111,6 +114,28 @@ void MidiHost::frame(double nowMs)
         link_->frame(bus_ != nullptr ? bus_->project().settings.tempo : 120.0, linkStartStop_);
 }
 
+void MidiHost::setControllers(std::map<std::string, Mode> modes)
+{
+    modes_ = std::move(modes);
+    gate_.again();
+}
+
+MidiHost::Mode MidiHost::modeFor(const std::string& name) const
+{
+    if (auto it = modes_.find(name); it != modes_.end())
+        return it->second;
+    return controllers::ddjPort(name) ? Mode::Decks : Mode::Instrument;
+}
+
+std::uint32_t MidiHost::tapped() const noexcept
+{
+    std::uint32_t mask = 0;
+    for (int i = 0; i < kSlots; ++i)
+        if (const auto& s = slots_[static_cast<std::size_t>(i)]; s && s->attached && s->mode != Mode::Instrument)
+            mask |= bit(i);
+    return mask;
+}
+
 void MidiHost::rescan()
 {
     const auto list = system_.list();
@@ -124,12 +149,26 @@ void MidiHost::rescan()
         if (! slot)
             continue;
         auto* port = ports_->port(s);
-        if (listed(slot->id))
+        const auto info = std::ranges::find(list, slot->id, &hal::MidiPortInfo::id);
+        // Reopen a deck port when its capabilities change, even if only its output
+        // was present on the first scan and no input session could start yet.
+        const bool changedDeck = info != list.end() &&
+            (info->name != slot->name || info->input != slot->input || info->output != slot->output) &&
+            (slot->deckSession || modeFor(slot->name) == Mode::Decks || modeFor(info->name) == Mode::Decks);
+        if (info != list.end() && ! changedDeck)
         {
             if (port == nullptr)
             {
                 // A busy port can become available without a hot-plug. Keep its slot and retry on each scan.
                 attachSlot(s, true);
+                continue;
+            }
+            // A reader can die while the same controller remains listed. Replace just
+            // the handle, preserving the session even if the first reopen is busy.
+            if (slot->deckSession)
+            {
+                if (port->lost() || ports_->stats(s).lost)
+                    attachSlot(s, true);
                 continue;
             }
             if (! port->lost())
@@ -189,7 +228,7 @@ void MidiHost::rescan()
 
 midi::CcRoute MidiHost::ccRoute(const Slot& port) const
 {
-    if (! learningPort_.empty() && port.name == learningPort_)
+    if (port.mode == Mode::Decks || (! learningPort_.empty() && port.name == learningPort_))
         return {};
     const auto& id = port.id;
     midi::CcRoute route;
@@ -229,6 +268,8 @@ void MidiHost::attachSlot(int slot, bool retry)
 {
     auto& s = slots_[static_cast<std::size_t>(slot)];
     s->attached = false;
+    if (! retry)
+        s->deckSession = 0;
     // Raw MIDI ports can be exclusive. Release the old handle before reopening with new settings.
     ports_->detach(slot);
     auto opened = system_.open(s->id);
@@ -242,7 +283,10 @@ void MidiHost::attachSlot(int slot, bool retry)
     midi::PortOptions o;
     o.input = intOf(settings_, "midi.portIn", slot) != 0;
     o.offsetNs = static_cast<std::int64_t>(intOf(settings_, "midi.portOffset", slot)) * 1'000'000;
-    o.tap = (tapped_ >> slot & 1u) != 0;
+    s->mode = s->input ? modeFor(s->name) : Mode::Instrument;
+    s->attachment = ++attachment_;
+    o.tap = s->mode != Mode::Instrument;
+    o.surface = s->mode == Mode::Decks;
     o.cc = ccRoute(*s);
     if (auto r = ports_->attach(slot, std::move(opened.value()), o); ! r)
     {
@@ -251,8 +295,12 @@ void MidiHost::attachSlot(int slot, bool retry)
         return;
     }
     s->attached = true;
+    if (! o.surface || ! ports_->hasInput(slot))
+        s->deckSession = 0;
+    else if (! s->deckSession)
+        s->deckSession = s->attachment;
     APP_LOG_INFO("midi", "port %d: %s%s%s%s", slot + 1, s->name.c_str(), s->input && o.input ? " in" : "",
-                 s->output ? " out" : "", o.tap ? " (controller)" : "");
+                 s->output ? " out" : "", o.surface ? " (DDJ-1000)" : o.tap ? " (controller)" : "");
 }
 
 void MidiHost::remember()
@@ -345,7 +393,17 @@ MidiHost::Config MidiHost::wanted() const
     {
         c.portIn[static_cast<std::size_t>(s)] = intOf(settings_, "midi.portIn", s) != 0;
         c.offsetNs[static_cast<std::size_t>(s)] = static_cast<std::int64_t>(intOf(settings_, "midi.portOffset", s)) * 1'000'000;
-        c.tap[static_cast<std::size_t>(s)] = (tapped_ >> s & 1u) != 0;
+        const auto i = static_cast<std::size_t>(s);
+        if (slots_[i] && slots_[i]->input)
+            c.mode[i] = modeFor(slots_[i]->name);
+        if (c.mode[i] == Mode::Decks)
+        {
+            c.routing.unitOut &= ~bit(s);
+            c.routing.thru &= ~bit(s);
+            c.routing.from[i] = 0;
+            for (auto& from : c.routing.from)
+                from &= ~bit(s);
+        }
     }
     return c;
 }
@@ -396,7 +454,7 @@ void MidiHost::apply(const Config& c)
         {
             const auto i = static_cast<std::size_t>(s);
             if (slots_[i] &&
-                (c.portIn[i] != old.portIn[i] || c.offsetNs[i] != old.offsetNs[i] || c.tap[i] != old.tap[i]))
+                (c.portIn[i] != old.portIn[i] || c.offsetNs[i] != old.offsetNs[i] || c.mode[i] != slots_[i]->mode))
                 attachSlot(s);
         }
     // Preview does not change the tempo source. Keep the listener alive for either function.

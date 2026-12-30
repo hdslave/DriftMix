@@ -206,6 +206,16 @@ void EngineHost::reportDspTiming() const noexcept
     report("tracks", timing.tracks);
     report("send", timing.send);
     report("master", timing.master);
+    if (djTiming_.elapsed.count())
+    {
+        report("DDJ four decks callback", djTiming_.elapsed);
+        report("DDJ four decks caller CPU", djTiming_.callerCpu);
+        APP_LOG_INFO("dsp", "DDJ four decks: over_period=%llu longest_run=%llu peak_period=%llu peak_ns=%lld",
+                     static_cast<unsigned long long>(djTiming_.over),
+                     static_cast<unsigned long long>(djTiming_.longest),
+                     static_cast<unsigned long long>(djTiming_.peakPeriod),
+                     static_cast<long long>(djTiming_.peakNs));
+    }
 }
 
 void EngineHost::prepare(const hal::AudioFormat& format)
@@ -215,6 +225,9 @@ void EngineHost::prepare(const hal::AudioFormat& format)
 
 void EngineHost::process(const hal::AudioIO& io) noexcept
 {
+    const bool measure = engine_->dspTimingEnabled() && io.frames == base::kBlockFrames;
+    const auto start = measure ? base::os::monotonicNs() : 0;
+    const auto cpuStart = measure ? base::os::threadCpuNs() : -1;
     // The secondaries (plan §8.2): drift control and their converted inputs before the engine, their outputs after.
     auto* secondaries = bridges_.load(std::memory_order_acquire);
     if (secondaries != nullptr)
@@ -281,5 +294,46 @@ void EngineHost::process(const hal::AudioIO& io) noexcept
             float* out = io.outputs[static_cast<std::size_t>(c)];
             std::fill(out, out + io.frames, 0.0f);
         }
+    if (measure)
+        measureDjPeriod(io.periodIndex, start, cpuStart);
+    else if (djTiming_.consecutive)
+        djTiming_.consecutive = 0;
+}
+
+// Includes the secondary bridge. The caller CPU clock excludes the helper. A long callback is
+// pressure on the queue, not proof of a lost sample. Correlate with the codec and USB counters.
+void EngineHost::measureDjPeriod(std::uint64_t period, std::int64_t start, std::int64_t cpuStart) noexcept
+{
+    auto& d = djTiming_;
+    bool full = engine_->djEffects().fourStripsEngaged();
+    auto& sources = engine_->sources();
+    for (int t = 0; full && t < base::kDecks; ++t)
+    {
+        const auto* inst = sources.instrument(t);
+        full = sources.type(t) == engine::notes::TrackType::Deck && inst && inst->sounding();
+    }
+    if (! full)
+    {
+        d.consecutive = 0;
+        return;
+    }
+    const auto elapsed = base::os::monotonicNs() - start;
+    const auto cpuEnd = base::os::threadCpuNs();
+    d.elapsed.add(elapsed);
+    if (cpuStart >= 0 && cpuEnd >= cpuStart)
+        d.callerCpu.add(cpuEnd - cpuStart);
+    if (elapsed > d.peakNs)
+    {
+        d.peakNs = elapsed;
+        d.peakPeriod = period;
+    }
+    constexpr auto periodNs = base::kBlockFrames * 1'000'000'000LL / static_cast<int>(base::kEngineRate);
+    if (elapsed > periodNs)
+    {
+        ++d.over;
+        d.longest = std::max(d.longest, ++d.consecutive);
+    }
+    else
+        d.consecutive = 0;
 }
 } // namespace app

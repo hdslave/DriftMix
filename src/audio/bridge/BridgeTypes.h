@@ -82,6 +82,7 @@ struct BridgeStats
     std::uint64_t masterPeriods = 0;
     bool faded = false;           // Lost or Quiet and silent: the master no longer needs it (it may be retired)
     std::uint64_t devicePeriods = 0; // periods the device thread has run (a device that stops streaming stops these)
+    bool playbackFadingIn = false; // optional long ramp after priming
     bool heardSignal = false;     // the capture has carried a non-zero sample (an ADC is never digital zero for long)
 };
 } // namespace audio::bridge

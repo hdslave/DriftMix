@@ -68,6 +68,7 @@ struct BridgeConfig
     bool seeded = false;       // seedPpm is a previous offset, subject to the acquisition headroom check
     double seedPpm = 0.0;
     int ringFrames = MirroredRing::kDefaultFrames;
+    int playbackFadeFrames = 0; // extra gain ramp on attach, in device frames after playback primes
 };
 
 // A gain ramp: linear from the current gain to a target over n samples.
@@ -228,6 +229,7 @@ private:
     double stepAlpha_ = 0.0;         // device thread: the low-pass coefficient for stepFrames_ frames
     int stepFrames_ = 0;
     std::uint64_t playBase_ = 0;     // device thread
+    std::atomic<int> playFadeLeft_ {0}; // device thread writes, message thread displays progress
     bool playPrimed_ = false;        // device thread
     Envelope playEnv_;               // device thread
     std::vector<float> devGains_;    // device thread

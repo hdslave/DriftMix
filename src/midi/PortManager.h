@@ -60,6 +60,7 @@ struct PortOptions
     bool runningStatus = false;
     bool tap = false; // a controller port: its input goes to takeTapped() instead of the engine (merge / THRU stay)
     CcRoute cc {};
+    bool surface = false; // Dedicated controller feedback only. No engine or merge traffic.
 };
 
 // A short message of a tapped input (status first; realtime = 1 byte).
@@ -77,6 +78,14 @@ struct PortStats
     std::uint64_t written = 0, bytesOut = 0, late = 0, staleClocks = 0, staleNotes = 0, writerDropped = 0;
     std::int64_t worstLatenessNs = 0;
     bool lost = false, hardwareThru = false;
+};
+
+// Only the counters needed on each controller frame. Both kinds of input loss
+// invalidate a sequence, even when the tap queue itself never filled up.
+struct SurfaceStatus
+{
+    std::uint64_t dropped = 0, missed = 0;
+    bool connected = false, feedback = false;
 };
 
 class PortManager
@@ -103,11 +112,14 @@ public:
     // MIDI OUT MODE (route()) and the unit's own transport outputs (the merge filter). Takes effect at once.
     void setRouting(const Routing& r, const OwnOutput& own) noexcept;
     PortStats stats(int slot) const noexcept;
+    SurfaceStatus surfaceStatus(int slot) const noexcept;
     // The messages a tapped input (PortOptions::tap) received since the last call, oldest first; at most out.size().
     // One consumer thread (the message thread).
     std::size_t takeTapped(int slot, std::span<TapMessage> out) noexcept;
     static constexpr std::size_t kTapQueue = 512;
     // Selective, ahead of both ordinary MIDI IN and panel profiles. Does not restart a port or affect THRU.
+    // A single control or the two halves of one 14-bit change, admitted together.
+    bool feedback(int slot, std::span<const TapMessage> messages) noexcept;
     void setCcRoute(int slot, const CcRoute& route) noexcept;
     bool takeCc(int slot, MappedCc& out) noexcept;
     bool hasInput(int slot) const noexcept;

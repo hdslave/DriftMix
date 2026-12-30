@@ -1232,6 +1232,7 @@ void Engine::stepTransport() noexcept
         ribbon_.stopRepeats();
         preview_.stop();
         fx_.silenceAndClear();
+        djEffects_.clearTails();
         // GATE PLAY's release leaves a held XY effect on; one let go and still ringing out over RELEASE, or a knob's
         // moment, is cut with the rest.
         if (! transport_.transport().cueStopThisBlock() || ! xyFx_.held())
@@ -1564,6 +1565,8 @@ void Engine::stepTracks() noexcept
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
     const bool thru = b.lineAt(base::LineInput::kThru);
     const int activeInserts = fx_.fillHooks(hooks_, thru);
+    hooks_.dj = djEffects_.beginBlock(ctx_.bpm, b.timing.scene,
+                                      outputs_.router().mode() == mix::AssignMode::MasterPlus6);
     // Overlap the wake with track setup, after draining edits and scheduling events.
     slots_.wakeHelper();
     stretch_.beginBlock(voice::stretch::governorInput(fx_, activeInserts));
@@ -1636,6 +1639,8 @@ void Engine::stepTracks() noexcept
     for (int t = 0; t < base::kDecks; ++t)
         if (b.lineAt(t + 1))
             live |= 1u << t;
+    if (hooks_.dj)
+        live |= hooks_.dj->liveTracks();
     slots_.setKeepAlive(afs_.keepAliveMask() | live);
     b.cueCapture = outputs_.hasPhones() ? outputs_.headphones().beginCue(cueSelection()) : 0;
     slots_.process(b, hooks_, idle && activeInserts == 0);

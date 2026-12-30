@@ -23,7 +23,7 @@ DeviceManager::~DeviceManager()
     }
 }
 
-void DeviceManager::setWanted(std::vector<std::string> ids, std::string current)
+void DeviceManager::setWanted(std::vector<std::string> ids, std::string current, int reopenFadeMs)
 {
     // The first call names the start-up devices; any other choice afterwards is the user's: no start-up handling.
     if (! wantedSet_)
@@ -38,6 +38,7 @@ void DeviceManager::setWanted(std::vector<std::string> ids, std::string current)
     wanted_ = std::move(ids);
     const bool currentChanged = current != current_;
     current_ = std::move(current);
+    reopenFadeMs_ = reopenFadeMs;
     if (currentChanged)
         refreshRoutes();
 }
@@ -124,6 +125,7 @@ void DeviceManager::tryOpen(Entry& e, std::int64_t now)
 {
     if (e.attempted && now - e.lastAttemptNs < kHoldOffNs)
         return; // one reconfiguration of a device per 4 s
+    const bool reopening = e.attempted;
     e.state = DeviceState::Opening;
     e.attempted = true;
     e.lastAttemptNs = now;
@@ -157,6 +159,8 @@ void DeviceManager::tryOpen(Entry& e, std::int64_t now)
     cfg.deviceInputs = f.inputChannels;
     cfg.deviceOutputs = f.outputChannels;
     cfg.quality = master_.quality;
+    if (reopening && e.info.id == current_ && reopenFadeMs_ > 0)
+        cfg.playbackFadeFrames = static_cast<int>(std::lround(f.rate * reopenFadeMs_ / 1000.0));
     if (const auto s = ppm_.find(e.info.id); s != ppm_.end())
     {
         cfg.seeded = true;

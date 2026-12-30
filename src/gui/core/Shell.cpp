@@ -1016,6 +1016,7 @@ void Shell::updateFrameModels(double nowMs)
                      (state_.quickSource || ! state_.stepHeld) && cb.kind != ContextBarKind::None &&
                      (cb.kind != ContextBarKind::Menu || s.id == "home" || s.id == "mixer" || cb.preset) &&
                      viewAs<screens::QuickRoutes>("mod.quick") != nullptr;
+    cb.deckOrder = state_.deckOrder;
     cb.performance = s.id == Navigator::kRoot || s.id == "mixer" || s.id == "xfader" ||
                      s.id == "waves.four" || s.id == "waves.two" || s.id == "mixer.line" || s.id == "mixer.cue" ||
                      s.id == "mixer.sync" || s.id == "mixer.meter" || s.id == "mixer.image" ||
@@ -1491,7 +1492,7 @@ void Shell::contextAction(ContextBar::Item item)
     {
         if (cb.performance && item != ContextBar::Menu4)
         {
-            const int index = item - ContextBar::Menu0;
+            const int index = cb.deckOrder.indexAt(item - ContextBar::Menu0);
             const int t = index + 1;
             selectTrack(t); // also releases any cue or scratch held on the previous deck
             if (state_.selectedTrack == t)

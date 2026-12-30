@@ -54,7 +54,8 @@ RectF TrackGrid::tileBounds(int track) const noexcept
     constexpr auto area = L::bodyRects(BodyTemplate::ContentMeter).content;
     constexpr float inset = 8, gap = 5, height = 70;
     constexpr float width = (area.w / px - 2 * inset - (base::kDecks - 1) * gap) / base::kDecks;
-    const float x = area.x / px + inset + static_cast<float>(track - 1) * (width + gap);
+    const int slot = host_ ? host_->state().deckOrder.slotOf(track) : track;
+    const float x = area.x / px + inset + static_cast<float>(slot - 1) * (width + gap);
     constexpr float y = (area.y + area.h / 2) / px - height / 2;
     return {x * px, y * px, (x + width) * px - x * px, height * px};
 }
@@ -253,7 +254,7 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
     const bool home = variant_ == TrackTileModel::Variant::Home;
     if (e.control == hal::Control::Selector && e.kind == Kind::Turn) // wrap across the four decks
     {
-        host_->selectTrack(((state.selectedTrack - 1 + e.value) % base::kDecks + base::kDecks) % base::kDecks + 1);
+        host_->selectTrack(state.deckOrder.step(state.selectedTrack, e.value));
         return true;
     }
     if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)

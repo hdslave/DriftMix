@@ -6,6 +6,8 @@ app_module(platform_imx6_io
         CdcStrip.cpp
         CodecMap.cpp
         CodecTrace.cpp
+        DdjAudio.cpp
+        DdjDisplay.cpp
         IrqPlan.cpp
         LampSchedule.cpp
         PanelCodec.cpp

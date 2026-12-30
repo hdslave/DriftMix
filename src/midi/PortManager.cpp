@@ -36,6 +36,7 @@ struct PortManager::Slot
         mergeDropped {0}, written {0}, bytesOut {0}, late {0}, stale {0}, staleNotes {0}, writerDropped {0};
     std::atomic<std::int64_t> worstLate {0};
     std::atomic<bool> lost {false}, hardwareThru {false};
+    base::rt::SpscQueue<TapMessage, 256> feedback; // message thread to this attachment's writer
     base::rt::SpscQueue<TapMessage, kTapQueue> tap; // reader → takeTapped() (PortOptions::tap)
 };
 
@@ -66,7 +67,8 @@ void PortManager::updateMask() noexcept
 {
     std::uint32_t mask = 0;
     for (int i = 0; i < kSlots; ++i)
-        if (slots_[static_cast<std::size_t>(i)] != nullptr && slots_[static_cast<std::size_t>(i)]->hasOut)
+        if (slots_[static_cast<std::size_t>(i)] != nullptr && slots_[static_cast<std::size_t>(i)]->hasOut &&
+            ! slots_[static_cast<std::size_t>(i)]->options.surface)
             mask |= 1u << i;
     hub_.setOutputMask(mask);
 }
@@ -186,6 +188,18 @@ PortStats PortManager::stats(int slot) const noexcept
     return st;
 }
 
+SurfaceStatus PortManager::surfaceStatus(int slot) const noexcept
+{
+    if (! attached(slot))
+        return {};
+    const auto& s = *slots_[static_cast<std::size_t>(slot)];
+    if (! s.options.surface || ! s.hasIn || s.lost.load())
+        return {};
+    return {s.inDropped.load(std::memory_order_relaxed) + s.parseDropped.load(std::memory_order_relaxed),
+            s.writerDropped.load(std::memory_order_relaxed) + s.staleNotes.load(std::memory_order_relaxed),
+            true, s.hasOut};
+}
+
 void PortManager::setCcRoute(int slot, const CcRoute& route) noexcept
 {
     if (attached(slot))
@@ -200,6 +214,25 @@ bool PortManager::takeCc(int slot, MappedCc& out) noexcept
 bool PortManager::hasInput(int slot) const noexcept
 {
     return attached(slot) && slots_[static_cast<std::size_t>(slot)]->hasIn;
+}
+
+bool PortManager::feedback(int slot, std::span<const TapMessage> messages) noexcept
+{
+    if (! attached(slot) || messages.empty() || messages.size() > 2)
+        return false;
+    const auto i = static_cast<std::size_t>(slot);
+    auto& s = *slots_[i];
+    if (! s.options.surface || ! s.hasOut || s.lost.load() ||
+        s.feedback.sizeApprox() + messages.size() > s.feedback.capacity())
+        return false;
+    for (const auto& m : messages)
+        if (m.size != 3)
+            return false;
+    // The UI is the only producer, so room for both cannot disappear between pushes.
+    for (const auto& m : messages)
+        (void) s.feedback.push(m);
+    mergeReady_[i].signal();
+    return true;
 }
 
 std::size_t PortManager::takeTapped(int slot, std::span<TapMessage> out) noexcept
@@ -270,6 +303,14 @@ void PortManager::readerLoop(Slot& s) noexcept
     std::array<base::os::PollReady, 2> ready {};
     std::array<std::uint8_t, 512> buffer {};
     bool mapped = false;
+    std::uint64_t reported = 0;
+    const auto reportDrops = [&]() noexcept {
+        if (reported == s.parser.dropped())
+            return;
+        reported = s.parser.dropped();
+        s.parseDropped.store(reported, std::memory_order_relaxed);
+        mapped |= s.options.surface;
+    };
     const auto sink = [&](const Message& m) noexcept
     {
         if (m.kind == Message::Kind::Short)
@@ -281,6 +322,9 @@ void PortManager::readerLoop(Slot& s) noexcept
             for (std::size_t i = 0; i < m.bytes.size(); ++i)
                 e.bytes[i] = m.bytes[i];
             s.messagesIn.fetch_add(1, std::memory_order_relaxed);
+            // System traffic (clock and active sensing in particular) carries no deck controls.
+            if (s.options.surface && e.bytes[0] >= 0xf0)
+                return;
             bool ok = true;
             const auto channel = static_cast<std::uint8_t>(e.bytes[0] & (base::kMidiChannels - 1));
             const auto route = e.size == 3 && (e.bytes[0] & 0xf0) == 0xb0 && e.bytes[1] < s.cc.size()
@@ -298,14 +342,20 @@ void PortManager::readerLoop(Slot& s) noexcept
                 tm.size = e.size;
                 for (std::size_t i = 0; i < tm.bytes.size() && i < m.bytes.size(); ++i)
                     tm.bytes[i] = m.bytes[i];
+                // The consumer can drain mid-read. Publish damage before the
+                // queue's release store makes the next control visible.
+                if (s.options.surface)
+                    reportDrops();
                 ok = s.tap.push(tm);
+                mapped |= ok && s.options.surface;
             }
             else
                 ok = hub_.pushIn(s.index, e);
             if (! ok)
                 s.inDropped.fetch_add(1, std::memory_order_relaxed);
         }
-        forward(s, m);
+        if (! s.options.surface)
+            forward(s, m);
     };
     while (! s.stopping.load(std::memory_order_acquire))
     {
@@ -313,24 +363,27 @@ void PortManager::readerLoop(Slot& s) noexcept
         for (int i = 0; i < n; ++i)
             if (ready[static_cast<std::size_t>(i)].tag == 0)
                 return;
-        for (;;)
+        // A continuously readable port must still let detach join this thread.
+        while (! s.stopping.load(std::memory_order_acquire))
         {
             std::int64_t t = 0;
             const int got = s.port->read(buffer, t);
             if (got < 0)
             {
                 s.lost.store(true);
+                if (s.options.surface && ccWake_)
+                    ccWake_->signal();
                 return; // the port is gone: the manager's hot-plug path detaches it
             }
             if (got == 0)
                 break;
             s.bytesIn.fetch_add(static_cast<std::uint64_t>(got), std::memory_order_relaxed);
             s.parser.feed({buffer.data(), static_cast<std::size_t>(got)}, t != 0 ? t : base::os::monotonicNs(), sink);
+            reportDrops(); // also wake on damage with no subsequent message
             // Wake an idle panel once per read, even for a burst of encoder messages.
             if (mapped && ccWake_)
                 ccWake_->signal();
             mapped = false;
-            s.parseDropped.store(s.parser.dropped(), std::memory_order_relaxed);
             s.sysexAborted.store(s.parser.sysexAborted(), std::memory_order_relaxed);
         }
     }
@@ -359,9 +412,24 @@ void PortManager::writerLoop(Slot& s) noexcept
         const auto anchor = hub_.anchor();
         const auto droppedBefore = s.writer.dropped();
         std::uint32_t externalPrograms = 0;
+        if (s.options.surface)
+        {
+            if (s.lost.load(std::memory_order_relaxed))
+                break;
+            TapMessage lamp;
+            // The writer preserves send order for one timestamp, including LED and display pairs.
+            const auto due = base::os::monotonicNs();
+            while (s.feedback.pop(lamp))
+                (void) s.writer.pushMerged(due, {lamp.bytes.data(), lamp.size});
+            const auto drops = s.writer.dropped() - droppedBefore;
+            if (drops != 0)
+                s.writerDropped.fetch_add(drops, std::memory_order_relaxed);
+        }
         MidiOutEvent e;
         while (hub_.popOut(s.index, e))
         {
+            if (s.options.surface)
+                continue;
             const bool ok = anchor.valid ? s.writer.push(e, anchor)
                                          : s.writer.pushAt(base::os::monotonicNs(), {e.bytes.data(), e.size});
             if (! ok)
@@ -370,7 +438,7 @@ void PortManager::writerLoop(Slot& s) noexcept
         // Merged input, due on arrival; one input's SysEx at a time. A SysEx that ends in this pass frees the
         // inputs held behind it: their chunks were popped already, nothing would wake the loop for them, so the pass
         // runs again until no held chunk can move.
-        for (bool again = true; again;)
+        for (bool again = ! s.options.surface; again;)
         {
             again = false;
             for (std::size_t i = 0; i < queues.size(); ++i)
@@ -417,7 +485,17 @@ void PortManager::writerLoop(Slot& s) noexcept
         s.staleNotes.store(s.writer.staleNotes(), std::memory_order_relaxed);
         s.worstLate.store(s.writer.worstLatenessNs(), std::memory_order_relaxed);
         if (s.port->lost())
+        {
             s.lost.store(true, std::memory_order_relaxed);
+            if (s.options.surface)
+            {
+                // A terminal write error invalidates this attachment. The next
+                // one gets fresh lamps from the UI, never the old writer's tail.
+                if (ccWake_)
+                    ccWake_->signal();
+                break;
+            }
+        }
 
         // Hardware THRU (MIDI IN): only once everything queued for the socket — Note Offs included — is out.
         const bool wantHw = (hardwareThru_.load(std::memory_order_acquire) >> s.index & 1u) != 0;

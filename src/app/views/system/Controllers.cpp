@@ -65,6 +65,9 @@ public:
             out.fixedVelocity = p.response.fixedVelocity;
             out.trim = p.trim;
             out.lastVelocity = p.lastVelocity;
+            out.deckInput = p.deckInput;
+            out.mixerText = p.mixerText;
+            out.jogText = p.jogText;
             v.ports.push_back(std::move(out));
         }
         v.connected = host->connectedCount();

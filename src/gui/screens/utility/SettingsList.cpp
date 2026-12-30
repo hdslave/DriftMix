@@ -869,7 +869,7 @@ public:
         int shown = 0;
         for (int i = first_, end = pageEnd(first_); i < end; ++i)
         {
-            const auto& row = rows_[static_cast<std::size_t>(i)];
+            const auto& row = displayRow(i);
             const bool head = row.kind == SettingsRow::Kind::Header;
             const float h = head ? kHeaderH : kRowH;
             const RectF r {kX, y, kW, h};
@@ -989,7 +989,7 @@ public:
             const int i = rowAt(touch::y(e));
             if (i < 0 || ! focusable(i))
                 return false;
-            const auto& row = rows_[static_cast<std::size_t>(i)];
+            const auto& row = displayRow(i);
             if (i == focus_ || (row.kind == SettingsRow::Kind::Action && ! row.opens.empty()))
             {
                 focusRow(i);
@@ -999,7 +999,7 @@ public:
             {
                 focusRow(i);
                 scroll();
-                if (touch::x(e) >= kCellX && rows_[static_cast<std::size_t>(i)].kind == SettingsRow::Kind::Value)
+                if (touch::x(e) >= kCellX && displayRow(i).kind == SettingsRow::Kind::Value)
                     push();
             }
             return true;
@@ -1177,11 +1177,17 @@ private:
         }
         return false;
     }
+    const SettingsRow& displayRow(int i) const
+    {
+        if (page_ == "utility.channelMapIn" || page_ == "utility.channelMapOut")
+            i = host_->state().deckOrder.indexAt(i);
+        return rows_[static_cast<std::size_t>(i)];
+    }
     bool focusable(int i) const
     {
         if (i < 0 || i >= static_cast<int>(rows_.size()))
             return false;
-        return available(rows_[static_cast<std::size_t>(i)]);
+        return available(displayRow(i));
     }
 
     // PITCH RANGE: the option of a symmetric ±N range, −1 for an asymmetric one (an imported project).
@@ -1539,7 +1545,7 @@ private:
     }
     void editTurn(int detents, bool fine)
     {
-        const auto& row = rows_[static_cast<std::size_t>(focus_)];
+        const auto& row = displayRow(focus_);
         if (! checkDeviceEdit(row))
             return;
         editValue_ = stepValue(row, editValue_, detents, fine);
@@ -1550,14 +1556,14 @@ private:
     void editCommit()
     {
         editing_ = false;
-        const auto& row = rows_[static_cast<std::size_t>(focus_)];
+        const auto& row = displayRow(focus_);
         if (checkDeviceEdit(row) && (editValue_ != savedValue_ || ! commitOnly(row)))
             write(row, editValue_);
     }
     void editCancel()
     {
         editing_ = false;
-        const auto& row = rows_[static_cast<std::size_t>(focus_)];
+        const auto& row = displayRow(focus_);
         if (! commitOnly(row))
             write(row, savedValue_);
     }
@@ -1599,7 +1605,7 @@ private:
         }
         scroll();
     }
-    bool isHeader(int i) const { return rows_[static_cast<std::size_t>(i)].kind == SettingsRow::Kind::Header; }
+    bool isHeader(int i) const { return displayRow(i).kind == SettingsRow::Kind::Header; }
     void moveFast(int detents)
     {
         const auto takesFocus = [this](int i) { return focusable(i); };
@@ -1713,7 +1719,7 @@ private:
     {
         if (! focusable(focus_))
             return;
-        const auto& row = rows_[static_cast<std::size_t>(focus_)];
+        const auto& row = displayRow(focus_);
         switch (row.kind)
         {
         case SettingsRow::Kind::Header:

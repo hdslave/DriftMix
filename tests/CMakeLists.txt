@@ -155,7 +155,7 @@ catch_discover_tests(tests_snapshot TEST_PREFIX "snapshot: " DISCOVERY_MODE ${AP
 app_unit_tests(app DEPS app::app app::zlib)
 # Cross-module target for the DJ workflow. CI runs all its cases.
 app_unit_tests(driftmix DEPS app::app app::zlib app::engine app::surface app::sync app::midi app::platform_shared)
-target_sources(tests_driftmix PRIVATE unit/app/test_decks.cpp unit/app/test_fx_touch_surface.cpp
+target_sources(tests_driftmix PRIVATE unit/app/test_decks.cpp unit/app/test_ddj_jog.cpp unit/app/test_fx_touch_surface.cpp
     unit/domain/test_projects.cpp unit/domain/test_scene_ops.cpp unit/engine/test_track_live.cpp
     unit/services/test_interop_export.cpp unit/services/test_interop_golden.cpp
     unit/engine/test_driftmix.cpp unit/engine/test_deck_source.cpp unit/engine/test_drum_machine.cpp
@@ -164,7 +164,8 @@ target_sources(tests_driftmix PRIVATE unit/app/test_decks.cpp unit/app/test_fx_t
     unit/surface/test_input_router.cpp unit/sync/test_pdjl.cpp unit/app/test_driftnet.cpp
     unit/services/test_decks.cpp unit/services/test_song_beats.cpp unit/services/test_stream_scheduler.cpp
     unit/engine/test_preview_path.cpp unit/services/test_library_preview.cpp
-    unit/app/test_xfader_views.cpp unit/gui/test_deck_picture.cpp unit/engine/test_analog_filter.cpp)
+    unit/app/test_xfader_views.cpp unit/gui/test_deck_picture.cpp unit/engine/test_analog_filter.cpp
+    unit/app/test_controller_host.cpp unit/app/test_ext_audio_host.cpp)
 # Set resource constraints after Catch has registered the individual cases.
 set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/ResourceLocks.cmake")
 if(TARGET tests_app AND TARGET clap_probe_tool)

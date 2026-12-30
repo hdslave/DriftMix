@@ -4,6 +4,7 @@
 #include "base/rt/TimingHistogram.h"
 #include "engine/fx/FxPlugin.h"
 #include "engine/fx/FxSlotBank.h"
+#include "engine/mix/DjEffects.h"
 #include "engine/mix/Xfader.h"
 #include "engine/parallel/ForkJoin.h"
 #include "engine/sources/SourceBank.h"
@@ -50,6 +51,8 @@ bool TrackSlots::renderSource(std::size_t t, voice::LayerRead* layer) noexcept
         else if (insert)
             fx_->skipSilentInserts(static_cast<int>(t));
     }
+    if (on && hooks_->dj && t < base::kDecks)
+        hooks_->dj->process(static_cast<int>(t), blk.l, blk.r);
     track_[t].active = on;
     return on;
 }

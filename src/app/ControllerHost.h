@@ -2,8 +2,8 @@
 // io/controllers/profiles/ControllerHub, reduced): which MIDI input ports are controllers, the profile and pad
 // response of each, MIDI LEARN.
 //
-//   roles      ROLE AUTO = instrument (no built-in profile names a port; v1's rule), CONTROLLER / INSTRUMENT by the
-//              user. A controller port's input is tapped (MidiHost::setTapped): it no longer reaches the engine's
+//   roles      ROLE AUTO recognises the original DDJ-1000, CONTROLLER / INSTRUMENT by the
+//              user. A controller port's input is tapped (MidiHost::setControllers): it no longer reaches the engine's
 //              MIDI IN; each frame its messages are mapped (app/ControllerProfiles) into hal::ControlEvents with the
 //              port's source id (hal::kSourceMidi + slot) and handed to the sink — the same path as the panel.
 //   settings   per port name, in the preferences (SettingsValues lists): "controllers.ports" = name | role |
@@ -12,15 +12,17 @@
 //   learn      startLearn(port) arms a connected controller port; its next learnable message is captured (and
 //              consumed); assignLearned(control) binds it in the port's own bindings, saves, and keeps learning.
 //
-// Not ported: lamps, user profile files, the pad bank key. Message thread.
+// Not ported: generic lamps, user profile files, the pad bank key. Message thread.
 #pragma once
 
 #include "app/ControllerProfiles.h"
+#include "app/Ddj1000.h"
 
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -47,14 +49,18 @@ public:
         std::array<int, base::kPads> trim {};
         std::vector<controllers::Binding> learned;
         int lastVelocity = 0;
+        std::string deckInput, mixerText, jogText;
         bool connected() const noexcept { return slot >= 0; }
     };
 
     // `midi` null: no ports (the views stay empty).
-    ControllerHost(MidiHost* midi, SettingsValues& settings);
+    ControllerHost(MidiHost* midi, SettingsValues& settings, DeckHost* decks = nullptr,
+                   EngineHost* engine = nullptr);
 
     // The UI frame: the controller ports' taps, their messages → `sink`. Call before MidiHost::frame.
     void frame(const Sink& sink);
+    // One usable DDJ input. The mix can outlive its physical controller.
+    bool ddjConnected() const noexcept { return ddjConnected_; }
 
     // CONTROLLERS: connected input ports in slot order, then the remembered ones by name.
     std::vector<Port> ports() const;
@@ -84,12 +90,19 @@ private:
     };
     void load();
     void save();
-    bool isController(const Saved& s) const noexcept { return s.role == Role::Controller; }
+    void updateModes();
+    bool isController(const std::string& name) const;
     Saved& saved(const std::string& port) { return saved_[port]; }
     void configure(const std::string& port, controllers::Mapper& m) const;
-    std::vector<std::pair<int, std::string>> inputs() const; // (slot, name) of the connected input ports
+    std::vector<std::pair<int, std::string>> inputs(bool includeRetry = false) const;
 
     MidiHost* midi_;
+    DeckHost* decks_;
+    EngineHost* engine_;
+    // There is one live mix. Its owner can return in a different MIDI slot.
+    std::unique_ptr<Ddj1000> ddj_;
+    bool ambiguousDdj_ = false;
+    bool ddjConnected_ = false;
     SettingsValues& settings_;
     std::map<std::string, Saved> saved_;
     std::map<std::string, controllers::Mapper> mappers_; // by port name (configured on change)

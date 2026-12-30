@@ -19,7 +19,7 @@
 //
 // The writers send ahead by the device's measured lead (plan §9.1); CLOCK OFFSET (midi.portOffset) trims a port.
 // ABLETON LINK (midi.syncSource 4, app/LinkSync) scans running IPv4 interfaces; LINK SETTING is its start/stop.
-// Controller ports (setTapped) bypass the engine's MIDI IN. Message thread only; the port and listener threads are the
+// Controller ports bypass the engine's MIDI IN. Message thread only; the port and listener threads are the
 // modules'.
 #pragma once
 
@@ -49,6 +49,7 @@ class CommandBus;
 namespace hal
 {
 class MidiSystem;
+class DdjDisplay;
 class Network;
 }
 
@@ -77,28 +78,28 @@ public:
     void frame(double nowMs);
     void rescan(); // at once (frame() does it on a change and every kRescanMs)
 
+    enum class Mode : std::uint8_t { Instrument, Panel, Decks };
     struct Slot
     {
         std::string id, name;
         bool input = false, output = false, hardwareThru = false;
         bool attached = false;
+        Mode mode = Mode::Instrument;
+        std::uint64_t attachment = 0;
+        std::uint64_t deckSession = 0; // first attachment of this continuously listed deck input
     };
     const std::array<std::optional<Slot>, kSlots>& slots() const noexcept { return slots_; }
     // MIDI PORTS / SYNC SOURCE: the port names by slot ("" = a free slot), trailing free slots left out.
     std::vector<std::string> portNames() const;
+    hal::DdjDisplay* ddjDisplay();
     midi::PortManager& ports() noexcept { return *ports_; }
     pdjl::ProDjLinkListener& proDjLink() noexcept { return *pdjl_; }
     AudioBeatSync& audioSync() noexcept { return *audio_; }
     std::string describe() const; // the console's "midi"
-    // The controller ports (bit = slot, app/ControllerHost): their input goes to ports().takeTapped(), not to the
-    // engine's MIDI IN. Applied with the settings (the ports are re-attached).
-    void setTapped(std::uint32_t slots) noexcept
-    {
-        if (tapped_ != slots)
-            gate_.again();
-        tapped_ = slots;
-    }
-    std::uint32_t tapped() const noexcept { return tapped_; }
+    // Resolve before opening each reader so hot-plug cannot send deck controls to the instrument.
+    void setControllers(std::map<std::string, Mode> modes);
+    Mode modeFor(const std::string& name) const;
+    std::uint32_t tapped() const noexcept;
 
     // Keyed by persistent port id, "" for any port. Also applied before starting a hot-plugged reader.
     using CcRoutes = std::map<std::string, midi::CcRoute>;
@@ -121,7 +122,7 @@ public:
         midi::OwnOutput own {};
         std::array<bool, kSlots> portIn {};
         std::array<std::int64_t, kSlots> offsetNs {};
-        std::array<bool, kSlots> tap {};        // controller ports (setTapped)
+        std::array<Mode, kSlots> mode {};
         bool pdjl = false, linkCue = false, linkSend = false;
         int pdjlMaster = 0, pdjlMode = 2;
         bool audioSync = false;
@@ -157,6 +158,7 @@ private:
     std::uint64_t lastChange_ = ~std::uint64_t {0};
     double lastScanMs_ = -1e18;
     std::uint64_t posts_ = 0;
-    std::uint32_t tapped_ = 0;
+    std::map<std::string, Mode> modes_;
+    std::uint64_t attachment_ = 0;
 };
 } // namespace app

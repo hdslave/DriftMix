@@ -40,6 +40,7 @@ public:
     virtual void process(float* l, float* r) noexcept = 0; // one 64-frame block in place
 };
 
+class DjEffects;
 class Xfader;
 
 struct Hooks // null = no FX; the FX slot bank installs them (virtual per block only)
@@ -50,6 +51,7 @@ struct Hooks // null = no FX; the FX slot bank installs them (virtual per block 
     BusInsert* xyFx = nullptr;                 // XY FX (freesp16): after return + monitor, before the fader
     Xfader* xfader = nullptr;            // XFADER (freesp16): per track after its insert, before its fader
     BusInsert* sendBFx = nullptr;        // second send return, after the tracks' faders
+    DjEffects* dj = nullptr;             // live controller strip and master, INTERNAL only
 };
 
 struct StripParams // per [scene][track]

@@ -324,6 +324,12 @@ protected:
                              false, false, false, kRole, pi});
             rows_.push_back({"PROFILE", pt.profileName + (pt.profileAuto ? " (AUTO)" : ""), false, false, false,
                              kProfile, pi});
+            if (! pt.deckInput.empty())
+                rows_.push_back({"DECK INPUT", pt.deckInput, false, false, true, kNone, pi});
+            if (! pt.mixerText.empty())
+                rows_.push_back({"DDJ MIXER", pt.mixerText, false, false, true, kNone, pi});
+            if (! pt.jogText.empty())
+                rows_.push_back({"JOG DISPLAY", pt.jogText, false, false, true, kNone, pi});
             const auto curve = static_cast<std::size_t>(std::clamp(pt.curve, 0, kCurveCount - 1));
             rows_.push_back({"PAD CURVE", std::string(kCurves[curve]), false, false, false, kCurve, pi});
             rows_.push_back({"PAD THRESHOLD", std::to_string(pt.threshold), false, false, false, kThreshold, pi});

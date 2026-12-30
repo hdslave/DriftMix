@@ -188,6 +188,7 @@ public:
     bool unload(int scene, int track);
 
 private:
+    friend class Ddj1000; // Independent cue and platter holds on each live player.
     using Player = engine::sources::DeckSource;
     struct Release
     {

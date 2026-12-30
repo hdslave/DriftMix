@@ -257,6 +257,7 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
     devRun_ = 0;
     devGrouped_ = false;
     playPrimed_ = false;
+    playFadeLeft_.store(hasPlayback_ ? std::max(0, config_.playbackFadeFrames) : 0, std::memory_order_relaxed);
     playFillPub_.store(0, std::memory_order_relaxed);
     capEnv_.set(0.0f);
     playEnv_.set(0.0f);
@@ -291,6 +292,7 @@ BridgeStats SecondaryBridge::stats() const noexcept
     s.overflows = overflows_.load(std::memory_order_relaxed);
     s.playFill = playFillPub_.load(std::memory_order_relaxed);
     s.devicePeriods = devicePeriods_.load(std::memory_order_relaxed);
+    s.playbackFadingIn = playFadeLeft_.load(std::memory_order_relaxed) > 0;
     s.heardSignal = heardSignal_.load(std::memory_order_relaxed);
     return s;
 }
@@ -471,7 +473,8 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
     for (int c = 0; c < outs; ++c)
         silent.rest(c, c < channels && out[c] != nullptr, made);
     playFillPub_.store(avail, std::memory_order_relaxed);
-    if (! dry && ! playEnv_.ramping() && playEnv_.gain() == 1.0f && canSkipUnity())
+    const int left = playFadeLeft_.load(std::memory_order_relaxed);
+    if (left == 0 && ! dry && ! playEnv_.ramping() && playEnv_.gain() == 1.0f && canSkipUnity())
         return;
     float* g = devGains_.data();
     if (dry)
@@ -491,6 +494,20 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
     }
     else
         playEnv_.render(g, n);
+    if (left > 0)
+    {
+        // Smoothstep on actual playback frames, shared by all outputs. Silence during
+        // clock acquisition consumes none of the ramp. A drop mid-ramp restarts it.
+        const int total = config_.playbackFadeFrames;
+        const float scale = 1.0f / static_cast<float>(total);
+        const int count = std::min(left, made);
+        for (int i = 0; i < count; ++i)
+        {
+            const float u = static_cast<float>(total - left + i) * scale;
+            g[i] *= u * u * (3.0f - 2.0f * u);
+        }
+        playFadeLeft_.store(dry ? total : left - count, std::memory_order_relaxed);
+    }
     for (int c = 0; c < channels; ++c)
         if (out[c] != nullptr)
             dsp::multiply(out[c], g, n);

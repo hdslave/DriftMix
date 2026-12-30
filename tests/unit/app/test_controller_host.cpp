@@ -65,13 +65,13 @@ public:
 };
 } // namespace
 
-TEST_CASE("controller profiles: pads, encoders, buttons, the strip, realtime")
+TEST_CASE("controller profiles: pads, encoders, buttons, the strip, realtime", "[driftmix]")
 {
     const auto* generic = ctl::findProfile("generic-16-8");
     const auto* reference = ctl::findProfile("reference-sampler-midi-out");
     REQUIRE(generic != nullptr);
     REQUIRE(reference != nullptr);
-    CHECK(ctl::builtinProfiles().size() == 2);
+    CHECK(ctl::builtinProfiles().size() == 3);
 
     ctl::Mapper m;
     m.setProfile(generic);
@@ -147,7 +147,7 @@ TEST_CASE("controller profiles: pads, encoders, buttons, the strip, realtime")
     CHECK_FALSE(ctl::learnable(msg({0x80, 36, 0}), l));
 }
 
-TEST_CASE("ControllerHost: a CONTROLLER port is tapped and drives the logical controls; MIDI LEARN; persistence")
+TEST_CASE("ControllerHost: a CONTROLLER port is tapped and drives the logical controls; MIDI LEARN; persistence", "[driftmix]")
 {
     FakeMidi system;
     system.add("loop:pads", "Pads");
@@ -191,7 +191,7 @@ TEST_CASE("ControllerHost: a CONTROLLER port is tapped and drives the logical co
     CHECK(v.ports[0].connected);
     CHECK_FALSE(v.ports[0].controller); // AUTO = instrument
     CHECK(v.connected == 0);
-    CHECK(v.profiles.size() == 2);
+    CHECK(v.profiles.size() == 3);
     CHECK_FALSE(router.command({"controllers.startLearn", 0})); // not a controller
 
     REQUIRE(router.command({"controllers.setRole", 0, 1}));

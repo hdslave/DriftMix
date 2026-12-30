@@ -191,7 +191,15 @@ private:
 
     static ButtonStyle active(bool on) { return on ? ButtonStyle::Primary : ButtonStyle::Plain; }
     int count() const { return two_ ? 2 : base::kDecks; }
-    int track(int i) const { return two_ ? kPairs[host_->state().wavePair][i] : i + 1; }
+    int track(int i) const
+    {
+        const auto& state = host_->state();
+        if (! two_)
+            return state.deckOrder.deckAt(i + 1);
+        // Keep the chosen pair across hotplug. Only its reading order changes.
+        const auto& pair = kPairs[state.wavePair];
+        return pair[state.deckOrder.slotOf(pair[0]) < state.deckOrder.slotOf(pair[1]) ? i : 1 - i];
+    }
     void focusPair()
     {
         const int selected = host_->state().selectedTrack;

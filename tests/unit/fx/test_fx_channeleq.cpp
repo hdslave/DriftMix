@@ -590,3 +590,57 @@ TEST_CASE("fx.channeleq: octave targets preserve the original knob laws through 
     CHECK(matches(1000.0, 16.0));
     CHECK(matches(20.0, 1000.0));
 }
+
+TEST_CASE("fx.channeleq: fixed mixer tuning follows three moving gains and releases on retune",
+          "[fx][channeleq][fixed-bands]")
+{
+    for (const double rate : {44100.0, 48000.0})
+    {
+        CAPTURE(rate);
+        ChannelEq strip, reference;
+        strip.prepareFixedBands(rate, N);
+        reference.prepare(rate, N);
+        const auto ctx = fxtest::context(rate);
+        std::mt19937 generator(451);
+        const auto unit = [&] { return static_cast<float>(generator() & 16383u) / 16383.0f; };
+        const auto change = [&](int index, float v) {
+            strip.setParam(index, v);
+            reference.setParam(index, v);
+        };
+        float peakError = 0;
+        for (int b = 0; b < 4096; ++b)
+        {
+            if (b % 7 == 0 || b % 7 == 1)
+                for (const int i : {1, 3, 4})
+                    change(i, b % 49 == 0 ? 0.5f : unit());
+            if (b == 4000)
+            {
+                change(2, 0.25f);
+                change(7, 0.75f);
+                change(8, 0.9f);
+                change(9, 0.35f);
+            }
+            if (b % 113 == 0)
+            {
+                strip.reset();
+                reference.reset();
+            }
+            float l[N], r[N], x[N], y[N];
+            for (int i = 0; i < N; ++i)
+            {
+                l[i] = x[i] = (unit() - 0.5f) * 0.2f;
+                r[i] = y[i] = (unit() - 0.5f) * 0.2f;
+            }
+            strip.process(l, r, ctx);
+            reference.process(x, y, ctx);
+            for (int i = 0; i < N; ++i)
+            {
+                const float error = std::abs(l[i] - x[i]) + std::abs(r[i] - y[i]);
+                if (! std::isfinite(error))
+                    FAIL("nonfinite output");
+                peakError = std::max(peakError, error);
+            }
+        }
+        CHECK(peakError < 0.00001f);
+    }
+}
