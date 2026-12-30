@@ -57,7 +57,7 @@ bool assignTrimmedSample(edit::CommandBus&, int scene, int track, const SampleLo
                          std::int64_t sourceFrames);
 // Frames [start, start + length) of track `from`'s sample on other tracks, without a copy: each plays the same pool
 // sample through its own region, with `from`'s pitch, direction and TIME STRETCH, as a one-shot on its own effects and
-// envelope. Tracks that are not SAMPLE tracks, and `from` itself, are refused. One undo step for them all.
+// envelope. Only other SAMPLE decks may receive regions. One undo step for them all.
 struct RegionSend
 {
     int track = 0;

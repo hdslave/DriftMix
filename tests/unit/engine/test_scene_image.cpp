@@ -69,7 +69,8 @@ model::Project makeProject()
             tr.lfo.depth = 20 + t;
         }
         sc.patterns[3].length = 32;
-        sc.patterns[3].trackMutes[5] = true;
+        sc.patterns[3].trackMutes[1] = true;
+        sc.patterns[3].trackMutes[5] = true; // storage only, omitted by the mixer
         sc.patterns[3].trackSolos[2] = true;
     }
     p.scenes[2].bpm = 133.0;
@@ -151,23 +152,24 @@ TEST_CASE("scene.image: built from the model", "[engine][scene]")
     const auto im = engine::scene::buildSceneImage(p, 2, e->fx());
     REQUIRE(im->scene == 2);
     CHECK(im->bpm == 133.0f);
-    CHECK(im->tracks[4].strip.volume == 16);
-    CHECK(im->tracks[4].strip.pan == -4);
-    CHECK(im->tracks[4].chokeGroup == 0);
-    CHECK(im->tracks[5].chokeGroup == 1);
-    CHECK(im->tracks[5].retrig.count == 6);
+    CHECK(im->tracks[0].strip.volume == 12);
+    CHECK(im->tracks[0].strip.pan == -8);
+    CHECK(im->tracks[0].chokeGroup == 0);
+    CHECK(im->tracks[1].chokeGroup == 1);
+    CHECK(im->tracks[1].retrig.count == 2);
     CHECK(im->tracks[0].offset48 == -4);
     CHECK(im->tracks[0].transpose == 2);
     CHECK(im->tracks[0].probability == 100);
-    CHECK(im->tracks[6].condition == 6);
-    CHECK(im->tracks[6].probability == 70);
-    CHECK(im->tracks[7].env.attack == 64);
-    CHECK(im->tracks[7].env.velocity == 92);
-    CHECK(im->tracks[7].playback.pitchCents == 207.0f);
-    CHECK(im->tracks[7].thruBypass);
-    CHECK(im->tracks[7].lfo.depth == 27);
+    CHECK(im->tracks[2].condition == 2);
+    CHECK(im->tracks[2].probability == 90);
+    CHECK(im->tracks[3].env.attack == 64);
+    CHECK(im->tracks[3].env.velocity == 92);
+    CHECK(im->tracks[3].playback.pitchCents == 203.0f);
+    CHECK(im->tracks[3].thruBypass);
+    CHECK(im->tracks[3].lfo.depth == 23);
+    CHECK(im->tracks[4].strip.volume == 100); // storage only
     CHECK(im->patternLength[3] == 32);
-    CHECK(im->patternMute[3] == (1u << 5));
+    CHECK(im->patternMute[3] == (1u << 1));
     CHECK(im->patternSolo[3] == (1u << 2));
     CHECK(engine::scene::buildSceneImage(p, 0, e->fx())->bpm == 0.0f);
 }
@@ -177,8 +179,9 @@ TEST_CASE("scene.image: scale pads retain negative pitch windows after install",
     auto e = makeEngine();
     auto p = model::newProject();
     auto& tracks = p->scenes[0].tracks;
+    tracks[0].type = model::TrackType::Sample;
     tracks[0].padScale.windowOffset = -1;
-    tracks[1].type = model::TrackType::Midi;
+    tracks[1].type = model::TrackType::Plugin;
     tracks[1].midiScale.position = -2;
     const auto image = engine::scene::buildSceneImage(*p, 0, e->fx());
     e->installScene(*image);
@@ -292,7 +295,7 @@ TEST_CASE("scene.image: install fills the per-scene tables", "[engine][scene]")
         CHECK(e->envelope(2, t) == tr.env);
     }
     CHECK(e->switcher().patternLength(2, 3) == 32);
-    CHECK(e->switcher().patternMute(2, 3) == (1u << 5));
+    CHECK(e->switcher().patternMute(2, 3) == (1u << 1));
     CHECK(e->switcher().patternSolo(2, 3) == (1u << 2));
     CHECK(e->switcher().sceneBpm(2) == 133.0f);
     // Scene 2 is not current: the single-scene stages keep scene 1's values.
@@ -312,29 +315,29 @@ TEST_CASE("scene.image: the current scene follows at once, another at the switch
         e->installScene(*im);
     }
     REQUIRE(e->currentScene() == 0);
-    CHECK(e->sources().envelopes().params(7) == e->envelope(0, 7));
-    CHECK(e->sources().envelopes().params(7).velocity == 90);
-    CHECK(e->outputs().thruBypassMask() == 0xAAAA);
+    CHECK(e->sources().envelopes().params(3) == e->envelope(0, 3));
+    CHECK(e->sources().envelopes().params(3).velocity == 90);
+    CHECK(e->outputs().thruBypassMask() == 0xA);
 
     e->switcher().request(3, 0);
     runBlocks(*e, 4);
     REQUIRE(e->currentScene() == 3);
-    CHECK(e->sources().envelopes().params(7) == e->envelope(3, 7));
-    CHECK(e->sources().envelopes().params(7).velocity == 93);
+    CHECK(e->sources().envelopes().params(3) == e->envelope(3, 3));
+    CHECK(e->sources().envelopes().params(3).velocity == 93);
     CHECK(e->outputs().scene() == 3);
 
     // A live edit of the current scene reaches the stage; one of another scene waits for its switch.
-    auto env = e->envelope(3, 4);
+    auto env = e->envelope(3, 2);
     env.velocity = 11;
-    e->setEnvelope(3, 4, env);
-    CHECK(e->sources().envelopes().params(4).velocity == 11);
+    e->setEnvelope(3, 2, env);
+    CHECK(e->sources().envelopes().params(2).velocity == 11);
     env.velocity = 12;
-    e->setEnvelope(1, 4, env);
-    CHECK(e->sources().envelopes().params(4).velocity == 11);
+    e->setEnvelope(1, 2, env);
+    CHECK(e->sources().envelopes().params(2).velocity == 11);
     e->switcher().request(1, 0);
     runBlocks(*e, 4);
     REQUIRE(e->currentScene() == 1);
-    CHECK(e->sources().envelopes().params(4).velocity == 12);
+    CHECK(e->sources().envelopes().params(2).velocity == 12);
 }
 
 TEST_CASE("step LFO: only winning steps reach the router on both grids, including GENERATE", "[engine][step-lfo]")

@@ -1104,7 +1104,7 @@ TEST_CASE("document: a saved project set aside is named as one to open; a copy t
     d.start(0);
     CHECK(tempo(d) == model::ProjectSettings {}.tempo);
     CHECK(d.startNotice().starts_with("The last project did not open: "));
-    CHECK(d.startNotice().ends_with("It was never saved. Its copy is in the System/crashed folder of DriftOS's data."));
+    CHECK(d.startNotice().ends_with("It was never saved. Its copy is in the System/crashed folder of DriftMix's data."));
     CHECK(fs::exists(dir / "System" / "crashed" / "resume.sixteen" / "manifest.cbor"));
 }
 

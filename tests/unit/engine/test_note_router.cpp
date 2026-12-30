@@ -32,24 +32,24 @@ struct Sink final : LiveHitSink
 };
 } // namespace
 
-TEST_CASE("notes.router: pad 5 in PLAY mode starts track 5 at the block's frame 0", "[notes]")
+TEST_CASE("notes.router: pad 4 in PLAY mode starts track 4 at the block's frame 0", "[notes]")
 {
     TestBuffer buf(dc(20000));
     auto r = makeRig();
-    r->src(4).setSample(buf.get());
-    REQUIRE(r->router.pushLive(live(4, 100, 60, 4)));
+    r->src(3).setSample(buf.get());
+    REQUIRE(r->router.pushLive(live(3, 100, 60, 3)));
     const auto active = r->block();
-    CHECK(active == 1u << 4);
-    CHECK(at(*r, 4, 0, 0) > 0.0f); // sounding from frame 0
+    CHECK(active == 1u << 3);
+    CHECK(at(*r, 3, 0, 0) > 0.0f); // sounding from frame 0
     REQUIRE(r->router.blockEvents().size() == 1);
     const auto& e = r->router.blockEvents()[0];
-    CHECK(e.track == 4);
+    CHECK(e.track == 3);
     CHECK(e.frame == 0);
     CHECK(e.kind == NoteKind::On);
     CHECK(e.source == NoteSource::Pad);
     CHECK(e.ducks);
-    CHECK((r->router.duckMask() & (1u << 4)) != 0);
-    CHECK(r->src(4).voice().mainActive());
+    CHECK((r->router.duckMask() & (1u << 3)) != 0);
+    CHECK(r->src(3).voice().mainActive());
 }
 
 TEST_CASE("notes.source: a late stereo retrigger fades across blocks without replaying stale tails", "[notes]")
@@ -300,7 +300,7 @@ TEST_CASE("notes.router: events are applied in frame order (stable), whatever or
     CHECK(r->router.duckFrame(3) == 40);
     // 64 per block, then refused (and counted).
     for (int i = 0; i < NoteRouter::kMaxEvents; ++i)
-        REQUIRE(r->router.push(Rig::event(i & 15, NoteKind::On, 63 - i)));
+        REQUIRE(r->router.push(Rig::event(i % base::kDecks, NoteKind::On, 63 - i)));
     CHECK_FALSE(r->router.push(Rig::event(0, NoteKind::On, 0)));
     CHECK(r->router.dropped() == 1);
     r->block();
@@ -338,12 +338,12 @@ TEST_CASE("notes.router: choke group 1 on tracks 1-3 leaves exactly one sounding
     CHECK(sounding == 1);
     CHECK(r->src(2).voice().mainActive());
     // A track outside the group keeps playing; group "--" chokes nothing.
-    r->src(5).setSample(buf.get());
-    r->router.push(Rig::event(5, NoteKind::On, 0));
+    r->src(3).setSample(buf.get());
+    r->router.push(Rig::event(3, NoteKind::On, 0));
     r->blocks(1);
     r->router.push(Rig::event(1, NoteKind::On, 0));
     r->blocks(4);
-    CHECK(r->src(5).voice().mainActive());
+    CHECK(r->src(3).voice().mainActive());
     CHECK(r->src(1).voice().mainActive());
     CHECK_FALSE(r->src(2).voice().active());
     // Leaving the group removes the track from the mask.
@@ -418,9 +418,9 @@ TEST_CASE("notes.router: a SCALE pad struck for a held step sounds and is not re
     auto r = makeRig();
     Sink sink;
     r->router.setLiveHitSink(&sink);
-    r->router.setSelected(6);
+    r->router.setSelected(1);
     r->router.setPadMode(PadMode::Scale, false, true);
-    r->router.pushLive(live(7, 90, 60, 7));
+    r->router.pushLive(live(3, 90, 60, 3));
     r->router.setPadMode(PadMode::Scale); // the step goes up before the pad sounds
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
@@ -442,9 +442,9 @@ TEST_CASE("notes.router: pad modes route pad hits (PAD-001/004), releases follow
     auto r = makeRig();
     Sink sink;
     r->router.setLiveHitSink(&sink);
-    r->router.setSelected(6);
+    r->router.setSelected(1);
 
-    r->router.setPadMode(PadMode::Track);
+    r->router.setPadMode(PadMode::Play);
     r->router.pushLive(live(2, 100, 60, 2));
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
@@ -463,25 +463,25 @@ TEST_CASE("notes.router: pad modes route pad hits (PAD-001/004), releases follow
     CHECK(r->router.blockEvents().empty()); // MUTE: no sound
 
     r->router.setPadMode(PadMode::Scale);
-    r->param(6, TrackField::ScaleType, 1.0f);      // IONIAN (major) on the selected track
-    r->router.pushLive(live(7, 90, 60, 7)); // pad 8 = degree 7 = the octave
+    r->param(1, TrackField::ScaleType, 1.0f);      // IONIAN (major) on the selected track
+    r->router.pushLive(live(3, 90, 60, 3)); // pad 4 = degree 3 = a fourth
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
-    CHECK(r->router.blockEvents()[0].track == 6);
-    CHECK(r->router.blockEvents()[0].semitones == 12);
+    CHECK(r->router.blockEvents()[0].track == 1);
+    CHECK(r->router.blockEvents()[0].semitones == 5);
     CHECK(sink.hits == 2);
-    CHECK(sink.last.track == 6);
+    CHECK(sink.last.track == 1);
     CHECK(sink.pitched); // a SCALE pad: the recorder keeps its semitones
 
-    // The mode changes while pad 8 is held: its release still goes to track 7 (index 6), with its pitch.
+    // The mode changes while pad 4 is held: its release still goes to track 2 (index 1), with its pitch.
     r->router.setPadMode(PadMode::Play);
-    r->router.pushLive(live(7, 0, 60, 7));
+    r->router.pushLive(live(3, 0, 60, 3));
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
     CHECK(r->router.blockEvents()[0].kind == NoteKind::Off);
-    CHECK(r->router.blockEvents()[0].track == 6);
+    CHECK(r->router.blockEvents()[0].track == 1);
     CHECK(sink.hits == 2); // releases are not live hits
-    r->router.pushLive(live(7, 0, 60, 7)); // a second release (no press held): nothing
+    r->router.pushLive(live(3, 0, 60, 3)); // a second release (no press held): nothing
     r->block();
     CHECK(r->router.blockEvents().empty());
 
@@ -489,7 +489,7 @@ TEST_CASE("notes.router: pad modes route pad hits (PAD-001/004), releases follow
     r->router.pushLive(live(3, 90, 60, 3));
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
-    CHECK(r->router.blockEvents()[0].track == 6); // SLICE plays the selected track (the slice lock picks the slice)
+    CHECK(r->router.blockEvents()[0].track == 1); // SLICE plays the selected track (the slice lock picks the slice)
 
     r->router.setPadMode(PadMode::Play);
     r->router.setShift(true);
@@ -527,26 +527,26 @@ TEST_CASE("notes.router: SCALE pads of a MIDI track play SET SCALE (MIDI) from i
     CHECK(r->router.blockEvents()[0].semitones == 62 + 24 + 3 - 60);
 
     r->param(3, TrackField::Type, 0.0f);            // back to SAMPLE: SET SCALE (Sample) again
-    r->router.pushLive(live(7, 100, 60, 7)); // MAJOR, pad 8 = the octave
+    r->router.pushLive(live(3, 100, 60, 3)); // MAJOR, pad 4 = the fourth
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
-    CHECK(r->router.blockEvents()[0].semitones == 12);
+    CHECK(r->router.blockEvents()[0].semitones == 5);
 }
 
 TEST_CASE("notes.router: SLICE pads are silent on a MIDI or AS-1 track (the manual: no SLICE mode there)",
           "[notes]")
 {
     auto r = makeRig();
-    r->router.setSelected(5);
+    r->router.setSelected(2);
     r->router.setPadMode(PadMode::Slice);
     for (const float type : {2.0f, 3.0f}) // MIDI, AS-1
     {
-        r->param(5, TrackField::Type, type);
+        r->param(2, TrackField::Type, type);
         r->router.pushLive(live(1, 100, 60, 1));
         r->block();
         CHECK(r->router.blockEvents().empty());
     }
-    r->param(5, TrackField::Type, 0.0f); // a Sample track plays its slices
+    r->param(2, TrackField::Type, 0.0f); // a Sample track plays its slices
     r->router.pushLive(live(1, 100, 60, 1));
     r->block();
     CHECK(r->router.blockEvents().size() == 1);
@@ -557,17 +557,17 @@ TEST_CASE("notes.router: MIDI notes (pad -1) play their track; note offset and n
     auto r = makeRig();
     Sink sink;
     r->router.setLiveHitSink(&sink);
-    r->router.pushLive(live(9, 80, 67, -1));
+    r->router.pushLive(live(2, 80, 67, -1));
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
     const auto e = r->router.blockEvents()[0];
-    CHECK(e.track == 9);
+    CHECK(e.track == 2);
     CHECK(e.source == NoteSource::Midi);
     CHECK(e.semitones == 7);
     CHECK(e.velocity == 80);
     CHECK(sink.hits == 1);
     CHECK(sink.pitched); // a MIDI note: the recorder keeps its semitones
-    r->router.pushLive(live(9, 0, 67, -1));
+    r->router.pushLive(live(2, 0, 67, -1));
     r->block();
     REQUIRE(r->router.blockEvents().size() == 1);
     CHECK(r->router.blockEvents()[0].kind == NoteKind::Off);
@@ -580,8 +580,8 @@ TEST_CASE("notes.router: muted tracks do not duck; mixer locks are applied per t
     sp.mute = true;
     r->mixer.setStrip(0, 3, sp, 0);
     r->router.push(Rig::event(3, NoteKind::On, 0));
-    r->router.push(Rig::event(4, NoteKind::On, 0));
-    r->router.push(Rig::event(4, NoteKind::LockOnly, 1));
+    r->router.push(Rig::event(2, NoteKind::On, 0));
+    r->router.push(Rig::event(2, NoteKind::LockOnly, 1));
     r->block();
     const auto ev = r->router.blockEvents();
     REQUIRE(ev.size() == 3);

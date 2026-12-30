@@ -488,7 +488,7 @@ TEST_CASE("plugin page: keeps its instrument: another kind of track's selection 
           "[snapshot][plugin]")
 {
     PageFixture fx;
-    fx.values.set("track.type", fx.shell->state().trackScope(5), 4); // track 5: another PLUGIN track
+    fx.values.set("track.type", fx.shell->state().trackScope(4), 4); // track 4: another PLUGIN track
     REQUIRE(fx.shell->open("track.plugin"));
     fx.settle();
     REQUIRE(fx.shell->state().selectedTrack == 1);
@@ -504,8 +504,8 @@ TEST_CASE("plugin page: keeps its instrument: another kind of track's selection 
     CHECK(fx.column(0).spec->label == "Cutoff");
 
     // Another PLUGIN track's pad moves the page to that instrument.
-    fx.send(hal::Control::Pad5, Kind::Press);
-    CHECK(fx.shell->state().selectedTrack == 5);
+    fx.send(hal::Control::Pad4, Kind::Press);
+    CHECK(fx.shell->state().selectedTrack == 4);
     CHECK(fx.shell->current().id == "track.plugin");
 
     // Left: pads select as before.
@@ -1097,16 +1097,16 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
 
     // Live: as any PLUGIN track.
     CHECK(ink("PRESETS") == palette.text1);
-    CHECK(ink("SEQUENCE") == palette.text1);
+    CHECK(ink("MIDI SEQUENCER") == palette.text1);
     CHECK(ink("MIDI FX1") == palette.text2);
     CHECK(ink("PLUGIN : ") == palette.text1);
     CHECK(ink("Bass Station") == palette.text1);
     CHECK(ink("NOTE") == palette.text1);
-    CHECK(tabs().contains("SEQUENCE"));
+    CHECK(tabs().contains("MIDI SEQUENCER"));
 
     clip.state = State::Frozen;
     fx.settle();
-    for (const auto* text : {"PRESETS", "SELECT PLUGIN", "SET SCALE", "NOTE", "SEQUENCE", "MIDI FX1", "MIDI FX3", "FROZEN : "})
+    for (const auto* text : {"PRESETS", "SELECT PLUGIN", "SET SCALE", "NOTE", "MIDI SEQUENCER", "MIDI FX1", "MIDI FX3", "FROZEN : "})
     {
         INFO(text);
         CHECK(ink(text) == palette.text3);
@@ -1121,7 +1121,7 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     CHECK(fx.shell->strip().model().tab == "TRACK MENU");
     {
         const auto seen = tabs();
-        for (const auto* tab : {"PRESETS", "SELECT PLUGIN", "SET SCALE", "Main", "NOTE", "SEQUENCE", "GENERATE"})
+        for (const auto* tab : {"PRESETS", "SELECT PLUGIN", "SET SCALE", "Main", "NOTE", "MIDI SEQUENCER", "GENERATE"})
         {
             INFO(tab);
             CHECK_FALSE(seen.contains(tab));
@@ -1196,7 +1196,7 @@ TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, 
     clip.state = State::Ready;
     fx.settle();
     CHECK(ink("PRESETS") == palette.text1);
-    CHECK(ink("SEQUENCE") == palette.text1);
+    CHECK(ink("MIDI SEQUENCER") == palette.text1);
     CHECK(ink("MIDI FX1") == palette.text2);
     CHECK(ink("PLUGIN : ") == palette.text1);
     CHECK(ink("Bass Station") == palette.text1);

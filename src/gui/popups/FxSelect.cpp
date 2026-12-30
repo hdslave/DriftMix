@@ -381,13 +381,13 @@ std::unique_ptr<PopupWidget> makeDuckerSource(const PopupSpec& spec, ScreenHost&
     req.title = spec.title;
     req.current = static_cast<int>(std::lround(h.values().get(spec.id, scope)));
     // ListItem holds string views. Keep the displayed names through project edits and the popup's closing fade.
-    auto names = std::make_shared<std::array<std::string, base::kTracks>>();
-    for (int i = 0; i < base::kTracks; ++i)
+    auto names = std::make_shared<std::array<std::string, base::kDecks>>();
+    for (int i = 0; i < base::kDecks; ++i)
     {
         const int track = i + 1;
         const auto& summary = h.state().tracks[static_cast<std::size_t>(i)];
         auto& name = (*names)[static_cast<std::size_t>(i)];
-        name = summary.name.empty() ? "TRACK " + std::to_string(track) : std::string(summary.name);
+        name = summary.name.empty() ? "DECK " + std::to_string(track) : std::string(summary.name);
         req.items.push_back({name, {}, {}, i});
         req.chips.push_back({track, screens::padColour(h, track), !summary.hasContent, summary.muted});
     }

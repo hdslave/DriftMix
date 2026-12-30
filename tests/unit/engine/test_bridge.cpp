@@ -69,8 +69,9 @@ TEST_CASE("bridge.param: dispatch to the stages", "[engine][bridge]")
     CHECK(e->mixer().strip(2, 3).volume == 77);
     CHECK(applyParam(*e, ParamId::TrackPan, trackScope(2, 3), -100.0f));
     CHECK(e->mixer().strip(2, 3).pan == -64);
-    CHECK(applyParam(*e, ParamId::TrackChoke, trackScope(0, 5), 3.0f));
-    CHECK(e->router().settings(0, 5).chokeGroup == 3);
+    CHECK_FALSE(applyParam(*e, ParamId::TrackChoke, trackScope(0, base::kDecks), 3.0f));
+    CHECK(applyParam(*e, ParamId::TrackChoke, trackScope(0, 2), 3.0f));
+    CHECK(e->router().settings(0, 2).chokeGroup == 3);
     CHECK(applyParam(*e, ParamId::EnvVelocity, trackScope(0, 1), 40.0f));
     CHECK(e->envelope(0, 1).velocity == 40);
     CHECK(e->sources().envelopes().params(1).velocity == 40); // scene 1 is current
@@ -79,30 +80,30 @@ TEST_CASE("bridge.param: dispatch to the stages", "[engine][bridge]")
     CHECK(e->sources().envelopes().params(1).velocity == 40); // scene 5 is not
     CHECK(applyParam(*e, ParamId::PlaybackPitch, trackScope(0, 2), 3.5f));
     CHECK(e->playback(0, 2).pitchCents == 350.0f);
-    CHECK(applyParam(*e, ParamId::LfoDepth, trackScope(1, 6), 99.0f));
-    CHECK(e->lfos().params(1, 6).depth == 99);
-    CHECK(applyParam(*e, ParamId::SeqRetriggerCount, trackScope(1, 6), 4.0f));
-    CHECK(applyParam(*e, ParamId::SeqRetriggerSpeed, trackScope(1, 6), 3.0f));
-    CHECK(e->perf().trackRetrig(1, 6).count == 4);
-    CHECK(e->perf().trackRetrig(1, 6).speedIndex == 3);
-    CHECK(e->sequencer().trackProbability(1, 6) == 100);
-    CHECK(applyParam(*e, ParamId::SeqCondition, trackScope(1, 6), 4));
-    CHECK(applyParam(*e, ParamId::EnvelopeModAttack, trackScope(1, 6), 38));
-    CHECK(applyParam(*e, ParamId::EnvelopeModHold, trackScope(1, 6), 21));
-    CHECK(e->lfos().params(1, 6).envelopeAttack == 38);
-    CHECK(e->lfos().params(1, 6).envelopeHold == 21);
-    CHECK(applyParam(*e, ParamId::SeqProbability, trackScope(1, 6), 35.4f));
-    CHECK(e->sequencer().trackProbability(1, 6) == 35);
-    CHECK(applyParam(*e, ParamId::SeqProbability, trackScope(1, 6), 140.0f)); // clamped to always
-    CHECK(e->sequencer().trackProbability(1, 6) == 100);
+    CHECK(applyParam(*e, ParamId::LfoDepth, trackScope(1, 3), 99.0f));
+    CHECK(e->lfos().params(1, 3).depth == 99);
+    CHECK(applyParam(*e, ParamId::SeqRetriggerCount, trackScope(1, 3), 4.0f));
+    CHECK(applyParam(*e, ParamId::SeqRetriggerSpeed, trackScope(1, 3), 3.0f));
+    CHECK(e->perf().trackRetrig(1, 3).count == 4);
+    CHECK(e->perf().trackRetrig(1, 3).speedIndex == 3);
+    CHECK(e->sequencer().trackProbability(1, 3) == 100);
+    CHECK(applyParam(*e, ParamId::SeqCondition, trackScope(1, 3), 4));
+    CHECK(applyParam(*e, ParamId::EnvelopeModAttack, trackScope(1, 3), 38));
+    CHECK(applyParam(*e, ParamId::EnvelopeModHold, trackScope(1, 3), 21));
+    CHECK(e->lfos().params(1, 3).envelopeAttack == 38);
+    CHECK(e->lfos().params(1, 3).envelopeHold == 21);
+    CHECK(applyParam(*e, ParamId::SeqProbability, trackScope(1, 3), 35.4f));
+    CHECK(e->sequencer().trackProbability(1, 3) == 35);
+    CHECK(applyParam(*e, ParamId::SeqProbability, trackScope(1, 3), 140.0f)); // clamped to always
+    CHECK(e->sequencer().trackProbability(1, 3) == 100);
     CHECK(applyParam(*e, ParamId::SceneBpm, base::Scope::ofScene(base::SceneIndex {7}), 140.0f));
     CHECK(e->switcher().sceneBpm(7) == 140.0f);
     CHECK(applyParam(*e, ParamId::ProjectSwing, base::Scope::project(), 60.0f));
     CHECK(e->sequencer().swing() == Catch::Approx(0.2)); // the unit's 60 %: 60 / 300 of a step
-    CHECK(applyParam(*e, ParamId::TrackThruBypass, trackScope(0, 4), 1.0f));
-    CHECK(e->outputs().thruBypassMask() == (1u << 4));
-    CHECK(engine::bridge::applyLfoDestination(*e, trackScope(1, 6), static_cast<int>(ParamId::TrackPan)));
-    CHECK(e->lfos().params(1, 6).destination == ParamId::TrackPan);
+    CHECK(applyParam(*e, ParamId::TrackThruBypass, trackScope(0, 1), 1.0f));
+    CHECK(e->outputs().thruBypassMask() == (1u << 1));
+    CHECK(engine::bridge::applyLfoDestination(*e, trackScope(1, 3), static_cast<int>(ParamId::TrackPan)));
+    CHECK(e->lfos().params(1, 3).destination == ParamId::TrackPan);
 
     // Wrong scope, or no engine effect.
     CHECK_FALSE(applyParam(*e, ParamId::TrackVolume, base::Scope::project(), 1.0f));
@@ -524,16 +525,16 @@ TEST_CASE("bridge.notes: the UI feed publishes each track's hit counter", "[engi
     runBlocks(*e, 8);
     const auto before = e->uiFeed().trackHits;
     engine::notes::LiveNote n;
-    n.pad = 5;
-    n.track = 5;
+    n.pad = 3;
+    n.track = 3;
     n.velocity = 100;
     REQUIRE(b.postNote(n));
     runBlocks(*e, 8);
     const auto after = e->uiFeed().trackHits;
-    CHECK(after[5] == e->router().hits(5));
-    CHECK(after[5] != before[5]);
+    CHECK(after[3] == e->router().hits(3));
+    CHECK(after[3] != before[3]);
     for (int t = 0; t < base::kTracks; ++t)
-        if (t != 5)
+        if (t != 3)
             CHECK(after[static_cast<std::size_t>(t)] == before[static_cast<std::size_t>(t)]);
 }
 
@@ -566,8 +567,8 @@ TEST_CASE("bridge: 2000 MODE switches every SAMPLE track to linear interpolation
 TEST_CASE("bridge.param: BEAT and MORPH TO reach the last kit seed", "[engine][generative][beat]")
 {
     auto e = makeEngine();
-    const auto scope = trackScope(1, 6);
-    const auto& g = e->sequencer().generative(1, 6);
+    const auto scope = trackScope(1, 3);
+    const auto& g = e->sequencer().generative(1, 3);
     REQUIRE(engine::bridge::applyParam(*e, ParamId::SeqGenOn, scope, 1.0f));
     for (const auto& [value, beat] :
          {std::pair{5.0f, 5}, std::pair{6.0f, 6}, std::pair{37.0f, 37}, std::pair{90.0f, 37}})
@@ -582,7 +583,7 @@ TEST_CASE("bridge.param: BEAT and MORPH TO reach the last kit seed", "[engine][g
 TEST_CASE("bridge.param: GROOVE bypasses and restores a track's patch", "[engine][generative][groove]")
 {
     auto e = makeEngine();
-    const auto scope = trackScope(1, 6);
+    const auto scope = trackScope(1, 3);
     EngineBridge bridge(*e);
     REQUIRE(bridge.setParam(ParamId::SeqGenOn, scope, 1));
     REQUIRE(bridge.setParam(ParamId::SeqGenWoggle, scope, 45));
@@ -590,12 +591,12 @@ TEST_CASE("bridge.param: GROOVE bypasses and restores a track's patch", "[engine
     REQUIRE(bridge.setParam(ParamId::SeqGenGroove, scope, 1));
     REQUIRE(bridge.setParam(ParamId::SeqGenRoll, scope, 75));
     runBlocks(*e, 1);
-    const auto& g = e->sequencer().generative(1, 6);
+    const auto& g = e->sequencer().generative(1, 3);
     REQUIRE(g.groove);
     CHECK(g.roll == 75);
     CHECK((g.dest & engine::seq::kGenToVel) == 0);
     CHECK(engine::seq::timesOffGrid(g));
-    CHECK_FALSE(e->sequencer().generative(0, 6).groove);
+    CHECK_FALSE(e->sequencer().generative(0, 3).groove);
     REQUIRE(bridge.setParam(ParamId::SeqGenGroove, scope, 0));
     runBlocks(*e, 1);
     CHECK((g.dest & engine::seq::kGenToVel) == 0);

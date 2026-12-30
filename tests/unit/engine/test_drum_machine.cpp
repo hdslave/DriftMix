@@ -23,7 +23,7 @@ using engine::notes::NoteKind;
 
 namespace
 {
-constexpr int kTrack = 11; // the kit's track, away from the player's own tracks 0–7
+constexpr int kTrack = base::kDecks - 1; // a playable channel on the single-instrument player
 constexpr int kDrumCount = drums::kDrums;
 constexpr drums::Kit kNotes{true, 0, {36, 38, 39, 42, 46, 70, 63, 45}};
 
@@ -56,6 +56,7 @@ struct Player : seqtest::Rig
     int crowd = 0;              // other tracks' events in each block
 
     explicit Player(bool machine)
+        : Rig(machine ? engine::notes::NoteRouter::Lanes::Mixer : engine::notes::NoteRouter::Lanes::DrumParts)
     {
         rolls.prepare(clock.sampleRate);
         rolls.setSequencer(&seq);
@@ -256,6 +257,17 @@ model::Pattern empty(int length = 16)
 }
 } // namespace
 
+TEST_CASE("Drum parts above four are internal to the kit and cannot play spare mixer slots", "[driftmix][drums]")
+{
+    seqtest::Rig r;
+    for (int t = 0; t < base::kTracks; ++t)
+        REQUIRE(r.router.push({.track = static_cast<std::uint8_t>(t), .velocity = 100}));
+    const auto hits = r.router.pendingEvents();
+    REQUIRE(hits.size() == base::kDecks);
+    for (std::size_t i = 0; i < hits.size(); ++i)
+        CHECK(hits[i].track == i);
+}
+
 TEST_CASE("DRUM MACHINE plays every KIT STYLE as eight tracks do", "[generative][drums]")
 {
     for (int style = 0; style < static_cast<int>(kGenStyles.size()); ++style)
@@ -396,7 +408,10 @@ TEST_CASE("DRUM MACHINE keeps to the kit through edits, gestures, switches and s
                             own.cells[static_cast<std::size_t>(t)] = {};
                     for (int step = 0; strokesOf && step < own.length; ++step)
                         write(own, step, drums >> step % 24, p.kits != nullptr);
-                    p.setPattern(s, i, own);
+                    if (p.kits)
+                        p.setPattern(s, i, own);
+                    else
+                        p.setPartPattern(s, i, own, kDrumCount);
                 });
         };
         for (const int s : {0, 1})
@@ -589,7 +604,7 @@ TEST_CASE("DRUM MACHINE works nothing out again for an edit it does not play", "
     DrumMachine::Kits kits{};
     kits[0][kTrack] = kNotes;
     DrumMachine player(r.clock.sampleRate);
-    engine::notes::NoteRouter scratch;
+    engine::notes::NoteRouter scratch(engine::notes::NoteRouter::Lanes::DrumParts);
     scratch.prepare();
     r.clock.play();
     bool join = true;

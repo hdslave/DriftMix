@@ -157,6 +157,7 @@ TEST_CASE("browse: SHIFT + turn goes from folder to folder past the files betwee
     };
     const auto open = [&]
     {
+        rig.view.sample = true;
         rig.view.rows = rig.rows;
         rig.view.info = rig.info;
         rig.view.focusRow = 0;
@@ -285,6 +286,7 @@ TEST_CASE("browse: opened for a plug-in it hands the file over, says what it can
     CHECK(count("browse.load") == 0);
     CHECK(drawn("Only WAV files load here"));
     CHECK_FALSE(drawn("LOAD TO"));
+    r.view.sample = true;
     REQUIRE(r.shell->open("track.browse"));
     r.settle();
     CHECK(count("browse.pick") == 2); // the choice ended

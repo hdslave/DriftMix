@@ -1,6 +1,4 @@
-// CREATE NEW and the selected track: a new project starts on track 1 (bug report: "when creating a new project on
-// drift 0.6, it defaults to track 11 instead of 1"). The name dialog's CREATE button sits over HOME's track 11 tile.
-// What CREATE NEW, OPEN and IMPORT SCENE ask or refuse when takes are unsaved or on their way.
+// Guard against the dismissing touch reaching HOME after project creation.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
@@ -142,22 +140,10 @@ void turn(snapshot::ShellFixture& fx, std::int16_t detents)
 }
 } // namespace
 
-TEST_CASE("new project: the CREATE button is over HOME's track 11 tile", "[snapshot][newproject]")
-{
-    namespace L = gui::layout;
-    const auto create = L::dialogButton(1);
-    const float cx = create.x + create.w / 2, cy = create.y + create.h / 2;
-    const auto tile = L::trackTile(11);
-    CHECK(cx >= tile.x);
-    CHECK(cx < tile.x + tile.w);
-    CHECK(cy >= tile.y);
-    CHECK(cy < tile.y + tile.h);
-}
-
 TEST_CASE("new project: CREATE NEW starts on track 1", "[snapshot][newproject]")
 {
     for (const bool release : {false, true})
-        for (const int before : {1, 5, 11, 16})
+        for (const int before : {1, 2, 3, 4})
         {
             INFO("ON RELEASE " << release << ", track " << before << " selected before");
             snapshot::ShellFixture fx;
@@ -170,7 +156,9 @@ TEST_CASE("new project: CREATE NEW starts on track 1", "[snapshot][newproject]")
             REQUIRE(fx.shell->state().selectedTrack == before);
             REQUIRE(fx.shell->open("project"));
             fx.settle();
-            push(fx); // CREATE NEW (the first row)
+            turn(fx, -10);
+            turn(fx, 1); // NEW PROJECT
+            push(fx);
             fx.settle();
             REQUIRE(fx.shell->popupDepth() == 1);
             const auto create = gui::layout::dialogButton(1);
@@ -191,10 +179,12 @@ TEST_CASE("new project: CREATE NEW over unsaved changes starts on track 1 too", 
     source.unsaved = true;
     scr::ProjectView view{&source};
     fx.views["project"] = &view;
-    fx.shell->selectTrack(11);
+    fx.shell->selectTrack(4);
     REQUIRE(fx.shell->open("project"));
     fx.settle();
-    push(fx); // CREATE NEW: the caution first
+    turn(fx, -10);
+    turn(fx, 1); // NEW PROJECT
+    push(fx);
     fx.settle();
     push(fx); // OK
     fx.settle();
@@ -213,16 +203,18 @@ TEST_CASE("new project: a CREATE NEW that fails keeps the selected track", "[sna
     source.refuse = true;
     scr::ProjectView view{&source};
     fx.views["project"] = &view;
-    fx.shell->selectTrack(7);
+    fx.shell->selectTrack(3);
     REQUIRE(fx.shell->open("project"));
     fx.settle();
-    push(fx); // CREATE NEW
+    turn(fx, -10);
+    turn(fx, 1); // NEW PROJECT
+    push(fx);
     fx.settle();
     push(fx); // CREATE
     fx.settle();
     CHECK(source.created == 0);
     CHECK(fx.shell->current().id == "project");
-    CHECK(fx.shell->state().selectedTrack == 7);
+    CHECK(fx.shell->state().selectedTrack == 3);
 }
 
 namespace
@@ -263,7 +255,9 @@ TEST_CASE("CREATE NEW and OPEN say once what is lost, and that unsaved recording
 
     REQUIRE(fx.shell->open("project"));
     fx.settle();
-    push(fx); // CREATE NEW: the question only with unsaved changes, else the name dialog
+    turn(fx, -10);
+    turn(fx, 1); // NEW PROJECT
+    push(fx);
     fx.settle();
     CHECK(shows(fx, "Create a new project?") == changed);
     CHECK(shows(fx, kLost) == changed);
@@ -290,7 +284,9 @@ TEST_CASE("A take on its way refuses CREATE NEW, OPEN and IMPORT SCENE before th
     };
     REQUIRE(fx.shell->open("project"));
     fx.settle();
-    push(fx); // CREATE NEW
+    turn(fx, -10);
+    turn(fx, 1); // NEW PROJECT
+    push(fx);
     refused();
     push(fx); // OK
     fx.settle();
@@ -337,10 +333,12 @@ TEST_CASE("new project: a second tap on CREATE before HOME is drawn does not sel
     FakeSource source;
     scr::ProjectView view{&source};
     fx.views["project"] = &view;
-    fx.shell->selectTrack(5);
+    fx.shell->selectTrack(2);
     REQUIRE(fx.shell->open("project"));
     fx.settle();
-    push(fx); // CREATE NEW
+    turn(fx, -10);
+    turn(fx, 1); // NEW PROJECT
+    push(fx);
     fx.settle();
     const auto create = gui::layout::dialogButton(1);
     const float cx = create.x + create.w / 2, cy = create.y + create.h / 2;
@@ -353,23 +351,20 @@ TEST_CASE("new project: a second tap on CREATE before HOME is drawn does not sel
     CHECK(fx.shell->state().selectedTrack == 1);
     CHECK(fx.shell->popupDepth() == 0); // not TRACK MENU either
     fx.settle();
-    // Once HOME is on screen, a tap there selects as before.
-    touch(fx, cx, cy, gui::touch::kDown);
-    touch(fx, cx, cy, gui::touch::kUp);
-    CHECK(fx.shell->state().selectedTrack == 11);
+
 }
 
 // The guard is only for a popup that closed on the touch: on a screen the finger sees, taps act at once.
-TEST_CASE("new project: HOME's tiles still select on consecutive taps", "[snapshot][newproject]")
+TEST_CASE("new project: HOME's strips still select on consecutive taps", "[snapshot][newproject]")
 {
     snapshot::ShellFixture fx;
-    const auto t3 = gui::layout::trackTile(3), t9 = gui::layout::trackTile(9);
-    touch(fx, t3.x + t3.w / 2, t3.y + t3.h / 2, gui::touch::kDown);
-    touch(fx, t3.x + t3.w / 2, t3.y + t3.h / 2, gui::touch::kUp);
-    CHECK(fx.shell->state().selectedTrack == 3);
-    touch(fx, t9.x + t9.w / 2, t9.y + t9.h / 2, gui::touch::kDown);
-    touch(fx, t9.x + t9.w / 2, t9.y + t9.h / 2, gui::touch::kUp);
-    CHECK(fx.shell->state().selectedTrack == 9);
+    for (const int t : {3, 2})
+    {
+        const float x = t == 3 ? 700.0f : 375.0f;
+        touch(fx, x, 380, gui::touch::kDown);
+        touch(fx, x, 380, gui::touch::kUp);
+        CHECK(fx.shell->state().selectedTrack == t);
+    }
 }
 
 TEST_CASE("Project table keeps unavailable scene counts last and reverses time", "[file-workflows]")
@@ -426,10 +421,14 @@ TEST_CASE("Project table sorts in place, scrolls without opening and keeps the s
     fx.settle();
     CHECK_FALSE(fx.shell->topPopup());
     CHECK(shows("Set 12"));
-    touch(fx, 380, 270, gui::touch::kDown);
-    touch(fx, 380, 112, gui::touch::kDrag);
-    touch(fx, 380, 112, gui::touch::kUp);
-    fx.settle();
+    // Seven rows to the end of the list, using two swipes inside the panel.
+    for (int i = 0; i < 2; ++i)
+    {
+        touch(fx, 380, 570, gui::touch::kDown);
+        touch(fx, 380, 270, gui::touch::kDrag);
+        touch(fx, 380, 270, gui::touch::kUp);
+        fx.settle();
+    }
     CHECK_FALSE(fx.shell->topPopup());
     CHECK(shows("Set 1"));
     tap(180, 224); // A-Z, follow Set 12 down to the end
@@ -461,7 +460,7 @@ TEST_CASE("Project table sorts in place, scrolls without opening and keeps the s
     CHECK(shows("OPEN"));
 }
 
-TEST_CASE("OPEN PROJECT: SHIFT + turn goes through the projects eight at a time", "[file-workflows][fast-scroll]")
+TEST_CASE("OPEN PROJECT: SHIFT + turn goes through the projects five at a time", "[file-workflows][fast-scroll]")
 {
     snapshot::ShellFixture fx;
     FakeSource source;
@@ -495,13 +494,13 @@ TEST_CASE("OPEN PROJECT: SHIFT + turn goes through the projects eight at a time"
     turn(fx, -1);
     fx.shell->state().shift = true;
     turn(fx, 1);
-    CHECK(focused() == nth(8));
+    CHECK(focused() == nth(5));
     turn(fx, 2);
-    CHECK(focused() == nth(24));
-    turn(fx, 1); // the end, no wrap
+    CHECK(focused() == nth(15));
+    turn(fx, 3); // the end, no wrap
     CHECK(focused() == nth(29));
     turn(fx, -1);
-    CHECK(focused() == nth(21));
+    CHECK(focused() == nth(24));
     turn(fx, -5);
     CHECK(focused() == nth(0));
 }
@@ -517,8 +516,8 @@ TEST_CASE("First SAVE can go straight to a USB stick by touch", "[file-workflows
     fx.settle();
     for (int i = 0; i < 2 && ! fx.shell->topPopup(); ++i)
     {
-        touch(fx, 250, 306, gui::touch::kDown);
-        touch(fx, 250, 306, gui::touch::kUp);
+        touch(fx, 250, 352, gui::touch::kDown);
+        touch(fx, 250, 352, gui::touch::kUp);
         fx.settle();
     }
     REQUIRE(fx.shell->topPopup());
@@ -529,8 +528,8 @@ TEST_CASE("First SAVE can go straight to a USB stick by touch", "[file-workflows
     fx.settle();
     CHECK(source.destination == scr::SaveTarget::SaveTo);
     CHECK(source.written == "Outside");
-    touch(fx, 250, 218, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
-    touch(fx, 250, 218, gui::touch::kUp);
+    touch(fx, 850, 250, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
+    touch(fx, 850, 250, gui::touch::kUp);
 }
 
 TEST_CASE("Without SAVE TO's stick, SAVE and CREATE NEW say so and offer INTERNAL", "[file-workflows][save-to]")
@@ -546,11 +545,11 @@ TEST_CASE("Without SAVE TO's stick, SAVE and CREATE NEW say so and offer INTERNA
     fx.views["project"] = &view;
     REQUIRE(fx.shell->open("project"));
     fx.settle();
-    const float row = saving ? 306.0f : 218.0f;
+    const float row = saving ? 352.0f : 250.0f;
     for (int i = 0; i < 2 && ! fx.shell->topPopup(); ++i)
     {
-        touch(fx, 250, row, gui::touch::kDown);
-        touch(fx, 250, row, gui::touch::kUp);
+        touch(fx, saving ? 250.0f : 850.0f, row, gui::touch::kDown);
+        touch(fx, saving ? 250.0f : 850.0f, row, gui::touch::kUp);
         fx.settle();
     }
     REQUIRE(fx.shell->topPopup());
@@ -569,8 +568,8 @@ TEST_CASE("Without SAVE TO's stick, SAVE and CREATE NEW say so and offer INTERNA
     CHECK(source.written.empty() == ! (agree && saving));
     if (fx.shell->current().id == "project")
     {
-        touch(fx, 250, 218, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
-        touch(fx, 250, 218, gui::touch::kUp);
+        touch(fx, 850, 250, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
+        touch(fx, 850, 250, gui::touch::kUp);
         fx.shell->home();
     }
 }
@@ -690,10 +689,10 @@ TEST_CASE("DELETE PROJECT: two SHIFT clicks select the same project together or 
                 return std::string(fx.dl.textOf(cmd));
         return std::string();
     };
-    source.current = "/Set 09"; // the first page skips the open project and lands on Set 10
-    CHECK(target(1, false) == "Move Set 18 to the Trash?");
-    CHECK(target(1, true) == "Move Set 18 to the Trash?");
-    source.current = "/Set 22"; // backwards from Set 30, the first page lands on Set 21
-    CHECK(target(-1, false) == "Move Set 13 to the Trash?");
-    CHECK(target(-1, true) == "Move Set 13 to the Trash?");
+    source.current = "/Set 06"; // the first page skips the open project and lands on Set 07
+    CHECK(target(1, false) == "Move Set 12 to the Trash?");
+    CHECK(target(1, true) == "Move Set 12 to the Trash?");
+    source.current = "/Set 25"; // backwards from Set 30, the first page lands on Set 24
+    CHECK(target(-1, false) == "Move Set 19 to the Trash?");
+    CHECK(target(-1, true) == "Move Set 19 to the Trash?");
 }

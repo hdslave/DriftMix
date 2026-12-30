@@ -174,11 +174,18 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
             CHECK(screen.pixel(left + 190, y) != background);
             CHECK(screen.pixel(left + 191, y) == background);
         }
-        // The waveform, meters and EQ share a background right up to the first key row.
+        // Only the horizontal divider separates the BPM readout from the EQ.
         const auto bg = screen.pixel(left + 61, 195);
-        for (int x : {58, 60, 100, 160, 187})
-            CHECK(screen.pixel(left + x, 193) == bg);
-        for (int y : {194, 202, 214, 221})
+        const auto divider = screen.pixel(left + 100, 193);
+        CHECK(divider != bg);
+        for (int x : {59, 100, 160, 187})
+        {
+            CHECK(screen.pixel(left + x, 191) == bg);
+            CHECK(screen.pixel(left + x, 192) != bg);
+            CHECK(screen.pixel(left + x, 193) == divider);
+            CHECK(screen.pixel(left + x, 194) == bg);
+        }
+        for (int y : {192, 193, 194, 202, 214, 221})
             CHECK(screen.pixel(left + 58, y) == bg);
         // Both rows divide the 132-pixel lane equally, without a dot at the crossing.
         const auto rule = screen.pixel(left + 100, 285);
@@ -329,8 +336,14 @@ TEST_CASE("app: correct a bar starting on beat three without moving any song", "
     auto data = store->read(id);
     REQUIRE(data);
     REQUIRE(data->analysed);
-    rig.project({});
-    rig.run(10);
+    // Rig::project copies the current song assignments. Start empty so a background
+    // reload cannot publish the previous grid while the fixture replaces the stored one.
+    const auto emptyProject = [&] {
+        rig.bus.replaceProject(model::newProject());
+        REQUIRE(rig.wait([&] { return rig.status(0).load == Load::Empty && rig.status(1).load == Load::Empty; }));
+        rig.samples.workers().drain();
+    };
+    emptyProject();
     data->grid = detected;
     REQUIRE(store->write(id, *data, nullptr, store->turn()));
     auto load = [&](int i) {
@@ -349,8 +362,7 @@ TEST_CASE("app: correct a bar starting on beat three without moving any song", "
     CHECK(rig.status(1).grid == marked);
     rig.run(70);
     rig.samples.workers().drain();
-    rig.project({});
-    rig.run(10);
+    emptyProject();
     load(2);
     CHECK(rig.status(2).grid == marked);
     REQUIRE(rig.decks->markBeatOne(0, 2, true));
@@ -3859,11 +3871,18 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     for (int i = 0; i < 6; ++i)
         draw();
     REQUIRE(host->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-art-player.ppm"));
+
+    // Playback advances while we wait for artwork. Park the paused deck where all six loops fit.
+    constexpr int cue = 4 * periods[2];
+    rig.decks->seek(0, 2, cue);
+    REQUIRE(rig.wait([&] { return ! rig.status(2).waiting && rig.status(2).position == cue; }));
     for (int i = 0; i < 6; ++i)
     {
         tap(92 + 159.0f * static_cast<float>(i), 606);
         const auto loop = rig.status(2).loop;
         REQUIRE(loop.active);
+        CHECK(loop.error == base::LoopError::None);
+        CHECK(loop.in == cue);
         CHECK(loop.out - loop.in == (periods[2] << i));
     }
     shell.back();
@@ -4340,16 +4359,23 @@ TEST_CASE("DriftMix browser analysis yields to four playing decks and retries af
     auto& cards = rig.samples.songCards();
     auto& scheduler = rig.samples.scheduler();
     const auto index = cards.index();
-    REQUIRE(rig.wait([&] { return ! index->held(); }));
-    // Apply pressure during decode. No interrupted result may become a cached miss.
+    // A stream refill can preempt the read after the initial hold check. Resume an
+    // interrupted scan until we actually exercise the audio-load threshold mid-decode.
     int chunks = 0;
-    const auto partial = index->read(file, true, [&] {
-        if (++chunks == 15)
-            scheduler.observeAudioStats(0.85f, 0);
-        return false;
-    });
-    CHECK_FALSE(partial.complete());
-    CHECK(chunks >= 15);
+    const auto injectPressure = [&] {
+        if (index->held())
+            return false;
+        chunks = 0;
+        const auto partial = index->read(file, true, [&] {
+            if (++chunks == 15)
+                scheduler.observeAudioStats(0.85f, 0);
+            return false;
+        });
+        REQUIRE_FALSE(partial.complete());
+        REQUIRE_FALSE(partial.checked);
+        return chunks >= 15;
+    };
+    REQUIRE(rig.wait(injectPressure));
     CHECK(chunks < 20);
     CHECK(index->held());
 
@@ -4367,7 +4393,13 @@ TEST_CASE("DriftMix browser analysis yields to four playing decks and retries af
     CHECK(published == 0);
     for (int i = 0; i < 120; ++i)
         scheduler.observeAudioStats(0.1f, 1);
-    CHECK_FALSE(index->held());
+    REQUIRE(scheduler.audioLoad() < services::library::AnalysisLoad::kBusy);
+    // Audio load has recovered. The stream worker publishes its own pressure
+    // independently, and can still be filling one of the four decks.
+    using Stream = services::library::AnalysisLoad::Stream;
+    for (int i = 0; i < 1000 && scheduler.analysisLoad()->stream.load() == Stream::Urgent; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE_FALSE(index->held());
     CHECK_FALSE(index->read(file, false).complete());
     scheduler.analysisLoad()->preview.store(true);
     cards.frame(rig.samples.workers(), 0);

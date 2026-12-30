@@ -885,51 +885,54 @@ TEST_CASE("SLICE cuts page: zoomed in, a grip at the plot's end brings more in o
 TEST_CASE("SLICE copy page: one tap copies to an empty pad; a pad with a sample is asked about", "[slice-screen]")
 {
     Screen s("slice-screen-copy");
-    s.track(4).type = model::TrackType::Midi;
-    s.track(5).playback.sample = "plain";
-    s.track(9).type = model::TrackType::Deck;
+    s.track(1).type = model::TrackType::Deck;
+    s.track(2).playback.sample = "plain";
     s.push(sliceKey(4));
     s.push(kReverse);
     s.push(kCopy);
     CHECK(s.shows("THIS TRACK"));
     CHECK(s.shows("DECK"));
     CHECK(s.shows("plain.wav"));
-    s.push(pad(6));
+    s.push(pad(3));
     CHECK_FALSE(s.shell().popupOpen());
-    CHECK(s.toast("A copy") == "A copy of slice 5 is on pad 7");
-    CHECK(s.track(6).playback.sample == "tone");
-    CHECK(s.track(6).playback.reverse);
-    CHECK(s.track(6).playback.start == s.points().start(4));
+    CHECK(s.toast("A copy") == "A copy of slice 5 is on pad 4");
+    CHECK(s.track(3).playback.sample == "tone");
+    CHECK(s.track(3).playback.reverse);
+    CHECK(s.track(3).playback.start == s.points().start(4));
     CHECK(s.place().slice == 4);
 
     s.push(pad(0));
     CHECK(s.toast("This pad plays the") == "This pad plays the slices already. Tap another one");
-    s.push(pad(4));
+    s.push(pad(1));
     CHECK(s.toast("Slices go") == "Slices go to SAMPLE tracks. This pad plays another kind of track");
-    CHECK(s.track(4).playback.sample.empty());
+    CHECK(s.track(1).playback.sample.empty());
 
-    s.push(pad(5));
+    s.push(pad(2));
     REQUIRE(s.shell().popupOpen());
-    CHECK(s.shows("Replace plain.wav on pad 6?"));
+    CHECK(s.shows("Replace plain.wav on pad 3?"));
     s.shell().textKey(gui::TextKey::Return);
     s.run(300);
-    CHECK(s.track(5).playback.sample == "plain");
-    s.push(pad(5));
+    CHECK(s.track(2).playback.sample == "plain");
+    s.push(pad(2));
     s.shell().textKey(gui::TextKey::Right);
     s.shell().textKey(gui::TextKey::Return);
     s.run(300);
-    CHECK(s.track(5).playback.sample == "tone");
+    CHECK(s.track(2).playback.sample == "tone");
     s.push(kUndo);
-    CHECK(s.track(5).playback.sample == "plain");
+    CHECK(s.track(2).playback.sample == "plain");
 
+    s.push(kUndo); // clear the first copy on pad 4
+    s.track(2).playback.sample.clear();
     s.push(kAndUp);
-    s.push(pad(12)); // 5, 6, 7 and 8 on the last four pads
-    CHECK(s.toast("Copies") == "Copies of 4 slices are on their pads");
-    CHECK(s.track(15).playback.start == s.points().start(7));
+    s.push(pad(2));
+    CHECK(s.toast("Copies") == "Copies of 2 slices are on their pads");
+    CHECK(s.track(3).playback.start == s.points().start(5));
+    CHECK(s.track(4).playback.sample.empty());
+    s.push(kUndo);
     s.push(kOneSlice);
-    s.push(pad(1));
-    CHECK(s.track(1).playback.start == s.points().start(4));
-    CHECK(s.track(2).playback.sample.empty());
+    s.push(pad(2));
+    CHECK(s.track(2).playback.start == s.points().start(4));
+    CHECK(s.track(3).playback.sample.empty());
 
     s.push(kChop); // no CHOP to take it here, as for a recording without a file
     CHECK(s.toast("CHOP opens") == "CHOP opens files. Save this recording first");
@@ -1022,9 +1025,9 @@ TEST_CASE("SLICE top row: PADS, PLAY, UNDO and REDO, and a place for every track
     s.run(20);
     CHECK(s.slices().area == 1);
     s.take();
-    s.press(Control::Pad5);
-    CHECK(s.take() == Slices {20});
-    CHECK(s.place().slice == 20);
+    s.press(Control::Pad3);
+    CHECK(s.take() == Slices {18});
+    CHECK(s.place().slice == 18);
     s.push(sliceKey(15));
     CHECK(s.place().slice == 31);
     s.push(more(0)); // over the bank's end: the pads follow
@@ -1088,9 +1091,9 @@ TEST_CASE("SLICE keeps the pads in SLICE mode while it is open", "[slice-screen]
     Screen s("slice-screen-pads");
     const auto mode = [&] { return s.gui->surface().performer().padMode(); };
     CHECK(mode() == domain::PadMode::Slice);
-    s.press(Control::Pad7);
-    CHECK(s.take() == Slices {6});
-    CHECK(s.place().slice == 6);
+    s.press(Control::Pad4);
+    CHECK(s.take() == Slices {3});
+    CHECK(s.place().slice == 3);
     s.push(kCuts);
     s.press(Control::Pad2);
     CHECK(s.place().slice == 1);
@@ -1102,7 +1105,7 @@ TEST_CASE("SLICE keeps the pads in SLICE mode while it is open", "[slice-screen]
     s.run(300);
     CHECK(mode() == domain::PadMode::Play); // what it was before
 
-    s.track(1).type = model::TrackType::Midi;
+    s.track(1).type = model::TrackType::Plugin;
     REQUIRE(s.shell().open("track.playback.setSlice"));
     s.run(300);
     CHECK(mode() == domain::PadMode::Slice);
@@ -1125,11 +1128,8 @@ TEST_CASE("SLICE says what a track without slices is, and what to do", "[slice-s
     };
     auto project = std::make_unique<model::Project>(s.bus.project());
     auto& tracks = project->scenes[0].tracks;
-    tracks[2].type = model::TrackType::Midi;
     tracks[3].type = model::TrackType::Plugin;
-    tracks[4].type = model::TrackType::Thru;
-    tracks[5].type = model::TrackType::As1;
-    tracks[6].playback.sample = "lost";
+    tracks[2].playback.sample = "lost";
     project->samples.push_back({"lost", "$Lib/Samples/lost.wav", "Lost", {}}); // no such file
     s.bus.replaceProject(std::move(project));
     s.run(300);
@@ -1159,23 +1159,18 @@ TEST_CASE("SLICE says what a track without slices is, and what to do", "[slice-s
     }
     SECTION("tracks of another kind")
     {
-        on(3);
+        on(4);
         CHECK(s.shows("Slices belong to SAMPLE tracks."));
-        CHECK(s.shows("Track 3 is an EXTERNAL MIDI track."));
         s.push(kPlay);
         CHECK(s.says("Slices belong to SAMPLE tracks")); // the toast
         CHECK_FALSE(s.shows("LOAD A SAMPLE"));
         on(4);
         CHECK(s.shows("Track 4 is a PLUGIN track."));
-        on(5);
-        CHECK(s.shows("Track 5 is a THRU track."));
-        on(6);
-        CHECK(s.shows("Track 6 is an EXTERNAL MIDI track."));
     }
     SECTION("a sample that is missing")
     {
-        on(7);
-        CHECK(s.shows("The sample of track 7 is missing."));
+        on(3);
+        CHECK(s.shows("The sample of track 3 is missing."));
         CHECK(s.shows("LOAD A SAMPLE"));
     }
     CHECK(s.take().empty());
@@ -1340,28 +1335,28 @@ TEST_CASE("SLICE: a pad hit waits for the finger on a key or a grip", "[slice-sc
     Screen s("slice-screen-pad-under-key");
     s.push(sliceKey(2));
     s.push(more(3));
-    s.push(sliceKey(5));
+    s.push(sliceKey(1));
     s.push(more(3));
     s.push(sliceKey(2));
     s.touch(gui::touch::kDown, kReset);
     s.run(60);
-    s.press(Control::Pad6);
+    s.press(Control::Pad2);
     CHECK(s.place().slice == 2);
     s.touch(gui::touch::kUp, kReset);
     s.run(60);
     CHECK(s.sound(2).levelTenths == 0);
-    CHECK(s.sound(5).levelTenths == 10);
-    CHECK(s.place().slice == 5); // now it is picked
+    CHECK(s.sound(1).levelTenths == 10);
+    CHECK(s.place().slice == 1); // now it is picked
 
     s.touch(gui::touch::kDown, more(2)); // a value that repeats stays with its slice
     s.run(700);
-    s.press(Control::Pad8);
+    s.press(Control::Pad4);
     s.run(700);
     s.touch(gui::touch::kUp, more(2));
     s.run(60);
-    CHECK(s.sound(5).pitchCents >= 300);
-    CHECK(s.sound(7).pitchCents == 0);
-    CHECK(s.place().slice == 7);
+    CHECK(s.sound(1).pitchCents >= 300);
+    CHECK(s.sound(3).pitchCents == 0);
+    CHECK(s.place().slice == 3);
 }
 
 TEST_CASE("SLICE: nothing held or asked in one scene lands in another", "[slice-screen][scene]")

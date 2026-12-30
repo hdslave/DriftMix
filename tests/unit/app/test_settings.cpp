@@ -62,26 +62,26 @@ TEST_CASE("environment merges under the command line and over the config file")
     REQUIRE(v2 == hal::PlatformSettings {{"scale", "2"}});
 }
 
-TEST_CASE("DriftOS keeps the previous environment prefix as a fallback")
+TEST_CASE("DriftMix honours launcher overrides and ignores sampler settings")
 {
     ::setenv("BOOTMENU_APP_ID", "test-custom-name", 1);
     ::setenv("TEST_CUSTOM_NAME_TEST_CUSTOM", "from-config", 1);
-    ::setenv("DRIFTOS_TEST_CUSTOM", "current", 1);
-    ::setenv("DRIFTOS_TEST_SETTING", "current", 1);
-    ::setenv("HDSLAVEOS_SP16_TEST_SETTING", "legacy", 1);
-    ::setenv("HDSLAVEOS_SP16_TEST_FALLBACK", "legacy", 1);
-    ::setenv("DRIFTOS_TEST_OVERRIDE", "current", 1);
+    ::setenv("DRIFTMIX_TEST_CUSTOM", "current", 1);
+    ::setenv("DRIFTMIX_TEST_SETTING", "current", 1);
+    ::setenv("DRIFTOS_TEST_SETTING", "legacy", 1);
+    ::setenv("DRIFTOS_TEST_FALLBACK", "legacy", 1);
+    ::setenv("DRIFTMIX_TEST_OVERRIDE", "current", 1);
 
     hal::PlatformSettings settings {{"test_override", "command-line"}};
     app::mergeSettingsEnvironment(settings);
 
-    for (const char* key : {"BOOTMENU_APP_ID", "TEST_CUSTOM_NAME_TEST_CUSTOM", "DRIFTOS_TEST_CUSTOM",
-                            "DRIFTOS_TEST_SETTING", "HDSLAVEOS_SP16_TEST_SETTING", "HDSLAVEOS_SP16_TEST_FALLBACK",
-                            "DRIFTOS_TEST_OVERRIDE"})
+    for (const char* key : {"BOOTMENU_APP_ID", "TEST_CUSTOM_NAME_TEST_CUSTOM", "DRIFTMIX_TEST_CUSTOM",
+                            "DRIFTMIX_TEST_SETTING", "DRIFTOS_TEST_SETTING", "DRIFTOS_TEST_FALLBACK",
+                            "DRIFTMIX_TEST_OVERRIDE"})
         ::unsetenv(key);
     CHECK(settings.at("test_custom") == "from-config");
     CHECK(settings.at("test_setting") == "current");
-    CHECK(settings.at("test_fallback") == "legacy");
+    CHECK_FALSE(settings.contains("test_fallback"));
     CHECK(settings.at("test_override") == "command-line");
 }
 

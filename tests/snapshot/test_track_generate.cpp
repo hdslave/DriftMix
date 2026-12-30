@@ -390,7 +390,7 @@ TEST_CASE("GENERATE renders every tab in every theme", "[snapshot][generative]")
             if (t == Kit)
             {
                 CHECK(filled(567, 250)); // AUTO
-                CHECK(filled(784, 380)); // track 2
+                CHECK(filled(852, 380)); // track 2
             }
         }
     // A kick's hits stay single in GROOVE.
@@ -809,23 +809,23 @@ TEST_CASE("GENERATE KIT picks a role, a lead track and a relation", "[snapshot][
     CHECK(get("seq.gen.kitCell") == 0);
     touch(922, 510); // ANSWER needs a lead
     CHECK(get("seq.gen.relation") == 0);
-    touch(747, 402); // this track
+    touch(781, 426); // this track
     CHECK(get("seq.gen.listen") == 0);
     fx.values.set("seq.gen.on", sh.state().trackScope(3), 1);
-    touch(883, 402); // track 3 runs its own generator: it has no steps to follow
+    touch(1053, 426); // track 3 runs its own generator: it has no steps to follow
     CHECK(get("seq.gen.listen") == 0);
     CHECK(shows(fx.dl, "Choose a track playing steps"));
     fx.values.set("seq.gen.fixed", scope, 1);
-    touch(815, 402); // track 2: heard at once, on ANSWER and out of FIXED
+    touch(917, 426); // track 2: heard at once, on ANSWER and out of FIXED
     CHECK(get("seq.gen.listen") == 2);
     CHECK(get("seq.gen.relation") == 2);
     CHECK(get("seq.gen.fixed") == 0);
     touch(1033, 510);
     CHECK(get("seq.gen.relation") == 3); // AVOID
-    touch(951, 402);                     // another lead keeps the relation
+    touch(1189, 426);                     // another lead keeps the relation
     CHECK(get("seq.gen.listen") == 4);
     CHECK(get("seq.gen.relation") == 3);
-    touch(951, 402); // the lead again: both let go
+    touch(1189, 426); // the lead again: both let go
     CHECK(get("seq.gen.listen") == 0);
     CHECK(get("seq.gen.relation") == 0);
     touch(1170, 510); // RESPONSE's middle
@@ -1144,7 +1144,7 @@ TEST_CASE("GENERATE JAM sets a bar's shape in one tap and guards a held bar", "[
     CHECK(count("seq.gen.print") == 0);
 }
 
-TEST_CASE("GENERATE TRACKS selects, mutes and sets chance in two banks", "[snapshot][generative][perform]")
+TEST_CASE("GENERATE TRACKS selects, mutes and sets chance on four channels", "[snapshot][generative][perform]")
 {
     snapshot::ShellFixture fx(false);
     auto& sh = *fx.shell;
@@ -1155,14 +1155,13 @@ TEST_CASE("GENERATE TRACKS selects, mutes and sets chance in two banks", "[snaps
         tap(sh, x, y, fx.now + 100);
         fx.settle();
     };
-    touch(50, 340); // track 2's mute
+    touch(50, 405); // track 2's mute
     CHECK(fx.values.get("track.mute", sh.state().trackScope(2)) == 1);
-    touch(1198, 340);
+    touch(1198, 405);
     CHECK(fx.values.get("seq.probability", sh.state().trackScope(2)) == 50);
     CHECK(sh.state().selectedTrack == 1);
-    touch(170, 240); // bank two
-    touch(146, 300);
-    CHECK(sh.state().selectedTrack == 9);
+    touch(146, 585); // last channel
+    CHECK(sh.state().selectedTrack == 4);
 }
 
 TEST_CASE("GENERATE MOTION switches the woggle's CLOCK from SYNC to FREE, FREE RATE on knob 6",
@@ -1448,7 +1447,7 @@ TEST_CASE("GENERATE's selector stops at every control it can use, once a lap", "
     };
     for (const auto lap :
          {Lap{Rhythm, 3 + 6 + 16 + 1}, Lap{Motion, 3 + 12 + 16 + 2}, Lap{Beat, 3 + 3 + 16 + 2},
-          Lap{Feel, 3 + 5 + 16 + 2}, Lap{Kit, 3 + 4 + 16 + 2}, Lap{Tracks, 3 + 1 + 24}, Lap{Jam, 3 + 13 + 16 + 2}})
+          Lap{Feel, 3 + 5 + 16 + 2}, Lap{Kit, 3 + 4 + 16 + 2}, Lap{Tracks, 3 + 3 * base::kDecks}, Lap{Jam, 3 + 13 + 16 + 2}})
     {
         CAPTURE(static_cast<int>(lap.tab));
         openTab(fx, lap.tab);
@@ -1797,23 +1796,23 @@ TEST_CASE("GEN says why it stays shut on a frozen PLUGIN track", "[snapshot][gen
     CHECK(s.get("seq.gen.on") == 1);
 }
 
-TEST_CASE("TRACKS opens on the selected track's bank and edits what each row plays", "[snapshot][generative]")
+TEST_CASE("TRACKS opens on the four channels and edits what each row plays", "[snapshot][generative]")
 {
     Stage s(Tracks);
-    s.sh.state().selectedTrack = 12;
+    s.sh.state().selectedTrack = 4;
     REQUIRE(s.sh.open("track.menu"));
     s.fx.settle();
     s.open();
     s.press(146, 300);
-    CHECK(s.sh.state().selectedTrack == 9);
+    CHECK(s.sh.state().selectedTrack == 1);
 
-    // GEN is on for track 9, and it plays its steps all the same: a frozen clip or a printed take.
+    // GEN is on for track 1, and it plays its steps all the same: a frozen clip or a printed take.
     s.fx.values.set("seq.gen.on", s.sh.state().trackScope(), 1);
     s.sent.clear();
     s.press(345, 296);
     REQUIRE(s.sent.size() == 1);
     CHECK(s.sent[0].id == "seq.toggleStep");
-    s.kit.enabled[8] = true;
+    s.kit.enabled[0] = true;
     s.sent.clear();
     s.press(345, 296);
     REQUIRE(s.sent.size() == 1);

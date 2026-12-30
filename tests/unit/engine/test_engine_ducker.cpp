@@ -52,14 +52,14 @@ engine::notes::NoteEvent event(int track, NoteKind kind, int frame, NoteSource s
 }
 } // namespace
 
-TEST_CASE("engine.ducker: 16-track schedule, 6 Duckers, duck start = block start + offset", "[engine][ducker]")
+TEST_CASE("engine.ducker: four-channel schedule, 6 Duckers, duck start = block start + offset", "[engine][ducker]")
 {
     auto eng = std::make_unique<Engine>();
     eng->prepare(engine::EngineConfig {});
     engine::mix::StripParams muted;
     muted.mute = true;
-    eng->mixer().setStrip(0, 7, muted, 0); // track 8 muted: its hits never duck (FX-1241)
-    eng->router().setTrackParam(0, 9, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    eng->mixer().setStrip(0, 1, muted, 0); // track 2 muted: its hits never duck (FX-1241)
+    eng->router().setTrackParam(0, 2, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
 
     struct Unit
     {
@@ -68,11 +68,13 @@ TEST_CASE("engine.ducker: 16-track schedule, 6 Duckers, duck start = block start
         std::vector<float> out;
     };
     std::vector<Unit> units;
-    for (int s : {0, 0, 3, 7, 9, 15})
+    for (int s : {0, 0, 3, 1, 2, 15}) // an out-of-range legacy source clamps to channel four
     {
         Unit u {s, std::make_unique<Ducker>(), {}};
         u.d->prepare(44100.0, N);
         u.d->setOption(Ducker::kOptSource, s);
+        u.source = std::min(s, base::kDecks - 1);
+        REQUIRE(u.d->source() == u.source);
         u.d->setParam(0, 0.0f); // one-sample attack: the gain is 0 exactly at the trigger sample
         u.d->setParam(1, 0.5f);
         u.d->setParam(2, 9.0f / 79999.0f); // 1 ms release
@@ -89,13 +91,13 @@ TEST_CASE("engine.ducker: 16-track schedule, 6 Duckers, duck start = block start
         NoteSource src = NoteSource::Sequencer;
     };
     const std::vector<Ev> schedule = {
-        {1, 0, NoteKind::On, 0},        {1, 3, NoteKind::Half, 17},     {1, 7, NoteKind::On, 5},
-        {1, 9, NoteKind::On, 5},        {1, 15, NoteKind::LockOnly, 9}, {2, 4, NoteKind::On, 30},
+        {1, 0, NoteKind::On, 0},        {1, 3, NoteKind::Half, 17},     {1, 1, NoteKind::On, 5},
+        {1, 2, NoteKind::On, 5},        {1, 15, NoteKind::LockOnly, 9}, {2, 4, NoteKind::On, 30},
         {4, 0, NoteKind::On, 12},       {4, 0, NoteKind::Half, 40},     {4, 15, NoteKind::On, 63},
         {5, 3, NoteKind::LockOnly, 2},  {7, 3, NoteKind::On, 62},       {7, 0, NoteKind::LockOnly, 50},
         {8, 15, NoteKind::Half, 1},     {10, 0, NoteKind::On, 33, NoteSource::Pad},
-        {10, 7, NoteKind::Half, 0},     {11, 15, NoteKind::On, 0, NoteSource::Retrigger},
-        {13, 3, NoteKind::On, 8},       {13, 3, NoteKind::On, 4},       {13, 9, NoteKind::Half, 60},
+        {10, 1, NoteKind::Half, 0},     {11, 15, NoteKind::On, 0, NoteSource::Retrigger},
+        {13, 3, NoteKind::On, 8},       {13, 3, NoteKind::On, 4},       {13, 2, NoteKind::Half, 60},
         {16, 0, NoteKind::On, 63},      {16, 15, NoteKind::On, 20},     {17, 11, NoteKind::On, 0},
     };
     const int blocks = 20;
@@ -122,7 +124,7 @@ TEST_CASE("engine.ducker: 16-track schedule, 6 Duckers, duck start = block start
     {
         INFO("source track " << u.source + 1);
         std::vector<int> want;
-        if (u.source != 7) // a muted source never ducks
+        if (u.source != 1) // muted sources never duck
             for (int b = 0; b < blocks; ++b)
             {
                 int last = -1;
@@ -137,7 +139,7 @@ TEST_CASE("engine.ducker: 16-track schedule, 6 Duckers, duck start = block start
             if (u.out[i] == 0.0f && (i == 0 || u.out[i - 1] != 0.0f))
                 got.push_back(static_cast<int>(i));
         CHECK(got == want);
-        if (u.source == 7)
+        if (u.source == 1)
             CHECK(*std::min_element(u.out.begin(), u.out.end()) == 1.0f);
     }
 }

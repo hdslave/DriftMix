@@ -171,7 +171,7 @@ constexpr RectF kBeatSeg{394, 380, 306, 44}, kLinkKit{394, 432, 306, 48}, kUnlin
 constexpr std::string_view kBeatNames[] = {"ROLE BEAT", "MY RHYTHM"};
 constexpr RectF listenTile(int i) noexcept
 {
-    return {716 + 68.0f * static_cast<float>(i % 8), 380 + 48.0f * static_cast<float>(i / 8), 62, 44};
+    return {716 + 136.0f * static_cast<float>(i), 380, 130, 92};
 }
 // ... on a track that can play the whole kit, and with DRUM MACHINE on: eight drums, then the selected one's switch and
 // note, and whether PERC plays its beat or the library's rhythm.
@@ -207,12 +207,9 @@ constexpr int kAnswer = 2;
 // TRACKS
 constexpr float kTrackStepX = 320, kTrackStepW = 51; // a row's steps, then its chance
 constexpr float kChanceX = 1140, kChanceW = 116;
-constexpr RectF kBankSeg{16, 218, 212, 52};
-constexpr std::string_view kBanks[] = {"1 - 8", "9 - 16"};
-constexpr int kBankRows = base::kTracks / 2;
 constexpr RectF kitRow(int i) noexcept
 {
-    return {16, 275 + 45.0f * static_cast<float>(i), 1248, 43};
+    return {16, 275 + 90.0f * static_cast<float>(i), 1248, 86};
 }
 
 // JAM
@@ -598,8 +595,7 @@ public:
     explicit GenerateBody(const BodyArgs& a) noexcept
         : host_(a.host),
           tab_(a.host != nullptr ? static_cast<Tab>(std::clamp(a.host->state().generateTab, 0, kTabCount - 1))
-                                 : Rhythm),
-          bank_(a.host != nullptr ? (a.host->state().selectedTrack - 1) / kBankRows : 0)
+                                 : Rhythm)
     {
     }
 
@@ -793,8 +789,6 @@ private:
         regions_ = false;
         tab_ = tab;
         host_->state().generateTab = tab;
-        if (tab == Tracks)
-            bank_ = (host_->state().selectedTrack - 1) / kBankRows;
         return true;
     }
 
@@ -1121,13 +1115,12 @@ private:
     }
     void trackStops(Stops& s, bool held) const
     {
-        s.flip(kBankSeg, bank_ == 1);
-        for (int row = 0; row < kBankRows; ++row, ++s.group)
+        for (int row = 0; row < base::kDecks; ++row, ++s.group)
         {
             const auto r = kitRow(row);
             s.press({r.x, r.y, 80, r.h});
             s.press({96, r.y, kTrackStepX - 96, r.h});
-            s.set({kChanceX, r.y, kChanceW, r.h}, "seq.probability", 5, ! held, bank_ * kBankRows + row + 1);
+            s.set({kChanceX, r.y, kChanceW, r.h}, "seq.probability", 5, ! held, row + 1);
         }
     }
     void jamStops(Stops& s, bool held) const
@@ -1290,7 +1283,7 @@ private:
     {
         const int way = detents < 0 ? -1 : 1;
         int lead = v.listen;
-        for (int left = std::abs(detents), t = lead + way; left > 0 && t >= 0 && t <= base::kTracks; t += way)
+        for (int left = std::abs(detents), t = lead + way; left > 0 && t >= 0 && t <= base::kDecks; t += way)
             if (t == 0 || (t != host_->state().selectedTrack && ! trackFlag(*host_, "seq.gen.on", t)))
             {
                 lead = t;
@@ -2346,7 +2339,7 @@ private:
             std::snprintf(text, sizeof text, "TRACK %d", v.listen);
         dl.text(kPage.right() - 14, CapMid{366}, Align::Right, TextStyleId::Label, v.listen ? p.text1 : p.text2, text);
         const int self = host_ != nullptr ? host_->state().selectedTrack : 1;
-        for (int i = 0; i < base::kTracks; ++i)
+        for (int i = 0; i < base::kDecks; ++i)
         {
             char number[8];
             std::snprintf(number, sizeof number, "%d", i + 1);
@@ -2456,7 +2449,7 @@ private:
     void buildTracks(DrawList& dl, const UiContext& ctx, const GenerateControls& v) const
     {
         const auto& p = ctx.palette;
-        drawPillBar(dl, ctx, kBankSeg, kBanks, bank_, p.accent);
+        dl.text(16, CapMid{244}, Align::Left, TextStyleId::Label, p.text2, "CHANNEL");
         const auto* view = host_ != nullptr ? host_->viewAs<GenerateKitView>("generate.kit") : nullptr;
         const bool held = v.performance == 3;
         dl.text(250, CapMid{244}, Align::Left, TextStyleId::Label, held ? p.accent : p.text1,
@@ -2466,10 +2459,10 @@ private:
         dl.text(kChanceX + kChanceW * 0.5f, CapMid{244}, Align::Centre, TextStyleId::Label, p.text2, "CHANCE");
         if (view == nullptr)
             return;
-        for (int r = 0; r < kBankRows; ++r)
+        for (int r = 0; r < base::kDecks; ++r)
         {
             const auto row = kitRow(r);
-            const auto i = static_cast<std::size_t>(bank_ * kBankRows + r);
+            const auto i = static_cast<std::size_t>(r);
             const int t = static_cast<int>(i) + 1;
             const auto ink = padInk(*host_, t);
             const bool chosen = host_->state().selectedTrack == t;
@@ -2478,8 +2471,8 @@ private:
             char text[40];
             const auto name = view->names[i];
             std::snprintf(text, sizeof text, "%02d %.*s", t, static_cast<int>(name.size()), name.data());
-            dl.text(100, CapMid{row.y + 21}, Align::Left, TextStyleId::Label, ink, text);
-            dl.text(282, CapMid{row.y + 21}, Align::Centre, TextStyleId::Caption, p.text2,
+            dl.text(100, CapMid{row.y + row.h / 2}, Align::Left, TextStyleId::Label, ink, text);
+            dl.text(282, CapMid{row.y + row.h / 2}, Align::Centre, TextStyleId::Caption, p.text2,
                     ! view->enabled[i] ? "STEP"
                     : view->keeps[i]   ? "MINE"
                                        : "GEN");
@@ -2487,13 +2480,13 @@ private:
             {
                 const float x = kTrackStepX + kTrackStepW * static_cast<float>(s);
                 const bool hit = (view->notes[i] & (1u << s)) != 0;
-                dl.fill({x, row.y + 4, 47, 35}, hit ? ink : s % 4 == 0 ? p.surface3 : p.bg, 3);
+                dl.fill({x, row.y + 6, 47, row.h - 12}, hit ? ink : s % 4 == 0 ? p.surface3 : p.bg, 3);
                 if (view->rolls[i] & (1u << s))
-                    dl.fill({x + 5, row.y + 29, 37, 6}, p.bg, 2);
+                    dl.fill({x + 5, row.bottom() - 17, 37, 6}, p.bg, 2);
             }
             std::snprintf(text, sizeof text, "%d%%", view->chance[i]);
-            dl.fill({kChanceX, row.y + 36, kChanceW * static_cast<float>(view->chance[i]) / 100.0f, 4}, ink);
-            dl.text(kChanceX + kChanceW * 0.5f, CapMid{row.y + 18}, Align::Centre, TextStyleId::Label, p.text1, text);
+            dl.fill({kChanceX, row.bottom() - 8, kChanceW * static_cast<float>(view->chance[i]) / 100.0f, 4}, ink);
+            dl.text(kChanceX + kChanceW * 0.5f, CapMid{row.y + row.h / 2}, Align::Centre, TextStyleId::Label, p.text1, text);
         }
     }
 
@@ -3112,7 +3105,7 @@ private:
         else if (contains(kResponseBar, x, y))
             beginDrag(Drag::Response, v, x, y);
         else
-            for (int i = 0; i < base::kTracks; ++i)
+            for (int i = 0; i < base::kDecks; ++i)
                 if (contains(listenTile(i), x, y) && i + 1 != track)
                 {
                     if (v.listen == i + 1)
@@ -3167,16 +3160,11 @@ private:
 
     bool pressTracks(const GenerateControls& v, float x, float y)
     {
-        if (const int bank = segmentAt(kBankSeg, 2, x, y); bank >= 0)
-        {
-            bank_ = bank;
-            return true;
-        }
-        for (int r = 0; r < kBankRows; ++r)
+        for (int r = 0; r < base::kDecks; ++r)
         {
             if (! contains(kitRow(r), x, y))
                 continue;
-            const int t = bank_ * kBankRows + r + 1;
+            const int t = r + 1;
             if (x < 96)
                 setTrackParam(*host_, "track.mute", t, trackFlag(*host_, "track.mute", t) ? 0.0f : 1.0f);
             else if (x < kTrackStepX)
@@ -3302,7 +3290,6 @@ private:
     int pressed_ = PressNone;
     int page_ = 0, pageCell_ = -1, pageTrack_ = 0; // RHYTHM's page as the user turned it (libraryPage)
     bool regions_ = false;                         // the index of regions covers the page
-    int bank_ = 0;                                 // TRACKS' eight rows
     int deck_ = 0;                                 // BEAT's tiles set BEAT (0) or MORPH TO (1)
     bool latch_ = false;                           // JAM's LATCH
     bool hearing_ = false;                         // a drum sounds under the finger

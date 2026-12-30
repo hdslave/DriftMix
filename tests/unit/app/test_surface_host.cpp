@@ -111,11 +111,11 @@ TEST_CASE("surface in the app: chords open the screens, BACK returns where the u
     REQUIRE(r.gui.shell().navigator().breadcrumb().size() == 4);
     CHECK(r.gui.shell().navigator().breadcrumb()[2] == "PLAYBACK");
     r.tap(Control::Back);
-    CHECK(r.screen() == "mixer");
+    CHECK(r.screen() == "home");
     r.shiftTap(Control::StripHold); // SHIFT + HOLD toggles GENERATE from any screen
     CHECK(r.screen() == "track.generate");
     r.shiftTap(Control::StripHold);
-    CHECK(r.screen() == "mixer");
+    CHECK(r.screen() == "home");
 }
 
 TEST_CASE("surface in the app: SCENE BPM ASK questions a scene chosen with the step keys", "[scene-bpm]")
@@ -280,17 +280,17 @@ TEST_CASE("surface in the app: SCENE MANAGER gets the pads but only TRACK mode's
     r.frame();
     REQUIRE(r.screen() == "sceneManager");
     auto& st = r.gui.shell().state();
-    const double before = st.tracks[5].lastHitMs;
+    const double before = st.tracks[2].lastHitMs;
     r.now += 10;
-    r.tap(Control::Pad6);
+    r.tap(Control::Pad3);
     r.frame();
-    CHECK(st.tracks[5].lastHitMs > before); // the screen had the pad (its SEQ. and TRACK tabs pick their track)
+    CHECK(st.tracks[2].lastHitMs > before); // the screen had the pad (its SEQ. and TRACK tabs pick their track)
     CHECK(st.selectedTrack == 1);           // PLAY: the selection stays
     CHECK(r.screen() == "sceneManager");
     r.tap(Control::PadModeTrack);
-    r.tap(Control::Pad6);
+    r.tap(Control::Pad3);
     r.frame();
-    CHECK(st.selectedTrack == 6);
+    CHECK(st.selectedTrack == 3);
     CHECK(r.screen() == "sceneManager");
 }
 
@@ -316,12 +316,12 @@ TEST_CASE("surface in the app: TRACK MODE SILENT: TRACK + pad selects and keeps 
     r.tap(Control::PadModeScale);
     REQUIRE(mode() == domain::PadMode::Scale);
     r.ev(Kind::Press, Control::PadModeTrack);
-    r.tap(Control::Pad7);
-    r.tap(Control::Pad9);
+    r.tap(Control::Pad2);
+    r.tap(Control::Pad4);
     r.ev(Kind::Release, Control::PadModeTrack, 0);
     r.frame();
     CHECK(r.screen() == "track.menu");
-    CHECK(r.gui.shell().state().selectedTrack == 9);
+    CHECK(r.gui.shell().state().selectedTrack == 4);
     CHECK(mode() == domain::PadMode::Scale);
 }
 
@@ -331,6 +331,7 @@ TEST_CASE("surface in the app: on SAMPLING/EDIT the pads never record or select,
     const bool silent = GENERATE(false, true);
     CAPTURE(silent);
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     const auto mode = [&r] { return r.gui.surface().router().pads().mode(); };
     const auto sampling = [&r] {
         return static_cast<const gui::screens::SamplingView*>(r.gui.router().view("sampling"));
@@ -344,9 +345,9 @@ TEST_CASE("surface in the app: on SAMPLING/EDIT the pads never record or select,
     r.now += 1000; // the settings are read every 250 ms
     r.frame();
     r.tap(Control::PadModeTrack);
-    r.tap(Control::Pad9);
+    r.tap(Control::Pad4);
     REQUIRE(mode() == domain::PadMode::Track);
-    REQUIRE(selected() == 9);
+    REQUIRE(selected() == 4);
     REQUIRE(r.gui.shell().open("track.menu"));
     r.frame();
     CHECK(mode() == domain::PadMode::Track); // TRACK MENU keeps it
@@ -359,13 +360,13 @@ TEST_CASE("surface in the app: on SAMPLING/EDIT the pads never record or select,
         CAPTURE(static_cast<int>(key));
         if (key != Control::Count)
             r.ev(Kind::Press, key);
-        r.tap(Control::Pad5);
-        r.tap(Control::Pad9); // the screen's own track: it dropped a take once
+        r.tap(Control::Pad2);
+        r.tap(Control::Pad4); // the screen's own track: it dropped a take once
         if (key != Control::Count)
             r.ev(Kind::Release, key, 0);
         r.frame();
         CHECK(r.screen() == "sampling.edit");
-        CHECK(selected() == 9);
+        CHECK(selected() == 4);
         CHECK_FALSE(recorded());
     }
     r.tap(Control::PadModeScale); // PLAY again
@@ -378,33 +379,33 @@ TEST_CASE("surface in the app: on SAMPLING/EDIT the pads never record or select,
         CAPTURE(toPad);
         if (toPad)
             REQUIRE(r.gui.shell().showPopup(gui::popups::padPicker(
-                        {.title = "SELECTION TO PAD", .source = 9, .onPick = [&picked](int pad) { picked = pad; }})) !=
+                        {.title = "SELECTION TO PAD", .source = 4, .onPick = [&picked](int pad) { picked = pad; }})) !=
                     nullptr);
         else
             REQUIRE(r.gui.shell().open("sampling.editList"));
         r.tap(Control::PadModeTrack);
         CHECK(mode() == domain::PadMode::Play);
-        r.tap(Control::Pad5);
+        r.tap(Control::Pad2);
         r.frame();
         CHECK(mode() == domain::PadMode::Play);
-        CHECK(selected() == 9);
+        CHECK(selected() == 4);
         CHECK_FALSE(recorded());
         if (r.gui.shell().popupOpen())
             r.tap(Control::Back);
         REQUIRE_FALSE(r.gui.shell().popupOpen());
         REQUIRE(r.screen() == "sampling.edit");
     }
-    CHECK(picked == 4); // TO PAD took its pad
+    CHECK(picked == 1); // TO PAD took its pad
 
     r.tap(Control::Rec); // the control: the panel's REC is the screen's
     r.frame();
     CHECK(recorded());
-    CHECK(selected() == 9);
-    r.tap(Control::Pad5); // a take runs: the pads still only play
-    r.tap(Control::Pad9);
+    CHECK(selected() == 4);
+    r.tap(Control::Pad2); // a take runs: the pads still only play
+    r.tap(Control::Pad4);
     r.frame();
     REQUIRE(recorded());
-    CHECK(selected() == 9);
+    CHECK(selected() == 4);
 }
 
 TEST_CASE("surface in the app: panel pad pressure reaches the audio engine and clears on release", "[mod-routes]")
@@ -671,8 +672,10 @@ TEST_CASE("surface in the app: SEQUENCE takes the step keys; HOME's step keys en
 TEST_CASE("surface in the app: only SHIFT copies a pitch lock to other steps", "[step-copy][step-fresh]")
 {
     Rig r;
-    r.frame();
+    r.bus.replaceProject(model::newSamplerProject());
     auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.playback"));
+    r.frame();
     const auto& pat = r.bus.project().scenes[0].patterns[0];
     auto top = [&](std::string_view text) {
         r.frame();
@@ -684,7 +687,7 @@ TEST_CASE("surface in the app: only SHIFT copies a pitch lock to other steps", "
         return false;
     };
     r.ev(Kind::Press, Control::Step1);
-    r.ev(Kind::Turn, Control::Knob3, 12);
+    r.ev(Kind::Turn, Control::Knob1, 12);
     r.ev(Kind::Release, Control::Step1, 0);
     REQUIRE(pat.lock(0, 0, model::LockSlot::Pitch));
     CHECK(pat.lock(0, 0, model::LockSlot::Pitch)->value == 12);
@@ -692,7 +695,7 @@ TEST_CASE("surface in the app: only SHIFT copies a pitch lock to other steps", "
     r.frame();
     gui::DrawList dl;
     shell.frame(dl, r.now += 17);
-    const auto& pitch = shell.strip().model().columns[2];
+    const auto& pitch = shell.strip().model().columns[0];
     CHECK_FALSE(pitch.locked);
     CHECK(pitch.value == 0);
     r.ev(Kind::Release, Control::Step2, 0);
@@ -726,6 +729,7 @@ TEST_CASE("surface in the app: only SHIFT copies a pitch lock to other steps", "
 TEST_CASE("surface in the app: SHIFT + step on SEQUENCE leaves targets and the Scene Manager copy alone", "[step-copy]")
 {
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     auto& shell = r.gui.shell();
     r.tap(Control::Step1);
     REQUIRE(shell.command({"pattern.copy", 0, 0}));
@@ -740,7 +744,7 @@ TEST_CASE("surface in the app: SHIFT + step on SEQUENCE leaves targets and the S
     const auto& patterns = r.bus.project().scenes[0].patterns;
     CHECK(patterns[0].cells[0][0].trig == model::Trig::Full);
     CHECK(patterns[0].cells[0][1].trig == model::Trig::Full);
-    r.ev(Kind::Turn, Control::Knob2, 2);
+    r.ev(Kind::Turn, Control::Knob5, 2);
     CHECK(patterns[0].lock(3, 0, model::LockSlot::RetriggerCount) != nullptr);
     CHECK(patterns[0].lock(0, 0, model::LockSlot::RetriggerCount) == nullptr);
     CHECK(patterns[0].lock(1, 0, model::LockSlot::RetriggerCount) == nullptr);
@@ -752,6 +756,7 @@ TEST_CASE("surface in the app: SHIFT + step on SEQUENCE leaves targets and the S
 TEST_CASE("surface in the app: GENERATE and STEP accept consecutive panel edits between draws", "[generative]")
 {
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     r.frame();
     r.shiftTap(Control::StripHold);
     REQUIRE(r.screen() == "track.generate");
@@ -774,7 +779,7 @@ TEST_CASE("surface in the app: GENERATE and STEP accept consecutive panel edits 
     r.touch(1204, 176); // STEP
     REQUIRE(r.screen() == "track.sequence");
     r.ev(Kind::Press, Control::Step3);
-    r.ev(Kind::Turn, Control::Knob2, 2);
+    r.ev(Kind::Turn, Control::Knob5, 2);
     r.ev(Kind::Release, Control::Step3, 0);
     r.touch(1140, 330); // GENERATE
     REQUIRE(r.screen() == "track.generate");
@@ -788,6 +793,7 @@ TEST_CASE("surface in the app: GENERATE and STEP accept consecutive panel edits 
 TEST_CASE("surface in the app: eight-bar selection follows playback and shares step-lock targets with SEQUENCE")
 {
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     r.shiftTap(Control::Pattern);
     r.shiftTap(Control::Bar4);
     r.tap(Control::Back);
@@ -808,7 +814,9 @@ TEST_CASE("surface in the app: eight-bar selection follows playback and shares s
     CHECK(shell.state().bars.shown() == 7);
     r.ev(Kind::Press, Control::Step16);
     CHECK(shell.state().heldPatternStep() == 128);
+    r.ev(Kind::Press, Control::Shift);
     r.ev(Kind::Turn, Control::Knob1, 2);
+    r.ev(Kind::Release, Control::Shift, 0);
     const auto& pattern = r.bus.project().scenes[0].patterns[0];
     REQUIRE(pattern.lock(64, 0, model::LockSlot::Offset) != nullptr);
     REQUIRE(pattern.lock(127, 0, model::LockSlot::Offset) != nullptr);
@@ -948,6 +956,7 @@ TEST_CASE("surface in the app: Sequence Follow waits for physical and touch step
 {
     const auto mode = GENERATE(model::BarMode::Four, model::BarMode::Eight);
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     auto& surface = r.gui.surface();
     auto& shell = r.gui.shell();
     auto& state = shell.state();
@@ -971,7 +980,9 @@ TEST_CASE("surface in the app: Sequence Follow waits for physical and touch step
     surface::LampFrame lamps;
     surface.router().lamps(lamps, {.playing = true, .playStep = 32}, r.now);
     CHECK(lamps[Control::BarPosition3].mode == surface::LampMode::On);
+    r.ev(Kind::Press, Control::Shift);
     r.ev(Kind::Turn, Control::Knob1, 2);
+    r.ev(Kind::Release, Control::Shift, 0);
     const auto& pattern = r.bus.project().scenes[0].patterns[0];
     CHECK(pattern.lock(16, 0, model::LockSlot::Offset) != nullptr);
     CHECK(pattern.lock(32, 0, model::LockSlot::Offset) == nullptr);
@@ -1145,6 +1156,7 @@ TEST_CASE("surface in the app: an encoder locks every held step at its original 
 TEST_CASE("surface in the app: SEQUENCE selects overlapping taps and holds steps for locks")
 {
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     REQUIRE(r.gui.shell().open("track.sequence"));
     auto& values = r.gui.shell().values();
     constexpr std::string_view count = "seq.retriggerCount";
@@ -1154,7 +1166,7 @@ TEST_CASE("surface in the app: SEQUENCE selects overlapping taps and holds steps
     r.ev(Kind::Press, Control::Step4);
     r.ev(Kind::Release, Control::Step2, 0);
     r.ev(Kind::Release, Control::Step4, 0);
-    r.ev(Kind::Turn, Control::Knob2, 2); // targets selected on release
+    r.ev(Kind::Turn, Control::Knob5, 2); // targets selected on release
     REQUIRE(values.lockOf(count, 0, 2, value));
     CHECK(value == 3);
     REQUIRE(values.lockOf(count, 0, 4, value));
@@ -1165,33 +1177,62 @@ TEST_CASE("surface in the app: SEQUENCE selects overlapping taps and holds steps
 
     r.ev(Kind::Press, Control::Step6);
     r.ev(Kind::Press, Control::Step8);
-    r.ev(Kind::Turn, Control::Knob2, 3); // both steps are held
+    r.ev(Kind::Turn, Control::Knob5, 3); // both steps are held
     r.ev(Kind::Release, Control::Step8, 0);
     r.ev(Kind::Release, Control::Step6, 0);
     REQUIRE(values.lockOf(count, 0, 6, value));
     CHECK(value == 4);
     REQUIRE(values.lockOf(count, 0, 8, value));
     CHECK(value == 4);
-    r.ev(Kind::Turn, Control::Knob2, 1);
+    r.ev(Kind::Turn, Control::Knob5, 1);
     CHECK(values.get(count, 0) == 2); // locking did not select either step as a target
+}
+
+TEST_CASE("surface in the app: ROLL edits retriggers on a held step without changing velocity or gate", "[retrig]")
+{
+    Rig r;
+    auto project = model::newSamplerProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    r.bus.replaceProject(std::move(project));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.sequence"));
+    gui::DrawList draw;
+    shell.frame(draw, r.now += 300);
+    r.touch(1064, 332); // ROLL
+    draw.clear();
+    shell.frame(draw, r.now += 300);
+    r.ev(Kind::Press, Control::Step2);
+    r.ev(Kind::Turn, Control::Knob2, 2);
+    r.ev(Kind::Turn, Control::Knob3, -4);
+    r.ev(Kind::Release, Control::Step2, 0);
+    auto& values = shell.values();
+    float value = 0;
+    REQUIRE(values.lockOf("seq.retriggerCount", 0, 2, value));
+    CHECK(value == 3);
+    REQUIRE(values.lockOf("seq.retriggerSpeed", 0, 2, value));
+    CHECK(value == 6);
+    CHECK_FALSE(values.lockOf("midi.velocity", 0, 2, value));
+    CHECK_FALSE(values.lockOf("midi.length", 0, 2, value));
+    CHECK(values.get("seq.retriggerCount", 0) == 1);
 }
 
 TEST_CASE("surface in the app: SEQUENCE turns through stock retrigger intervals on tracks and steps", "[retrig]")
 {
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     REQUIRE(r.gui.shell().open("track.sequence"));
     auto& values = r.gui.shell().values();
     constexpr std::string_view speed = "seq.retriggerSpeed";
-    r.ev(Kind::Turn, Control::Knob3, -4); // 1/4 step to 1/16 step
+    r.ev(Kind::Turn, Control::Knob6, -4); // 1/4 step to 1/16 step
     CHECK(values.get(speed, 0) == 6);
     r.tap(Control::Step2);
-    r.ev(Kind::Turn, Control::Knob3, 1); // 1/12 step on the target
+    r.ev(Kind::Turn, Control::Knob6, 1); // 1/12 step on the target
     float value = 0;
     REQUIRE(values.lockOf(speed, 0, 2, value));
     CHECK(value == 7);
     r.tap(Control::Step2);
     r.ev(Kind::Press, Control::Step2);
-    r.ev(Kind::Turn, Control::Knob3, 6); // 2/3 step, from the held lock
+    r.ev(Kind::Turn, Control::Knob6, 6); // 2/3 step, from the held lock
     r.ev(Kind::Release, Control::Step2, 0);
     REQUIRE(values.lockOf(speed, 0, 2, value));
     CHECK(value == 8);
@@ -1202,6 +1243,7 @@ TEST_CASE("surface in the app: SEQUENCE's SHIFT page turns PROBABILITY: the trac
           "[chance]")
 {
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     REQUIRE(r.gui.shell().open("track.sequence"));
     auto& values = r.gui.shell().values();
     constexpr std::string_view prob = "seq.probability", speed = "seq.retriggerSpeed";
@@ -1216,7 +1258,7 @@ TEST_CASE("surface in the app: SEQUENCE's SHIFT page turns PROBABILITY: the trac
     CHECK(values.get(prob, 0) == 97);
     CHECK(r.bus.project().scenes[0].tracks[0].seq.probability == 97);
     CHECK(values.get(speed, 0) == speed0);
-    r.ev(Kind::Turn, Control::Knob3, 1); // without SHIFT: RETRIGGER SPD as before
+    r.ev(Kind::Turn, Control::Knob6, 1); // RETRIGGER SPD on the main page
     CHECK(values.get(prob, 0) == 97);
     CHECK(values.get(speed, 0) != speed0);
 
@@ -1277,39 +1319,6 @@ TEST_CASE("surface in the app: PATTERN and SCENE keys work from a MIDI sequence 
     CHECK(perf.patternLength(0, 0) == 48);
 }
 
-TEST_CASE("surface in the app: HOME shows note controls for MIDI and AS-1")
-{
-    Rig r;
-    auto p = model::newProject();
-    p->scenes[0].tracks[1].type = model::TrackType::Midi;
-    p->scenes[0].tracks[2].type = model::TrackType::As1;
-    r.bus.replaceProject(std::move(p));
-    gui::DrawList dl;
-    auto& shell = r.gui.shell();
-    const auto label = [&shell](int i) {
-        const auto* spec = shell.strip().model().columns[static_cast<std::size_t>(i)].spec;
-        return spec != nullptr ? spec->label : std::string_view {};
-    };
-    r.tap(Control::PadModeTrack);
-    r.tap(Control::Pad2);
-    shell.frame(dl, r.now);
-    CHECK(label(0) == "NOTE 1");
-    CHECK(label(1) == "VELOCITY");
-    CHECK(label(2) == "LENGTH");
-    CHECK(label(5) == "NOTE 4");
-
-    r.tap(Control::Pad3);
-    shell.frame(dl, r.now);
-    CHECK(label(1) == "VELOCITY");
-    CHECK(label(2) == "LENGTH");
-    CHECK(label(3).empty());
-    CHECK(label(5).empty());
-
-    r.tap(Control::Pad1);
-    shell.frame(dl, r.now);
-    CHECK(label(0) == "VOLUME");
-}
-
 TEST_CASE("SET SCALE on the plug-in menu lowers its pad pitches and keeps the other tracks unchanged", "[scale-selector]")
 {
     Rig r;
@@ -1342,7 +1351,7 @@ TEST_CASE("surface in the app: MIDI SCALE AREA moves by four degrees and keeps t
     Rig r;
     auto p = model::newProject();
     auto& track = p->scenes[0].tracks[0];
-    track.type = model::TrackType::Midi;
+    track.type = model::TrackType::Plugin;
     track.midiScale.position = -1;
     track.midiScale.rootNote = 63;
     r.bus.replaceProject(std::move(p));
@@ -1375,7 +1384,7 @@ TEST_CASE("surface in the app: SCALE pads give steps their pitch on HOME, on SEQ
     app::GuiHost gui(bus, &host, {});
     bus.setApplyHook([&](const edit::ChangeSet& changes, const model::Project& p) { host.sync().apply(changes, p); });
     auto project = model::newProject();
-    project->scenes[0].tracks[0].type = model::TrackType::Midi;
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
     bus.replaceProject(std::move(project));
     host.sync().installProject(bus.project());
     auto& shell = gui.shell();
@@ -1394,10 +1403,10 @@ TEST_CASE("surface in the app: SCALE pads give steps their pitch on HOME, on SEQ
     };
     tap(Control::Step1);
     tap(Control::PadModeScale);
-    tap(Control::Pad5);
+    tap(Control::Pad2);
     tap(Control::Step9);
     CHECK(note(0) == -1.0);
-    CHECK(note(8) == 64.0);
+    CHECK(note(8) == 61.0);
     ev(Kind::Press, Control::Step1); // lit: a pad under the hold gives it the pitch, and it stays lit
     tap(Control::Pad3);
     ev(Kind::Release, Control::Step1);
@@ -1408,12 +1417,12 @@ TEST_CASE("surface in the app: SCALE pads give steps their pitch on HOME, on SEQ
     gui::DrawList dl;
     shell.frame(dl, now);
     ev(Kind::Press, Control::Step5); // the screen's key: it selects the step, and the pad writes on it
-    tap(Control::Pad8);
+    tap(Control::Pad4);
     ev(Kind::Release, Control::Step5);
-    CHECK(note(4) == 67.0);
+    CHECK(note(4) == 63.0);
     CHECK(pat.cells[0][4].trig == model::Trig::Full);
     REQUIRE(shell.command({"seq.toggleStep", 0, 7})); // a tap on GENERATE's strip of steps
-    CHECK(note(7) == 67.0);
+    CHECK(note(7) == 63.0);
 
     // Nothing is written on a pattern the hold did not begin on.
     ev(Kind::Press, Control::Step6);
@@ -1429,7 +1438,7 @@ TEST_CASE("surface in the app: a DRUM MAP's SCALE pads have no root colour", "[f
     Rig r;
     auto p = model::newProject();
     auto& track = p->scenes[0].tracks[0];
-    track.type = GENERATE(model::TrackType::Plugin, model::TrackType::Midi);
+    track.type = model::TrackType::Plugin;
     track.midiScale.type = model::scales::kDrumMap;
     r.bus.replaceProject(std::move(p));
     const auto& performer = r.gui.surface().performer();
@@ -1625,8 +1634,8 @@ TEST_CASE("surface in the app: a held step edits the bar shown on the panel")
 TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps")
 {
     Rig r;
-    auto p = model::newProject();
-    p->scenes[0].tracks[0].type = model::TrackType::Midi;
+    auto p = model::newSamplerProject();
+    p->scenes[0].tracks[0].type = model::TrackType::Plugin;
     p->scenes[0].patterns[0].cells[0][8].trig = model::Trig::Full;
     r.bus.replaceProject(std::move(p));
     auto& shell = r.gui.shell();
@@ -1637,13 +1646,12 @@ TEST_CASE("surface in the app: two TRACK SETTING taps move track data and steps"
     REQUIRE(shell.open("trackSetting"));
     for (const int t : {1, 2})
     {
-        const auto b = gui::layout::trackTile(t);
-        // Near the lower edge of the pad, below both of the old Track Setting grids.
-        r.touch(b.x + b.w / 2, b.bottom() - 2 * gui::touch::kToCanvas);
+        const auto b = gui::layout::bodyRects(gui::BodyTemplate::ContentMeter).content;
+        r.touch(b.x + b.w * (static_cast<float>(t) - 0.5f) / base::kDecks, b.y + b.h / 2);
     }
     const auto& sc = r.bus.project().scenes[0];
     CHECK(sc.tracks[0].type == model::TrackType::Sample);
-    CHECK(sc.tracks[1].type == model::TrackType::Midi);
+    CHECK(sc.tracks[1].type == model::TrackType::Plugin);
     CHECK(sc.patterns[0].cells[0][8].trig == model::Trig::Off);
     CHECK(sc.patterns[0].cells[1][8].trig == model::Trig::Full);
 }
@@ -1659,7 +1667,7 @@ TEST_CASE("surface in the app: four adjacent SAMPLE steps each play a fresh atta
     for (int i = 0; i < frames; ++i)
         data[i] = (i < 500 ? 0.7f : 0.01f) * std::sin(static_cast<float>(i) * 0.1f);
 
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->settings.tempo = 120.0;
     if (oldLocks)
     {
@@ -1708,7 +1716,7 @@ TEST_CASE("surface in the app: four adjacent SAMPLE steps each play a fresh atta
         CHECK(peak > 0.1f);
 }
 
-TEST_CASE("surface in the app: TRACK pads sound and repeat independently while the strip is held", "[track-repeat]")
+TEST_CASE("surface in the app: PLAY pads sound and repeat independently while the strip is held", "[track-repeat]")
 {
     const bool playing = GENERATE(false, true);
     const bool direct = GENERATE(false, true);
@@ -1722,9 +1730,11 @@ TEST_CASE("surface in the app: TRACK pads sound and repeat independently while t
         REQUIRE(samples[i]);
         std::fill_n(dsp::writableChannel(samples[i].get(), 0), clipFrames, i == 0 ? 0.5f : -0.4f);
     }
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->scenes[0].tracks[0].triggerMode = firstMode;
-    project->scenes[0].tracks[1].output = model::OutputAssign::Out34;
+    // Both channels feed the stereo master. Pan them apart to hear each repeat independently.
+    project->scenes[0].tracks[0].pan = -64;
+    project->scenes[0].tracks[1].pan = 64;
     edit::CommandBus bus(std::move(project));
     app::EngineHost host(4, 0, 44100.0);
     app::GuiHost gui(bus, &host, {});
@@ -1763,10 +1773,10 @@ TEST_CASE("surface in the app: TRACK pads sound and repeat independently while t
         {
             host.process({.inputs = {}, .outputs = out, .frames = engine::kBlockFrames});
             host.collect();
-            for (int side : {0, 2})
+            for (int side : {0, 1})
                 if (std::any_of(audio[static_cast<std::size_t>(side)].begin(), audio[static_cast<std::size_t>(side)].end(),
                                 [](float v) { return std::abs(v) > 0.001f; }))
-                    heard.audio |= 1u << (side / 2);
+                    heard.audio |= 1u << side;
             for (const auto& e : host.engine().router().blockEvents())
                 if (e.source == engine::notes::NoteSource::Repeat)
                     heard.repeats |= 1u << e.track;
@@ -1775,10 +1785,9 @@ TEST_CASE("surface in the app: TRACK pads sound and repeat independently while t
     };
 
     run(16);
-    tap(Control::PadModeTrack);
     event(Control::Pad1, Kind::Press, 110);
     REQUIRE(run(16).audio == 1u);
-    REQUIRE(host.engine().router().padState().mode == engine::notes::PadMode::Track);
+    REQUIRE(host.engine().router().padState().mode == engine::notes::PadMode::Play);
     if (playing)
         tap(Control::Play);
     tap(Control::StripMode);
@@ -1786,7 +1795,7 @@ TEST_CASE("surface in the app: TRACK pads sound and repeat independently while t
     CHECK(run(100).repeats == 1u);
 
     event(Control::Pad2, Kind::Press, 115);
-    CHECK(gui.shell().state().selectedTrack == 2);
+    CHECK(gui.shell().state().selectedTrack == 1);
     const auto both = run(100);
     CHECK(both.repeats == 3u);
     CHECK(both.audio == 3u);
@@ -1823,100 +1832,6 @@ TEST_CASE("surface in the app: STOP BUTTON's FIRST PRESS CUTS ALL is OFF by defa
     r.frame();
     CHECK(r.gui.surface().router().options().stopCutsAll);
     CHECK(r.gui.surface().router().performer().stopCutsAll());
-}
-
-TEST_CASE("surface in the app: MIXER's numbers mute other tracks while SCALE plays the selected one", "[mutes][scale]")
-{
-    const bool direct = GENERATE(false, true);
-    CAPTURE(direct);
-    edit::CommandBus bus;
-    app::EngineHost engine(2, 0, 44100.0);
-    engine.sync().installProject(bus.project());
-    app::GuiHost gui(bus, &engine, {});
-    auto& shell = gui.shell();
-    auto& audio = engine.engine();
-    double now = 1000.0;
-    const auto frame = [&]
-    {
-        audio.processBlock();
-        engine.collect();
-        const auto feed = engine.feed();
-        gui.surface().frame(now += 20, &feed);
-        gui.surface().router().setDirectPads(direct);
-    };
-    const auto send = [&](Kind kind, Control c, std::int16_t value = 0)
-    { gui.control({.kind = kind, .control = c, .value = value, .source = hal::kSourcePanel}, now += 5); };
-    const auto tap = [&](Control c)
-    {
-        send(Kind::Press, c, 100);
-        send(Kind::Release, c);
-    };
-    // The notes the next block starts or ends on a track: pad on / off, by the engine's own events.
-    struct Notes { int on = 0, off = 0, elsewhere = 0; };
-    const auto block = [&]
-    {
-        audio.processBlock();
-        Notes n;
-        for (const auto& e : audio.router().blockEvents())
-            if (e.track != 2)
-                ++n.elsewhere;
-            else
-                (e.kind == engine::notes::NoteKind::On ? n.on : n.off) += 1;
-        return n;
-    };
-    const auto pad = [&](int number, bool down)
-    {
-        const auto index = base::PadIndex::fromNumber(number);
-        if (direct && down)
-            engine.triggers().padHit(index, 110, 0);
-        else if (direct)
-            engine.triggers().padRelease(index, 0);
-        send(down ? Kind::Press : Kind::Release, hal::pad(number), down ? 110 : 0);
-        return block();
-    };
-    const auto number = [&](int t)
-    {
-        const auto r = gui::ChannelStrip::numberHit(t);
-        hal::ControlEvent e {.kind = Kind::Touch, .control = Control::Screen, .value = gui::touch::kDown};
-        e.x = static_cast<std::int16_t>((r.x + r.w / 2) / gui::touch::kToCanvas);
-        e.y = static_cast<std::int16_t>((r.y + r.h / 2) / gui::touch::kToCanvas);
-        gui.control(e, now += 5);
-        const auto n = block();
-        e.value = gui::touch::kUp;
-        gui.control(e, now += 5);
-        return n;
-    };
-    const auto muted = [&](int t) { return shell.values().get("track.mute", shell.state().trackScope(t)) >= 0.5f; };
-
-    frame();
-    shell.selectTrack(3);
-    tap(Control::PadModeScale);
-    REQUIRE(shell.open("mixer"));
-    frame();
-    REQUIRE(gui.surface().router().pads().mode() == domain::PadMode::Scale);
-
-    CHECK(pad(6, true).on == 1); // held through the mutes below
-    for (const int t : {5, 1, 16})
-    {
-        CAPTURE(t);
-        const auto during = number(t);
-        CHECK(muted(t));
-        CHECK(during.off == 0); // the held SCALE note goes on
-        frame();
-        CHECK(shell.state().selectedTrack == 3);
-        CHECK(gui.surface().router().pads().mode() == domain::PadMode::Scale);
-    }
-    CHECK_FALSE(muted(3));
-    pad(6, false);
-    const auto next = pad(9, true);
-    CHECK(next.on == 1); // still track 3, at the pad's degree
-    CHECK(next.elsewhere == 0);
-    pad(9, false);
-    number(5);
-    CHECK_FALSE(muted(5));
-    CHECK(muted(1));
-    CHECK(shell.current().id == "mixer");
-    CHECK(shell.state().selectedTrack == 3);
 }
 
 TEST_CASE("surface in the app: MUTE / SOLO MEMORY is PATTERN by default and SCENE from UTILITY", "[mutes]")
@@ -2046,13 +1961,13 @@ TEST_CASE("surface in the app: the mute latch's MUTE + TRACK gesture shows MUTE 
     r.ev(Kind::Press, Control::PadModeTrack);
     r.frame();
     CHECK(r.gui.shell().state().padMuteView == View::Latch);
-    r.tap(Control::Pad6);
+    r.tap(Control::Pad2);
     r.ev(Kind::Release, Control::PadModeTrack, 0);
     r.ev(Kind::Release, Control::PadModeMute, 0);
     r.frame();
     // No engine: at once, in the playing pattern (the frame read UTILITY's MUTE / SOLO MEMORY, PATTERN by default).
-    CHECK(r.bus.project().scenes[0].patterns[0].trackMutes[5]);
-    CHECK_FALSE(r.bus.project().scenes[0].tracks[5].mute);
+    CHECK(r.bus.project().scenes[0].patterns[0].trackMutes[1]);
+    CHECK_FALSE(r.bus.project().scenes[0].tracks[1].mute);
     CHECK(r.gui.shell().state().padMuteView == View::None);
 }
 
@@ -2209,7 +2124,7 @@ TEST_CASE("surface in the app: SCALE and pad notes stay live while editing the t
     CAPTURE(direct);
     auto project = model::newProject();
     auto& track = project->scenes[0].tracks[0];
-    track.type = model::TrackType::Midi;
+    track.type = model::TrackType::Plugin;
     track.midi.notes = {60, 0, 0, 0};
     track.midiScale.type = 6;
     project->ribbon.arp[0] = a::preset(0);
@@ -2349,11 +2264,6 @@ TEST_CASE("surface in the app: BACK history, cycle collapse, peer tabs, HOME tog
         renderFrame();
         r.touch(gui::layout::slotA.x + 40, gui::layout::slotA.y + 30);
     };
-    const auto tapMenu = [&](int i) {
-        renderFrame();
-        const auto m = gui::layout::menuButton(i);
-        r.touch(m.x + m.w / 2, m.y + m.h / 2);
-    };
     r.frame();
     renderFrame();
     CHECK(r.screen() == "home");
@@ -2364,40 +2274,31 @@ TEST_CASE("surface in the app: BACK history, cycle collapse, peer tabs, HOME tog
     r.tap(Control::Back);
     CHECK(r.screen() == "home");
 
-    // 2. Top-level hub entered from HOME keeps PROJECT on Slot A; lateral jump shows BACK on Slot A.
-    tapMenu(1); // MIXER
-    CHECK(r.screen() == "mixer");
+    // Returning through a lateral jump must not cycle between settings and Project.
+    REQUIRE(shell.open("project"));
+    REQUIRE(shell.open("utility"));
     tapSlotA();
     CHECK(r.screen() == "project");
     r.tap(Control::Back);
-    CHECK(r.screen() == "mixer");
-    tapMenu(4); // UTILITY (lateral jump MIXER -> UTILITY)
-    CHECK(r.screen() == "utility");
-    r.frame();
-    tapSlotA(); // Slot A shows BACK here and returns to MIXER
-    CHECK(r.screen() == "mixer");
+    CHECK(r.screen() == "home");
+
+    REQUIRE(shell.open("project"));
+    REQUIRE(shell.open("utility"));
+    REQUIRE(shell.open("project"));
     r.tap(Control::Back);
     CHECK(r.screen() == "home");
 
-    // 3. Cycle collapse: HOME -> MIXER -> XY FX -> MIXER -> BACK -> HOME.
-    tapMenu(1);
-    tapMenu(2);
-    tapMenu(1);
-    CHECK(r.screen() == "mixer");
-    r.tap(Control::Back);
-    CHECK(r.screen() == "home");
-
-    // 4. Peer-tab replacement: MIXER -> mixer.meter -> mixer.image -> BACK -> MIXER.
+    // Peer-tab replacement: MIXER -> mixer.meter -> mixer.image -> BACK -> MIXER.
     REQUIRE(shell.open("mixer"));
     REQUIRE(shell.open("mixer.meter"));
     REQUIRE(shell.open("mixer.image"));
     r.frame();
     tapSlotA(); // child page shows BACK on Slot A
-    CHECK(r.screen() == "mixer");
+    CHECK(r.screen() == "home");
     r.tap(Control::Back);
     CHECK(r.screen() == "home");
 
-    // 5. Child page utility.audio shows BACK on Slot A.
+    // Child page utility.audio shows BACK on Slot A.
     REQUIRE(shell.open("utility"));
     REQUIRE(shell.open("utility.audio"));
     r.frame();
@@ -2406,7 +2307,7 @@ TEST_CASE("surface in the app: BACK history, cycle collapse, peer tabs, HOME tog
     r.tap(Control::Back);
     CHECK(r.screen() == "home");
 
-    // 6. HOME <-> BACK quick-return toggle, and mashing BACK dead-stops at HOME.
+    // HOME <-> BACK quick-return toggle, and mashing BACK dead-stops at HOME.
     REQUIRE(shell.open("track.menu"));
     REQUIRE(shell.open("track.sequence"));
     r.tap(Control::Home);
@@ -2424,16 +2325,6 @@ TEST_CASE("surface in the app: BACK history, cycle collapse, peer tabs, HOME tog
     r.tap(Control::Home);
     r.tap(Control::Back);
     CHECK(r.screen() == "home");
-
-    // 7. track.menu -> mixer restores return track on BACK.
-    r.gui.shell().selectTrack(4);
-    REQUIRE(shell.open("track.menu"));
-    REQUIRE(shell.open("mixer"));
-    r.gui.shell().selectTrack(7);
-    CHECK(shell.state().selectedTrack == 7);
-    r.tap(Control::Back);
-    CHECK(r.screen() == "track.menu");
-    CHECK(shell.state().selectedTrack == 4);
 }
 
 TEST_CASE("surface in the app: BACK exits XY FX assigning and SceneManager pattern drill-down", "[nav][back]")
@@ -2626,6 +2517,7 @@ TEST_CASE("surface in the app: multi-step lock turns coalesce into 1 undo step, 
 TEST_CASE("surface in the app: with a step held, TRACK MENU's knob 6 is its chance on every card", "[chance]")
 {
     Rig r;
+    r.bus.replaceProject(model::newSamplerProject());
     auto& shell = r.gui.shell();
     REQUIRE(shell.open("track.menu"));
     auto& values = shell.values();
@@ -2712,45 +2604,4 @@ TEST_CASE("surface in the app: with a step held, TRACK MENU's knob 6 is its chan
     r.ev(Kind::Turn, Control::Knob6, -5);
     CHECK(lock(condition, 2) == 32);
     r.ev(Kind::Release, Control::Step2, 0);
-}
-
-TEST_CASE("surface in the app: TRACK MENU's BANK SELECT and PROG CHANGE knobs lock on a held step",
-          "[midi-program-scope]")
-{
-    Rig r;
-    auto& shell = r.gui.shell();
-    auto& values = shell.values();
-    values.set("track.type", 0, static_cast<float>(model::TrackType::Midi));
-    REQUIRE(shell.open("track.menu"));
-    gui::DrawList dl;
-    const auto focus = [&](std::string_view tab) {
-        r.ev(Kind::Turn, Control::Selector, -40);
-        for (int i = 0; i < 40; ++i)
-        {
-            dl.clear();
-            shell.frame(dl, r.now += 100);
-            if (shell.strip().model().tab == tab)
-                return true;
-            r.ev(Kind::Turn, Control::Selector, 1);
-        }
-        return false;
-    };
-    float v = -1;
-    r.tap(Control::Step3);
-    for (const auto& [tab, knob, key] : {std::tuple {"BANK SELECT", Control::Knob1, "midi.bankMsb"},
-                                         std::tuple {"BANK SELECT", Control::Knob2, "midi.bankLsb"},
-                                         std::tuple {"PROG CHANGE", Control::Knob1, "midi.program"}})
-    {
-        CAPTURE(tab, key);
-        REQUIRE(focus(tab));
-        const float own = values.get(key, 0);
-        r.ev(Kind::Press, Control::Step3);
-        r.ev(Kind::Turn, knob, 5);
-        r.ev(Kind::Release, Control::Step3, 0);
-        REQUIRE(values.lockOf(key, 0, 3, v));
-        CHECK(v > own);
-        CHECK(values.get(key, 0) == own); // the track's stays
-        CHECK_FALSE(values.lockOf(key, 0, 4, v));
-    }
-    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][2].trig == model::Trig::Full);
 }

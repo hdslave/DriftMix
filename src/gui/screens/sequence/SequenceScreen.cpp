@@ -1,18 +1,18 @@
 // SEQUENCE (07-ui-design/screens/sequence.md; UI-245…249, UI-345, UID-750…761; v1 ui/screens/sequence). Template
 // grid, context bar trackContext, no rail: StepGrid + StepRuler of the selected track's shown bar, then TRIGGER TYPE
 // (seq.triggerType), BAR, CLEAR TRIGGERS, QUANTIZE and RANDOMIZE SLICES when the bar has sequenced slices;
-// knob strip OFF SET · RETRIGGER CNT · RETRIGGER SPD | SHIFT · SHIFT AREA · TRANSPOSE (separator after column 3).
-// With SHIFT held, columns 2 and 3 set CONDITION and PROBABILITY. A held step or selected targets get their
+// STEP knobs NOTE · VELOCITY · LENGTH | STEP OUT · RETRIGGER CNT · RETRIGGER SPD.
+// With SHIFT held, the first three set OFF SET, CONDITION and PROBABILITY. A held step or selected targets get their
 // own locks. With neither selected, the knobs edit the track defaults.
 // POLYMETER uses columns 4–6 for RESET · RATE · LENGTH (seq.reset, seq.rate, seq.loopLength).
 //   - Step keys toggle target steps (UI-246; cleared on leaving: the targets live in the body). Holding a step key and
 //     turning a lockable column still locks (UID-759, the shell's hold + turn); a release after such a turn does not
 //     toggle the target. A tap on a cell toggles its target; a long-press (≥ 500 ms) holds the step.
-//   - Columns 1–3 act on the targets (UID-755, SEQ-038): while targets exist the columns show the targets' value
+//   - The first three columns and both retrigger controls show the targets' value when selected
 //     (`—` when they differ, UID-760) and a turn writes the locks together (ParamSource::setLocks, pattern step 1–128;
 //     offsets relative to each target, counts and speeds stepped from the first); with no target the shell edits the
 //     track values, which apply to every unlocked step.
-//   - SHIFT (column 4, relative) rotates the track's triggers inside SHIFT AREA (BAR = the shown bar, ALL = the
+//   - In ROLL, SHIFT (column 4, relative) rotates the track's triggers inside SHIFT AREA (BAR = the shown bar, ALL = the
 //     pattern) one step per detent (SEQ-036): command `seq.shift`.
 //   - CLEAR TRIGGERS asks first (the domain's destructive message, command `seq.confirmClear`); with SHIFT held it
 //     clears every bar of the track's pattern (all its steps, b = −1). QUANTIZE zeroes the targets' offsets (all
@@ -115,9 +115,14 @@ constexpr std::string_view kLowerBars[] = {"BAR1", "BAR2", "BAR3", "BAR4"};
 constexpr std::string_view kUpperBars[] = {"BAR5", "BAR6", "BAR7", "BAR8"};
 constexpr std::string_view kAllBars[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
 constexpr int kBarsPerBank = base::kBarsPerPattern / 2;
-constexpr std::string_view kColumnIds[3] = {"midi.note", "midi.velocity", "midi.length"};
-constexpr std::string_view kShiftColumnIds[3] = {"seq.offset", "seq.condition", "seq.probability"};
-constexpr int kTargetColumns = 3, kColCount = 1, kColShift = 3;
+constexpr StripSpec kStepStrip {"MIDI SEQUENCER",
+                                {"midi.note", "midi.velocity", "midi.length", "midi.stepOut",
+                                 "seq.retriggerCount", "seq.retriggerSpeed"},
+                                1u << 3,
+                                {"seq.offset", "seq.condition", "seq.probability", "seq.reset", "seq.rate",
+                                 "seq.loopLength"},
+                                "SEQUENCE SHIFT"};
+constexpr int kColShift = 3;
 constexpr double kLongPressMs = 500;
 constexpr double kRollDoubleTapMs = 400; // ROLL: two taps on one note remove it
 // lpx before a roll touch becomes a pan / zoom: the unit's resistive panel reports a still finger 5–30 lpx away
@@ -383,7 +388,7 @@ public:
         return false;
     }
 
-    // --- the knob strip (StripOwner): columns 1–3 on the targets, SHIFT; tab tap opens GENERATE ---
+    // --- the knob strip (StripOwner): step targets and track settings, tab tap opens GENERATE ---
     bool activateStripTab() override
     {
         if (host_ == nullptr)
@@ -433,12 +438,12 @@ public:
             return;
         if (rollColumn(c))
             return;
-        if (column >= kTargetColumns || host_ == nullptr)
+        if (host_ == nullptr || ! targetColumn(column))
             return;
         const int held = host_->state().heldPatternStep();
         if (held > 0)
         {
-            if ((column == 0 || countColumn(column) || columnKey(column) == "seq.retriggerSpeed") && ! c.locked)
+            if ((column == 0 || retriggerColumn(column)) && ! c.locked)
                 c.value = targetValue(column, held - 1);
             return;
         }
@@ -485,7 +490,7 @@ public:
         if (host_ == nullptr)
             return false;
         const bool held = host_->state().stepHeld > 0;
-        if (held && (column >= kTargetColumns || ! spec.lockable))
+        if (held && (! targetColumn(column) || ! spec.lockable))
             return false;
         const int track = host_->state().selectedTrack - 1;
         if (column == kColShift && &spec == &kShiftColumn)
@@ -495,7 +500,7 @@ public:
             return true;
         }
         const auto steps = held ? host_->state().heldPatternSteps() : targets_;
-        if (column >= kTargetColumns)
+        if (! targetColumn(column))
             return false;
         const std::string_view key = columnKey(column);
         const auto scope = host_->state().trackScope();
@@ -1476,16 +1481,22 @@ private:
         return m;
     }
 
-    bool countColumn(int column) const noexcept
-    {
-        return column == kColCount && columnKey(column) == "seq.retriggerCount";
-    }
-
-    // Column k's key on the page the shell shows (the SHIFT page while SHIFT is held: the strip has a shift tab).
+    // Read the same bindings the shell displays. Retrigger count and speed are on 5/6 in STEP
+    // and 2/3 in ROLL. STEP OUT and the loop controls act on the track even with targets selected.
     std::string_view columnKey(int k) const noexcept
     {
-        const auto& ids = host_ != nullptr && host_->state().shift ? kShiftColumnIds : kColumnIds;
+        const auto& strip = rollArmed() ? kRollStrip : kStepStrip;
+        const auto& ids = host_->state().shift ? strip.shiftColumns : strip.columns;
         return ids[static_cast<std::size_t>(k)];
+    }
+    bool retriggerColumn(int column) const noexcept
+    {
+        const auto key = columnKey(column);
+        return key == "seq.retriggerCount" || key == "seq.retriggerSpeed";
+    }
+    bool targetColumn(int column) const noexcept
+    {
+        return column >= 0 && column < base::kKnobs && (column < 3 || retriggerColumn(column));
     }
     // Both roll controls should start at their sounding values, including on the first turn.
     float targetValue(int k, int step) const
@@ -1499,9 +1510,9 @@ private:
         if (key == "seq.offset" && strip_.offsets[i] != 0)
             return strip_.offsets[i];
         const bool speed = key == "seq.retriggerSpeed";
-        if (countColumn(k) && strip_.counts[i] != 0)
+        if (key == "seq.retriggerCount" && strip_.counts[i] != 0)
             return strip_.counts[i];
-        if ((countColumn(k) || speed) && strip_.hasBursts)
+        if ((key == "seq.retriggerCount" || speed) && strip_.hasBursts)
         {
             if (! rollsRead_)
             {
@@ -1900,7 +1911,7 @@ private:
     mutable std::size_t drawnSliceCount_ = 0;
     mutable bool drewSliceRow_ = false;
     mutable BarButtons drawnBars_ {};
-    mutable std::array<std::array<char, 24>, kTargetColumns> columnText_ {};
+    mutable std::array<std::array<char, 24>, base::kKnobs> columnText_ {};
     mutable std::array<char, 24> loopText_ {};
     mutable std::array<char, 16> rollLenText_ {}, rollNoteText_ {}; // ROLL: LENGTH / NOTE value texts
     mutable std::optional<RollNote> stripNote_; // … and the note they show (selectedNote)
@@ -1923,12 +1934,6 @@ void registerSequence(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::TrackContext,
                             .rail = {},
                             .bodyComponent = "StepGrid",
-                            .strip = {"MIDI SEQUENCER",
-                                      {"midi.note", "midi.velocity", "midi.length", "midi.stepOut",
-                                       "seq.retriggerCount", "seq.retriggerSpeed"},
-                                      1u << 3, // separator before column 4 (KnobStrip groupMask)
-                                      {"seq.offset", "seq.condition", "seq.probability", "seq.reset", "seq.rate",
-                                       "seq.loopLength"},
-                                      "SEQUENCE SHIFT"}}); // SHIFT held: the step chance and the track's own loop
+                            .strip = kStepStrip});
 }
 } // namespace gui::screens

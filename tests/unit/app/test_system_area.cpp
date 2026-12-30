@@ -114,10 +114,7 @@ TEST_CASE("SystemArea: TOUCH STRIP SETTING names the selected track's controls i
     tracks[1].insertFx[5].type = model::EffectType::InsertDelay;
     tracks[1].insertFx[5].sync = true;
     tracks[2].insertFx[0].type = model::EffectType::InsertDelay;
-    tracks[3].type = model::TrackType::Midi;
-    tracks[3].midi.guideLabels.push_back({2, model::MidiControlMode::Cc7, 7, "Synth level"});
     project->ribbon.user[0][0].target = "fx1.p1";
-    project->ribbon.user[1][0].target = "midi.cc1.p3";
     project->ribbon.aftertouch[0].target = "fx6.p1";
     bus.replaceProject(std::move(project));
     app::GuiHost app(bus, nullptr, "");
@@ -157,12 +154,6 @@ TEST_CASE("SystemArea: TOUCH STRIP SETTING names the selected track's controls i
     shell.state().selectedTrack = 2;
     REQUIRE(shell.open("utility.aftertouch"));
     CHECK(hasText("FX6 › DIV"));
-    shell.state().selectedTrack = 4;
-    REQUIRE(shell.open("utility.touchStrip.user2"));
-    CHECK(hasText("MIDI CC1 › CC 7 · Synth level"));
-    push();
-    CHECK(hasText("CC 7 · Synth level"));
-    CHECK(hasText("CC 1 · Modulation"));
 }
 
 TEST_CASE("SystemArea: MIDI channel mapping reset, library locations, the empty state")
@@ -201,22 +192,26 @@ TEST_CASE("SystemArea: MIDI channel mapping reset, library locations, the empty 
     CHECK_FALSE(f.router.command({"library.removeLocation", 4}));
 }
 
-TEST_CASE("SystemArea: the current scene's MIDI / AS-1 tracks, for CHANNEL MAPPING (MIDI IN)'s warning")
+TEST_CASE("SystemArea: converted legacy sources leave no MIDI feedback warnings in either scene")
 {
     Fixture f;
-    CHECK(f.utility().noteTracks == 0); // the new project: SAMPLE tracks
+    CHECK(f.utility().noteTracks == 0); // the new project: four decks
     auto p = model::newProject();
     p->scenes[0].tracks[0].type = model::TrackType::Midi;
     p->scenes[0].tracks[3].type = model::TrackType::As1;
-    p->scenes[0].tracks[5].type = model::TrackType::Plugin; // its notes go to the plug-in, not to MIDI OUT
+    p->scenes[0].tracks[1].type = model::TrackType::Plugin; // its notes go to the plug-in, not to MIDI OUT
     p->scenes[1].tracks[2].type = model::TrackType::Midi;
     f.bus.replaceProject(std::move(p));
-    CHECK(f.utility().noteTracks == 0b1001);
+    const auto& tracks = f.bus.project().scenes[0].tracks;
+    REQUIRE(tracks[0].type == model::TrackType::Deck);
+    REQUIRE(tracks[1].type == model::TrackType::Plugin);
+    REQUIRE(tracks[3].type == model::TrackType::Deck);
+    CHECK(f.utility().noteTracks == 0);
     auto q = model::newProject();
     *q = f.bus.project();
     q->settings.currentScene = 1;
     f.bus.replaceProject(std::move(q));
-    CHECK(f.utility().noteTracks == 0b100);
+    CHECK(f.utility().noteTracks == 0);
 }
 
 namespace
@@ -503,12 +498,12 @@ TEST_CASE("FILES: TRASH AUTO-EMPTY (UTILITY > SYSTEM) empties old Trash entries 
     fs::remove_all(root);
 }
 
-TEST_CASE("SystemArea: the strip preview omits duplicate and out-of-range pitches and respects AS-1 mono", "[ribbon]")
+TEST_CASE("SystemArea: the strip preview omits duplicate and out-of-range pitches", "[ribbon]")
 {
     Fixture f;
     auto project = model::newProject();
     auto& track = project->scenes[0].tracks[0];
-    track.type = model::TrackType::Midi;
+    track.type = model::TrackType::Plugin;
     track.midi.notes = {119, 8, 8, 9};
     f.bus.replaceProject(std::move(project));
     const auto& view = f.strip();
@@ -518,11 +513,6 @@ TEST_CASE("SystemArea: the strip preview omits duplicate and out-of-range pitche
     track.midi.notes = {0, -1, 0, 7};
     CHECK(f.strip().trackNotes == 2);
     CHECK(view.trackChord[1] == 7);
-    track.type = model::TrackType::As1;
-    track.midi.synthPreset = model::kAs1SynthPreset;
-    CHECK(f.strip().trackNotes == 1);
-    track.midi.synthPreset = model::kGenericSynthPreset;
-    CHECK(f.strip().trackNotes == 2);
 }
 
 TEST_CASE("SystemArea: Touch Arp, MIDI FX and strip response survive save, undo and slot changes", "[ribbon]")
@@ -531,7 +521,7 @@ TEST_CASE("SystemArea: Touch Arp, MIDI FX and strip response survive save, undo 
     Fixture f;
     auto project = model::newProject();
     auto& track = project->scenes[0].tracks[0];
-    track.type = model::TrackType::Midi;
+    track.type = model::TrackType::Plugin;
     auto& slot = track.midiFx[0];
     slot.type = static_cast<int>(fx::Type::Arp);
     slot.values = fx::defaults(fx::Type::Arp);
@@ -654,7 +644,7 @@ TEST_CASE("SystemArea: touch-strip tiles, knob bindings, preset and duplicate fo
     edit::CommandBus bus;
     auto project = model::newProject();
     auto& t = project->scenes[0].tracks[0];
-    t.type = model::TrackType::Midi;
+    t.type = model::TrackType::Plugin;
     t.midiFx[0].type = static_cast<int>(params::midifx::Type::Arp);
     t.midiFx[0].values = params::midifx::defaults(params::midifx::Type::Arp);
     bus.replaceProject(std::move(project));

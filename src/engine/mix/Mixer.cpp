@@ -56,33 +56,45 @@ StripParams sanitise(StripParams p) noexcept
     return p;
 }
 
-// dst = src × ramp (in place when dst == src); skips the multiply when the ramp is idle at exactly 1.
-void applyGain(GainRamp& g, float* gainBuf, float* dstL, float* dstR, const float* srcL, const float* srcR) noexcept
+// The master, output trim and send B run in place. Keep their common unity path out of the block loops.
+void applyGain(GainRamp& g, float* gainBuf, StereoBlock& dst, const StereoBlock& src) noexcept
 {
+    static_assert(kN % 8 == 0);
     if (g.idle())
     {
         const float v = g.current();
         if (v == 1.0f)
         {
-            if (dstL != srcL)
-            {
-                std::memcpy(dstL, srcL, sizeof(float) * kN);
-                std::memcpy(dstR, srcR, sizeof(float) * kN);
-            }
+            if (&dst != &src)
+                std::memcpy(&dst, &src, sizeof(StereoBlock));
             return;
         }
-        dsp::scale(dstL, srcL, v, kN);
-        dsp::scale(dstR, srcR, v, kN);
+        const auto gain = base::simd::F32x4::splat(v);
+        const auto scale = [gain](float* out, const float* in) {
+            for (int i = 0; i < kN; i += 8)
+            {
+                const auto x = base::simd::loadNext(in);
+                base::simd::storeNext(out, x.lo() * gain);
+                base::simd::storeNext(out, x.hi() * gain);
+            }
+        };
+        scale(dst.l, src.l);
+        scale(dst.r, src.r);
         return;
     }
     g.fill(gainBuf, kN);
-    if (dstL != srcL)
+    // Read both inputs before writing either channel. Each ramp value serves both channels.
+    const float *gains = gainBuf, *left = src.l, *right = src.r;
+    float *outL = dst.l, *outR = dst.r;
+    for (int i = 0; i < kN; i += 8)
     {
-        std::memcpy(dstL, srcL, sizeof(float) * kN);
-        std::memcpy(dstR, srcR, sizeof(float) * kN);
+        const auto gain = base::simd::loadNext(gains);
+        const auto l = base::simd::loadNext(left), r = base::simd::loadNext(right);
+        base::simd::storeNext(outL, l.lo() * gain.lo());
+        base::simd::storeNext(outR, r.lo() * gain.lo());
+        base::simd::storeNext(outL, l.hi() * gain.hi());
+        base::simd::storeNext(outR, r.hi() * gain.hi());
     }
-    dsp::multiply(dstL, gainBuf, kN);
-    dsp::multiply(dstR, gainBuf, kN);
 }
 
 void storeMeter(MeterBlock& m, int index, const kernels::StereoMeter& v) noexcept
@@ -954,10 +966,37 @@ APP_NOINLINE void addStrips(StereoBlock& dst, const StereoBlock* src, int count)
         r1.store(dst.r + i + 4);
     }
 }
+
+// Keep gain processing out of the common path for settled routes with send B off.
+APP_NOINLINE void addWithGain(StereoBlock& dst, const StereoBlock& src, float from, float to, float (&ramp)[kN]) noexcept
+{
+    using base::simd::F32x4;
+    static_assert(kN % 4 == 0);
+    if (from == to)
+    {
+        const auto gain = F32x4::splat(to);
+        for (int i = 0; i < kN; i += 4)
+        {
+            addProduct(F32x4::load(dst.l + i), F32x4::load(src.l + i), gain).store(dst.l + i);
+            addProduct(F32x4::load(dst.r + i), F32x4::load(src.r + i), gain).store(dst.r + i);
+        }
+        return;
+    }
+    // Repeated additions preserve the exact gain sequence, including rounding at every frame.
+    const float step = (to - from) / static_cast<float>(kN);
+    for (float& g : ramp)
+    {
+        from += step;
+        g = from;
+    }
+    dsp::mulAdd(dst.l, src.l, ramp, kN);
+    dsp::mulAdd(dst.r, src.r, ramp, kN);
+}
 } // namespace
 
 void Mixer::endTracks(BlockBuffers& b) noexcept
 {
+    const auto& strips = params_[static_cast<std::size_t>(scene_)];
     int summed = 0;
     std::uint32_t sends = 0;
     for (int t = 0; t < base::kDecks; ++t)
@@ -966,27 +1005,28 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
         const TrackResult& res = rt_[ti].result;
         if (res.rampsIdle)
             busyRamps_ &= ~(1u << t);
-        const float targetB = sendGain(params_[static_cast<std::size_t>(scene_)][ti].sendB);
+        const auto sendB = strips[ti].sendB;
+        const float targetB = sendB == 0 ? 0.0f : sendGain(sendB);
         auto& gainB = sendBGain_[ti];
-        if (! res.out)
-            gainB = targetB;
-        if (! res.out) // silent: its main-bus share settles at once
+        const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
+        float& g = mainGain_[ti];
+        if (! res.out) // silent: both gains settle at once
         {
-            mainGain_[ti] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
+            gainB = targetB;
+            g = target;
             continue;
         }
         const auto& blk = b.track[ti];
-        // Once summed and returned, the hardware group cannot be split into individual tracks again.
-        const unsigned xy = xyTracks_ & ~filterTracks_;
-        const auto onBus = (filterTracks_ & (1u << t)) ? filterTracks_ : (xy & (1u << t)) ? xy : ~(xy | filterTracks_);
-        auto& bus = (filterTracks_ & (1u << t)) ? filterBus_ : (xy & (1u << t)) ? xyBus_ : b.mainBus;
-        const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
-        float& g = mainGain_[ti];
-        if (g == target)
+        // Strips summed earlier still run their own sends and meters below.
+        if (t >= summed && (target != 0.0f || g != 0.0f))
         {
-            // Strips summed with an earlier one still run their own sends and meters below.
-            if (target != 0.0f && t >= summed)
+            // The hardware filter group returns as a single signal.
+            const unsigned xy = xyTracks_ & ~filterTracks_;
+            auto& bus = (filterTracks_ & (1u << t)) ? filterBus_ : (xy & (1u << t)) ? xyBus_ : b.mainBus;
+            if (g == target)
             {
+                const auto onBus =
+                    (filterTracks_ & (1u << t)) ? filterTracks_ : (xy & (1u << t)) ? xy : ~(xy | filterTracks_);
                 const auto joins = [&](int i) {
                     const auto n = static_cast<std::size_t>(i);
                     return ((onBus & ~mainExcluded_) >> i & 1u) != 0 && rt_[n].result.out && mainGain_[n] == 1.0f;
@@ -996,19 +1036,15 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
                     ++summed;
                 addStrips(bus, &blk, summed - t);
             }
-        }
-        else // to or from a direct output: a linear ramp of kMainFadeFrames
-        {
-            constexpr float step = 1.0f / static_cast<float>(kMainFadeFrames);
-            for (int i = 0; i < kN; ++i)
+            else
             {
-                g = target > g ? std::min(target, g + step) : std::max(target, g - step);
-                mainRamp_[i] = g;
-            }
-            for (int i = 0; i < kN; ++i)
-            {
-                bus.l[i] += blk.l[i] * mainRamp_[i];
-                bus.r[i] += blk.r[i] * mainRamp_[i];
+                // Routes change at block boundaries. Each step is exact in binary and a fade spans
+                // whole blocks, so even a reversal can reach its target only at a block boundary.
+                static_assert(kMainFadeFrames % kN == 0 && std::has_single_bit(static_cast<unsigned>(kMainFadeFrames)));
+                constexpr float delta = static_cast<float>(kN) / kMainFadeFrames;
+                const float next = target > g ? g + delta : g - delta;
+                addWithGain(bus, blk, g, next, mainRamp_);
+                g = next;
             }
         }
         if (res.send)
@@ -1019,13 +1055,7 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             if (! b.sendBActive)
                 b.sendBBus.clear();
             b.sendBActive = true;
-            const float step = (targetB - gainB) / static_cast<float>(kN);
-            for (int i = 0; i < kN; ++i)
-            {
-                gainB += step;
-                b.sendBBus.l[i] += blk.l[i] * gainB;
-                b.sendBBus.r[i] += blk.r[i] * gainB;
-            }
+            addWithGain(b.sendBBus, blk, gainB, targetB, busGain_);
             gainB = targetB;
         }
         storeMeter(meters_, t, res.meter);
@@ -1060,6 +1090,34 @@ void processBusFx(BusInsert& effect, StereoBlock& block, std::uint64_t& invalid)
     if (const unsigned repaired = kernels::clearNonFinite(block.l, block.r))
         invalid += repaired;
 }
+
+void crossfadeReturn(StereoBlock& m, const StereoBlock& dry, const StereoBlock& wet, const float* ramp,
+                     BusInsert& effect, std::uint64_t& invalid) noexcept
+{
+    // Split the return around one live master processor so delay lines and other FX tails keep advancing once.
+    // On ARMv7 keep both passes compact. Full unrolling spills addresses and crowds the instruction cache.
+    using base::simd::F32x4;
+    static_assert(kN % 4 == 0);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+#pragma GCC unroll 1
+#endif
+    for (int i = 0; i < kN; i += 4)
+    {
+        const auto gain = F32x4::load(ramp + i);
+        addProduct(F32x4::load(dry.l + i), F32x4::load(wet.l + i), gain).store(m.l + i);
+        addProduct(F32x4::load(dry.r + i), F32x4::load(wet.r + i), gain).store(m.r + i);
+    }
+    processBusFx(effect, m, invalid);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+#pragma GCC unroll 1
+#endif
+    for (int i = 0; i < kN; i += 4)
+    {
+        const auto gain = F32x4::splat(1.0f) - F32x4::load(ramp + i);
+        addProduct(F32x4::load(m.l + i), F32x4::load(wet.l + i), gain).store(m.l + i);
+        addProduct(F32x4::load(m.r + i), F32x4::load(wet.r + i), gain).store(m.r + i);
+    }
+}
 } // namespace
 
 void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
@@ -1074,7 +1132,7 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
             b.sendBus.clear();
         sendUsed_ = true;
         processBusFx(*h.sendFx, b.sendBus, invalidSend_);
-        applyGain(returnRamp_, busGain_, return_.l, return_.r, b.sendBus.l, b.sendBus.r);
+        applyGain(returnRamp_, busGain_, return_, b.sendBus);
     }
     else
         returnRamp_.fill(nullptr, kN);
@@ -1083,7 +1141,7 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
         if (! b.sendBActive)
             b.sendBBus.clear();
         processBusFx(*h.sendBFx, b.sendBBus, invalidSendB_);
-        applyGain(returnBRamp_, busGain_, b.sendBBus.l, b.sendBBus.r, b.sendBBus.l, b.sendBBus.r);
+        applyGain(returnBRamp_, busGain_, b.sendBBus, b.sendBBus);
         if (! b.sendActive)
             return_.clear();
         dsp::add(return_.l, b.sendBBus.l, kN);
@@ -1148,19 +1206,8 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     auto& m = b.master;
     if (! returnRoute_.idle() && h.masterFx != nullptr && wet != nullptr)
     {
-        // Split the return around one live master processor so delay lines and other FX tails keep advancing once.
         returnRoute_.fill(busGain_, kN);
-        for (int i = 0; i < kN; ++i)
-        {
-            m.l[i] = b.mainBus.l[i] + wet->l[i] * busGain_[i];
-            m.r[i] = b.mainBus.r[i] + wet->r[i] * busGain_[i];
-        }
-        processBusFx(*h.masterFx, m, invalidMaster_);
-        for (int i = 0; i < kN; ++i)
-        {
-            m.l[i] += wet->l[i] * (1.0f - busGain_[i]);
-            m.r[i] += wet->r[i] * (1.0f - busGain_[i]);
-        }
+        crossfadeReturn(m, b.mainBus, *wet, busGain_, *h.masterFx, invalidMaster_);
     }
     else
     {
@@ -1169,12 +1216,19 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
         const bool serial = h.masterFx != nullptr && global(GlobalParam::SendIntoMaster) != 0;
         if (h.masterFx != nullptr && ! serial)
             processBusFx(*h.masterFx, b.mainBus, invalidMaster_);
-        std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
         if (wet != nullptr)
         {
-            dsp::add(m.l, wet->l, kN);
-            dsp::add(m.r, wet->r, kN);
+            // Sum into the master in one pass, leaving the main bus and return available to other taps.
+            using base::simd::F32x4;
+            static_assert(kN % 4 == 0);
+            for (int i = 0; i < kN; i += 4)
+            {
+                (F32x4::load(b.mainBus.l + i) + F32x4::load(wet->l + i)).store(m.l + i);
+                (F32x4::load(b.mainBus.r + i) + F32x4::load(wet->r + i)).store(m.r + i);
+            }
         }
+        else
+            std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
         if (serial)
             processBusFx(*h.masterFx, m, invalidMaster_);
     }
@@ -1185,7 +1239,7 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
     }
     if (xyTracks_ == 0 && h.xyFx != nullptr) // XY FX (freesp16): the whole bus as it reaches the master fader
         h.xyFx->process(m.l, m.r);
-    applyGain(masterRamp_, busGain_, m.l, m.r, m.l, m.r);
+    applyGain(masterRamp_, busGain_, m, m);
     if (b.auxActive) // post-master additions (preview, metronome)
     {
         dsp::add(m.l, b.aux.l, kN);
@@ -1200,7 +1254,7 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
         limiter_.process(m.l, m.r, kN);
     storeMeter(meters_, kMeterMaster, kernels::meter(m.l, m.r, kN, sumSquares_));
     if (trimInMaster_) // MIX-060 output trim (main); otherwise the output stage trims every output
-        applyGain(trimRamp_, busGain2_, m.l, m.r, m.l, m.r);
+        applyGain(trimRamp_, busGain2_, m, m);
     else
         trimRamp_.fill(nullptr, kN); // keep the ramp's state (global() / a later setTrimInMaster(true))
 }

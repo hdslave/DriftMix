@@ -1028,7 +1028,7 @@ std::vector<int> freeTracks(const model::Project& p, int scene)
     std::vector<int> out;
     if (scene < 0 || scene >= base::kScenes)
         return out;
-    for (int t = 0; t < base::kTracks; ++t)
+    for (int t = 0; t < base::kDecks; ++t)
     {
         const auto& tr = p.scenes[at(scene)].tracks[at(t)];
         const auto& patterns = p.scenes[at(scene)].patterns;

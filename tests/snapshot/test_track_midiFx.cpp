@@ -155,7 +155,7 @@ TEST_CASE("midi fx: the TRACK MENU tiles bind the slot's values, open its page, 
     MidiFxFixture fx;
     REQUIRE(fx.shell->open("track.menu"));
     fx.settle();
-    for (const char* t : {"MIDI FX1", "MIDI FX2", "MIDI FX3", "ARP", "ECHO", "NONE", "SEQUENCE"})
+    for (const char* t : {"MIDI FX1", "MIDI FX2", "MIDI FX3", "ARP", "ECHO", "NONE", "MIDI SEQUENCER"})
     {
         INFO(t);
         CHECK(fx.drew(t));
@@ -214,7 +214,7 @@ TEST_CASE("midi fx: without the view the SEQUENCE card keeps its full width", "[
     REQUIRE(fx.shell->open("track.menu"));
     fx.settle();
     CHECK_FALSE(fx.drew("MIDI FX1"));
-    CHECK(fx.drew("SEQUENCE"));
+    CHECK(fx.drew("MIDI SEQUENCER"));
 }
 
 TEST_CASE("midi fx: the page's rail, the strip's SHIFT layer, FREEZE TO PATTERN with UNDO", "[snapshot][midi-fx]")

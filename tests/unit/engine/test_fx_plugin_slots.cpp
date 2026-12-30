@@ -326,7 +326,7 @@ TEST_CASE("fx plugin slots: a track exchange moves a PLUGIN insert's hosted effe
     e->prepare(engine::EngineConfig{});
     auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
     auto project = model::newProject();
-    constexpr int kOther = kTrack + 5;
+    constexpr int kOther = kTrack - 1;
     project->scenes[0].tracks[kTrack].insertFx[0] = pluginSlot();
     const int from = engine::fxbank::insertSlot(kTrack, 0), to = engine::fxbank::insertSlot(kOther, 0);
     REQUIRE(bridge->install(engine::bridge::InstallKind::Scene, 0, 0,

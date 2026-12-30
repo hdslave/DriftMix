@@ -692,8 +692,7 @@ TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
         shell.dispatch({Touch, Screen, gui::touch::kUp, 0, 0, tx, ty}, ++now);
     };
     frame();
-    const auto scene = gui::layout::menuScene;
-    tap(scene.x + scene.w / 2, scene.y + scene.h / 2);
+    REQUIRE(shell.open("sceneManager"));
     REQUIRE(shell.current().id == "sceneManager");
     const int before = sceneViewReads;
     frame();

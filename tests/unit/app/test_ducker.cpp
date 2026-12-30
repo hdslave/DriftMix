@@ -1,4 +1,4 @@
-// A sustaining voice on track 5, with a sample on track 1 keying its Ducker.
+// A sustaining voice on track 3, with a sample on track 1 keying its Ducker.
 // Compare each sample of both channels with a separate dry take at the same frame.
 #include "base/rt/RealtimeContract.h"
 #include "domain/EngineSync.h"
@@ -23,7 +23,7 @@
 
 namespace
 {
-constexpr int target = 4;
+constexpr int target = 2;
 constexpr int frames = base::kBlockFrames;
 constexpr int blocks = 660;
 
@@ -47,7 +47,7 @@ std::vector<engine::StereoBlock> take(Signal signal, bool duck)
     eng->prepare(config);
     engine::bridge::EngineBridge bridge(*eng);
     domain::EngineSync sync(bridge, eng->fx());
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     auto& scene = project->scenes[0];
     scene.tracks[target].type = synth ? model::TrackType::Plugin : model::TrackType::Sample;
     for (auto step : {0u, 2u, 3u, 6u})
@@ -144,12 +144,12 @@ TEST_CASE("Ducker: SOURCE stays visible between UI frames without repeating the 
     eng->prepare(config);
     engine::bridge::EngineBridge bridge(*eng);
     domain::EngineSync sync(bridge, eng->fx());
-    edit::CommandBus bus;
-    REQUIRE(domain::selectFxType(bus, 0, 0, 4, model::EffectType::Ducker));
-    REQUIRE(domain::setFxOption(bus, 0, 0, 4, "type1", 0));
-    REQUIRE(domain::setFxKnob(bus, 0, 0, 4, 2, 0.125)); // one second of release, longer than silent sleep
+    edit::CommandBus bus {model::newSamplerProject()};
+    REQUIRE(domain::selectFxType(bus, 0, 0, 2, model::EffectType::Ducker));
+    REQUIRE(domain::setFxOption(bus, 0, 0, 2, "type1", 0));
+    REQUIRE(domain::setFxKnob(bus, 0, 0, 2, 2, 0.125)); // one second of release, longer than silent sleep
     sync.installScene(bus.project(), 0);
-    constexpr int index = engine::fxbank::insertSlot(4, 0);
+    constexpr int index = engine::fxbank::insertSlot(2, 0);
     eng->fx().setMeteredSlot(index);
     const auto& slot = eng->fx().slot(index);
     const auto hit = [&](int track) {
@@ -178,9 +178,9 @@ TEST_CASE("Ducker: SOURCE stays visible between UI frames without repeating the 
     CHECK_FALSE(slot.asleep());
     CHECK(slot.telemetry(fx::effects::Ducker::kTelGain) < 0.1f);
     run(5);
-    hit(4);
-    CHECK(run(10) == 0x11u);
-    CHECK(run(10) == 0x10u); // the two sources expire independently
+    hit(2);
+    CHECK(run(10) == 0x5u);
+    CHECK(run(10) == 0x4u); // the two sources expire independently
     CHECK(run(160) == 0u);
     CHECK_FALSE(slot.asleep()); // still releasing, even with no voice to process
     CHECK(slot.telemetry(fx::effects::Ducker::kTelGain) > 0.4f);

@@ -1116,7 +1116,7 @@ void registerSequence(UiRouter& r, Shared& sh)
         "seq.gen.edit",
         [part](const gui::UiCommand& c)
         {
-            if (c.a < 0 || c.a >= base::kTracks)
+            if (! base::deckIndex(c.a))
                 return false;
             const auto s = part->sh.scene();
             const auto scope = base::Scope::ofTrack(base::SceneIndex{s}, base::TrackIndex{c.a});
@@ -1162,6 +1162,8 @@ void registerSequence(UiRouter& r, Shared& sh)
             return ! changes || part->sh.bus().execute(std::move(change)); // the lit key leaves no undo step
         });
     r.addCommand("seq.toggleStep", [part](const gui::UiCommand& c) {
+        if (! base::deckIndex(c.a))
+            return false;
         const auto where = part->at(c.a);
         const auto& pat = part->sh.project()
                               .scenes[static_cast<std::size_t>(where.scene)]
@@ -1260,7 +1262,7 @@ void registerSequence(UiRouter& r, Shared& sh)
         const bool link = c.b != 0;
         auto change = std::make_unique<edit::CommandGroup>(link ? "LINK KIT" : "UNLINK KIT");
         int count = 0;
-        for (int i = 0; i < base::kTracks; ++i)
+        for (int i = 0; i < base::kDecks; ++i)
         {
             const auto& track = scene.tracks[static_cast<std::size_t>(i)];
             const auto& g = track.seq.gen;
@@ -1291,7 +1293,7 @@ void registerSequence(UiRouter& r, Shared& sh)
     r.addCommand("seq.gen.clearMotion",
                  [part](const gui::UiCommand& c)
                  {
-                     if (c.a < 0 || c.a >= base::kTracks)
+                     if (! base::deckIndex(c.a))
                          return false;
                      const auto scope = base::Scope::ofTrack(base::SceneIndex{part->sh.scene()}, base::TrackIndex{c.a});
                      auto change = std::make_unique<edit::CommandGroup>("CLEAR MOTION");

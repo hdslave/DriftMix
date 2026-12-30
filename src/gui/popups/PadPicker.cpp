@@ -22,7 +22,7 @@ class PadPicker final : public PopupWidget
 public:
     explicit PadPicker(PadPickRequest r) : PopupWidget(PopupSpec::Kind::Grid), req_(std::move(r)) {}
 
-    RectF bounds() const noexcept override { return place({208, 72, 864, 560}); }
+    RectF bounds() const noexcept override { return place({208, 234, 864, 236}); }
     bool capturesPads() const override { return true; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -31,7 +31,7 @@ public:
         const auto b = bounds();
         draw::panel(dl, p, b);
         draw::titleBand(dl, p, b, layout::gridTitleH, req_.title, false, true, true);
-        for (int t = 1; t <= base::kTracks; ++t)
+        for (int t = 1; t <= base::kDecks; ++t)
         {
             const auto r = cell(t);
             const bool open = available(t);
@@ -71,9 +71,9 @@ public:
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             const int step = e.value > 0 ? 1 : -1;
-            for (int n = 0, t = focus_ > 0 ? focus_ : step > 0 ? base::kTracks : 1; n < base::kTracks; ++n)
+            for (int n = 0, t = focus_ > 0 ? focus_ : step > 0 ? base::kDecks : 1; n < base::kDecks; ++n)
             {
-                t = (t - 1 + step + base::kTracks) % base::kTracks + 1;
+                t = (t - 1 + step + base::kDecks) % base::kDecks + 1;
                 if (available(t))
                 {
                     focus_ = t;
@@ -102,7 +102,7 @@ public:
             cancel();
             return true;
         }
-        for (int t = 1; t <= base::kTracks; ++t)
+        for (int t = 1; t <= base::kDecks; ++t)
             if (contains(cell(t), x, y))
                 pick(t);
         return true;
@@ -112,12 +112,12 @@ private:
     RectF cell(int track1) const noexcept
     {
         const auto b = bounds();
-        const int col = (track1 - 1) % 4, row = 3 - (track1 - 1) / 4; // pad 1 stands bottom left
-        return {b.x + 24 + 206 * static_cast<float>(col), b.y + 72 + 108 * static_cast<float>(row), 198, 100};
+        return {b.x + 24 + 206 * static_cast<float>(track1 - 1), b.y + 72, 198, 100};
     }
     bool available(int track1) const
     {
-        return track1 != req_.source && (host == nullptr || screens::trackMode(*host, track1) == 0);
+        return base::deckIndex(track1 - 1) && track1 != req_.source &&
+               (host == nullptr || screens::trackMode(*host, track1) == 0);
     }
     void pick(int track1)
     {

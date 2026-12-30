@@ -163,6 +163,11 @@ TEST_CASE("ports: the engine's messages go out at their deadlines, in order, and
     CHECK(late.front() >= -kMs / 5);     // never early
     CHECK(late[late.size() / 2] < 2 * kMs); // usually on time
     CHECK(late.back() < 40 * kMs);        // even on a loaded machine
+    // Loopback can deliver the final byte before the writer publishes its
+    // counters on return from service(). The timestamps above are already fixed.
+    const auto until = base::os::monotonicNs() + 2000 * kMs;
+    while (pm.stats(0).written < static_cast<std::uint64_t>(ticks + 1) && base::os::monotonicNs() < until)
+        base::os::sleepForNs(200'000);
     const auto st = pm.stats(0);
     CHECK(st.written == static_cast<std::uint64_t>(ticks + 1));
     CHECK(st.messagesIn == static_cast<std::uint64_t>(ticks + 1));

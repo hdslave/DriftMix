@@ -1224,7 +1224,7 @@ Result<Imported> importTree(const Node& root, const ImportOptions& options)
     if (! ir)
         return ir.error();
     auto& in = ir.value();
-    out.project = model::newProject();
+    out.project = model::newSamplerProject();
     auto& p = *out.project;
     Ctx c {out.report, options.layout};
     p.origin.format = "sp16-prj";

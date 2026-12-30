@@ -202,7 +202,7 @@ struct Rig
 
     app::SampleHost samples; // before the engine: the pool outlives the engine's references
     app::EngineHost engine;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     platform::shared::MemorySurface surface {{800, 480}};
     app::GuiHost gui;
     gui::DrawList dl;
@@ -216,9 +216,7 @@ constexpr int kLineIn = model::input::kCodeLine, kResample = model::input::kCode
 TEST_CASE("take elsewhere: RESAMPLE armed for PLAY on track 4 records on while the user plays with track 1", "[take]")
 {
     Rig r("report");
-    r.bus.execute(std::make_unique<edit::SetParam>( // the mix: LINE IN through a THRU track
-        params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {8}),
-        static_cast<double>(model::TrackType::Thru)));
+    r.engine.engine().setLineInput({.route = 2}); // LINE IN through the second mixer channel
     r.record(4, kResample, kPlayThreshold);
     REQUIRE(r.state() == RecState::Standby);
     const auto from = r.frames;
@@ -242,7 +240,7 @@ TEST_CASE("take elsewhere: RESAMPLE armed for PLAY on track 4 records on while t
     const auto* take = r.landed(1, 4);
     REQUIRE(take != nullptr);
     CHECK(std::abs(take->frames - (to - from)) <= 3 * kPeriod); // all of it
-    // The THRU track plays all along: it is in the take to the end.
+    // The LINE IN channel plays all along: it is in the take to the end.
     const float first = Rig::peak(*take, 8192, 4096);
     CHECK(first > 0.01f);
     CHECK(Rig::peak(*take, take->frames - 8192, 4096) == Catch::Approx(first).epsilon(0.05));
@@ -269,15 +267,14 @@ TEST_CASE("take elsewhere: REC LENGTH ends the take on its own track, said in on
     CHECK(r.shows("Take finished on track 4"));
     CHECK_FALSE(r.shell().popupOpen());
 
-    // It is not saved yet: the tile says so, and leaving SAMPLING/EDIT on that track asks.
-    CHECK(r.shows("UNSAVED TAKE"));
+    // Leaving SAMPLING/EDIT on the recording channel must still ask before discarding the take.
     r.open(4);
     r.tap(Control::Home);
     CHECK(r.shell().current().id == "sampling.edit");
     CHECK(r.shows("Unsaved recording"));
 }
 
-TEST_CASE("take elsewhere: the status row's chip and the tile show the take, and a tap opens it", "[take]")
+TEST_CASE("take elsewhere: the status row's chip shows the take, and a tap opens it", "[take]")
 {
     Rig r("chip");
     r.play(1.0);
@@ -290,10 +287,10 @@ TEST_CASE("take elsewhere: the status row's chip and the tile show the take, and
     r.shell().selectTrack(1);
     r.play(4.0); // what the screen was showing settles
     CHECK(r.shows("ARMED T04"));
-    CHECK(r.shows("ARMED")); // the tile of an empty track
     r.drew = false;
     r.play(0.2);
-    CHECK_FALSE(r.drew); // nothing moves: no frame is drawn for it
+    CHECK(r.drew); // HOME refreshes its meters periodically
+    r.drew = false;
     REQUIRE(r.command("sampling.stop"));
     r.play(0.2);
     CHECK(r.drew); // but one is when it changes
@@ -306,7 +303,6 @@ TEST_CASE("take elsewhere: the status row's chip and the tile show the take, and
     r.tap(Control::Play);
     r.play(0.5);
     CHECK(r.shows("REC T04"));
-    CHECK(r.shows("RECORDING"));
     r.touch("REC T04");
     CHECK(r.shell().state().selectedTrack == 4);
     CHECK(r.shell().current().id == "sampling.edit");
@@ -327,7 +323,7 @@ TEST_CASE("take elsewhere: the chip opens the take from every page, and BACK ret
     r.record(4, kLineIn, 0);
     r.tap(Control::Home);
     // The plug-in page holds on to a PLUGIN track, and track 4 is not one.
-    for (const std::string_view page : {"home", "track.plugin", "track.playback", "mixer"})
+    for (const std::string_view page : {"home", "track.plugin", "track.playback", "utility"})
     {
         CAPTURE(page);
         r.open(1, page);
@@ -348,7 +344,7 @@ TEST_CASE("take elsewhere: the chip opens the take from every page, and BACK ret
     r.shell().selectTrack(1);
     r.touch("REC T04");
     CHECK(r.shell().current().id == "sampling.edit");
-    for (const std::string_view page : {"utility", "mixer", "home"})
+    for (const std::string_view page : {"utility", "home"})
     {
         r.tap(Control::Back);
         CHECK(r.shell().current().id == page);
@@ -431,12 +427,12 @@ TEST_CASE("take elsewhere: after a scene change the take is stopped from there a
 
     // DROP THE TAKE reaches it there, too.
     REQUIRE(r.command("live.saveTrack", 0, 3)); // SAVE
-    r.open(6);
+    r.open(2);
     r.tap(Control::Rec);
     r.tap(Control::Home);
     REQUIRE(r.command("scene.queue", 0, 0));
     r.play(0.1);
-    r.open(6);
+    r.open(2);
     REQUIRE(r.state() == RecState::Recording);
     REQUIRE(r.shows("DROP THE TAKE"));
     hal::ControlEvent e;
@@ -501,15 +497,15 @@ TEST_CASE("take elsewhere: the input monitor goes off with the screen, and stays
     REQUIRE(r.command("live.saveTrack", 0, 3)); // SAVE
 
     REQUIRE(r.command("sampling.set", screens::kLiveMonitor, 1));
-    r.record(5, kResample, 0, 1);
+    r.record(3, kResample, 0, 1);
     REQUIRE(r.state() == RecState::Recording);
     CHECK_FALSE(heard()); // it would be in the master the take records
-    r.open(6, "sampling.live");
+    r.open(2, "sampling.live");
     r.play(0.2);
     REQUIRE(r.state() == RecState::Recording);
     CHECK_FALSE(heard()); // nor with LIVE SAMPLING's INPUT MONITOR on
     r.play(1.8); // REC LENGTH ends it
-    const auto* take = r.landed(1, 5);
+    const auto* take = r.landed(1, 3);
     REQUIRE(take != nullptr);
     // REC came with the SOURCE change, sooner than a hand can: the monitor's 3 ms fade-out is all the take has of it.
     std::int64_t heardUntil = 0;

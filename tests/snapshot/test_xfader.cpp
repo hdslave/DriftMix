@@ -30,19 +30,19 @@ void tap(snapshot::ShellFixture& fx, float x, float y)
 }
 } // namespace
 
-TEST_CASE("snapshot.xfader: MIXER's XFADER opens the crossfader (freesp16)", "[snapshot]")
+TEST_CASE("snapshot.xfader: DJ SETTINGS opens the crossfader (freesp16)", "[snapshot]")
 {
     snapshot::ShellFixture fx;
     gui::screens::XfaderView view;
-    view.groupB = 0xFF00;
-    for (int t = 0; t < 8; ++t)
+    view.groupB = 0x0c;
+    for (int t = 0; t < 2; ++t)
         view.gain[static_cast<std::size_t>(t)] = 1.0f;
     int toggled = -1;
     view.toggle = [&](int t) { toggled = t; };
     fx.views[std::string(gui::screens::kXfaderView)] = &view;
-    REQUIRE(fx.shell->open("mixer"));
+    REQUIRE(fx.shell->open("utility"));
     fx.settle();
-    tap(fx, 88, 557); // centre of the rail's XFADER button
+    tap(fx, 470, 196); // CROSSFADER shortcut
     fx.settle();
     REQUIRE(fx.shell->current().id == "xfader");
     const auto& dl = fx.settle();
@@ -51,7 +51,8 @@ TEST_CASE("snapshot.xfader: MIXER's XFADER opens the crossfader (freesp16)", "[s
         if (c.op == gui::DrawCmd::Op::Text)
             texts.emplace_back(dl.textOf(c));
     const auto has = [&](std::string_view t) { return std::find(texts.begin(), texts.end(), t) != texts.end(); };
-    CHECK(has("GROUPS \xC2\xB7 PATTERN 01  (TAP A TRACK: A \xE2\x86\x94 B)"));
+    CHECK(has("TAP A DECK TO SWITCH SIDES"));
+    CHECK(has("FULL CENTRE"));
     CHECK(has("AUTO \xE2\x86\x92 B")); // at A: AUTO goes to B
     CHECK(has("CROSSFADER"));
     CHECK(has("CENTER"));
@@ -66,8 +67,8 @@ TEST_CASE("snapshot.xfader: MIXER's XFADER opens the crossfader (freesp16)", "[s
     const auto d = fx.against("xfader");
     INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
     CHECK(d.same());
-    tap(fx, 32 + 92 * 2 + 40, 284 + 40); // track 11's chip
-    CHECK(toggled == 10);
+    tap(fx, 32 + 184 * 2 + 40, 264); // deck 3's chip
+    CHECK(toggled == 2);
 }
 
 TEST_CASE("snapshot.xfader: group names are track names: SCROLL NAMES scrolls them, OFF shortens them", "[snapshot]")

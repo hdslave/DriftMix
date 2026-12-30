@@ -68,7 +68,7 @@ namespace
 {
 struct Area
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::AppContext ctx;
     app::UiRouter router;
     explicit Area(app::SampleHost* samples = nullptr)
@@ -207,7 +207,7 @@ TEST_CASE("track area: the roll moves notes in ticks and steps, by pitch, and ba
           "[app][track][roll]")
 {
     Area a;
-    a.edit().scenes[0].tracks[0].type = model::TrackType::Midi;
+    a.edit().scenes[0].tracks[0].type = model::TrackType::Plugin;
     auto& pat = a.edit().scenes[0].patterns[0];
     pat.length = 32;
     pat.cells[0][4].trig = pat.cells[0][20].trig = model::Trig::Full;
@@ -291,443 +291,6 @@ TEST_CASE("track area: the roll shows and edits each chord note's own velocity a
     REQUIRE(a.bus.undo()); // both turns of the third note's velocity are one step
     CHECK(shown() == Shown {{0, 100, 480}, {1, 50, 480}, {2, 100, 180}});
     CHECK_FALSE(a.bus.canUndo());
-}
-
-TEST_CASE("EXTERNAL MIDI: a synth preset fills named CC pages and can be undone", "[app][track][midi-guide]")
-{
-    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "synth-presets";
-    fs::create_directories(dir);
-    app::AppContext context;
-    context.synthPresetFile = dir / "presets.tsv";
-    std::ofstream(context.synthPresetFile) << "MIDI Guide presets 1\n"
-                                            "@Maker/Device Pro\n"
-                                            "0\t20\t15\tFilter\tResonance\n"
-                                            "@Maker/Device\n"
-                                            "0\t0\t0\tGlobal\tBank Select\n"
-                                            "0\t74\t42\tFilter\tCutoff\n"
-                                            "1\t1\t1024\tModulation\tMod Wheel\n"
-                                            "2\t800\t100\tOscillator\tShape\n";
-    edit::CommandBus bus;
-    app::GuiHost host {bus, nullptr, "", {}, context};
-    auto& shell = host.shell();
-    const auto scope = shell.state().trackScope();
-    const auto& track = bus.project().scenes[0].tracks[0];
-    const auto originalType = track.type;
-    const auto originalMidi = track.midi;
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
-    REQUIRE(track.type == model::TrackType::Midi); // a new EXTERNAL MIDI track is Generic MIDI
-    CHECK(track.midi == originalMidi);
-    const auto* preset = shell.viewAs<gui::screens::SynthPresetView>(gui::screens::kSynthPresetView);
-    REQUIRE(preset != nullptr);
-    CHECK(preset->name == "Generic MIDI");
-    CHECK_FALSE(preset->as1);
-    const auto before = track.midi;
-    REQUIRE(bus.undo());
-    CHECK(track.type == originalType);
-    REQUIRE(bus.redo());
-    CHECK(track.type == model::TrackType::Midi);
-    CHECK(track.midi == before);
-    REQUIRE(shell.open("track.menu"));
-    gui::DrawList draw;
-    shell.frame(draw, 1000);
-    using enum hal::ControlEvent::Kind;
-    using enum hal::Control;
-    host.control({Turn, Selector, -1}, 1001);
-    host.control({Press, SelectorPush}, 1002);
-    REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
-    auto* picker = dynamic_cast<gui::ListPopup*>(shell.topPopup());
-    REQUIRE(picker != nullptr);
-    CHECK(picker->coversStrip());
-    gui::SoftwareKeyboard keyboard;
-    int m = 0;
-    while (m < keyboard.kKeyCount && keyboard.key(m).text != "m")
-        ++m;
-    REQUIRE(m < keyboard.kKeyCount);
-    const auto tapKey = [&](int index, double now) {
-        const auto key = keyboard.key(index).rect;
-        const auto panel = [](float px) { return static_cast<int>(px / gui::touch::kToCanvas); };
-        const int x = panel(key.x + key.w / 2), y = panel(key.y + key.h / 2);
-        host.touch({hal::TouchEvent::Kind::Down, x, y}, now);
-        host.touch({hal::TouchEvent::Kind::Up, x, y}, now + 1);
-    };
-    int done = 0;
-    while (done < keyboard.kKeyCount && keyboard.key(done).kind != gui::SoftwareKeyboard::KeyKind::Done)
-        ++done;
-    REQUIRE(done < keyboard.kKeyCount);
-    REQUIRE(shell.typeText("missing"));
-    CHECK(picker->rowCount() == 0);
-    tapKey(done, 1003);
-    CHECK(shell.topPopup() == picker);
-    for (std::size_t i = 0; i < std::string_view("missing").size(); ++i)
-        REQUIRE(shell.textKey(gui::TextKey::Backspace));
-    tapKey(m, 1005);
-    REQUIRE(shell.typeText("AKER dev"));
-    CHECK(picker->rowCount() == 2);
-    draw.clear();
-    shell.frame(draw, 1007);
-    const auto visible = [&](std::string_view text) {
-        return std::any_of(draw.commands().begin(), draw.commands().end(), [&](const auto& cmd) {
-            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
-        });
-    };
-    CHECK(visible("Device"));
-    CHECK(visible("Maker"));
-    CHECK(visible("ENTER"));
-    CHECK_FALSE(picker->dirty(1007));
-    CHECK(picker->dirty(1100)); // the key highlight expires
-    draw.clear();
-    shell.frame(draw, 1100);
-    CHECK_FALSE(picker->dirty(1100));
-    CHECK(picker->dirty(1510)); // the caret blinks
-    tapKey(done, 1511);
-    REQUIRE(shell.topPopup() == nullptr);
-    REQUIRE(track.midi.synthPreset == "Maker/Device");
-    CHECK(track.type == model::TrackType::As1);
-    CHECK(shell.values().get("track.type", scope) == static_cast<float>(model::TrackType::Midi)); // one type on screen
-    CHECK_FALSE(track.usesAs1());
-    CHECK(track.midi.cc1[0] == model::MidiCc {74, 42, false, {}});
-    CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Cc14, 1, 1024, false, {}});
-    CHECK(track.midi.cc3[1] == model::MidiControl {model::MidiControlMode::Nrpn, 800, 100, false, {}});
-    const auto* names = shell.viewAs<gui::screens::SynthCcNames>(gui::screens::kSynthCcNamesView);
-    REQUIRE(names != nullptr);
-    CHECK((*names)[0][2] == "Cutoff");
-    CHECK((*names)[2][1] == "Shape");
-    REQUIRE(shell.open("track.note"));
-    draw.clear();
-    shell.frame(draw, 1513);
-    REQUIRE(shell.strip().model().columns[3].spec != nullptr);
-    CHECK(shell.strip().model().columns[3].spec->label == "NOTE 2");
-    REQUIRE(bus.undo()); // the preset, its controllers and the stored type in one step
-    CHECK(track.type == model::TrackType::Midi);
-    CHECK(track.midi == before);
-    REQUIRE(bus.redo());
-    CHECK(track.type == model::TrackType::As1);
-    CHECK(track.midi.synthPreset == "Maker/Device");
-
-    auto& values = shell.values();
-    values.set("midi.cc3.p1.active", scope, 1);
-    const auto edited = track.midi;
-    REQUIRE(shell.command({gui::screens::kSynthPresetCommand}));
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    CHECK(track.midi == edited); // picking the current device preserves knob edits
-
-    REQUIRE(shell.command({gui::screens::kSynthParameterCommand, 3, 0}));
-    host.control({Turn, Selector, 3}, 1514);
-    host.control({Press, SelectorPush}, 1515);
-    CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Nrpn, 800, 100, false, {}});
-    REQUIRE(bus.undo());
-    CHECK(track.midi == edited);
-}
-
-TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions assign a controller", "[app][track][midi-guide]")
-{
-    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "cc-strip";
-    fs::create_directories(dir);
-    app::AppContext context;
-    context.synthPresetFile = dir / "presets.tsv";
-    std::ofstream(context.synthPresetFile) << "MIDI Guide presets 1\n"
-                                            "@Maker/Device\n"
-                                            "0\t74\t42\tFilter\tCutoff\n"
-                                            "2\t800\t100\tOscillator\tShape\n";
-    edit::CommandBus bus;
-    app::GuiHost host {bus, nullptr, "", {}, context};
-    auto& shell = host.shell();
-    auto& values = shell.values();
-    const auto scope = shell.state().trackScope();
-    values.set("track.type", scope, static_cast<float>(model::TrackType::Midi));
-    const auto& track = bus.project().scenes[0].tracks[0];
-    REQUIRE(shell.command({gui::screens::kSynthPresetCommand}));
-    REQUIRE(shell.typeText("as-1"));
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    REQUIRE(track.usesAs1());
-    CHECK(track.midi.cc1[0] == model::MidiCc {70, 64, false, {}});
-    CHECK(track.midi.cc2[0] == model::MidiCc {47, 64, false, {}});
-    REQUIRE(shell.open("track.menu"));
-    gui::DrawList draw;
-    double now = 1000;
-    const auto frame = [&] {
-        draw.clear();
-        shell.frame(draw, now);
-        now += 300;
-    };
-    const auto tap = [&](float x, float y) {
-        const int px = static_cast<int>(x / gui::touch::kToCanvas);
-        const int py = static_cast<int>(y / gui::touch::kToCanvas);
-        host.touch({hal::TouchEvent::Kind::Down, px, py}, now++);
-        host.touch({hal::TouchEvent::Kind::Up, px, py}, now++);
-        frame();
-    };
-    frame();
-    using enum hal::ControlEvent::Kind;
-    using enum hal::Control;
-    for (int page = 1; page <= 4; ++page)
-    {
-        CAPTURE(page);
-        // CC1–CC4: 2 × 2 tiles, 139 × 80, from the EXTERNAL MIDI row's second place (the DEVICE CHAIN beside them).
-        const auto place = gui::ModuleCard::rect(1, true);
-        tap(place.x + ((page - 1) % 2 == 0 ? 69.0f : 216.0f), place.y + ((page - 1) / 2 == 0 ? 40.0f : 128.0f));
-        REQUIRE(shell.current().id == "track.menu");
-        CHECK(shell.strip().model().tab == ("CC" + std::to_string(page)));
-        REQUIRE(shell.strip().model().columns[2].spec != nullptr);
-        if (page == 1)
-            CHECK(shell.strip().model().columns[2].spec->label == "Osc1 Shape");
-        host.control({Turn, Knob3, 1}, now++);
-        frame();
-    }
-    CHECK(track.midi.cc1[0].value == 65);
-    CHECK(track.midi.cc2[2].value == 1);
-    CHECK(track.midi.cc3[2].value == 1);
-    CHECK(track.midi.cc4[2].value == 1);
-    const auto place = gui::ModuleCard::rect(1, true); // CC3: the 2 × 2 tiles' bottom left
-    tap(place.x + 69, place.y + 128);
-    tap(place.x + 69, place.y + 128);
-    REQUIRE(shell.current().id == "track.cc3");
-    const auto cc = gui::CcCard::card(0);
-    tap(cc.x + cc.w / 2, cc.y + cc.h / 2);
-    const auto* settings = dynamic_cast<gui::SettingPopup*>(shell.topPopup());
-    REQUIRE(settings != nullptr);
-    const auto popup = settings->bounds();
-    const auto row = [&](int index) {
-        return popup.y + gui::layout::popupTitleH + gui::layout::rowH * (static_cast<float>(index) + 0.5f);
-    };
-    tap(popup.x + 40, row(2)); // the row label is an action target
-    REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
-    REQUIRE(shell.typeText("maker device"));
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
-    REQUIRE(shell.textKey(gui::TextKey::Down));
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    REQUIRE(shell.topPopup() == nullptr);
-    CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Nrpn, 800, 100, false, {}});
-    CHECK(track.midi.synthPreset == model::kAs1SynthPreset);
-
-    tap(cc.x + cc.w / 2, cc.y + cc.h / 2);
-    settings = dynamic_cast<gui::SettingPopup*>(shell.topPopup());
-    REQUIRE(settings != nullptr);
-    tap(settings->bounds().x + 40, row(3));
-    REQUIRE(dynamic_cast<gui::ListPopup*>(shell.topPopup()) != nullptr);
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    REQUIRE(shell.topPopup() == nullptr);
-    CHECK(track.midi.cc3[0].mode == model::MidiControlMode::Cc7);
-    CHECK(track.midi.cc3[0].number == 3);
-
-    REQUIRE(bus.undo());
-    REQUIRE(shell.open("track.menu"));
-    frame();
-    REQUIRE(shell.strip().model().tab == "CC3");
-    host.control({Turn, Knob1, 1}, now++);
-    CHECK(track.midi.cc3[0].value == 228);
-    host.control({Press, Shift}, now++);
-    host.control({Turn, Knob1, 1}, now++);
-    host.control({Release, Shift}, now++);
-    CHECK(track.midi.cc3[0].value == 229);
-}
-
-TEST_CASE("Instrument Guide names follow their assigned address through undo and manual remaps", "[app][track][midi-guide]")
-{
-    const auto data = fs::path(APP_ARTIFACT_DIR) / "app" / "guide-labels";
-    app::Document document({.dataDir = data, .resume = false, .autosave = false});
-    (void) document.start(0);
-    auto& bus = document.bus();
-    const auto guides = document.projectsDir().parent_path() / "MIDI" / "Guides" / "Maker";
-    fs::create_directories(guides);
-    std::ofstream(guides / "Device.csv") << "parameter_name,nrpn_msb,nrpn_lsb\nGuide Envelope,8,6\n";
-    app::SampleHost samples(base::threads::ThreadMap {}, data, [] { return fs::path {}; });
-    app::AppContext context;
-    context.document = &document;
-    context.samples = &samples;
-    context.synthPresetFile = fs::path(APP_SOURCE_DIR) / "resources/midi-guide/presets.tsv";
-    app::GuiHost host {bus, nullptr, "", {}, context};
-    auto& shell = host.shell();
-    shell.values().set("track.type", shell.state().trackScope(), static_cast<float>(model::TrackType::Midi));
-    REQUIRE(shell.command({gui::screens::kSynthPresetCommand}));
-    samples.workers().drain();
-    REQUIRE(shell.typeText("toraiz"));
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-
-    const auto assignCutoff = [&] {
-        REQUIRE(shell.command({"midi.guide", 2, 0}));
-        samples.workers().drain();
-        REQUIRE(shell.typeText("Access Virus B"));
-        REQUIRE(shell.textKey(gui::TextKey::Return));
-        REQUIRE(shell.textKey(gui::TextKey::Return)); // the first Virus B control is Filter 1 Cutoff
-    };
-    const auto scope = shell.state().trackScope();
-    shell.values().set("midi.cc2.p1.cc", scope, 40); // the AS-1 already uses this address under a different name
-    assignCutoff();
-
-    const auto& track = bus.project().scenes[0].tracks[0];
-    REQUIRE(track.usesAs1());
-    REQUIRE(track.midi.cc2[0].cc == 40);
-    const auto label = [&] {
-        const auto* names = shell.viewAs<gui::screens::SynthCcNames>(gui::screens::kSynthCcNamesView);
-        REQUIRE(names != nullptr);
-        return (*names)[1][0];
-    };
-    CHECK(label() == "Filter 1 Cutoff");
-    REQUIRE(bus.undo());
-    CHECK(label() == "AMP Env Amount");
-    REQUIRE(bus.redo());
-    CHECK(label() == "Filter 1 Cutoff");
-
-    shell.values().set("midi.cc2.p1.cc", scope, 39);
-    CHECK(label() == "Volume");
-    REQUIRE(bus.undo());
-    CHECK(label() == "Filter 1 Cutoff");
-
-    shell.values().set("midi.cc2.p1.active", scope, 1);
-    shell.values().set("midi.cc2.p1", scope, 71);
-    assignCutoff(); // selecting the same address keeps the active state and value
-    CHECK(track.midi.cc2[0] == model::MidiCc {40, 71, true, {}});
-    CHECK(label() == "Filter 1 Cutoff");
-
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Sample));
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi)); // back as it was
-    REQUIRE(track.usesAs1());
-    CHECK(label() == "Filter 1 Cutoff");
-    REQUIRE(shell.command({"midi.guide", 2, 0}));
-    REQUIRE(shell.typeText("Pioneer AS-1"));
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    CHECK_FALSE(label().empty());
-    CHECK(label() != "Filter 1 Cutoff");
-    REQUIRE(bus.undo());
-    CHECK(label() == "Filter 1 Cutoff");
-
-    REQUIRE(shell.command({"midi.guide", 3, 0})); // opens on the track's preset, the TORAIZ AS-1
-    REQUIRE(shell.textKey(gui::TextKey::Up));
-    REQUIRE(shell.textKey(gui::TextKey::Return)); // Library / USB Guides
-    samples.workers().drain();
-    REQUIRE(shell.textKey(gui::TextKey::Return)); // Device.csv
-    samples.workers().drain();
-    REQUIRE(shell.textKey(gui::TextKey::Return)); // Guide Envelope
-    CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Nrpn, 1030, 0, false, {}});
-    const auto* names = shell.viewAs<gui::screens::SynthCcNames>(gui::screens::kSynthCcNamesView);
-    REQUIRE(names != nullptr);
-    CHECK((*names)[2][0] == "Guide Envelope");
-    REQUIRE(bus.undo());
-    CHECK(track.midi.cc3[0] == model::MidiControl {});
-}
-
-TEST_CASE("EXTERNAL MIDI can cancel or finish a cold catalog load", "[app][track][midi-guide]")
-{
-    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "synth-catalog-load";
-    fs::create_directories(dir);
-    app::SampleHost samples(base::threads::ThreadMap {}, dir, [] { return fs::path {}; });
-    app::AppContext context;
-    context.samples = &samples;
-    context.synthPresetFile = dir / "presets.tsv";
-    std::ofstream(context.synthPresetFile) << "MIDI Guide presets 1\n"
-                                            "@Manufacturer/Model-8\n"
-                                            "0\t74\t42\tFilter\tCutoff\n";
-    auto project = model::newProject();
-    project->scenes[0].tracks[0].type = model::TrackType::As1;
-    project->scenes[0].tracks[1].type = model::TrackType::Midi;
-    edit::CommandBus bus {std::move(project)};
-    app::GuiHost host {bus, nullptr, "", {}, context};
-    auto& shell = host.shell();
-    using gui::screens::kSynthPresetCommand;
-
-    REQUIRE(shell.command({kSynthPresetCommand}));
-    REQUIRE(dynamic_cast<gui::Progress*>(shell.topPopup()) != nullptr);
-    REQUIRE(shell.textKey(gui::TextKey::Escape));
-    REQUIRE(shell.topPopup() == nullptr);
-    SECTION("canceling never reopens the picker")
-    {
-        samples.workers().drain();
-        CHECK(shell.topPopup() == nullptr);
-        REQUIRE(shell.command({kSynthPresetCommand}));
-    }
-    SECTION("the picker opens on worker completion")
-    {
-        REQUIRE(shell.command({kSynthPresetCommand}));
-        REQUIRE(dynamic_cast<gui::Progress*>(shell.topPopup()) != nullptr);
-        samples.workers().drain();
-    }
-    SECTION("switching tracks discards the pending picker")
-    {
-        REQUIRE(shell.command({kSynthPresetCommand}));
-        shell.selectTrack(2);
-        REQUIRE(shell.state().selectedTrack == 2);
-        samples.workers().drain();
-        CHECK(shell.topPopup() == nullptr);
-        REQUIRE(shell.command({kSynthPresetCommand}));
-    }
-    auto* picker = dynamic_cast<gui::ListPopup*>(shell.topPopup());
-    REQUIRE(picker != nullptr);
-    REQUIRE(shell.typeText("model8 manu"));
-    REQUIRE(picker->rowCount() == 1);
-    REQUIRE(shell.textKey(gui::TextKey::Return));
-    const auto track = static_cast<std::size_t>(shell.state().selectedTrack - 1);
-    CHECK(bus.project().scenes[0].tracks[track].midi.synthPreset == "Manufacturer/Model-8");
-}
-
-TEST_CASE("EXTERNAL MIDI retains a stock AS-1 profile when switching track types", "[app][track][midi-guide]")
-{
-    auto project = model::newProject();
-    project->scenes[0].tracks[0].type = model::TrackType::As1;
-    project->scenes[0].tracks[0].midi.cc1[0] = {70, 80, true, {}};
-    edit::CommandBus bus {std::move(project)};
-    app::GuiHost host {bus, nullptr, ""};
-    auto& shell = host.shell();
-    const auto scope = shell.state().trackScope();
-    const auto& track = bus.project().scenes[0].tracks[0];
-    REQUIRE(track.usesAs1());
-    CHECK(shell.values().get("track.type", scope) == static_cast<float>(model::TrackType::Midi));
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi)); // already one
-    CHECK_FALSE(bus.canUndo());
-    CHECK(track.usesAs1());
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Sample));
-    REQUIRE(track.type == model::TrackType::Sample);
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
-    CHECK(track.usesAs1());
-    CHECK(track.midi.cc1[0] == model::MidiCc {70, 80, true, {}});
-}
-
-TEST_CASE("EXTERNAL MIDI: a stock MIDI track shows as Generic MIDI and the screens leave it as it is", "[app][track][external-midi]")
-{
-    auto project = model::newProject();
-    auto& stored = project->scenes[0].tracks[0];
-    stored.type = model::TrackType::Midi;
-    stored.midi.synthPreset = "Maker/Device"; // left by an older version: neither is played
-    stored.synthInput = 2;
-    edit::CommandBus bus {std::move(project)};
-    const auto before = bus.project();
-    app::GuiHost host {bus, nullptr, ""};
-    auto& shell = host.shell();
-    const auto scope = shell.state().trackScope();
-    gui::DrawList draw;
-    for (const auto* screen : {"home", "track.menu", "track.note", "track.cc1", "mixer"})
-    {
-        REQUIRE(shell.open(screen));
-        draw.clear();
-        shell.frame(draw, 1000);
-    }
-    const auto* preset = shell.viewAs<gui::screens::SynthPresetView>(gui::screens::kSynthPresetView);
-    REQUIRE(preset != nullptr);
-    CHECK(preset->name == "Generic MIDI");
-    CHECK(shell.values().get("track.synthInput", scope) == 0.0f);
-    shell.values().set("track.type", scope, static_cast<float>(model::TrackType::Midi));
-    shell.values().set("track.synthInput", scope, 0.0f);
-    CHECK_FALSE(bus.canUndo());
-    CHECK(bus.project() == before);
-
-    // AUDIO IN through the parameter source, alone and in a group of edits (a parameter page's reset or paste).
-    const auto& track = bus.project().scenes[0].tracks[0];
-    SECTION("alone") { shell.values().set("track.synthInput", scope, 1.0f); }
-    SECTION("in a group")
-    {
-        const gui::ParamSource::ParamEdit edits[] = {{"track.synthInput", 1.0f}};
-        shell.values().setParams(scope, edits);
-    }
-    CHECK(track.type == model::TrackType::As1);
-    CHECK(shell.values().get("track.type", scope) == static_cast<float>(model::TrackType::Midi));
-    CHECK(shell.values().get("track.synthInput", scope) == 1.0f);
-    preset = shell.viewAs<gui::screens::SynthPresetView>(gui::screens::kSynthPresetView);
-    REQUIRE(preset != nullptr);
-    CHECK(preset->name == "Generic MIDI");
-    REQUIRE(bus.undo());
-    CHECK(bus.project() == before);
 }
 
 TEST_CASE("track area: SEQUENCE randomizes only targeted slice locks in the displayed bar", "[app][track][slice]")
@@ -943,7 +506,7 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
     edit::CommandBus bus;
     app::GuiHost host {bus, nullptr, ""};
     auto& shell = host.shell();
-    constexpr int scene = 1, track = 4; // scene 2, track 5
+    constexpr int scene = 1, track = 2; // scene 2, deck 3
     shell.state().scene = scene + 1;
     shell.selectTrack(track + 1);
     gui::DrawList draw;
@@ -972,60 +535,52 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
         draw.clear();
         shell.frame(draw, ++now);
 
-        if (slot == Fx3)
+        // Four choices now fit directly on the effect. The registered SOURCE picker uses the same range.
+        const auto* slots = shell.viewAs<gui::screens::FxSlotsView>("fx.slots");
+        REQUIRE(slots != nullptr);
+        const auto& option = gui::screens::fxSlotOf(slots, slot).options[1];
+        REQUIRE(option.control == gui::screens::FxOptionView::Control::Segmented);
+        const std::string source(option.key);
+        if (slot == Fx1)
         {
-            host.control({Turn, Selector, 4}, ++now); // SELECT FX, BYPASS, SYNC, SOURCE
-            host.control({Press, SelectorPush}, ++now);
+            tap(250, 170); // fourth segment
+            REQUIRE(effect.type1 == base::kDecks - 1);
+            REQUIRE(bus.undo());
+            REQUIRE(effect.type1 == initial);
         }
-        else if (slot == Master || slot == Send)
-        {
-            const auto [x, y] = rackOption(draw, "SOURCE");
-            tap(x, y);
-        }
-        else
-            tap(205, 175); // SOURCE option on the 800 x 480 panel
+        shell.showOptionList(source);
         auto* list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
         REQUIRE(list != nullptr);
-        CHECK(list->rowCount() == base::kTracks);
+        CHECK(list->rowCount() == base::kDecks);
         CHECK(list->focusedItem() == initial);
         if (slot == Fx1)
         {
             const auto b = list->bounds();
             const auto panel = [](float v) { return static_cast<int>(v / gui::touch::kToCanvas); };
             const int rowY = panel(b.bottom() - gui::layout::rowH / 2);
-            tap(panel(b.right() - 8), rowY); // page down via the scrollbar
-            tap(panel(b.right() - 8), rowY);
-            REQUIRE(list->firstVisibleRow() == base::kTracks - gui::layout::listVisibleRows);
-            tap(panel(b.x + b.w / 2), rowY - panel(gui::layout::rowH)); // focus track 15
-            tap(panel(b.x + b.w / 2), rowY); // focus track 16
-            CHECK(list->focusedItem() == base::kTracks - 1);
+            REQUIRE(list->firstVisibleRow() == 0);
+            REQUIRE(list->focusedItem() == track); // the initial source is deck 3
+            tap(panel(b.x + b.w / 2), rowY); // focus deck 4
+            CHECK(list->focusedItem() == base::kDecks - 1);
             CHECK(effect.type1 == initial);
-            tap(panel(b.x + b.w / 2), rowY); // choose track 16 by touch
+            tap(panel(b.x + b.w / 2), rowY); // choose deck 4 by touch
         }
         else
         {
-            host.control({Turn, Selector, base::kTracks - 1}, ++now);
-            CHECK(list->focusedItem() == base::kTracks - 1);
+            host.control({Turn, Selector, base::kDecks - 1}, ++now);
+            CHECK(list->focusedItem() == base::kDecks - 1);
             CHECK(effect.type1 == initial);
             host.control({Press, SelectorPush}, ++now);
         }
         REQUIRE(shell.popupDepth() == 0);
-        CHECK(effect.type1 == base::kTracks - 1);
-        if (slot == Master || slot == Send)
-        {
-            draw.clear();
-            shell.frame(draw, ++now);
-            const auto [x, y] = rackOption(draw, "SOURCE");
-            tap(x, y);
-        }
-        else
-            tap(205, 175);
+        CHECK(effect.type1 == base::kDecks - 1);
+        shell.showOptionList(source);
         list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
         REQUIRE(list != nullptr);
-        CHECK(list->focusedItem() == base::kTracks - 1);
+        CHECK(list->focusedItem() == base::kDecks - 1);
         host.control({Turn, Selector, -1}, ++now);
         host.control({Press, Back}, ++now);
-        CHECK(effect.type1 == base::kTracks - 1);
+        CHECK(effect.type1 == base::kDecks - 1);
         REQUIRE(bus.undo());
         CHECK(effect.type1 == initial);
     }
@@ -1415,18 +970,17 @@ TEST_CASE("track area: BROWSE cancels, retries and drops scans from another proj
     REQUIRE(a.cmd("browse.open", 0));
     REQUIRE(browser()->rows.size() == 1);
     REQUIRE(a.cmd("browse.toggle", 0));
-    REQUIRE(shell.topPopup());
+    CHECK_FALSE(shell.topPopup()); // scans show inline status without blocking the next request
+    CHECK(browser()->freeSpace == "READING FOLDER");
     CHECK(browser()->rows.size() == 1);
-    REQUIRE(shell.textKey(gui::TextKey::Escape));
-    CHECK_FALSE(shell.topPopup());
-    REQUIRE(a.cmd("browse.search.kick"));
-    REQUIRE(shell.topPopup());
+    REQUIRE(a.cmd("browse.search.kick")); // supersedes the pending folder scan
+    CHECK(browser()->freeSpace == "SEARCHING");
     samples.workers().drain();
     REQUIRE_FALSE(shell.topPopup());
     REQUIRE(browser()->rows.size() == 1);
     CHECK(browser()->rows[0].name == "kick.wav");
     REQUIRE(a.cmd("browse.search.missing"));
-    a.bus.replaceProject(model::newProject());
+    a.bus.replaceProject(model::newSamplerProject());
     samples.workers().drain();
     CHECK_FALSE(shell.topPopup());
     CHECK(browser()->rows[0].name == "kick.wav");
@@ -1461,6 +1015,7 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(v->rows.size() == 1); // the library location
     CHECK(v->assignedEmpty);
     REQUIRE(v->folderCount);
+    samples.workers().drain(); // finish the free-space query before requesting a count
     CHECK(v->folderCount(0).empty());
     samples.workers().drain();
     CHECK(v->folderCount(0) == "3"); // Samples, Recordings and RenderedAudio
@@ -1474,6 +1029,7 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(a.cmd("browse.toggle", 0, 0));
     REQUIRE(rowOf("Samples") > 0);
     REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+    samples.workers().drain();
     REQUIRE(v->folderCount(rowOf("Drums")).empty());
     samples.workers().drain();
     REQUIRE(v->folderCount(rowOf("Drums")) == "2"); // exclude dotfiles, sidecars and non-audio files
@@ -1482,6 +1038,10 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(kick > 0);
     v = a.view<gui::screens::BrowseView>("browse");
     CHECK(v->info[static_cast<std::size_t>(kick)].loadable);
+    REQUIRE(a.cmd("browse.focus", kick));
+    samples.workers().drain();
+    v = a.view<gui::screens::BrowseView>("browse"); // header details arrive after the names
+    samples.workers().drain();
     CHECK(v->info[static_cast<std::size_t>(kick)].seconds == Catch::Approx(0.1f).margin(1e-3));
 
     REQUIRE(a.cmd("browse.focus", kick));
@@ -1493,7 +1053,7 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
         CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == rowOf("kick.wav"));
     }
     REQUIRE(rowOf("kick.wav") == kick);
-    REQUIRE(a.cmd("browse.resume", 5));
+    REQUIRE(a.cmd("browse.resume", 1));
     CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == kick);
     REQUIRE(a.cmd("browse.search.snare"));
     a.router.values().set("browse.filterType", 0, 0.0f);
@@ -1518,12 +1078,12 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(a.bus.project().sample(tr.playback.sample) != nullptr);
     CHECK(a.bus.project().sample(tr.playback.sample)->path == "$Lib/Samples/Drums/kick.wav");
 
-    // FOLDER → TRACKS from the snare row: both files of Drums onto tracks 5 and 6.
-    REQUIRE(a.cmd("browse.load", 4, rowOf("snare.wav"), 2));
+    // FOLDER → TRACKS from the snare row: both files of Drums onto channels 1 and 2.
+    REQUIRE(a.cmd("browse.load", 0, rowOf("snare.wav"), 2));
     samples.workers().drain();
     samples.frame();
-    CHECK_FALSE(a.bus.project().scenes[0].tracks[4].playback.sample.empty());
-    CHECK_FALSE(a.bus.project().scenes[0].tracks[5].playback.sample.empty());
+    CHECK_FALSE(a.bus.project().scenes[0].tracks[0].playback.sample.empty());
+    CHECK_FALSE(a.bus.project().scenes[0].tracks[1].playback.sample.empty());
 
     // Re-opening on track 3 opens the tree down to its file and asks the screen to focus it (LIB-018).
     const auto serial = a.view<gui::screens::BrowseView>("browse")->focusSerial;
@@ -1539,7 +1099,7 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK_FALSE(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
 
     REQUIRE(a.cmd("browse.load", 2, rowOf("snare.wav"), 0));
-    (void) a.bus.replaceProject(model::newProject());
+    (void) a.bus.replaceProject(model::newSamplerProject());
     samples.workers().drain();
     samples.frame();
     CHECK(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
@@ -1562,13 +1122,10 @@ TEST_CASE("track area: BROWSE opens at the track's sample, else the last folder,
     app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
     samples.library().addLocation({"$Ext:USB", usb, "USB", true, false});
     Area a(&samples);
-    // Track 1: a file in a nested folder; 2: empty; 3: its folder is gone; 4: its file is gone; 5: an absolute path
-    // on the stick (an imported stock sample used where it is); 6: a bundle file with no project open.
+    // Nested file, empty channel, missing folder and missing file.
     const std::pair<int, std::string> refs[] = {{0, "$Lib/Samples/Drums/Kicks/kick.wav"},
                                                 {2, "$Lib/Samples/Gone/kick.wav"},
-                                                {3, "$Lib/Samples/Loops/missing.wav"},
-                                                {4, (usb / "Sounds" / "Pads" / "pad.wav").string()},
-                                                {5, "$Bundle/samples/kick.wav"}};
+                                                {3, "$Lib/Samples/Loops/missing.wav"}};
     for (const auto& [track, path] : refs)
     {
         const std::string id = "sha256:test" + std::to_string(track);
@@ -1624,15 +1181,13 @@ TEST_CASE("track area: BROWSE opens at the track's sample, else the last folder,
         CHECK(serial() == s + 1);
         CHECK(focused() == "b.wav");
 
-        // Back to track 1: its file again, not the last folder.
+        // An already visible assignment takes focus and preserves the other expanded folders.
         REQUIRE(a.cmd("browse.resume", 0));
         CHECK(focused() == "kick.wav");
-        CHECK(rowOf("b.wav") < 0); // the tree was opened afresh down to the file
-
-        REQUIRE(a.cmd("browse.toggle", rowOf("Loops"), 0));
+        REQUIRE(rowOf("b.wav") >= 0);
         REQUIRE(a.cmd("browse.focus", rowOf("b.wav")));
-        // A file whose folder is gone, a file that is gone, a bundle file with no bundle: the last folder.
-        for (const int track : {2, 3, 5})
+        // A file whose folder is gone, a file that is gone: the last folder.
+        for (const int track : {2, 3})
         {
             CAPTURE(track);
             s = serial();
@@ -1646,7 +1201,9 @@ TEST_CASE("track area: BROWSE opens at the track's sample, else the last folder,
         CHECK(focused() == "b.wav");
 
         // An absolute path inside a browsable location: opened on the stick, the file focused.
-        REQUIRE(a.cmd("browse.resume", 4));
+        a.edit().samples.push_back({"stick", (usb / "Sounds" / "Pads" / "pad.wav").string(), "s"});
+        a.edit().scenes[0].tracks[1].playback.sample = "stick";
+        REQUIRE(a.cmd("browse.resume", 1));
         CHECK(focused() == "pad.wav");
         CHECK(rowOf("Pads") >= 0);
 
@@ -2008,10 +1565,11 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     samples.frame();
     REQUIRE(fs::exists(file)); // the freed name again
     CHECK_FALSE(fs::exists(sidecar));
-    REQUIRE(a.cmd("sampling.toPad", 1, 0, 6));
+    CHECK_FALSE(a.cmd("sampling.toPad", 1, 0, 6));
+    REQUIRE(a.cmd("sampling.toPad", 1, 0, 2));
     REQUIRE(a.cmd("sampling.discard", 1, 0));
     CHECK(a.bus.project().scenes[0].tracks[1].playback.sample.empty());
-    CHECK_FALSE(a.bus.project().scenes[0].tracks[6].playback.sample.empty());
+    CHECK_FALSE(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
     CHECK(fs::exists(file));
 
     // LIVE SAMPLING: a complete window (with its one-beat margins) becomes the live take of track 4.
@@ -2300,7 +1858,7 @@ TEST_CASE("track area: SAVE SAMPLE keeps the chosen name across edits and number
     fs::remove_all(lib);
     fs::create_directories(lib / "Samples");
     writeWav(lib / "Samples" / "Break 2.wav", 8000);
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     auto& project = const_cast<model::Project&>(bus.project());
     project.samples.push_back({"source", "$Lib/Samples/Break 2.wav", "Break 2", {}});
     auto& pb = project.scenes[0].tracks[0].playback;
@@ -2560,10 +2118,10 @@ TEST_CASE("track area: FX3 has its own panel, locks and LFO targets; bus effects
 
 TEST_CASE("track area: the MIXER card binds the track controls before opening MIXER", "[app][track][fx3]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::GuiHost guiHost {bus, nullptr, ""};
     auto& shell = guiHost.shell();
-    shell.selectTrack(7);
+    shell.selectTrack(3);
     REQUIRE(shell.open("track.menu"));
     gui::DrawList draw;
     shell.frame(draw, 1000);
@@ -2581,32 +2139,16 @@ TEST_CASE("track area: the MIXER card binds the track controls before opening MI
     REQUIRE(shell.strip().model().columns[0].spec != nullptr);
     CHECK(shell.strip().model().columns[0].spec->label == "VOLUME");
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, -1}, 1005);
-    CHECK(bus.project().scenes[0].tracks[6].volume == 99);
+    CHECK(bus.project().scenes[0].tracks[2].volume == 99);
 
     tap(1006);
-    REQUIRE(shell.current().id == "mixer");
-    draw.clear();
-    shell.frame(draw, 1100);
-    REQUIRE(shell.navigator().backTarget() != nullptr);
-    CHECK(shell.navigator().backTarget()->id == "track.menu");
-    shell.selectTrack(12);
+    REQUIRE(shell.current().id == "home");
+    CHECK(shell.state().selectedTrack == 3);
+    shell.selectTrack(2);
     REQUIRE(shell.open("mixer.output"));
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, 1150);
-    REQUIRE(shell.current().id == "mixer");
-    CHECK(shell.state().selectedTrack == 12);
-
-    // Use the on-screen Back arrow for the return to the calling track.
-    constexpr auto x = static_cast<std::int16_t>(70 / gui::touch::kToCanvas);
-    constexpr auto y = static_cast<std::int16_t>(100 / gui::touch::kToCanvas);
-    draw.clear();
-    shell.frame(draw, 1300);
-    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, x, y}, 1301);
-    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kUp, 0, 0, x, y}, 1302);
-    CHECK(shell.current().id == "track.menu");
-    CHECK(shell.state().selectedTrack == 7);
-    draw.clear();
-    shell.frame(draw, 1400);
-    CHECK(shell.strip().model().tab == "MIXER");
+    REQUIRE(shell.current().id == "home");
+    CHECK(shell.state().selectedTrack == 2);
 
     // HOME abandons a track's return path. A fresh top-level MIXER goes back to HOME.
     REQUIRE(shell.open("mixer"));
@@ -2716,39 +2258,6 @@ TEST_CASE("track area: BROWSE dispatches Trash for the selected file and refresh
     view = a.view<gui::screens::BrowseView>("browse");
     REQUIRE(view->rows.size() == 1);
     CHECK(view->rows.front().kind == gui::TreeRowModel::Kind::Message);
-}
-
-TEST_CASE("MIXER binds MIDI track and SHIFT controller assignments on the first turn", "[app][midi-mix]")
-{
-    auto project = model::newProject();
-    project->scenes[0].tracks[0].type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
-    edit::CommandBus bus {std::move(project)};
-    app::GuiHost guiHost {bus, nullptr, ""};
-    auto& shell = guiHost.shell();
-    REQUIRE(shell.open("mixer"));
-    gui::DrawList draw;
-    shell.frame(draw, 1000);
-    using enum hal::ControlEvent::Kind;
-    using enum hal::Control;
-    const auto& tr = bus.project().scenes[0].tracks[0];
-    CHECK(tr.midi.mixValue[0] == -1);
-    shell.dispatch({Turn, Knob1, 1}, 1001);
-    CHECK(tr.midi.mixValue[0] == 101);
-    CHECK(tr.volume == 100);
-    shell.dispatch({Press, Shift}, 1002);
-    shell.dispatch({Turn, Knob2, 1}, 1003);
-    CHECK(tr.midi.mixCc[1] == 11);
-    CHECK(tr.midi.mixValue[1] == -1);
-    shell.dispatch({Release, Shift}, 1004);
-    shell.values().set("midi.mixCc.volume", 0, -1);
-    draw.clear();
-    shell.frame(draw, 1004);
-    CHECK(shell.strip().model().columns[0].valueText == "OFF");
-    CHECK(shell.strip().model().columns[1].subReadout == "CC 11");
-    shell.selectTrack(2);
-    shell.dispatch({Turn, Knob1, -1}, 1005);
-    CHECK(bus.project().scenes[0].tracks[1].volume == 99);
-    CHECK(tr.midi.mixValue[0] == 101);
 }
 
 TEST_CASE("MIDI meter holds a sounding note, warns while stopped and decays after release", "[midi-mix]")
@@ -2956,12 +2465,14 @@ TEST_CASE("track area: SAMPLING/EDIT silences the selection and sends it to a pa
     auto& tracks = a.edit().scenes[0].tracks;
     const auto whole = tracks[0].playback.length;
     REQUIRE(a.cmd("sampling.select", 0, 1000, 3000));
-    REQUIRE(a.cmd("sampling.toPad", 0, 0, 4));
-    CHECK(tracks[4].playback.sample == tracks[0].playback.sample);
-    CHECK(tracks[4].playback.start == 1000);
-    CHECK(tracks[4].playback.length == 2000);
+    CHECK_FALSE(a.cmd("sampling.toPad", 0, 0, 4));
+    CHECK(tracks[4].playback.sample.empty());
+    REQUIRE(a.cmd("sampling.toPad", 0, 0, 3));
+    CHECK(tracks[3].playback.sample == tracks[0].playback.sample);
+    CHECK(tracks[3].playback.start == 1000);
+    CHECK(tracks[3].playback.length == 2000);
     CHECK_FALSE(a.cmd("sampling.toPad", 0, 0, 0));
-    const auto kept = tracks[4].playback.sample;
+    const auto kept = tracks[3].playback.sample;
     REQUIRE(a.cmd("sampling.silence", 0, 0));
     samples.edits().drain();
     samples.workers().drain();
@@ -2977,7 +2488,7 @@ TEST_CASE("track area: SAMPLING/EDIT silences the selection and sends it to a pa
         outside = std::max(outside, std::abs(dsp::sampleAt(*b, 0, i)));
     CHECK(inside == 0);
     CHECK(outside > 0.2f);
-    CHECK(tracks[4].playback.sample == kept); // the pad keeps the untouched sample
+    CHECK(tracks[3].playback.sample == kept); // the pad keeps the untouched sample
 
     // PAD PLAYS SELECTION: only now, in one undo step of its own.
     REQUIRE(a.cmd("sampling.usePlayback", 0, 0));
@@ -3198,7 +2709,7 @@ TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LE
     shell.dispatch({Release, Shift}, 1007);
     draw.clear();
     shell.frame(draw, 1008);
-    CHECK(shell.strip().model().tab == "SEQUENCE");
+    CHECK(shell.strip().model().tab == "MIDI SEQUENCER");
     CHECK(loops.rate[1] == model::TrackRate::Sixteenth); // only the selected track
 }
 

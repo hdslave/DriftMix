@@ -371,29 +371,6 @@ void tapAt(snapshot::ShellFixture& fx, float x, float y)
 }
 } // namespace
 
-TEST_CASE("snapshot.track_menu: CC pages are reached from a MIDI track's module cards", "[snapshot]")
-{
-    snapshot::ShellFixture fx;
-    REQUIRE(fx.shell->open("track.menu"));
-    const auto hasLabel = [&](std::string_view label) {
-        const auto& frame = fx.settle();
-        return std::any_of(frame.commands().begin(), frame.commands().end(), [&](const auto& cmd) {
-            return cmd.op == gui::DrawCmd::Op::Text && frame.textOf(cmd) == label;
-        });
-    };
-    REQUIRE(hasLabel("PLAYBACK"));
-    CHECK_FALSE(hasLabel("CC2"));
-
-    snapshot::selectFixtureTrack(fx, "track.cc2");
-    REQUIRE(hasLabel("CC2"));
-    const gui::RectF card {355, 268, 139, 80}; // the 2 × 2 tiles' top right
-    tapAt(fx, card.x + card.w / 2, card.y + card.h / 2);
-    tapAt(fx, card.x + card.w / 2, card.y + card.h / 2);
-    CHECK(fx.shell->current().id == "track.cc2");
-    CHECK(hasLabel("MIDI CH.10"));
-    CHECK(fx.shell->state().tracks[0].typeBadge == "SMPL");
-}
-
 TEST_CASE("snapshot.track_menu: a tap on the name row opens TRACK NAME; OK renames the track (freesp16)", "[snapshot]")
 {
     snapshot::ShellFixture fx;
@@ -869,40 +846,6 @@ bool textAt(const gui::DrawList& dl, std::string_view text, gui::RectF r)
     });
 }
 } // namespace
-
-TEST_CASE("snapshot.track_menu: an EXTERNAL MIDI track shows CC1-CC4 as 2 x 2 tiles and a DEVICE CHAIN",
-          "[snapshot][synthInput][device-rack]")
-{
-    const float type = GENERATE(2.0f, 3.0f);
-    ChainFixture c(type);
-    const auto& dl = c.fx.settle();
-    CHECK(textAt(dl, type == 3.0f ? "TORAIZ AS-1" : "Generic MIDI", {156, 168, 284, 32}));
-    CHECK(textAt(dl, "EXTERNAL MIDI", {0, 0, 1280, 260}));
-    CHECK(textAt(dl, "NOTE", gui::ModuleCard::rect(0, true)));
-    const char* ccs[] = {"CC1", "CC2", "CC3", "CC4"};
-    for (int k = 0; k < 4; ++k)
-        CHECK(textAt(dl, ccs[k], kCcTiles[k]));
-    CHECK(textAt(dl, "DEVICE CHAIN", c.panel()));
-    CHECK(textAt(dl, "MIDI MIXER", kMixerCard));
-    CHECK(textAt(dl, "LFO", kLfoCard));
-
-    // A CC tile takes the focus on the first tap (its page's knobs), and opens its page on the second.
-    for (int k = 0; k < 4; ++k)
-    {
-        CAPTURE(k);
-        const auto r = kCcTiles[k];
-        tapAt(c.fx, r.x + r.w / 2, r.y + r.h / 2);
-        CHECK(c.tab() == ccs[k]);
-        tapAt(c.fx, r.x + r.w / 2, r.y + r.h / 2);
-        CHECK(c.fx.shell->current().id == "track.cc" + std::to_string(k + 1));
-        c.fx.shell->back();
-        c.fx.settle();
-        REQUIRE(c.fx.shell->current().id == "track.menu");
-        CHECK(c.tab() == ccs[k]); // BACK lands on the tile
-    }
-    tapAt(c.fx, kMixerCard.x + kMixerCard.w / 2, kMixerCard.y + kMixerCard.h / 2);
-    CHECK(c.tab() == "MIDI MIXER");
-}
 
 TEST_CASE("snapshot.track_menu: on an EXTERNAL MIDI track the selector steps NOTE, CC1-CC4, the chain, MIDI MIXER",
           "[snapshot][synthInput][device-rack]")

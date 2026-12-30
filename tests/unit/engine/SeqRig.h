@@ -12,6 +12,7 @@
 #include "engine/seq/Sequencer.h"
 #include "model/Pattern.h"
 
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -63,7 +64,8 @@ struct Rig
     engine::seq::PerfStage* perf = nullptr; // the ratchets between the sequencer and the router (null = none)
     std::int64_t lastBlockStart = 0;
 
-    Rig()
+    Rig() : Rig(engine::notes::NoteRouter::Lanes::Mixer) {}
+    explicit Rig(engine::notes::NoteRouter::Lanes lanes) : router(lanes)
     {
         router.prepare();
         seq.prepare(clock.sampleRate);
@@ -84,6 +86,50 @@ struct Rig
         owned.push_back(d);
         seq.install(scene, pattern, d);
         sw.setPatternLength(scene, pattern, p.length);
+    }
+    // A kit's reference sequencer uses one lane per part. The project builder
+    // reads only the four mixer channels, so build the plain trigger grids in
+    // groups. Written pitches and locks stay on the instrument under test.
+    std::vector<std::unique_ptr<engine::seq::PatternData>> partPatterns;
+    void setPartPattern(int scene, int pattern, const model::Pattern& p, int parts)
+    {
+        assert(p.locks.empty() && parts <= base::kTracks && parts % base::kDecks == 0);
+        auto all = std::make_unique<engine::seq::PatternData>();
+        all->reset = p.loops.reset;
+        for (int first = 0; first < parts; first += base::kDecks)
+        {
+            model::Pattern group;
+            group.length = p.length;
+            group.loops.reset = p.loops.reset;
+            for (std::size_t i = 0; i < base::kDecks; ++i)
+            {
+                const auto part = static_cast<std::size_t>(first) + i;
+                group.cells[i] = p.cells[part];
+                group.loops.start[i] = p.loops.start[part];
+                group.loops.length[i] = p.loops.length[part];
+                group.loops.rate[i] = p.loops.rate[part];
+            }
+            const auto* d = engine::seq::buildPattern(group);
+            owned.push_back(d);
+            all->length = d->length;
+            all->ownGridMask |= d->ownGridMask << first;
+            all->tracksWithSteps |= d->tracksWithSteps << first;
+            all->steps.loose |= d->steps.loose << first;
+            for (std::size_t step = 0; step < d->length; ++step)
+                all->stepTracks[step] |= d->stepTracks[step] << first;
+            for (std::size_t i = 0; i < base::kDecks; ++i)
+            {
+                const auto part = static_cast<std::size_t>(first) + i;
+                all->grids[part] = d->grids[i];
+                all->steps.any[part] = d->steps.any[i];
+                all->steps.every[part] = d->steps.every[i];
+                for (std::size_t step = 0; step < d->length; ++step)
+                    all->cells[step][part] = d->cells[step][i];
+            }
+        }
+        seq.install(scene, pattern, all.get());
+        sw.setPatternLength(scene, pattern, p.length);
+        partPatterns.push_back(std::move(all));
     }
     // One block: switcher, sequencer, live notes (pushLive before the router runs), ratchets, router.
     void step(const std::vector<engine::notes::LiveNote>& live = {})

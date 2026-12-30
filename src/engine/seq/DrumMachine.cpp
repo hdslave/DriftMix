@@ -458,7 +458,7 @@ void DrumMachines::make(int track)
     if (place.load(std::memory_order_acquire) != nullptr)
         return;
     if (! scratch_)
-        scratch_ = std::make_unique<notes::NoteRouter>();     // rt-ok: message thread
+        scratch_ = std::make_unique<notes::NoteRouter>(notes::NoteRouter::Lanes::DrumParts); // rt-ok: message thread
     auto player = std::make_unique<DrumMachine>(sampleRate_); // rt-ok: message thread
     DrumMachine* none = nullptr;
     if (place.compare_exchange_strong(none, player.get(), std::memory_order_acq_rel))

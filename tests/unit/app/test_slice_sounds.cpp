@@ -73,12 +73,12 @@ TEST_CASE("app: the slice view says what the sixteen pads play", "[slice-sound]"
     CHECK(pad(1).empty);
 
     auto project = std::make_unique<model::Project>(r.bus.project()); // another document
-    project->scenes[0].tracks[1].type = model::TrackType::Midi;
+    project->scenes[0].tracks[1].type = model::TrackType::Plugin;
     project->scenes[0].tracks[2].playback.sample = "plain";
     project->scenes[0].tracks[3].playback.sample = "lost";
     project->scenes[1].tracks[0].playback.sample.clear();
     r.bus.replaceProject(std::move(project));
-    CHECK(pad(1).type == static_cast<int>(model::TrackType::Midi));
+    CHECK(pad(1).type == static_cast<int>(model::TrackType::Plugin));
     CHECK_FALSE(pad(1).empty); // it takes no slice
     CHECK(pad(2).sample == "plain.wav"); // a nameless one is called by its file
     CHECK_FALSE(pad(3).empty);
@@ -184,7 +184,7 @@ TEST_CASE("app: a step pressed while a SCALE pad is held plays that pad's pitch"
     const bool running = GENERATE(false, true); // the sequencer runs while the step is entered
     CAPTURE(sample, running);
     if (! sample)
-        r.set(params::ParamId::TrackType, static_cast<int>(model::TrackType::Midi));
+        r.set(params::ParamId::TrackType, static_cast<int>(model::TrackType::Plugin));
     const auto ev = [&](Kind kind, hal::Control c) {
         r.gui->control({.kind = kind, .control = c, .value = 100, .source = hal::kSourcePanel}, r.now += 5);
         r.blocks(2);
@@ -199,7 +199,7 @@ TEST_CASE("app: a step pressed while a SCALE pad is held plays that pad's pitch"
         ev(Kind::Release, pad);
     };
     enter(hal::Control::Pad1, hal::Control::Step1);
-    enter(hal::Control::Pad8, hal::Control::Step5);
+    enter(hal::Control::Pad2, hal::Control::Step5);
     enter(hal::Control::Pad4, hal::Control::Step9);
     if (running)
         r.press(hal::Control::Stop);
@@ -239,13 +239,13 @@ TEST_CASE("app: a step pressed while a SCALE pad is held plays that pad's pitch"
     }
     REQUIRE(step == heard.size());
     CAPTURE(heard[0], heard[1], heard[2]);
-    if (sample) // pads 1, 8 and 4 of the chromatic scale: 0, 7 and 3 semitones up
+    if (sample) // pads 1, 2 and 4 of the chromatic scale: 0, 1 and 3 semitones up
     {
-        CHECK(std::abs(heard[1] / heard[0] - std::pow(2.0, 7.0 / 12.0)) < 0.05);
+        CHECK(std::abs(heard[1] / heard[0] - std::pow(2.0, 1.0 / 12.0)) < 0.05);
         CHECK(std::abs(heard[2] / heard[0] - std::pow(2.0, 3.0 / 12.0)) < 0.05);
     }
     else
-        CHECK(heard == std::array<double, 3> {60, 67, 63});
+        CHECK(heard == std::array<double, 3> {60, 61, 63});
 }
 
 TEST_CASE("app: a key or a scale pad on the glass plays its pitch and lets go by the same rules", "[slice-play][note-touch]")
@@ -272,7 +272,7 @@ TEST_CASE("app: a key or a scale pad on the glass plays its pitch and lets go by
     CAPTURE(sample);
     if (! sample)
     {
-        r.set(params::ParamId::TrackType, static_cast<int>(model::TrackType::Midi));
+        r.set(params::ParamId::TrackType, static_cast<int>(model::TrackType::Plugin));
         r.blocks(4);
         CHECK_FALSE(r.cmd("note.audition", scope, 128, 90)); // no such key
     }
@@ -337,41 +337,47 @@ TEST_CASE("app: a slice copied to a pad says so, and what is left to do", "[slic
     r.track().playback.reverse = true;
     REQUIRE(r.cmd("slice.setReverse", 0, 4, 1));
     REQUIRE(r.cmd("slice.setPitch", 0, 4, 300));
-    REQUIRE(r.cmd("slice.toPad", 0, 4, 6));
-    CHECK(r.toast("A copy") == "A copy of slice 5 is on pad 7");
-    CHECK_FALSE(r.track(6).playback.reverse);
-    CHECK(r.track(6).playback.pitchCents == 300);
-    CHECK(r.track(6).slices == model::SliceSettings {});
+    const auto beforeCopy = r.bus.project();
+    CHECK_FALSE(r.cmd("slice.toPad", 0, 4, base::kDecks));
+    CHECK_FALSE(r.cmd("slice.toPads", 0, 4, base::kDecks));
+    CHECK(r.bus.project() == beforeCopy);
+    REQUIRE(r.cmd("slice.toPad", 0, 4, 1));
+    CHECK(r.toast("A copy") == "A copy of slice 5 is on pad 2");
+    CHECK_FALSE(r.track(1).playback.reverse);
+    CHECK(r.track(1).playback.pitchCents == 300);
+    CHECK(r.track(1).slices == model::SliceSettings {});
 
     REQUIRE(r.cmd("slice.setLevel", 0, 4, 60));
-    REQUIRE(r.cmd("slice.toPad", 0, 4, 7));
-    CHECK(r.toast("A copy") == "A copy of slice 5 is on pad 8. Set LEVEL on that track");
+    REQUIRE(r.cmd("slice.toPad", 0, 4, 1));
+    CHECK(r.toast("A copy") == "A copy of slice 5 is on pad 2. Set LEVEL on that track");
     REQUIRE(r.cmd("slice.setLevel", 0, 4, -60));
-    REQUIRE(r.cmd("slice.toPad", 0, 4, 7));
-    CHECK(r.toast("A copy") == "A copy of slice 5 is on pad 8");
-    CHECK(r.track(7).ampEnv.volume < 127);
+    REQUIRE(r.cmd("slice.toPad", 0, 4, 1));
+    CHECK(r.toast("A copy") == "A copy of slice 5 is on pad 2");
+    CHECK(r.track(1).ampEnv.volume < 127);
 
     REQUIRE(r.cmd("slice.setLevel", 0, 14, 60));
     REQUIRE(r.cmd("slice.setPitch", 0, 15, -100));
-    REQUIRE(r.cmd("slice.toPads", 0, 14, 10));
+    REQUIRE(r.cmd("slice.toPads", 0, 14, 2));
     CHECK_FALSE(r.gui->shell().popupOpen()); // empty pads: nothing to ask
     CHECK(r.toast("Copies") == "Copies of 2 slices are on their pads. Set LEVEL on 1 of them");
-    CHECK(r.track(11).playback.pitchCents == -100);
-    CHECK(r.track(11).playback.reverse);
-    const auto before = r.track(11);
-    REQUIRE(r.cmd("slice.toPads", 0, 14, 11)); // pad 12 has a sample now, pad 13 none
+    CHECK(r.track(3).playback.pitchCents == -100);
+    CHECK(r.track(3).playback.reverse);
+    REQUIRE(r.bus.undo());
+    REQUIRE(r.cmd("slice.toPad", 0, 15, 2));
+    const auto before = r.track(2);
+    REQUIRE(r.cmd("slice.toPads", 0, 14, 2)); // pad 3 is occupied and pad 4 empty
     REQUIRE(r.gui->shell().popupOpen());
-    CHECK(r.track(12).playback.sample.empty());
+    CHECK(r.track(3).playback.sample.empty());
     r.gui->shell().textKey(gui::TextKey::Return); // CANCEL is the first choice
-    CHECK(r.track(11) == before);
-    REQUIRE(r.cmd("slice.toPads", 0, 14, 11));
+    CHECK(r.track(2) == before);
+    REQUIRE(r.cmd("slice.toPads", 0, 14, 2));
     r.gui->shell().textKey(gui::TextKey::Right);
     r.gui->shell().textKey(gui::TextKey::Return);
-    CHECK(r.track(11).playback.pitchCents == 0);
-    CHECK(r.track(12).playback.pitchCents == -100);
+    CHECK(r.track(2).playback.pitchCents == 0);
+    CHECK(r.track(3).playback.pitchCents == -100);
     REQUIRE(r.bus.undo());
-    CHECK(r.track(11) == before);
-    CHECK(r.track(12).playback.sample.empty());
+    CHECK(r.track(2) == before);
+    CHECK(r.track(3).playback.sample.empty());
 }
 
 namespace
@@ -418,7 +424,8 @@ TEST_CASE("app: SLICE mode lights the pads in the track's colour, a slice with i
     r.set(params::ParamId::TrackColour, 9);
     r.press(hal::Control::PadModeSlice);
     const auto one = pads();
-    CHECK(one == std::vector<hal::Rgb>(base::kPads, colour(9)));
+    for (int t = 0; t < base::kPads; ++t)
+        CHECK(one[static_cast<std::size_t>(t)] == (base::deckIndex(t) ? colour(9) : hal::Rgb {}));
 
     REQUIRE(r.cmd("slice.setCount", 0, 32));
     REQUIRE(r.cmd("slice.setColour", 0, 18, 3));

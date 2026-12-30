@@ -206,7 +206,7 @@ TEST_CASE("MOTION: HOME summaries mark a track with a lane in the current patter
     CHECK(st.tracks[2].motion == 1);
 }
 
-TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open MOTION; SHIFT asks, then clears",
+TEST_CASE("M badges: a HOME knob badge opens MOTION; SHIFT asks, then clears",
           "[app][motion-lanes]")
 {
     edit::CommandBus bus;
@@ -214,7 +214,7 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open MOTION; S
     auto& shell = host.shell();
     shell.state().skin = gui::theme::Skin::Dark; // token HOME, shared wide MIXER
     auto& lanes = doc(bus).scenes[0].tracks[0].motion;
-    lanes.push_back(lane("track.pan", 0, {{0, 10, {}}}));
+    lanes.push_back(lane("track.eqLow", 0, {{0, 10, {}}}));
     lanes.push_back(lane("track.volume", 0, {{0, 10, {}}, {4, 90, {}}}));
     gui::DrawList draw;
     double now = 1000;
@@ -223,12 +223,12 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open MOTION; S
     const auto& palette = gui::theme::palette(shell.state().skin);
     REQUIRE_FALSE(palette.classic);
 
-    // HOME's strip: VOLUME (column 1) and PAN (column 2) carry their lanes.
+    // HOME's strip: VOLUME (column 1) and LOW (column 2) carry their lanes.
     const auto& columns = shell.strip().model().columns;
     CHECK(columns[0].motion == 1);
     CHECK(columns[0].motionLane == 1);
     CHECK(columns[1].motionLane == 0);
-    CHECK(columns[2].motion == 0); // PITCH: no lane
+    CHECK(columns[2].motion == 0); // MID: no lane
     const auto badge = gui::ParamColumn::motionBadge(0, palette);
     tap(host, midX(badge), midY(badge), now);
     CHECK(shell.current().id == "track.motionLanes");
@@ -240,28 +240,18 @@ TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open MOTION; S
     CHECK(view().focusLane == 1);
     CHECK(view().rows.size() == 2);
 
-    // A HOME tile (its summary marks the track) opens the page on the track's first lane.
+    // SHIFT on that same badge asks before clearing the volume lane.
     shell.home();
-    shell.state().tracks[0].motion = 1;
     shell.frame(draw, ++now);
-    const auto tile = gui::TrackTile::motionBadge(gui::layout::trackTile(1), palette, shell.state().tracks[0]);
-    tap(host, midX(tile), midY(tile), now);
-    CHECK(shell.current().id == "track.motionLanes");
-    CHECK(view().focusLane == -1);
-
-    // MIXER: the strip's badge over the meter's foot; SHIFT + tap asks first, CLEAR removes VOLUME's lane.
-    REQUIRE(shell.open("mixer"));
-    shell.frame(draw, ++now);
-    const auto strip = gui::ChannelStrip::motionBadge(1, true, true);
     host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, ++now);
-    tap(host, midX(strip), midY(strip), now);
+    tap(host, midX(badge), midY(badge), now);
     host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
     CHECK(lanes.size() == 2);
     auto* message = dynamic_cast<gui::Message*>(shell.topPopup());
     REQUIRE(message != nullptr);
     message->press(1); // CLEAR
     REQUIRE(lanes.size() == 1);
-    CHECK(lanes[0].param == "track.pan");
+    CHECK(lanes[0].param == "track.eqLow");
     shell.frame(draw, ++now);
     shell.home();
     shell.frame(draw, ++now);
@@ -358,7 +348,7 @@ TEST_CASE("Take-over: REC off, a knob moved while its lane plays takes the lane 
     CHECK_FALSE(gui.surface().recorder().takenOver(0, 0, 0, {}));
 }
 
-TEST_CASE("MIXER: knob 3 records the selected track's SEND into the current pattern", "[app][mixer-motion]")
+TEST_CASE("MIXER: SHIFT + knob 2 records the selected track's SEND into the current pattern", "[app][mixer-motion]")
 {
     app::EngineHost engine {2, 0, 44100.0};
     edit::CommandBus bus;
@@ -378,12 +368,13 @@ TEST_CASE("MIXER: knob 3 records the selected track's SEND into the current patt
     gui.surface().frame(1000, &feed);
     REQUIRE(gui.surface().performer().recArmed());
     const auto scope = shell.state().trackScope(3);
+    gui.control({hal::ControlEvent::Kind::Press, hal::Control::Shift}, 1000);
     const auto before = shell.values().get("send.amount", scope);
-    gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 12}, 1001);
+    gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 12}, 1001);
     blocks.run(32);
     feed = engine.feed();
     gui.surface().frame(1050, &feed);
-    gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 12}, 1051);
+    gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 12}, 1051);
     blocks.run(32);
     feed = engine.feed();
     gui.surface().frame(1300, &feed);
@@ -763,7 +754,7 @@ TEST_CASE("M badges: a taken-over lane's badge is dim: the accent's weak fill un
 TEST_CASE("MOTION: TRACK MENU's SEQUENCE card underlines the shown bar's steps with recorded movement",
           "[app][motion-lanes]")
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::GuiHost host {bus, nullptr, ""};
     auto& shell = host.shell();
     shell.state().skin = gui::theme::Skin::Dark;
@@ -808,7 +799,7 @@ TEST_CASE("TRACK TYPE: a new type drops the track's recordings in the scene, one
     const std::string logPath = std::string(APP_ARTIFACT_DIR) + "/motion-track-type.log";
     std::remove(logPath.c_str());
     REQUIRE(base::Log::instance().openFile(logPath));
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::GuiHost host {bus, nullptr, ""};
     auto& values = host.shell().values();
     auto& lanes = doc(bus).scenes[0].tracks[1].motion;
@@ -818,8 +809,8 @@ TEST_CASE("TRACK TYPE: a new type drops the track's recordings in the scene, one
     const auto scope = host.shell().state().trackScope(2);
     const auto& track = bus.project().scenes[0].tracks[1];
 
-    values.set("track.type", scope, static_cast<float>(model::TrackType::Midi));
-    CHECK(track.type == model::TrackType::Midi);
+    values.set("track.type", scope, static_cast<float>(model::TrackType::Plugin));
+    CHECK(track.type == model::TrackType::Plugin);
     CHECK(track.motion.empty());
     CHECK(bus.project().scenes[1].tracks[1].motion.size() == 1);
     REQUIRE(bus.undo()); // one step: the type and its lanes
@@ -827,8 +818,8 @@ TEST_CASE("TRACK TYPE: a new type drops the track's recordings in the scene, one
     CHECK(track.motion.size() == 2);
     REQUIRE(bus.redo());
     CHECK(track.motion.empty());
-    values.set("track.type", scope, static_cast<float>(model::TrackType::Thru)); // no lanes left: a plain change
-    CHECK(track.type == model::TrackType::Thru);
+    values.set("track.type", scope, static_cast<float>(model::TrackType::Deck)); // no lanes left: a plain change
+    CHECK(track.type == model::TrackType::Deck);
 
     std::ifstream in(logPath);
     std::stringstream text;
@@ -840,9 +831,9 @@ TEST_CASE("AUTOMATION and TRACK MENU show recorded lanes in the parameter list",
           "[app][motion-lanes]")
 {
     app::EngineHost engine {2, 0, 44100.0};
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->scenes[0].tracks[0].motionRec = true;
     bus.replaceProject(std::move(project));
     app::GuiHost gui {bus, &engine, ""};
@@ -952,7 +943,7 @@ TEST_CASE("AUTOMATION: four touch rows scroll, draw and zoom on the selected par
 {
     using Slot = model::LockSlot;
     using Kind = hal::ControlEvent::Kind;
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     auto& pattern = doc(bus).scenes[0].patterns[0];
     for (auto slot : {Slot::Volume, Slot::Pitch, Slot::Pan, Slot::SendAmount, Slot::Attack})
         pattern.setLock({0, 0, slot, 10.0});
@@ -1243,7 +1234,7 @@ TEST_CASE("Recorded notes and written chords survive clearing automation", "[app
     Area a;
     auto& scene = doc(a.bus).scenes[0];
     auto& track = scene.tracks[0];
-    track.type = model::TrackType::Midi;
+    track.type = model::TrackType::Plugin;
     track.motionRec = true;
     auto& pattern = scene.patterns[0];
     domain::Recorder recorder(a.bus);
@@ -1261,7 +1252,8 @@ TEST_CASE("Recorded notes and written chords survive clearing automation", "[app
     REQUIRE(recorder.onEvent(event, 0, 0));
     recorder.update(false, false);
     REQUIRE(pattern.lock(0, 0, Slot::Note2));
-    REQUIRE(pattern.lock(0, 0, Slot::MidiVelocity));
+    CHECK_FALSE(pattern.lock(0, 0, Slot::MidiVelocity));
+    CHECK(pattern.cells[0][0].velocity == 93);
     REQUIRE(pattern.lock(0, 0, Slot::MidiLength));
     REQUIRE(domain::chords::write(a.bus, {}, 3, {48, 52, 55, 59, 62, 65, 67, 71}, -12, 91, 3));
     const auto notes = pattern;

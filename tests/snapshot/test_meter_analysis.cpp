@@ -36,7 +36,8 @@ struct AnalysisRig : meterrig::Rig
 TEST_CASE("Master tabs open TUNER and SPECTRUM in one touch and share the return to HOME", "[snapshot][meter]")
 {
     AnalysisRig r;
-    r.tap(1220, 400);
+    REQUIRE(r.shell->open("mixer.meter"));
+    r.settle();
     REQUIRE(r.shell->current().id == "mixer.meter");
     CHECK(r.drewText("TUNER"));
     CHECK(r.drewText("SPECTRUM"));

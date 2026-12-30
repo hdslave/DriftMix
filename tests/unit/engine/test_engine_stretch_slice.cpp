@@ -158,7 +158,7 @@ TEST_CASE("engine.stretch: priming is granted in track order, the same with the 
         std::vector<float> l;
         {
             EngineBridge b(*e);
-            for (int t = 0; t < base::kTracks; ++t)
+            for (int t = 0; t < base::kDecks; ++t)
             {
                 REQUIRE(b.installSample(0, t, buf.get(), false, 120.0f));
                 // MASTER TEMPO and TWO BAND share the same two starts per block.
@@ -167,17 +167,17 @@ TEST_CASE("engine.stretch: priming is granted in track order, the same with the 
             }
             REQUIRE(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 90.0f));
             render(*e, 256, 64);
-            for (int t = base::kTracks; t-- > 0;) // all 16 in one block: 2 prime per block, the rest wait
+            for (int t = base::kDecks; t-- > 0;) // all four in one block: 2 prime per block, the rest wait
                 REQUIRE(b.postNote(pad(t, t)));
             l = render(*e, 64 * 16, 64).l;
             int stretching = 0;
-            for (int t = 0; t < base::kTracks; ++t)
+            for (int t = 0; t < base::kDecks; ++t)
                 stretching += e->sources().sample(t).voice().stretching() ? 1 : 0;
-            CHECK(stretching == base::kTracks);
+            CHECK(stretching == base::kDecks);
             REQUIRE(b.postNote(pad(0, 0)));
             const auto more = render(*e, 2048, 64).l;
             l.insert(l.end(), more.begin(), more.end());
-            for (int t = 0; t < base::kTracks; ++t)
+            for (int t = 0; t < base::kDecks; ++t)
                 REQUIRE(b.installSample(0, t, nullptr));
             render(*e, 4096, 64);
         }
@@ -236,10 +236,10 @@ TEST_CASE("engine.slice: the table swaps in at a block start; SLICE pad hits pla
         REQUIRE(b.postNote(pad(12, 12))); // pad 13: an 8-slice grid has none
         render(*e, 128, 64);
         CHECK_FALSE(src.voice().active());
-        REQUIRE(b.postNote(pad(7, 7))); // pad 8 = slice 8 of 8
+        REQUIRE(b.postNote(pad(3, 3))); // the last active pad selects slice 4 of 8
         render(*e, 128, 64);
-        CHECK(src.playingSlice() == 7);
-        CHECK(src.voice().position() >= 7 * frames / 8);
+        CHECK(src.playingSlice() == 3);
+        CHECK(src.voice().position() >= 3 * frames / 8);
         REQUIRE(b.installSample(0, 2, nullptr));
         render(*e, 1024, 64);
     }
@@ -311,7 +311,7 @@ TEST_CASE("engine: Sample LFO START and LENGTH set each note's region at its ons
         auto e = std::make_unique<Engine>();
         e->prepare(engine::EngineConfig {});
         EngineBridge b(*e);
-        auto project = model::newProject();
+        auto project = model::newSamplerProject();
         auto& track = project->scenes[0].tracks[0];
         track.playback.start = modulate ? baseStart : modStart;
         track.playback.length = modulate ? 0 : modLength; // default LENGTH uses the remainder of the file

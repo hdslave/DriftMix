@@ -203,7 +203,7 @@ TEST_CASE("snapshot.stereo_image: LEVELS | STEREO and PHASE lead from page to pa
     CHECK(rig.shell->current().id == "mixer.image");
     rig.shell->back();
     rig.settle();
-    CHECK(rig.shell->current().id == "mixer");
+    CHECK(rig.shell->current().id == "home");
 }
 
 TEST_CASE("snapshot.stereo_image: the small panel shows OSCILLOSCOPE's wave and opens the page",

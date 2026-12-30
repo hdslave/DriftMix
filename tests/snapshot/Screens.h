@@ -18,12 +18,14 @@ inline void v1PlaybackDefaults(ShellFixture& fx)
 
 inline void selectFixtureTrack(ShellFixture& fx, std::string_view screen)
 {
-    if (screen.starts_with("track.cc") || screen == "track.note" || screen == "track.midiFx" ||
-        screen == "track.setScaleMidi")
+    if (screen == "track.note" || screen == "track.setScaleMidi" || screen == "track.midiFx")
     {
-        // Use the fixture's dedicated MIDI track so the header and the underlying parameter mode agree.
-        fx.shell->selectTrack(10);
-        fx.values.set("track.type", fx.shell->state().trackScope(), 2);
+        fx.shell->selectTrack(4);
+        auto& instrument = fx.shell->state().tracks[3];
+        instrument.hasContent = true;
+        instrument.typeBadge = "PLUG";
+        instrument.pluginName = "Zilla";
+        fx.values.set("track.type", fx.shell->state().trackScope(), 4);
     }
 }
 

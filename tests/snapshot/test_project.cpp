@@ -34,7 +34,10 @@ TEST_CASE("snapshot.project: copying the current scene confirms the chosen desti
         fx.shell->dispatch({kind, id, static_cast<std::int16_t>(value)}, fx.now += 10);
         fx.settle();
     };
-    control(Kind::Turn, Control::Selector, 20); // select the final PROJECT row
+    control(Kind::Turn, Control::Selector, -20);
+    control(Kind::Turn, Control::Selector, 6); // SCENE TOOLS
+    control(Kind::Press, Control::SelectorPush);
+    control(Kind::Turn, Control::Selector, 2); // COPY CURRENT SCENE
     control(Kind::Press, Control::SelectorPush); // choose a destination
     REQUIRE(fx.shell->popupOpen());
     control(Kind::Press, Control::SelectorPush); // SCENE 1

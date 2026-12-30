@@ -24,7 +24,7 @@ using base::FxSlot;
 using model::EffectType;
 
 // The middles of the SEND and MASTER wells of FX SETTING › TYPE (FX MODE BOTH; MixerScreen.cpp drawStockRail).
-constexpr float kTypeX = 118, kSendRowY = 422, kMasterRowY = 487;
+constexpr float kSendX = 390, kMasterX = 710, kActionY = 600;
 
 struct Bench
 {
@@ -87,40 +87,40 @@ TEST_CASE("MIXER's SEND row opens the SEND device chain, with every send place",
 {
     Bench b;
     b.openMixer();
-    b.tap(kTypeX, kSendRowY);
+    b.tap(kSendX, kActionY);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     CHECK(b.shell().current().title == "DEVICE CHAIN");
     CHECK(base::effectScope(b.shell().state().rackSlot) == base::FxScope::Send);
     CHECK(b.drew(b.nameOf(FxSlot::Send)));
     CHECK(b.drew(b.nameOf(FxSlot::Send2))); // the old one-slot page could not show SEND 2 – 4
-    CHECK(b.drew("TRACK 01 SEND"));        // the selected track's send amount, as on TRACK MENU's chain
+    CHECK(b.drew("D1 SEND A"));        // the selected track's send amount, as on TRACK MENU's chain
     b.shell().back();
     b.draw();
-    CHECK(b.shell().current().id == "mixer");
+    CHECK(b.shell().current().id == "home");
 }
 
 TEST_CASE("MIXER's MASTER row opens the MASTER device chain", "[app][mixer-chain]")
 {
     Bench b;
     b.openMixer();
-    b.tap(kTypeX, kMasterRowY);
+    b.tap(kMasterX, kActionY);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     CHECK(base::effectScope(b.shell().state().rackSlot) == base::FxScope::Master);
     CHECK(b.drew(b.nameOf(FxSlot::Master)));
     CHECK(b.drew(b.nameOf(FxSlot::Master3)));
-    CHECK_FALSE(b.drew("TRACK 01 SEND"));
+    CHECK_FALSE(b.drew("D1 SEND A"));
 }
 
 TEST_CASE("a later send device opens from MIXER's chain and its effect list edits that place", "[app][mixer-chain]")
 {
     Bench b;
     b.openMixer();
-    b.tap(kTypeX, kSendRowY);
+    b.tap(kSendX, kActionY);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     b.shell().state().rackSlot = FxSlot::Send2; // as a tap on the device does (test_device_rack covers the taps)
     REQUIRE(b.shell().open("fx.select"));
     b.draw();
-    CHECK(b.drew("DEVICE 2 \xC2\xB7 SEND")); // the picker is for SEND's second device, not the bus's first place
+    CHECK(b.drew("DEVICE 2 \xC2\xB7 SEND A")); // the picker is for SEND's second device, not the bus's first place
 }
 
 TEST_CASE("a device chain opened from MIXER keeps its place after a pop back from the effect list",
@@ -128,7 +128,7 @@ TEST_CASE("a device chain opened from MIXER keeps its place after a pop back fro
 {
     Bench b;
     b.openMixer();
-    b.tap(kTypeX, kMasterRowY);
+    b.tap(kMasterX, kActionY);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     b.shell().state().rackSlot = FxSlot::Master3;
     REQUIRE(b.shell().open("fx.select"));
@@ -152,8 +152,8 @@ TEST_CASE("MIXER's TYPE rows name a bus chain whose first place is empty", "[app
 
 TEST_CASE("MIXER's TYPE rows name and open the device that runs first after a move", "[app][mixer-chain][bus-order]")
 {
-    const auto [first, second, rowY] = GENERATE(table<FxSlot, FxSlot, float>(
-        {{FxSlot::Send, FxSlot::Send2, kSendRowY}, {FxSlot::Master, FxSlot::Master3, kMasterRowY}}));
+    const auto [first, second, actionX] = GENERATE(table<FxSlot, FxSlot, float>(
+        {{FxSlot::Send, FxSlot::Send2, kSendX}, {FxSlot::Master, FxSlot::Master3, kMasterX}}));
     CAPTURE(static_cast<int>(first));
     Bench b;
     b.openMixer();
@@ -166,12 +166,12 @@ TEST_CASE("MIXER's TYPE rows name and open the device that runs first after a mo
     REQUIRE(b.host.router().command({"fx.moveDevice", static_cast<int>(first), 1}));
     b.draw();
     CHECK(row() == b.nameOf(second));
-    b.tap(kTypeX, rowY);
+    b.tap(actionX, kActionY);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     CHECK(b.shell().state().rackSlot == second);
     REQUIRE(b.shell().open("fx.select"));
     b.draw();
-    CHECK(b.drew(base::isFxSend(first) ? "DEVICE 1 \xC2\xB7 SEND" : "DEVICE 1 \xC2\xB7 MASTER"));
+    CHECK(b.drew(base::isFxSend(first) ? "DEVICE 1 \xC2\xB7 SEND A" : "DEVICE 1 \xC2\xB7 MASTER"));
 }
 
 // For a person to judge (hidden: `tests_app '[mixer-chain-gallery]'`): MIXER's SEND and MASTER chains in each skin,
@@ -201,12 +201,12 @@ TEST_CASE("MIXER's SEND and MASTER chains in every skin", "[.][mixer-chain-galle
     const std::pair<Skin, std::string> skins[] = {
         {Skin::Classic, "classic"}, {Skin::Dark, "dark"}, {Skin::DriftOS, "driftos"}, {Skin::Light, "light"}};
     for (const auto& [skin, name] : skins)
-        for (const auto& [y, bus] : {std::pair{kSendRowY, std::string("send")}, std::pair{kMasterRowY, std::string("master")}})
+        for (const auto& [x, bus] : {std::pair{kSendX, std::string("send")}, std::pair{kMasterX, std::string("master")}})
         {
             Bench b;
             b.setSkin(skin);
             b.openMixer();
-            b.tap(kTypeX, y);
+            b.tap(x, kActionY);
             b.draw();
             b.draw();
             save(b.dl, "mixer-chain-" + bus + "-" + name);

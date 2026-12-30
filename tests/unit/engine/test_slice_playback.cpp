@@ -141,7 +141,7 @@ int mismatches(const std::vector<float>& out, std::size_t from, const std::vecto
 }
 } // namespace
 
-TEST_CASE("slice.playback: 16 pads in SLICE mode play the sample's equal sixteenths bit for bit", "[slice]")
+TEST_CASE("slice.playback: four SLICE pads play their equal sixteenths bit for bit", "[slice]")
 {
     const auto audio = noise(kFrames);
     TestBuffer buf(audio);
@@ -149,21 +149,22 @@ TEST_CASE("slice.playback: 16 pads in SLICE mode play the sample's equal sixteen
     s.r->src(3).setSample(buf.get());
     s.install(3, Grid {}, kFrames); // a new sample: 16 equal slices
     // Pads in reverse order, each hit when the previous slice has just ended.
-    for (int n = 0; n < 16; ++n)
+    for (int n = 0; n < base::kDecks; ++n)
     {
-        s.hitPad(15 - n);
+        s.hitPad(base::kDecks - 1 - n);
         s.r->blocks(kSliceFrames / kBlockFrames);
     }
     s.r->blocks(2);
     const auto& out = s.r->history[3];
-    REQUIRE(out.size() >= static_cast<std::size_t>(kFrames));
+    REQUIRE(out.size() >= static_cast<std::size_t>(base::kDecks * kSliceFrames));
     int mismatches = 0;
-    for (int n = 0; n < 16; ++n)
+    for (int n = 0; n < base::kDecks; ++n)
         for (int i = 0; i < kSliceFrames; ++i)
-            if (out[static_cast<std::size_t>(n * kSliceFrames + i)] != audio[static_cast<std::size_t>((15 - n) * kSliceFrames + i)])
+            if (out[static_cast<std::size_t>(n * kSliceFrames + i)] !=
+                audio[static_cast<std::size_t>((base::kDecks - 1 - n) * kSliceFrames + i)])
                 ++mismatches;
     CHECK(mismatches == 0);
-    for (std::size_t i = kFrames; i < out.size(); ++i)
+    for (std::size_t i = base::kDecks * kSliceFrames; i < out.size(); ++i)
         REQUIRE(out[i] == 0.0f); // slice 1 played last: nothing after its end
     for (int t = 0; t < kTracks; ++t)
         if (t != 3)
@@ -232,7 +233,7 @@ TEST_CASE("slice.playback: a note without frame locks follows the knobs, whateve
 TEST_CASE("slice.playback: LFO START and LENGTH stay inside the triggered slice", "[slice][sample-region-lfo]")
 {
     constexpr int track = 3;
-    constexpr int slice = 5;
+    constexpr int slice = 2;
     const auto audio = noise(kFrames);
     TestBuffer buf(audio);
     SliceRig s(track);
@@ -258,13 +259,13 @@ TEST_CASE("slice.playback: without a table the pads play 16 equal slices; a hit 
     TestBuffer buf(audio);
     SliceRig s;
     s.r->src(3).setSample(buf.get());
-    s.hitPad(4);
+    s.hitPad(2);
     s.r->blocks(12);
     const auto& out = s.r->history[3];
     for (int i = 0; i < kSliceFrames; ++i)
-        REQUIRE(out[static_cast<std::size_t>(i)] == audio[static_cast<std::size_t>(4 * kSliceFrames + i)]);
-    CHECK(out[static_cast<std::size_t>(kSliceFrames + 5)] == 0.0f); // the region ends at slice 6's start
-    CHECK_FALSE(s.r->src(4).voice().active()); // the pad's own track stays silent
+        REQUIRE(out[static_cast<std::size_t>(i)] == audio[static_cast<std::size_t>(2 * kSliceFrames + i)]);
+    CHECK(out[static_cast<std::size_t>(kSliceFrames + 5)] == 0.0f); // the region ends at slice 4's start
+    CHECK_FALSE(s.r->src(2).voice().active()); // the pad's own track stays silent
 }
 
 TEST_CASE("slice.playback: N = 64 pages with the window; pads beyond an 8-slice grid are silent", "[slice]")
@@ -314,19 +315,19 @@ TEST_CASE("slice.playback: a moved point moves the slice's region; loop runs ins
     engine::voice::PlaybackParams p;
     p.region.loop = true;
     s.r->src(3).setPlayback(p);
-    s.hitPad(5);
+    s.hitPad(3);
     s.r->blocks(30);
     CHECK(s.r->src(3).voice().mainActive());
     const auto pos = s.r->src(3).voice().position();
-    CHECK(pos >= 5 * kSliceFrames);
-    CHECK(pos < 6 * kSliceFrames);
-    CHECK(s.r->src(3).playingSlice() == 5);
+    CHECK(pos >= 3 * kSliceFrames);
+    CHECK(pos < 4 * kSliceFrames);
+    CHECK(s.r->src(3).playingSlice() == 3);
     // A knob change of the region while the slice sounds keeps the slice's region.
     p.region.start = 0;
     p.region.length = 100;
     s.r->src(3).setPlayback(p);
     s.r->blocks(3);
-    CHECK(s.r->src(3).voice().position() >= 5 * kSliceFrames);
+    CHECK(s.r->src(3).voice().position() >= 3 * kSliceFrames);
 }
 
 TEST_CASE("slice.playback: a sequencer step's slice lock plays that slice at its frame; Hold keeps it", "[slice]")
@@ -385,10 +386,10 @@ TEST_CASE("slice.playback: the live hit carries the slice lock the recorder sees
     s.r->router.setLiveHitSink(&sink);
     s.r->src(3).setSample(buf.get());
     s.install(3, Grid {}, kFrames);
-    s.hitPad(12);
+    s.hitPad(2);
     s.r->block();
     CHECK(sink.hits == 1);
-    CHECK(sink.slice == 12.0f);
+    CHECK(sink.slice == 2.0f);
     s.r->blocks(12);
     // Replay as a recorded step: the slice-number lock the recorder wrote.
     float values[model::kLockSlotCount] {};
@@ -416,9 +417,9 @@ TEST_CASE("slice.playback: a pad whose slice goes to a held step sounds and is n
     s.r->src(3).setSample(buf.get());
     s.install(3, Grid {}, kFrames);
     s.r->router.setPadMode(PadMode::Slice, false, true);
-    s.hitPad(4);
+    s.hitPad(1);
     s.r->block();
-    CHECK(s.r->src(3).playingSlice() == 4);
+    CHECK(s.r->src(3).playingSlice() == 1);
     auto roll = Rig::event(3, NoteKind::On, 0, NoteSource::Repeat);
     roll.toStep = true; // REPEAT of that pad (Ribbon keeps the mark)
     REQUIRE(s.r->router.push(roll));
@@ -428,12 +429,12 @@ TEST_CASE("slice.playback: a pad whose slice goes to a held step sounds and is n
     REQUIRE(s.r->router.push(Rig::event(3, NoteKind::On, 0, NoteSource::Repeat))); // a roll from before the hold
     s.r->block();
     CHECK(sink.hits == 2);
-    s.hitPad(6); // struck while the step was held, heard after it was let go
+    s.hitPad(3); // struck while the step was held, heard after it was let go
     s.r->router.setPadMode(PadMode::Slice);
     REQUIRE(s.r->router.push(roll)); // the first pad's roll goes on
     s.r->block();
     CHECK(sink.hits == 2);
-    s.hitPad(5);
+    s.hitPad(2);
     s.r->router.setPadMode(PadMode::Slice, false, true); // a step goes down after the strike
     s.r->block();
     CHECK(sink.hits == 3);
@@ -446,7 +447,7 @@ TEST_CASE("slice.playback: a retrigger inside a slice hands the old slice to the
     s.r->src(3).setSample(buf.get());
     s.hitPad(0);
     s.r->blocks(2);
-    s.hitPad(8);
+    s.hitPad(3);
     s.r->block();
     // The new slice starts at frame 0 at full level; the old one fades out on top over 88 frames (sum ≤ 2 × 0.5).
     const auto& out = s.r->history[3];
@@ -455,7 +456,7 @@ TEST_CASE("slice.playback: a retrigger inside a slice hands the old slice to the
     CHECK(out[b + 63] > 0.5f);
     s.r->block();
     CHECK(out[b + 64 + 40] == 0.5f); // tail gone after 2 ms (88 frames)
-    CHECK(s.r->src(3).playingSlice() == 8);
+    CHECK(s.r->src(3).playingSlice() == 3);
 }
 
 TEST_CASE("slice.playback: REPEAT hits replay the held pad's slice", "[slice]")
@@ -464,12 +465,12 @@ TEST_CASE("slice.playback: REPEAT hits replay the held pad's slice", "[slice]")
     TestBuffer buf(audio);
     SliceRig s;
     s.r->src(3).setSample(buf.get());
-    s.hitPad(6);
+    s.hitPad(3);
     s.r->blocks(12);
     const std::size_t from = s.r->history[3].size();
     REQUIRE(s.r->router.push(Rig::event(3, NoteKind::On, 0, NoteSource::Repeat)));
     s.r->block();
-    CHECK(s.r->history[3][from + 1] == audio[6 * kSliceFrames + 1]);
+    CHECK(s.r->history[3][from + 1] == audio[3 * kSliceFrames + 1]);
 }
 
 TEST_CASE("slice.playback: a moved slice 1 start: pad 1 and a slice 1 lock play from it, never the frames before", "[slice]")
@@ -666,24 +667,24 @@ TEST_CASE("slice.sound: REVERSE turns the direction a hit would have had, whatev
     SliceRig s;
     s.r->src(3).setSample(buf.get());
     s.install(3, Grid {}, kFrames);
-    s.sound(6, own, 0, 1.0f);
+    s.sound(2, own, 0, 1.0f);
     s.r->src(3).setPlayback(p);
     const auto& out = s.r->history[3];
     const auto played = [&](bool reverse)
     {
         const std::size_t from = out.size();
         s.r->blocks(12);
-        CHECK(mismatches(out, from, audio, 6, reverse) == 0);
+        CHECK(mismatches(out, from, audio, 2, reverse) == 0);
         CHECK(out[from + kSliceFrames] == 0.0f); // the whole slice and no more
     };
     INFO("track " << track << ", slice " << own);
 
-    s.hitPad(6);
+    s.hitPad(2);
     played(track != own);
     push(s, NoteKind::On, nullptr, NoteSource::Repeat); // REPEAT replays the pad's slice
     played(track != own);
 
-    StepLocks step(6);
+    StepLocks step(2);
     push(s, NoteKind::On, &step.set);
     played(track != own);
     push(s, NoteKind::On, &step.set, NoteSource::Retrigger); // a ratchet carries its step's locks
@@ -697,15 +698,15 @@ TEST_CASE("slice.sound: REVERSE turns the direction a hit would have had, whatev
     // A step's REVERSE lock replaces the track's, and the slice turns that around.
     for (const bool locked : {false, true})
     {
-        StepLocks both(6);
+        StepLocks both(2);
         both.lock(engine::voice::lockslot::Reverse, locked ? 1.0f : 0.0f);
         push(s, NoteKind::On, &both.set);
         played(locked != own);
     }
-    s.hitPad(7); // its neighbour has no sound of its own
+    s.hitPad(3); // its neighbour has no sound of its own
     const std::size_t from = out.size();
     s.r->blocks(12);
-    CHECK(mismatches(out, from, audio, 7, track) == 0);
+    CHECK(mismatches(out, from, audio, 3, track) == 0);
 }
 
 TEST_CASE("slice.sound: PITCH adds to the track's PITCH, a step's lock and the scale, and leaves the lamps alone",

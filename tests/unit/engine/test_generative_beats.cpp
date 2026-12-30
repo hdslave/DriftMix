@@ -556,6 +556,14 @@ TEST_CASE("The strokes of a pattern fold into one bar", "[generative][mine]")
     s.fold(1, 4, true, at({2}));
     CHECK(s.any[1] == steps({2, 6, 10, 14}));
     CHECK(s.every[1] == s.any[1]);
+    int calls = 0;
+    s.fold(1, 4, true, [&](int i) {
+        ++calls;
+        return i == 2;
+    });
+    CHECK(calls == 4);
+    CHECK(s.any[1] == steps({2, 6, 10, 14}));
+    CHECK(s.every[1] == s.any[1]);
     CHECK(s.loose == 0);
     s.fold(2, 12, true, at({0, 4}));
     s.fold(3, 16, false, at({0}));
@@ -576,7 +584,7 @@ TEST_CASE("MY PARTS through the sequencer: written notes once, PARAM steps silen
           "[seq][generative][groove][mine]")
 {
     using namespace seqtest;
-    Rig r;
+    Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
     auto first = pattern(16, 0, {0, 3, 10}, 77);
     first.cells[0][6].trig = model::Trig::Param; // carries locks only
     first.setLock({10, 0, model::LockSlot::RetriggerCount, 3.0});
@@ -1175,7 +1183,7 @@ TEST_CASE("TRADE HITS barks after the backbeat AUTO MORPH has reached", "[seq][g
                             .nextBeat = kThere,
                             .travel = 1,
                             .off = 1u << kClap | 1u << kShaker | 1u << kPerc | 1u << kTom});
-    Rig r;
+    Rig r(engine::notes::NoteRouter::Lanes::DrumParts);
     r.setPattern(0, 0, pattern(16, 9, {}));
     install(r, kit);
     r.clock.play();

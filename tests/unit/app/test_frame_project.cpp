@@ -172,7 +172,7 @@ TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
     src.savePackage("Live Set", [&](bool k, std::string t) { ok = k, text = std::move(t); });
     INFO(text);
     REQUIRE(ok);
-    CHECK(text == "Saved Live Set.tpkg");
+    CHECK(text == "Saved Live Set.tpkg. Stock leaves out 64 settings");
     const auto package = doc.projectsDir() / "Live Set.tpkg";
     REQUIRE(fs::is_regular_file(package));
     // One of that name stays until the player says REPLACE.
@@ -224,9 +224,9 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     const auto root = scratch("scenes");
     const auto dir = onStick ? root / "PIONEER DJ SAMPLER" : root;
     app::Document::Config dc;
-    dc.dataDir = onStick ? root / "data" / "driftos" : root;
+    dc.dataDir = onStick ? root / "data" / "driftmix" : root;
     if (onStick)
-        dc.bootUsbRoot = root, dc.olderData = {root / "driftos-data" / "driftos"};
+        dc.bootUsbRoot = root, dc.olderData = {root / "driftos-data" / "driftmix"};
     dc.autosave = false;
     app::Document doc(dc);
     (void) doc.start(0);
@@ -257,7 +257,7 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK_FALSE(doc.fileEditInProgress());
     INFO(text);
     REQUIRE(ok);
-    CHECK(text == "Saved Intro.scn");
+    CHECK(text == "Saved Intro.scn. Stock leaves out 4 settings");
     const auto written = dir / "Scenes" / "Intro.scn";
     REQUIRE(fs::is_regular_file(written));
     // One of that name stays until the player says REPLACE.
@@ -271,7 +271,7 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
         src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); }, -1, replace);
         samples.workers().drain();
         CHECK(ok == replace);
-        CHECK(text == (replace ? "Saved Intro.scn" : "There is a scene with this name already"));
+        CHECK(text == (replace ? "Saved Intro.scn. Stock leaves out 4 settings" : "There is a scene with this name already"));
         CHECK((bytes() == first) == ! replace);
     }
     const auto packs = src.scenePacks();
@@ -544,7 +544,7 @@ TEST_CASE("Frame area: stock export warns about extended bars in the exported sc
     dc.autosave = false;
     app::Document doc(dc);
     (void) doc.start(0);
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->scenes[1].patterns[0].length = 128;
     doc.bus().replaceProject(std::move(project));
     app::AppContext context;
@@ -566,7 +566,7 @@ TEST_CASE("Frame area: stock export warns about extended bars in the exported sc
     REQUIRE(ok);
     CHECK(text == "Saved Short Scene.scn");
 
-    project = model::newProject();
+    project = model::newSamplerProject();
     project->scenes[1].patterns[0].length = 128;
     doc.bus().replaceProject(std::move(project));
     src.exportScene("Long Scene", done, 1);
@@ -582,7 +582,7 @@ TEST_CASE("Frame area: a stock export says how many settings stock leaves out", 
     dc.autosave = false;
     app::Document doc(dc);
     (void) doc.start(0);
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->scenes[1].tracks[2].insertFx[0].type = model::EffectType::StereoImager;
     project->scenes[1].patterns[0].length = 128; // has its own sentence
     doc.bus().replaceProject(std::move(project));
@@ -1041,7 +1041,7 @@ TEST_CASE("Frame area: a stale USB row cannot open or change the replacement sti
     const auto stick = root / "sda1";
     const auto bundle = stick / "Projects" / "Set.sixteen";
     fs::create_directories(bundle.parent_path());
-    REQUIRE(services::store::saveBundle(*model::newProject(), bundle));
+    REQUIRE(services::store::saveBundle(*model::newSamplerProject(), bundle));
     UsbRig rig("usb-list", {stick});
     const auto listed = rig.src->list(gui::screens::ProjectSort::Name);
     const auto row = std::find_if(listed.begin(), listed.end(), [](const auto& e) { return e.name == "Set"; });
@@ -1051,7 +1051,7 @@ TEST_CASE("Frame area: a stale USB row cannot open or change the replacement sti
     CHECK(row->path == bundle.string());
     fs::rename(stick, root / "previous");
     fs::create_directories(bundle.parent_path());
-    REQUIRE(services::store::saveBundle(*model::newProject(), bundle));
+    REQUIRE(services::store::saveBundle(*model::newSamplerProject(), bundle));
     std::string error;
     CHECK_FALSE(rig.src->rename(*row, "Renamed", error));
     CHECK_FALSE(rig.src->duplicate(*row, error));
@@ -1226,9 +1226,11 @@ TEST_CASE("Frame area: an export is done once the project it came from can come 
         samples.workers().drain();
         CHECK(text.empty());
         frames();
-        const std::string name = scene ? "Beat.scn" : "Beat.tpkg";
+        // A stock scene cannot represent the four decks. A package contains all sixteen scenes.
+        const std::string receipt = scene ? "Saved Beat.scn. Stock leaves out 4 settings"
+                                          : "Saved Beat.tpkg. Stock leaves out 64 settings";
         CHECK(ok);
-        CHECK(text == "Saved " + name);
+        CHECK(text == receipt);
         CHECK(host.message.title == "PROJECT NOT BACKED UP");
         REQUIRE(host.message.lines.size() == 2);
         CHECK(host.message.lines[1] == "SAVE the project, and keep the stick in until then.");
@@ -1242,12 +1244,12 @@ TEST_CASE("Frame area: an export is done once the project it came from can come 
         CHECK(text.empty()); // the copy is still being written
         frames();
         CHECK(ok);
-        CHECK(text == "Saved " + name);
+        CHECK(text == receipt);
 
         text.clear();
         exportIt(done); // nothing new to back up
         samples.workers().drain();
-        CHECK(text == "Saved " + name);
+        CHECK(text == receipt);
         CHECK(host.message.title.empty());
         // The stick is taken out here.
     }
@@ -1279,7 +1281,7 @@ struct UnsavedRig : UsbRig
           projects(doc->projectsDir()), temp(platform->storage().paths().temp)
     {
         fs::create_directories(stock);
-        auto project = model::newProject();
+        auto project = model::newSamplerProject();
         project->settings.tempo = kTempo;
         const auto bytes = services::interop::sp16::exportPrj(*project, {});
         REQUIRE(bytes);
@@ -1350,7 +1352,7 @@ TEST_CASE("Frame area: OPEN shows a stock project it cannot save a copy of; the 
     CHECK(rig.doc->bus().project().settings.tempo == UnsavedRig::kTempo);
     CHECK_FALSE(rig.src->hasFile());
     CHECK(rig.src->dirty()); // asked before it is lost
-    CHECK(rig.message.starts_with("Hardcore House is open, but DriftOS could not save its copy: "));
+    CHECK(rig.message.starts_with("Hardcore House is open, but DriftMix could not save its copy: "));
     CHECK(rig.message.find(rig.dir.string()) == std::string::npos);
     CHECK(rig.message.find(".tmp-") == std::string::npos);
     CHECK(rig.copies() == 1);
@@ -1403,7 +1405,7 @@ TEST_CASE("Frame area: an unsaved import takes a free project name", "[stock-pro
 {
     UnsavedRig rig("unsaved-import-name");
     rig.unblock();
-    REQUIRE(services::store::saveBundle(*model::newProject(), rig.projects / "Hardcore House.sixteen"));
+    REQUIRE(services::store::saveBundle(*model::newSamplerProject(), rig.projects / "Hardcore House.sixteen"));
     fs::permissions(rig.projects, fs::perms::owner_read | fs::perms::owner_exec);
     std::error_code ec;
     const bool blocked = ! fs::create_directory(rig.projects / "probe", ec);
@@ -1614,7 +1616,7 @@ TEST_CASE("Frame area: a save that fails part-way names the project and the syst
     CHECK(rig.message == "Could not save Hardcore House" + why);
 }
 
-TEST_CASE("Frame area: on a read-only DriftOS stick, messages name that stick and not where the project came from",
+TEST_CASE("Frame area: on a read-only DriftMix stick, messages name that stick and not where the project came from",
           "[stock-project][unsaved-import]")
 {
     const auto stick = readOnlyFolder();
@@ -1623,22 +1625,22 @@ TEST_CASE("Frame area: on a read-only DriftOS stick, messages name that stick an
     UnsavedRig rig("unsaved-import-stick", stick);
     rig.open();
     REQUIRE(rig.ok);
-    CHECK(rig.message == "Hardcore House is open, but DriftOS could not save its copy: the DriftOS stick is read-only. "
-                         "Edits can be lost when DriftOS closes, so keep the stick in and use SAVE once it can be "
+    CHECK(rig.message == "Hardcore House is open, but DriftMix could not save its copy: the DriftMix stick is read-only. "
+                         "Edits can be lost when DriftMix closes, so keep the stick in and use SAVE once it can be "
                          "written.");
     rig.save("Hardcore House");
     CHECK_FALSE(rig.ok);
-    CHECK(rig.message == "Could not save Hardcore House: the DriftOS stick is read-only");
+    CHECK(rig.message == "Could not save Hardcore House: the DriftMix stick is read-only");
 
     const auto theirs = rig.dir / "freesp16-data" / "freesp16" / "Projects" / "Theirs.sixteen";
-    REQUIRE(services::store::saveBundle(*model::newProject(), theirs));
+    REQUIRE(services::store::saveBundle(*model::newSamplerProject(), theirs));
     gui::screens::ProjectEntry row;
     row.name = "Theirs";
     row.path = theirs.string();
     row.foreign = true;
     rig.src->open(row, {}, [&](bool k, std::string why, std::vector<std::string>) { rig.ok = k, rig.message = why; });
     CHECK_FALSE(rig.ok);
-    CHECK(rig.message == "Could not import Theirs: the DriftOS stick is read-only");
+    CHECK(rig.message == "Could not import Theirs: the DriftMix stick is read-only");
 }
 
 TEST_CASE("Frame area: SAVE TO USB names the USB stick that refuses it", "[usb-project]")
@@ -1733,7 +1735,7 @@ TEST_CASE("Frame area: the notice of an unsaved import is titled PROJECT NOT SAV
     confirm.onResult(1);
     CHECK(host.message.title == "PROJECT NOT SAVED");
     REQUIRE(host.message.lines.size() == 1);
-    CHECK(host.message.lines[0].starts_with("Hardcore House is open, but DriftOS could not save its copy: "));
+    CHECK(host.message.lines[0].starts_with("Hardcore House is open, but DriftMix could not save its copy: "));
 }
 
 TEST_CASE("Frame area: OPEN says once which EMBER16 settings a project has that DriftOS does not use", "[stock-project][ember16]")
@@ -1976,7 +1978,7 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     app::Document::Config dc;
     dc.dataDir = devices.front() / "app-data";
     dc.bootUsbRoot = devices.front();
-    dc.olderData = {devices.front() / "driftos-data" / "driftos"};
+    dc.olderData = {devices.front() / "driftos-data" / "driftmix"};
     dc.autosave = false;
     app::Document booted(dc);
     (void)booted.start(0);
@@ -2298,7 +2300,7 @@ TEST_CASE("Frame area: PROJECT reports damaged scenes separately from missing sa
     app::Document doc({.dataDir = dir});
     doc.start(0);
     const auto bundle = doc.projectsDir() / "Broken.sixteen";
-    auto project = model::newProject();
+    auto project = model::newSamplerProject();
     project->samples.push_back({"sha256:missing", "$Lib/Missing.wav", "Missing.wav", {}});
     project->samples.push_back({"sha256:unused", "$Lib/Unused.wav", "Unused.wav", {}});
     project->scenes[0].tracks[0].playback.sample = "sha256:missing";

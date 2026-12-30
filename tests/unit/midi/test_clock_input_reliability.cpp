@@ -142,7 +142,7 @@ TEST_CASE("midi.clock: Start on a jittery running clock plays step 1's note", "[
     {
         Rig2 L(SyncSource::UsbMidi);
         auto p = model::newProject();
-        p->scenes[0].tracks[0].type = model::TrackType::Midi;
+        p->scenes[0].tracks[0].midi.stepOut = true;
         p->scenes[0].tracks[0].midi.length = 1.0;
         for (int s = 0; s < 16; s += 4)
         {

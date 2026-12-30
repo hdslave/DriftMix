@@ -123,7 +123,7 @@ TEST_CASE("Frame area: RENDER AUDIO TO TRACK")
     samples.attach(engine);
     edit::CommandBus bus;
     bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     p->scenes[0].patterns[0].length = 16;
     p->samples.push_back(model::SampleRef {"sha256:x", "$Lib/x.wav", "x", {}});
     p->scenes[0].tracks[0].playback.sample = "sha256:x"; // track 1 is taken: the file goes to track 2
@@ -178,8 +178,8 @@ TEST_CASE("Frame area: RENDER AUDIO TO TRACK")
 
     // The only empty track has a step: the step would play the file.
     auto stepped = std::make_unique<model::Project>(bus.project());
-    stepped->scenes[0].tracks[5].playback.sample.clear();
-    stepped->scenes[0].patterns[3].cells[5][2].trig = model::Trig::Full;
+    stepped->scenes[0].tracks[3].playback.sample.clear();
+    stepped->scenes[0].patterns[3].cells[3][2].trig = model::Trig::Full;
     bus.replaceProject(std::move(stepped));
     CHECK_FALSE(host.start(req));
     CHECK(host.status().error == "Not enough empty tracks without steps");
@@ -206,14 +206,14 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     samples.attach(engine);
     edit::CommandBus bus;
     bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
-    auto p = model::newProject();
+    auto p = model::newSamplerProject();
     for (const char* name : {"a", "b", "gone"})
         p->samples.push_back({name, "$Lib/Samples/" + std::string(name) + ".wav", name, {}});
     p->scenes[0].tracks[0].playback.sample = "a";
     p->scenes[1].tracks[0].playback.sample = "b";
-    p->scenes[1].tracks[6].playback.sample = "gone"; // its file is not there
-    p->scenes[1].patterns[0].cells[6][0].trig = model::Trig::Full;
-    p->scenes[1].tracks[7].playback.sample = "gone"; // no step plays it
+    p->scenes[1].tracks[2].playback.sample = "gone"; // its file is not there
+    p->scenes[1].patterns[0].cells[2][0].trig = model::Trig::Full;
+    p->scenes[1].tracks[3].playback.sample = "gone"; // no step plays it
     p->scenes[5].tracks[0].playback.sample = "gone"; // outside the requested scene
     for (int s = 0; s < 2; ++s)
         p->scenes[static_cast<std::size_t>(s)].patterns[0].cells[0][0].trig = model::Trig::Full;
@@ -259,7 +259,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     }
     REQUIRE(s.written == 1);
     CHECK_FALSE(s.loading);
-    CHECK(s.missing == std::vector<std::string> {"Scene 2, track 7: gone"});
+    CHECK(s.missing == std::vector<std::string> {"Scene 2, track 3: gone"});
     std::ifstream in(s.lastFile, std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     const auto left = [&](std::size_t frame) {
@@ -272,7 +272,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     CHECK(left(88200 + 2000) > 1000); // and the second
 
     // The audible stem matches the mix, and the empty track stays silent.
-    req.tracks = 1u << 0 | 1u << 7;
+    req.tracks = 1u << 0 | 1u << 3;
     REQUIRE(host.start(req));
     CHECK(s.count == 3);
     for (int frame = 0; frame < 10000 && s.busy; ++frame)
@@ -284,7 +284,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
         return std::vector<char>((std::istreambuf_iterator<char>(wav)), std::istreambuf_iterator<char>());
     };
     CHECK(file("Untitled_02_01_T01_1.wav") == bytes);
-    const auto silent = file("Untitled_02_01_T08_1.wav");
+    const auto silent = file("Untitled_02_01_T04_1.wav");
     REQUIRE(silent.size() == bytes.size());
     CHECK(std::all_of(silent.begin() + 44, silent.end(), [](char v) { return v == 0; }));
     req.tracks = 0;
@@ -333,7 +333,7 @@ TEST_CASE("Frame area: a render waits for the samples of its scenes and names th
     pool.setConfig({pool.residentBytes() - pool.cachedBytes() + 1'000'000, 0});
     REQUIRE(pool.availableBytes() == 1'000'000);
     req.destination = 2;
-    req.tracks = 1u << 0 | 1u << 7;
+    req.tracks = 1u << 0 | 1u << 3;
     CHECK_FALSE(host.start(req));
     CHECK(s.error == "Not enough memory to load the files on tracks");
     CHECK_FALSE(s.busy);

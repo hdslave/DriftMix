@@ -145,12 +145,8 @@ struct Svf
     void glideTo(const Svf& next, float* left, float* right, int n) noexcept
     {
         using base::simd::F32x2;
-        const auto get = [](const Svf& f) {
-            return Coefs<F32x2>{F32x2::splat(f.a1), F32x2::splat(f.a2), F32x2::splat(f.a3),
-                                F32x2::splat(f.m0), F32x2::splat(f.m1), F32x2::splat(f.m2)};
-        };
-        auto k = get(*this);
-        const auto d = k.deltaTo(get(next), n);
+        auto k = stereoCoefs();
+        const auto d = k.deltaTo(next.stereoCoefs(), n);
         F32x2 c1 = F32x2::set(l1, r1), c2 = F32x2::set(l2, r2);
         const Planar block {left, right};
         for (int i = 0; i < n; ++i)
@@ -172,8 +168,7 @@ struct Svf
     void process(Stereo block, int n, Mix start) noexcept
     {
         using base::simd::F32x2;
-        Coefs<F32x2> k {F32x2::splat(a1), F32x2::splat(a2), F32x2::splat(a3), F32x2::splat(m0),
-                        F32x2::splat(m1), F32x2::splat(m2)};
+        auto k = stereoCoefs();
         Delta<F32x2> delta{};
         if constexpr (R != Ramp::None)
             delta = beginRamp(k, F32x2::splat(start.m0), F32x2::splat(start.m1), F32x2::splat(start.m2));
@@ -350,8 +345,7 @@ struct Svf
         for (; i + 2 <= count; i += 2)
             processPair<Ramp::None, true>(*filters[i], *filters[i + 1], Planar{left, right}, n, {}, {});
         if (i < count)
-            for (int s = 0; s < n; s += kSub)
-                filters[i]->process(left + s, right + s, kSub);
+            filters[i]->processBlock({left, right});
     }
     static void cascadeScalar(Svf* const* filters, int count, float* left, float* right, int n) noexcept
     {
@@ -412,6 +406,27 @@ struct Svf
         m2 = static_cast<float>(mm2);
     }
 private:
+    // An odd cascade ends with one stereo filter. Keep its coefficients and states across
+    // the block, clearing tiny states on the same frames as separate sub-block calls.
+    void processBlock(Planar block) noexcept
+    {
+        using base::simd::F32x2;
+        const auto k = stereoCoefs();
+        F32x2 c1 = F32x2::set(l1, r1), c2 = F32x2::set(l2, r2);
+        const auto tiny = F32x2::splat(kTiny);
+        for (int s = 0; s < base::kBlockFrames; s += kSub)
+        {
+            if (s != 0)
+            {
+                c1 = zeroBelow(c1, tiny);
+                c2 = zeroBelow(c2, tiny);
+            }
+            for (int i = s; i < s + kSub; ++i)
+                block.store(i, step<Ramp::None>(k, c1, c2, block.load(i)));
+        }
+        keep(c1, c2);
+    }
+
     template <typename V> struct Coefs
     {
         V a1, a2, a3, m0, m1, m2;
@@ -431,6 +446,12 @@ private:
             m2 = m2 + d.m2;
         }
     };
+    Coefs<base::simd::F32x2> stereoCoefs() const noexcept
+    {
+        using base::simd::F32x2;
+        return {F32x2::splat(a1), F32x2::splat(a2), F32x2::splat(a3),
+                F32x2::splat(m0), F32x2::splat(m1), F32x2::splat(m2)};
+    }
     template <typename V> struct Delta
     {
         V m0, m1, m2;

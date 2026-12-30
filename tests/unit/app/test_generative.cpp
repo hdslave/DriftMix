@@ -27,7 +27,7 @@ namespace
 {
 struct GenerateArea
 {
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     app::SettingsValues settings;
     app::AppContext ctx;
     app::track::Shared shared{ctx};
@@ -767,7 +767,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs
         frame();
         const auto before = gen;
         open(Kit);
-        tap(815, 402); // LISTEN TO track 2
+        tap(917, 426); // LISTEN TO track 2
         CHECK(gen.listen == 2);
         CHECK(gen.relation == 2); // ANSWER
         CHECK_FALSE(gen.fixed);   // REACT
@@ -1064,26 +1064,27 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE edits one parameter set from seven tabs
         move(-1); // the hold is over: BAR 3 in hand keeps BAR 4
         CHECK(gen.phrase == 0b11'00'00'00);
         open(Tracks);
-        move(3);
-        push(); // the other bank
-        move(2);
-        push(); // track 9's name
-        CHECK(shell.state().selectedTrack == 9);
+        shift(true);
+        move(2); // skip the header and the first channel
+        shift(false);
+        move(1);
+        push(); // channel 2's name
+        CHECK(shell.state().selectedTrack == 2);
         move(1);
         push();
         move(-2);
-        CHECK(scene.tracks[8].seq.probability == 90);
+        CHECK(scene.tracks[1].seq.probability == 90);
         CHECK(scene.tracks[0].seq.probability == 100);
         shift(true);
         move(1); // a jump is a step of one while the value is in hand
         shift(false);
-        CHECK(scene.tracks[8].seq.probability == 91);
+        CHECK(scene.tracks[1].seq.probability == 91);
         push();
         shift(true);
         move(1);
         shift(false);
-        push(); // track 10's MUTE
-        CHECK(scene.tracks[9].mute);
+        push(); // track 3's MUTE
+        CHECK(scene.tracks[2].mute);
     }
 
     SECTION("A value in the selector's hand belongs to its track, and a touch takes over")
@@ -1278,8 +1279,8 @@ TEST_CASE_METHOD(GenerateArea, "STEP edits a generated burst from its displayed 
         shell.state().setStepKeyHeld(target + 1, true);
         frame.clear();
         shell.frame(frame, 1600);
-        CHECK(shell.strip().model().columns[2].value == speed);
-        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 1}, 1700);
+        CHECK(shell.strip().model().columns[5].value == speed);
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob6, 1}, 1700);
         const auto* lock = pat.lock(target, 0, LockSlot::RetriggerSpeed);
         REQUIRE(lock != nullptr);
         CHECK(lock->value == params::spec(params::ParamId::SeqRetriggerSpeed).step(speed, 1, false));
@@ -1313,7 +1314,7 @@ TEST_CASE_METHOD(GenerateArea, "STEP edits a generated burst from its displayed 
     }
     dl.clear();
     shell.frame(dl, 1700);
-    CHECK(shell.strip().model().columns[1].value == initial.stepBurst[held ? 8 : 0]);
+    CHECK(shell.strip().model().columns[4].value == initial.stepBurst[held ? 8 : 0]);
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Shift}, 1710);
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1720);
     shell.dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift}, 1730);
@@ -1321,9 +1322,9 @@ TEST_CASE_METHOD(GenerateArea, "STEP edits a generated burst from its displayed 
     CHECK(pat.lock(0, 0, LockSlot::Condition)->value == 1);
     CHECK_FALSE(pat.lock(0, 0, LockSlot::RetriggerCount));
     CHECK(preview().stepBurst[0] == initial.stepBurst[0]);
-    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1750);
-    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1800);
-    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 1}, 1850);
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob5, 1}, 1750);
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob5, 1}, 1800);
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob6, 1}, 1850);
     const int count = initial.stepBurst[0] + 2;
     REQUIRE(pat.lock(0, 0, LockSlot::RetriggerCount));
     REQUIRE(pat.lock(0, 0, LockSlot::RetriggerSpeed));
@@ -1409,10 +1410,13 @@ TEST_CASE_METHOD(GenerateArea, "STEP targets follow the edited pattern and the s
         CHECK(shell.dirty(2510));
         frame(2510);
         REQUIRE(shell.state().heldPatternStep() == 1);
+        CHECK(shell.strip().model().columns[4].value == 5);
+        shell.dispatch({Kind::Press, Control::Shift}, 2511);
+        frame(2512);
         CHECK(shell.strip().model().columns[0].value == -8);
-        CHECK(shell.strip().model().columns[1].value == 5);
         shell.dispatch({Kind::Turn, Control::Knob1, 1}, 2520);
-        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2530);
+        shell.dispatch({Kind::Release, Control::Shift}, 2521);
+        shell.dispatch({Kind::Turn, Control::Knob5, 1}, 2530);
         REQUIRE(pat.lock(0, 0, LockSlot::Offset));
         CHECK(pat.lock(0, 0, LockSlot::Offset)->value == -7);
         REQUIRE(pat.lock(0, 0, LockSlot::RetriggerCount));
@@ -1423,7 +1427,7 @@ TEST_CASE_METHOD(GenerateArea, "STEP targets follow the edited pattern and the s
     SECTION("a late release cannot become a tap while the hold frame is pending")
     {
         shell.dispatch(touch, 2520);
-        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2530);
+        shell.dispatch({Kind::Turn, Control::Knob5, 1}, 2530);
         CHECK_FALSE(pat.lock(0, 0, LockSlot::RetriggerCount));
         CHECK(scene.tracks[0].seq.retriggerCount == 2);
     }
@@ -1431,7 +1435,7 @@ TEST_CASE_METHOD(GenerateArea, "STEP targets follow the edited pattern and the s
     {
         shell.state().selectedTrack = 2;
         shell.dispatch(touch, 2030);
-        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2040);
+        shell.dispatch({Kind::Turn, Control::Knob5, 1}, 2040);
         CHECK_FALSE(pat.lock(0, 1, LockSlot::RetriggerCount));
         CHECK(scene.tracks[1].seq.retriggerCount == 2);
     }
@@ -1462,13 +1466,18 @@ TEST_CASE_METHOD(GenerateArea, "STEP targets follow the edited pattern and the s
     SECTION("selection spans bars and one undo restores every affected offset")
     {
         releaseTarget();
+        CHECK(shell.strip().model().columns[4].value == 5);
+        shell.dispatch({Kind::Press, Control::Shift}, 2051);
+        frame(2052);
         CHECK(shell.strip().model().columns[0].value == -8);
-        CHECK(shell.strip().model().columns[1].value == 5);
+        shell.dispatch({Kind::Release, Control::Shift}, 2053);
         shell.state().bars.setCount(2);
         shell.state().bars.select(1);
         shell.dispatch({Kind::Press, Control::Step1}, 2100);
         shell.dispatch({Kind::Release, Control::Step1}, 2110);
+        shell.dispatch({Kind::Press, Control::Shift}, 2115);
         shell.dispatch({Kind::Turn, Control::Knob1, 1}, 2120);
+        shell.dispatch({Kind::Release, Control::Shift}, 2121);
         REQUIRE(pat.lock(0, 0, LockSlot::Offset));
         REQUIRE(pat.lock(16, 0, LockSlot::Offset));
         CHECK(pat.lock(0, 0, LockSlot::Offset)->value == -7);
@@ -1492,7 +1501,7 @@ TEST_CASE_METHOD(GenerateArea, "STEP targets follow the edited pattern and the s
             shell.state().scene = 2;
         else
             bus.replaceProject(model::newProject());
-        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2100);
+        shell.dispatch({Kind::Turn, Control::Knob5, 1}, 2100);
         const auto& current = bus.project().scenes[static_cast<std::size_t>(shell.state().scene - 1)];
         CHECK(current.patterns[static_cast<std::size_t>(pattern)].locks.empty());
         CHECK(current.tracks[static_cast<std::size_t>(shell.state().selectedTrack - 1)].seq.retriggerCount == 2);
@@ -1613,11 +1622,9 @@ TEST_CASE_METHOD(GenerateArea, "KIT links named generators, keeps manual choices
     scene.tracks[1].playback.sample = "Open Hat.wav";
     scene.tracks[1].seq.gen.enabled = true;
     scene.tracks[2].playback.sample = "Kick.wav";
-    scene.tracks[3].playback.sample = "Keys.wav";
+    scene.tracks[3].playback.sample = "Snare.wav";
     scene.tracks[3].seq.gen.enabled = true;
-    scene.tracks[4].playback.sample = "Snare.wav";
-    scene.tracks[4].seq.gen.enabled = true;
-    scene.tracks[4].seq.gen.kitRole = Tom;
+    scene.tracks[3].seq.gen.kitRole = Tom;
     const auto original = gen;
     const auto steps = pat;
     REQUIRE(router.command({"seq.gen.linkKit", 0, 1, 0}));
@@ -1625,8 +1632,7 @@ TEST_CASE_METHOD(GenerateArea, "KIT links named generators, keeps manual choices
     CHECK(gen.cell == model::kGenCellRandom);
     CHECK(scene.tracks[1].seq.gen.kitRole == Auto);
     CHECK(scene.tracks[2].seq.gen.kitRole == Off);
-    CHECK(scene.tracks[3].seq.gen.kitRole == Off);
-    CHECK(scene.tracks[4].seq.gen.kitRole == Tom);
+    CHECK(scene.tracks[3].seq.gen.kitRole == Tom);
     CHECK(preview().linked == 3);
     CHECK(preview().roleName == "CLOSED HAT");
     CHECK(preview().liveHits == 6);
@@ -1643,9 +1649,9 @@ TEST_CASE_METHOD(GenerateArea, "KIT links named generators, keeps manual choices
     REQUIRE(bus.redo());
     REQUIRE(router.command({"seq.gen.linkKit", 0, 0, 0}));
     CHECK(gen == original);
-    CHECK(scene.tracks[4].seq.gen.kitRole == Off);
+    CHECK(scene.tracks[3].seq.gen.kitRole == Off);
     REQUIRE(bus.undo());
-    CHECK(scene.tracks[4].seq.gen.kitRole == Tom);
+    CHECK(scene.tracks[3].seq.gen.kitRole == Tom);
 }
 
 TEST_CASE_METHOD(GenerateArea, "Muted and probability-gated peers leave space in the preview and WRITE STEPS",
@@ -2114,7 +2120,7 @@ struct DrumArea : GenerateArea
                              .commands = [this](const gui::UiCommand& c) { return router.command(c); },
                              .views = [this](std::string_view key) { return router.view(key); }});
         ctx.host = shell.get();
-        scene.tracks[0].type = model::TrackType::Midi;
+        scene.tracks[0].type = model::TrackType::Plugin;
         gen.drums = gen.groove = true;
         gen.style = 11;
         gen.feel = model::kGenFeelStart;
@@ -2331,4 +2337,17 @@ TEST_CASE_METHOD(DrumArea, "Every DRUM MACHINE control on KIT is one edit, and u
     for (int i = 0; i < 5; ++i)
         REQUIRE(bus.undo());
     CHECK(gen == before);
+}
+
+TEST_CASE_METHOD(GenerateArea, "Generator edits and kit links stop at the last mixer channel", "[app][generative]")
+{
+    auto& spare = scene.tracks[base::kDecks];
+    spare.playback.sample = "Snare.wav";
+    spare.seq.gen.enabled = true;
+    const auto before = bus.project();
+    CHECK_FALSE(router.command({"seq.gen.linkKit", 0, 1, 0}));
+    CHECK_FALSE(router.command({"seq.toggleStep", base::kDecks, 0, 0}));
+    CHECK_FALSE(router.command({"seq.gen.edit", base::kDecks, 2, 0}));
+    CHECK(bus.project() == before);
+    CHECK_FALSE(bus.undo());
 }

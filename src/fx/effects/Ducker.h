@@ -15,7 +15,7 @@
 //
 // Parameters (k): k0 Attack (free: A = fs·v samples, v on [0, 10001) = 0.1 ms steps; sync: q·T_A[rint(127 v)]),
 // k1 Attack curve, k2 Release (free: 8·fs·v; sync: q·T_R[rint(127 v)]), k3 Release curve, k4 unused (FX-062),
-// k5 Depth. Options (codes = positions in kDuckerOptions): 0 SYNC, 1 Source (type1: track 0…15, FX-1262: a new Ducker
+// k5 Depth. Options (codes = positions in kDuckerOptions): 0 SYNC, 1 Source (type1: deck 0…3, FX-1262: a new Ducker
 // follows its own track — core::SelectFxType sets it).
 // Sync tables: Sixteen's own by formula (FX-1210, engine/fx/dsp/ducker_tables.h).
 //
@@ -46,7 +46,7 @@ public:
     enum Option : int
     {
         kOptSync = 0,      // "fx.ducker.sync"
-        kOptSource = 1     // "fx.ducker.type1": track 0…15
+        kOptSource = 1     // "fx.ducker.type1": deck 0…3
     };
     enum Telemetry : int
     {

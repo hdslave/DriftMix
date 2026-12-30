@@ -58,7 +58,7 @@ struct Rig
         return e;
     }();
     engine::bridge::EngineBridge bridge {*engine};
-    edit::CommandBus bus;
+    edit::CommandBus bus {model::newSamplerProject()};
     Performer perf {bus, &bridge};
     void settle(int blocks = 4)
     {
@@ -706,23 +706,23 @@ TEST_CASE("mutes and solos are undoable document edits; SHIFT + pad in MUTE mode
     r.perf.toggleMute(0, 2);
     CHECK(r.track(0, 2).mute);
     CHECK(r.perf.track(0, 2).muted);
-    r.perf.toggleSolo(0, 4);
-    CHECK(r.track(0, 4).solo);
+    r.perf.toggleSolo(0, 1);
+    CHECK(r.track(0, 1).solo);
     CHECK(r.perf.anySolo(0));
     CHECK(r.perf.undo());
-    CHECK_FALSE(r.track(0, 4).solo);
+    CHECK_FALSE(r.track(0, 1).solo);
     CHECK(r.perf.undo());
     CHECK_FALSE(r.track(0, 2).mute);
 
-    CHECK(r.perf.muteOthers(0, 7));
+    CHECK(r.perf.muteOthers(0, 3));
     for (int t = 0; t < base::kTracks; ++t)
-        CHECK(r.track(0, t).mute == (t != 7));
-    CHECK(r.perf.muteOthers(0, 7)); // the same again: everything plays
+        CHECK(r.track(0, t).mute == (base::deckIndex(t) && t != 3));
+    CHECK(r.perf.muteOthers(0, 3)); // the same again: everything plays
     for (int t = 0; t < base::kTracks; ++t)
         CHECK_FALSE(r.track(0, t).mute);
     CHECK(r.perf.undo()); // one undo step per gesture
     CHECK(r.track(0, 0).mute);
-    CHECK_FALSE(r.track(0, 7).mute);
+    CHECK_FALSE(r.track(0, 3).mute);
 }
 
 TEST_CASE("step entry toggles a trigger; PATTERN + pad clears a track's triggers; SHIFT + PATTERN sets the length")

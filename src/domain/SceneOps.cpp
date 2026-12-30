@@ -816,15 +816,13 @@ Scene defaultScene(int scene)
     Scene s;
     s.colour = scene % model::kPaletteColours;
     for (int t = 0; t < base::kTracks; ++t)
-        s.tracks[at(t)].colour = t % model::kPaletteColours;
+        s.tracks[at(t)] = defaultTrack(t);
     return s;
 }
 
 Track defaultTrack(int track)
 {
-    Track t;
-    t.colour = track % model::kPaletteColours;
-    return t;
+    return model::newTrack(track);
 }
 
 bool hasContent(const Pattern& p) noexcept
@@ -848,7 +846,8 @@ bool hasContent(const Scene& s) noexcept
     if (! s.name.empty())
         return true;
     for (const auto& t : s.tracks)
-        if (! t.playback.sample.empty() || t.type != model::TrackType::Sample)
+        if (! t.playback.sample.empty() || ! t.deck.song.empty() ||
+            (t.type != model::TrackType::Sample && t.type != model::TrackType::Deck))
             return true;
     return std::any_of(s.patterns.begin(), s.patterns.end(), [](const Pattern& x) { return hasContent(x); });
 }

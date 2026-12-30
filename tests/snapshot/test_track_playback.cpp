@@ -121,7 +121,7 @@ TEST_CASE("PLAYBACK in 2000 MODE says when the region is too short to sound", "[
     CHECK_FALSE(says());
 }
 
-TEST_CASE("2000 SAMPLE: TUNE and VOICE follow the selected track on HOME and PLAYBACK", "[snapshot][mode2000]")
+TEST_CASE("2000 SAMPLE: TUNE and VOICE follow the selected track on PLAYBACK", "[snapshot][mode2000]")
 {
     snapshot::ShellFixture fx;
     const auto scope = fx.shell->state().trackScope();
@@ -136,11 +136,11 @@ TEST_CASE("2000 SAMPLE: TUNE and VOICE follow the selected track on HOME and PLA
         columns[i].spec->formatValue(columns[i].value, buf, sizeof buf);
         return std::string(buf);
     };
-    CHECK(read(2) == "+71");
-    CHECK(columns[2].spec->label == "TUNE");
-    CHECK(read(5) == "MONO");
+    CHECK(columns[2].spec == fx.values.spec("track.eqMid"));
     REQUIRE(fx.shell->open("track.playback"));
     CHECK(read(0) == "+71");
+    CHECK(columns[0].spec->label == "TUNE");
+    CHECK(read(5) == "MONO");
     fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Turn, .control = hal::Control::Knob1, .value = 1}, fx.now);
     CHECK(read(0) == "+72");
     CHECK(fx.values.get("playback.pitch", scope) == Catch::Approx(7.2));

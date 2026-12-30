@@ -665,18 +665,18 @@ TEST_CASE("SAMPLING/EDIT lets the selection move from a running take, not from o
     for (const auto busy : {base::capture::RecState::Standby, base::capture::RecState::Recording})
     {
         st.state = static_cast<std::int32_t>(busy);
-        fx.shell->selectTrack(6); // TRACK + pad, or any other selection
-        CHECK(fx.shell->state().selectedTrack == 6);
+        fx.shell->selectTrack(4); // TRACK + pad, or any other selection
+        CHECK(fx.shell->state().selectedTrack == 4);
         fx.shell->selectTrack(3); // and back
         CHECK(fx.shell->state().selectedTrack == 3);
     }
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
     fx.sampling.finishingTrack = 2;
-    fx.shell->selectTrack(6);
+    fx.shell->selectTrack(4);
     CHECK(fx.shell->state().selectedTrack == 3);
     fx.sampling.finishingTrack = -1;
-    fx.shell->selectTrack(6);
-    CHECK(fx.shell->state().selectedTrack == 6);
+    fx.shell->selectTrack(4);
+    CHECK(fx.shell->state().selectedTrack == 4);
     fx.sampling.hub = nullptr;
 }
 

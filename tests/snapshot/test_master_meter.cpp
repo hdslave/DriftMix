@@ -18,12 +18,10 @@
 using meterrig::Rig;
 using gui::screens::MasterMeterView;
 
-TEST_CASE("snapshot.master_meter: a touch on MIXER's MASTER meter opens MASTER METER", "[snapshot][meter]")
+TEST_CASE("snapshot.master_meter: MASTER METER shows the measured output and stage levels", "[snapshot][meter]")
 {
     Rig rig;
-    REQUIRE(rig.shell->open("mixer"));
-    rig.settle();
-    rig.tap(1235, 400); // the MASTER bus meter
+    REQUIRE(rig.shell->open("mixer.meter"));
     CHECK(rig.shell->current().id == "mixer.meter");
     rig.settle();
     CHECK(rig.count("meter.keepAlive") > 0);
@@ -36,13 +34,13 @@ TEST_CASE("snapshot.master_meter: a touch on MIXER's MASTER meter opens MASTER M
     CHECK(rig.drewText("HEADROOM 0.3 dB"));
 }
 
-TEST_CASE("snapshot.master_meter: a touch beside it (SEND, a strip) does not", "[snapshot][meter]")
+TEST_CASE("snapshot.master_meter: cueing a player keeps the mixer on screen", "[snapshot][meter]")
 {
     Rig rig;
     REQUIRE(rig.shell->open("mixer"));
     rig.settle();
-    rig.tap(1165, 400); // the SEND bus meter
-    CHECK(rig.shell->current().id == "mixer");
+    rig.tap(1165, 400);
+    CHECK(rig.shell->current().id == "home");
 }
 
 TEST_CASE("snapshot.master_meter: the keys send their commands", "[snapshot][meter]")
@@ -499,11 +497,11 @@ TEST_CASE("snapshot.master_meter: the pairs and arrows stand as the measured sig
     CHECK(bars(100));
     // A track runs into the master.
     show(MeterSignal::Track, 3, false);
-    CHECK(x("TRACK 3") < x("TO"));
+    CHECK(x("DECK 3") < x("TO"));
     CHECK(x("TO") < x("PRE FILTER"));
     CHECK(x("PRE FILTER") < x("ANALOG"));
     CHECK(x("ANALOG") < x("POST FILTER"));
-    CHECK(named("TRACK 3") == 2);
+    CHECK(named("DECK 3") == 2);
     CHECK(bars(100));
     snapshot::writePpm(snapshot::render(rig.dl), std::string(APP_ARTIFACT_DIR) + "/master-meter-track.ppm");
     // Where it plays: in M + 6CH in the master, whatever output it has besides; in 8CH and on USB OUT there only.
@@ -571,7 +569,7 @@ TEST_CASE("snapshot.master_meter: the pairs and arrows stand as the measured sig
     snapshot::writePpm(snapshot::render(rig.dl), std::string(APP_ARTIFACT_DIR) + "/master-meter-driftnet.ppm");
 }
 
-TEST_CASE("snapshot.master_meter: METER is the fifth knob of both pages' SHIFT strip", "[snapshot][meter]")
+TEST_CASE("snapshot.master_meter: SOURCE is the fifth knob of both pages' SHIFT strip", "[snapshot][meter]")
 {
     for (const char* page : {"mixer.meter", "mixer.image"})
     {
@@ -580,7 +578,7 @@ TEST_CASE("snapshot.master_meter: METER is the fifth knob of both pages' SHIFT s
         REQUIRE(rig.shell->open(page));
         rig.shell->state().shift = true;
         rig.settle();
-        CHECK(rig.drewText("METER"));
+        CHECK(rig.drewText("SOURCE"));
         CHECK(rig.drewText("MAIN OUT"));
         rig.shell->dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob5, 1}, rig.now += 10);
         rig.settle();

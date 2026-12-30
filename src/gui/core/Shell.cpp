@@ -1711,7 +1711,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         {
             if (state_.stepHeld > 0)
             {
-                if (! stripLockTap_) // SHIFT went long before the finger: neither tap
+                // A lift after SHIFT was released must not edit the control that replaced the touched one.
+                if (! stripLockTap_ && (! stripShiftTap_ || state_.shift))
                     tapLockEnd(dragColumn_);
             }
             else if (stripOwner_ != nullptr && ! popupStrip_ && ! state_.shift && ! state_.quickSource &&

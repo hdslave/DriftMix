@@ -442,7 +442,7 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
     auto* hub = new base::capture::CaptureHub();
     REQUIRE(hub->ring.allocate(10 * 48000));
     e->sampling().install(hub);
-    auto& live = e->sampling().lane(6);
+    auto& live = e->sampling().lane(3);
     // Runs blocks until the take is in `s` (at most ~10 s of blocks).
     auto runUntil = [&](LiveState s)
     {
@@ -454,7 +454,7 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
     REQUIRE(bridge->control(ControlId::LiveMode, 0, true));
     REQUIRE(bridge->control(ControlId::LiveLength, 2)); // 1 beat
     REQUIRE(bridge->control(ControlId::LiveLoopAfterRec, 0, true));
-    REQUIRE(bridge->control(ControlId::LiveArm, 1, false, 0, 6));
+    REQUIRE(bridge->control(ControlId::LiveArm, 1, false, 0, 3));
     REQUIRE(bridge->transport(TransportCmd::Play));
     REQUIRE(runUntil(LiveState::Done));
     const auto frames = live.take().length + 2 * live.margin();
@@ -463,8 +463,8 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
     auto* audio = dsp::writableChannel(sample.get(), 0);
     for (std::int64_t i = 0; i < frames; ++i)
         audio[i] = 0.5f * static_cast<float>(std::sin(static_cast<double>(i) * 0.05));
-    REQUIRE(bridge->installSample(0, 6, sample.get()));
-    REQUIRE(bridge->control(ControlId::LiveTakeReady, static_cast<float>(live.seq()), false, 6));
+    REQUIRE(bridge->installSample(0, 3, sample.get()));
+    REQUIRE(bridge->control(ControlId::LiveTakeReady, static_cast<float>(live.seq()), false, 3));
     REQUIRE(runUntil(LiveState::Looping));
 
     SECTION("a restart (Stop(1) and PLAY in one drain) keeps the take looping")
@@ -510,11 +510,11 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
         CHECK_FALSE(e->transport().playing());
         run(*e, 50);
         CHECK(live.state() == LiveState::LoopPending);
-        CHECK(run(*e, 1) < 1e-5f);
+        CHECK(mainAndPhones(*e, 1).first < 1e-5f);
         CHECK(live.lastLoopFrame() == loop);
         REQUIRE(bridge->transport(TransportCmd::Continue));
         const auto resumed = hub->ring.head();
-        const float resumedPeak = run(*e, 1);
+        const float resumedPeak = mainAndPhones(*e, 1).first;
         CHECK(e->context().continuedThisBlock);
         CHECK(live.state() == LiveState::Looping);
         CHECK(resumedPeak > 0.001f);

@@ -36,6 +36,8 @@ struct Fx2
     void install()
     {
         r.e->installScene(*engine::scene::buildSceneImage(*p, 0, r.e->fx()));
+        // Exercise the shared note route below the mixer's source selection.
+        r.setType(0, model::TrackType::Midi);
         for (int q = 0; q < base::kPatterns; ++q)
         {
             const auto* d = engine::seq::buildPattern(p->scenes[0].patterns[static_cast<std::size_t>(q)]);

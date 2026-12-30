@@ -330,6 +330,36 @@ TEST_CASE("strip kit: the vector filter, the pair and the cascade give the scala
     }
 }
 
+TEST_CASE("strip kit: an unpaired band clears only sub-threshold state after frame 16", "[fx][channeleq][simd]")
+{
+    using dsp::strip::kSub;
+    using dsp::strip::kTiny;
+    using dsp::strip::Svf;
+    // The identity state transition lets each accumulator be heard directly.
+    for (bool first : {true, false})
+    {
+        Svf filter;
+        filter.m0 = 0;
+        filter.m1 = first ? 1.0f : 0.0f;
+        filter.m2 = first ? 0.0f : 1.0f;
+        const float below = std::nextafter(-kTiny, 0.0f);
+        filter.l1 = filter.l2 = kTiny;
+        filter.r1 = filter.r2 = below;
+        Svf* list[] = {&filter};
+        float left[N] {}, right[N] {};
+        Svf::cascadeBlock(list, 1, left, right);
+        for (int i = 0; i < N; ++i)
+        {
+            CHECK(left[i] == kTiny);
+            CHECK(right[i] == (i < kSub ? below : 0.0f));
+        }
+        CHECK(filter.l1 == kTiny);
+        CHECK(filter.l2 == kTiny);
+        CHECK(filter.r1 == 0.0f);
+        CHECK(filter.r2 == 0.0f);
+    }
+}
+
 TEST_CASE("strip kit: a cascade over a whole block gives its sub-blocks' bits", "[fx][channeleq][simd]")
 {
     using dsp::strip::Svf;

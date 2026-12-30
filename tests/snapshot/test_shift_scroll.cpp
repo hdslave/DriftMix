@@ -191,7 +191,8 @@ TEST_CASE("snapshot.fastscroll: a UTILITY page goes from section to section", "[
         REQUIRE(rig.fx.shell->current().id == "utility.pads");
     };
     rig.turn(-40);
-    rig.fast(1); // past all of PADS
+    rig.fast(1); // pad guide to pad settings
+    rig.fast(1); // pad settings to touch strip
     opens("utility.touchStrip.user1");
     rig.turn(1);
     opens("utility.touchStrip.user2");
@@ -409,15 +410,12 @@ TEST_CASE("snapshot.fastscroll: PROJECT goes from end to end", "[snapshot][fast-
     rig.open("project");
     rig.turn(-20);
     rig.fast(1);
-    rig.push(); // COPY SCENE's destinations
-    REQUIRE(rig.fx.shell->popupOpen());
-    CHECK(rig.shows("SCENE 2")); // the first scene but the open one
+    rig.push();
+    REQUIRE(rig.fx.shell->current().id == "project.delete");
     rig.fx.shell->back();
     rig.fx.settle();
-    REQUIRE_FALSE(rig.fx.shell->popupOpen());
     rig.fast(-1);
-    rig.turn(1);
-    rig.push(); // one below the first row
+    rig.push();
     CHECK(rig.fx.shell->current().id == "project.open");
 }
 

@@ -182,7 +182,8 @@ TEST_CASE("track live: the engine's feed carries every track's values", "[engine
     const auto feed = e->uiFeed();
     for (int t = 0; t < engine::kTracks; ++t)
     {
-        CHECK(feed.trackLive.volume[static_cast<std::size_t>(t)] == e->mixer().strip(0, t).volume);
+        const int volume = base::deckIndex(t) ? e->mixer().strip(0, t).volume : 0;
+        CHECK(feed.trackLive.volume[static_cast<std::size_t>(t)] == volume);
         CHECK(feed.trackLive.pitch[static_cast<std::size_t>(t)] == 0.0f);
     }
     CHECK(feed.trackLive.volume[0] == 100); // the default strip
@@ -224,7 +225,7 @@ TEST_CASE("track live: retained marks follow edits, swaps, locks and pitch-only 
     rig->src(0).setPlayback(voicetest::playback(0, engine::voice::kWholeSample, false, 0, false, -350.0f));
     check(false);
     CHECK(retained.pitch[0] == -3.5f);
-    mixer.exchangeTracks(0, 0, 15, true);
+    mixer.exchangeTracks(0, 0, 3, true);
     check(true);
     check(false);
     mixer.setScene(1, 0);

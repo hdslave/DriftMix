@@ -147,7 +147,7 @@ TEST_CASE("snapshot.sampling_edit: a drag across the waveform selects, on zero c
     e.fx.now += 1000;
     e.touch(gui::touch::kDown, 536);
     e.touch(gui::touch::kDrag, 736);
-    e.fx.shell->selectTrack(5);
+    e.fx.shell->selectTrack(4);
     e.sent.clear();
     e.touch(gui::touch::kDrag, 800);
     e.touch(gui::touch::kUp, 800);
@@ -278,7 +278,7 @@ TEST_CASE("snapshot.sampling_edit: PLAY, LOOP and the ends that follow while it 
     gui::WaveOverview elsewhere = e.overview;
     elsewhere.data = channel;
     e.samples.tracks[4] = {&elsewhere, kFrames};
-    e.fx.shell->selectTrack(5);
+    e.fx.shell->selectTrack(4);
     e.fx.settle();
     CHECK(e.sent == std::vector<std::string> {"wave.stop 0 0 0"});
 }
@@ -343,7 +343,10 @@ TEST_CASE("snapshot.sampling_edit: the actions, SLICE and back, even with a take
     REQUIRE(e.fx.shell->popupOpen());
     e.sent.clear();
     e.key(hal::Control::Pad7, Kind::Press);
-    CHECK(e.sent == std::vector<std::string> {"sampling.toPad 0 0 6"});
+    CHECK(e.sent.empty());
+    REQUIRE(e.fx.shell->popupOpen());
+    e.key(hal::Control::Pad4, Kind::Press);
+    CHECK(e.sent == std::vector<std::string> {"sampling.toPad 0 0 3"});
     CHECK_FALSE(e.fx.shell->popupOpen());
 
     e.session.unsaved = 1;

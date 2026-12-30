@@ -107,47 +107,27 @@ TEST_CASE("snapshot.oscilloscope: a touch on its small picture opens it, its bac
     CHECK(rig.shell->current().id == "mixer.image");
 }
 
-TEST_CASE("snapshot.oscilloscope: HOME's MASTER meter opens MASTER METER and the arrow comes back", "[snapshot][scope]")
+TEST_CASE("snapshot.oscilloscope: leaving the master meter restores the selected player", "[snapshot][scope]")
 {
     ScopeRig rig;
-    REQUIRE(rig.shell->current().id == "home");
-    const int track = rig.shell->state().selectedTrack;
-    rig.tap(1220, 400);
-    CHECK(rig.shell->current().id == "mixer.meter");
+    rig.shell->selectTrack(3);
+    REQUIRE(rig.shell->open("mixer.meter"));
     rig.settle();
     rig.tap(60, 96);
     CHECK(rig.shell->current().id == "home");
-    CHECK(rig.shell->state().selectedTrack == track);
-    rig.settle();
-    rig.tap(1163, 400); // between the tiles and the meter
-    CHECK(rig.shell->current().id == "home");
-    REQUIRE(rig.shell->open("trackSetting")); // the same meter there stays a meter
-    rig.settle();
-    rig.tap(1220, 400);
-    CHECK(rig.shell->current().id == "trackSetting");
-    // From MIXER the meter's way back is MIXER, as before.
-    REQUIRE(rig.shell->open("mixer"));
-    rig.settle();
-    rig.tap(1235, 400);
-    REQUIRE(rig.shell->current().id == "mixer.meter");
-    rig.shell->back();
-    CHECK(rig.shell->current().id == "mixer");
+    CHECK(rig.shell->state().selectedTrack == 3);
 }
 
-TEST_CASE("snapshot.oscilloscope: from TRACK MENU's MIXER, back through the pages leads to TRACK MENU", "[snapshot][scope]")
+TEST_CASE("snapshot.oscilloscope: from the mixer, back through the pages leads to HOME", "[snapshot][scope]")
 {
     ScopeRig rig;
-    REQUIRE(rig.shell->open("track.menu"));
     for (const char* page : {"mixer", "mixer.meter", "mixer.image", "mixer.scope"})
         REQUIRE(rig.shell->open(page));
     rig.settle();
     rig.tap(60, 96); // the header's arrow is there
     CHECK(rig.shell->current().id == "mixer.image");
-    for (const char* page : {"mixer", "track.menu"})
-    {
-        rig.shell->back();
-        CHECK(rig.shell->current().id == page);
-    }
+    rig.shell->back();
+    CHECK(rig.shell->current().id == "home");
 }
 
 TEST_CASE("snapshot.oscilloscope.trace: a tone stands still on its rise, whatever the frame", "[snapshot][scope]")
@@ -211,6 +191,7 @@ TEST_CASE("snapshot.oscilloscope: two tracks of neighbouring colours are told ap
         for (const auto& c : rig.dl.commands())
             if (c.op == gui::DrawCmd::Op::Text && rig.dl.textOf(c).substr(0, text.size()) == text)
                 return c.argb & 0x00FFFFFFu;
+        FAIL("Missing trace label " << text);
         return 0u;
     };
     const auto show = [&](int first, int second)
@@ -220,12 +201,13 @@ TEST_CASE("snapshot.oscilloscope: two tracks of neighbouring colours are told ap
         rig.play(0.1);
     };
     const auto white = gui::theme::palette(rig.shell->state().skin).text1 & 0x00FFFFFFu;
-    show(1, 11); // red and blue
-    CHECK(inkOf("1  TRACK 1") != white);
-    CHECK(inkOf("2  TRACK 11") != white);
+    rig.values.set("track.colour", rig.shell->state().trackScope(4), 9); // blue against red
+    show(1, 4);
+    CHECK(inkOf("1  DECK 1") != white);
+    CHECK(inkOf("2  DECK 4") != white);
     show(1, 2); // red and orange
-    CHECK(inkOf("1  TRACK 1") != white);
-    CHECK(inkOf("2  TRACK 2") == white);
+    CHECK(inkOf("1  DECK 1") != white);
+    CHECK(inkOf("2  DECK 2") == white);
 }
 
 TEST_CASE("snapshot.oscilloscope.trace: the picture moves on with the signal, a rise every frame", "[snapshot][scope]")
@@ -412,7 +394,7 @@ TEST_CASE("snapshot.oscilloscope: the readings stand at the edges", "[snapshot][
     rig.values.set("meter.scopeGain", 0, 3);
     rig.play(1.0);
     CHECK(rig.drewText("1  MAIN OUT"));
-    CHECK(rig.drewText("2  TRACK 3"));
+    CHECK(rig.drewText("2  DECK 3"));
     CHECK(rig.drewText("ROLLING"));
     CHECK(rig.drewText("NOW"));
     CHECK(rig.drewText("\xE2\x88\x92" "800 ms"));
