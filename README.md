@@ -230,6 +230,12 @@ All four decks can use trim, three-band EQ and individual COLOR amounts together
 
 The [DDJ-1000 MIDI message list](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-1000/DDJ-1000_MIDI_Message_List_E1.pdf) defines the messages. Use DriftMix for the crossfader group assignments. The profile leaves master and headphone volume controls alone. Check **JOG DISPLAY** under CONTROLLERS. Expect MIDI readouts on a normal hub connection. **MIDI / NO HID** means the display interface was unavailable. **MIDI / HID IDLE** means the last open succeeded without an active graphics session. The experimental **HID / GRAPHICS** path draws a 600-column song overview and beat grid only if the DDJ is already in performance mode and the kernel exposes its HID interface. DriftMix cannot activate that mode on a standalone cold plug. See the [control, lamp and display inventory](docs/DDJ-1000.md) for pad layouts, limitations and hardware checks. The SRT model is unsupported. The [selector behaviour reported by Mixxx](https://github.com/mixxxdj/mixxx/wiki/Ddj-1000) and the hub itself need a physical check.
 
+### Four-deck reliability
+
+Run the `[ddj-audio]` cases in `tests_driftmix` when changing the mixer, deck engine or USB audio path. The stress case keeps four players, all four saved deck EQs, four Color processors, pre-fader cue and a channel Beat effect active while sweeping all twelve live EQ bands every audio block. The tests also cover moving one or two knobs at performance speed. Check for silent gaps, invalid samples, lost cue isolation, playback drops and ring overflows. Keep the automated sweep even when normal use moves fewer controls.
+
+For live qualification on an SP-16, compare the same four-song set with diagnostics on and off. Include sustained knob sweeps, browsing and replacing a stopped deck while the others play. Investigate consecutive late callbacks, shrinking output queues, missed wakes or USB errors before treating the build as ready to perform. Host tests and ARM instruction counts alone cannot establish that a live set will play uninterrupted.
+
 ## Sync and MIDI
 
 The strip under **BPM / CLOCK** shows the current bar of the deck clock. Choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → BAR MODE**. **4 BARS** uses four blue markers and the blue BAR keys. **8 BARS** uses the green position lamps for bars 1–4 and the blue keys for 5–8. At reduced panel brightness only the current lamp lights. Pattern and length editing retain their own lamp feedback. The clock keeps counting through deck loops and while the sequencer is stopped.
@@ -251,12 +257,6 @@ The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`
 Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After a successful build, `python3 -B tools/driftmix-app.py` verifies the ARM application and produces `deliverables/unit-armel/DriftMix-app.zip` for an existing compatible launcher. This local test package contains only the application folder. It excludes the launcher, firmware, external plug-ins, user settings and songs.
 
 The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). The remaining upstream tests and [original manual](README-DriftOS.md) describe a sixteen-track sampler. Its release downloads and installer target DriftOS.
-
-### Four-deck reliability
-
-Run the `[ddj-audio]` cases in `tests_driftmix` when changing the mixer, deck engine or USB audio path. The stress case keeps four players, four Color processors, pre-fader cue and a channel Beat effect active while sweeping all twelve EQ bands every audio block. The tests also cover moving one or two knobs at performance speed. Check for silent gaps, invalid samples, lost cue isolation, playback drops and ring overflows. Keep the automated sweep even when normal use moves fewer controls.
-
-For live qualification on an SP-16, compare the same four-song set with diagnostics on and off. Include sustained knob sweeps, browsing and replacing a stopped deck while the others play. Investigate consecutive late callbacks, shrinking output queues, missed wakes or USB errors before treating the build as ready to perform. Host tests and ARM instruction counts alone cannot establish that a live set will play uninterrupted.
 
 ## Upstream reference
 

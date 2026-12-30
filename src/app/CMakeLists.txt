@@ -2,7 +2,8 @@
 app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cpp Loop.cpp DeckHost.cpp XyPad.cpp DevConsole.cpp EngineHost.cpp DriftNet.cpp DriftNetRoute.cpp FramePacer.cpp FrameStats.cpp GuiHost.cpp
                       ModelParamSource.cpp SampleHost.cpp SongCards.cpp SettingsValues.cpp SurfaceHost.cpp UiRouter.cpp UiSync.cpp
                       MidiHost.cpp LinkSync.cpp LinkStatus.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp PackagedFile.cpp FxPresetSource.cpp
-                      ControllerHost.cpp ControllerProfiles.cpp Ddj1000.cpp DdjJog.cpp MidiMap.cpp
+                      ControllerHost.cpp ControllerProfiles.cpp MidiMap.cpp
+                      Ddj1000.cpp DdjJog.cpp
                       PowerHost.cpp TemperatureReadout.cpp WallClock.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
                       StandbyHandoff.cpp WaveTables.cpp WebDisplay.cpp WebDisplayFrame.cpp
                       units/djs1000/DeckTempo.cpp units/djs1000/DjsSection.cpp
