@@ -434,6 +434,8 @@ Follow a CDJ or another linked player over Ethernet. DriftMix listens to its tem
 4. Choose what to follow: BPM, beat or bar.
 5. Turn **SYNC** on for each deck and compare in headphones.
 
+You need no router: on a plain switch or a direct cable, the SP-16 gives itself an address in about ten seconds. With **AUTO**, DriftMix also announces itself to the players, so that they tell it which of them is the master.
+
 Leave the MIDI service on while you use the link.
 
 > This feature still has to be proven with real players on the SP-16. Test it with your own equipment before you depend on it.
