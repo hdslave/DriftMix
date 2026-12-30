@@ -1,5 +1,4 @@
 # This app ships separately from the launcher.
-/boot/autoexec.bin
 
 # Build outputs
 /build/

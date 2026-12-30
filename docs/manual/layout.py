@@ -253,12 +253,12 @@ SPECS = (
 # The first cell of a table's heading row.
 HEADINGS = {"On the screen", "To do this", "Control", "Key", "Mode", "Knob", "Place", "Badge on HOME", "Outputs", "Choice",
             "In the list", "From 8A, try", "Folder on the stick", "Source", "Message", "Switch", "Channels", "Page", "Setting",
-            "Press", "What you notice", "Word"}
+            "Press", "What you notice", "What you see", "On your stick now", "Word"}
 
 
 def make_table(rows, slug, spec):
     label_widths = {"keys": 226, "trouble": 176, "key": 176, "linkcue": 196, "linksend": 196, "files": 226,
-                    "load": 184, "start": 170, "strip": 172, "line": 134, "xfader": 134, "analyse": 80, "sort": 92}
+                    "load": 184, "download": 150, "changes": 134, "nostart": 176, "start": 170, "strip": 172, "line": 134, "xfader": 134, "analyse": 80, "sort": 92}
     first = label_widths.get(slug, 125)
     widths = [first, BODY-first] if len(rows[0]) == 2 else [92, 206, BODY-298]
     header = rows[0][0].find("**") < 0 and rows[0][0] in HEADINGS

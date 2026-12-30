@@ -4,24 +4,26 @@
   tools/driftmix-app.py                 after scripts/unit-build.sh; writes deliverables/package/
   tools/driftmix-app.py --check ZIP     check a finished program ZIP
 
-driftmix-<version>.zip       package.txt and apps/driftmix/. It adds or updates DriftMix on a stick that has a start menu
-                             (docs/release-zip.md) and brings no start menu, firmware or plug-in of its own
-driftmix-<version>-docs.zip  the manual, INSTALL.txt and the licenses, for reading on a computer
-driftmix-<version>.sha256    the checksums of both
-PACKAGE_DIR overrides deliverables/package/.
+driftmix-<version>-with-bootloader.zip     package.txt, app/ and autoexec.bin, the bootloader. For an empty stick, and for
+                                           one whose bootloader does not know the folder updates
+driftmix-<version>-without-bootloader.zip  the same without autoexec.bin, for the folder updates
+driftmix-<version>-docs.zip                the manual, INSTALL.txt and the licenses, for reading on a computer
+driftmix-<version>.sha256                  the checksums of the three
+docs/release-zip.md has the format. PACKAGE_DIR overrides deliverables/package/.
 """
 import argparse
 import hashlib
 import os
 from pathlib import Path
-import re
 import runpy
 import sys
 from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-FOLDER = "apps/driftmix/"
+FOLDER = "app/"  # becomes apps/driftmix
 LIST = "package.txt"
+BOOTLOADER = "autoexec.bin"
+EDITIONS = {True: "with-bootloader", False: "without-bootloader"}
 MANUAL = "docs/manual/DriftMix User Manual.pdf"
 APP_FILES = ("driftmix", "app.ini", "MIDI/presets.tsv", "Chords/MIDI.tsv", "LICENSES.txt", "THIRD_PARTY.md")
 package = runpy.run_path(str(ROOT / "tools/stick-package.py"))
@@ -32,60 +34,95 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def header(ident, bootloader):
+    """The lines of package.txt before its files: what the bootloader shows and goes by."""
+    lines = ["type=app", f"id={ident['NAME']}", f"name={ident['DISPLAY_NAME']}", f"version={ident['VERSION']}"]
+    return lines + [f"launcher={package['LAUNCHER_NAME']} {package['launcher_version']()}"] * bootloader
+
+
 def package_list(ident, files):
-    """package.txt: what the start menu shows and checks (docs/release-zip.md)."""
-    name, version = ident["DISPLAY_NAME"], ident["VERSION"]
+    """package.txt: what the bootloader shows and checks (docs/release-zip.md)."""
+    bootloader = BOOTLOADER in files
+    use = ["# Unpack the ZIP and drag autoexec.bin, package.txt and app to the top of the stick (FAT32)."] if bootloader else \
+        ["# Put the ZIP in the folder updates on a stick with the new bootloader, as it is. Do not unpack it."]
     return "\n".join([
-        f"# {name} {version} for the Pioneer DJ TORAIZ SP-16",
-        "# Put the ZIP in the folder updates on a stick with a start menu, as it is. Do not unpack it.",
-        f"# Every step and help: {package['REPOSITORY']}#run-on-the-sp-16",
-        "type=app", f"name={name}", f"version={version}",
+        f"# {ident['DISPLAY_NAME']} {ident['VERSION']} for the Pioneer DJ TORAIZ SP-16, {EDITIONS[bootloader].replace('-', ' ')}",
+        *use, f"# Every step, with pictures: {package['REPOSITORY']}#run-on-the-sp-16",
+        *header(ident, bootloader),
         *(f"file {digest(body)} {len(body)} {path}" for path, (body, _) in sorted(files.items())),
         "end", ""])
 
 
 def check(files, ident):
-    """The ZIP has DriftMix's own folder and its list, nothing else, and the list is right."""
-    wanted = {LIST, *(FOLDER + name for name in APP_FILES)}
+    """The ZIP has the program, its list and perhaps the bootloader, nothing else, and the list is right."""
+    bootloader = BOOTLOADER in files
+    wanted = {LIST, *(FOLDER + name for name in APP_FILES)} | ({BOOTLOADER} if bootloader else set())
     if set(files) != wanted:
         raise Refused("program ZIP: " + ", ".join(sorted(set(files) ^ wanted)) + " missing or not allowed")
-    lines = files[LIST].decode("utf-8").splitlines()
-    listed = [line for line in lines if line.startswith("file ")]
-    expected = [f"file {digest(body)} {len(body)} {path}" for path, body in sorted(files.items()) if path != LIST]
-    if lines[-1:] != ["end"] or listed != expected:
-        raise Refused(f"program ZIP: {LIST} does not list its files")
-    for line in ("type=app", f"name={ident['DISPLAY_NAME']}", f"version={ident['VERSION']}"):
-        if line not in lines:
-            raise Refused(f"program ZIP: {LIST} has no {line}")
-    if any(re.match("(launcher|id)=", line) for line in lines):
-        raise Refused(f"program ZIP: {LIST} names a start menu or a second folder")
+    lines = [line for line in files[LIST].decode("utf-8").splitlines() if not line.startswith("#")]
+    listed = [f"file {digest(body)} {len(body)} {path}" for path, body in sorted(files.items()) if path != LIST]
+    if lines != [*header(ident, bootloader), *listed, "end"]:
+        raise Refused(f"program ZIP: {LIST} does not fit {ident['DISPLAY_NAME']} {ident['VERSION']} and its files")
+    if bootloader and files[BOOTLOADER] != package["launcher_image"]():
+        raise Refused(f"program ZIP: {BOOTLOADER} is not the one of boot/")
 
 
 def install_text(ident):
     name, version = ident["DISPLAY_NAME"], ident["VERSION"]
+    zips = {bootloader: f"{ident['NAME']}-{version}-{edition}.zip" for bootloader, edition in EDITIONS.items()}
     return f"""{name} {version} for the Pioneer DJ TORAIZ SP-16
 
-
-ADD OR UPDATE {name.upper()}
-
-You need a USB stick that already starts the SP-16's start menu: the one of DriftOS 0.0.8 or later, or another that
-installs from a folder named updates. This ZIP has no start menu of its own and cannot set up an empty stick.
-
-1. Do not format the stick. Copy all of it to your computer as a backup.
-2. Put driftmix-{version}.zip in the folder updates on the stick, as it is. Do not unpack it. If Safari unpacked it, use
-   the folder it made.
-3. Eject the stick. Switch the SP-16 on without it, wait for the usual home screen and insert it.
-4. Turn SELECT to {name} and press it.
-
-The start menu checks the ZIP, installs it in apps/driftmix and deletes it from updates. Your songs, sets, samples,
-settings and other programs stay as they are.
+The same steps with pictures are in the manual beside this file and at
+{package['REPOSITORY']}#run-on-the-sp-16
 
 
-START AND STOP
+WHICH DOWNLOAD?
 
-Turn your speakers down before the first start, and keep the stick in while {name} runs.
-To go back to the menu, hold SHIFT + BACK for 2 seconds. BACK twice then starts the SP-16's own software.
-To switch off, save your set, use the rear POWER switch, wait until the unit is off, and only then remove the stick.
+{name} is the same in both. The bootloader is the file autoexec.bin: the menu in which you choose a program.
+
+{zips[True]}
+    For a new or empty stick, and for a stick with DriftOS 0.0.7 or earlier, EMBER16 or another start menu.
+{zips[False]}
+    For a stick that already has the new bootloader. Its menu says "Choose a program" and has a row "Settings".
+
+Not sure? The one with bootloader works on every stick.
+
+
+A NEW STICK
+
+It has to be FAT32. Formatting erases everything on the drive, so check that you chose the right one. Do not format a stick
+that is in use.
+Windows: right-click the stick in This PC, choose Format, File system FAT32, Quick Format.
+Mac:     Disk Utility, View > Show All Devices, the stick's top line, Erase. Scheme Master Boot Record, Format MS-DOS (FAT).
+Linux:   Disks, Format Partition, For use with Windows (FAT).
+
+
+INSTALL WITH BOOTLOADER
+
+1. Is the stick in use? Copy all of it to your computer first. Keep the old autoexec.bin: with it you can go back.
+2. Unpack {zips[True]} on the computer.
+3. Drag autoexec.bin, package.txt and app to the top of the stick. Choose Replace if you are asked about autoexec.bin.
+   No folder in this ZIP has the name of one that holds your projects, songs, plug-ins or settings.
+4. Eject the stick.
+
+
+INSTALL WITHOUT BOOTLOADER, AND EVERY UPDATE
+
+1. Copy the whole stick to your computer as a backup.
+2. Put {zips[False]} in the folder updates on the stick, as it is. Do not unpack it. If Safari
+   unpacked it, use the folder it made.
+3. Eject the stick.
+
+
+START
+
+1. Turn your speakers down. Switch the SP-16 on without the stick, wait for the usual home screen and insert it.
+2. The bootloader checks and installs {name}. Leave the stick in.
+3. Turn SELECT to {name} and press it. Alone on the stick, it starts by itself after 8 seconds.
+
+Keep the stick in while {name} runs. Next time you can leave it in when you switch the SP-16 on.
+Back to the menu: hold SHIFT + BACK for 2 seconds. BACK twice then starts the SP-16's own software.
+Switch off: save your set, use the rear POWER switch, wait until the unit is off, and only then remove the stick.
 Nothing is installed on the SP-16. Without the stick it starts as it always did.
 
 
@@ -95,9 +132,19 @@ Make a folder named Tracks at the top of the stick, next to Plugins, and copy yo
 BROWSE shows them under TRACKS.
 
 
+WHAT CHANGED WITH THE NEW BOOTLOADER
+
+DriftOS and EMBER16 used to come with a start menu each. The new bootloader is built on EMBER16's, with DriftOS's additions,
+and starts {name}, DriftOS and EMBER16 from one stick. Programs are in apps, their settings in data, and an update is a ZIP
+that you put in updates. DriftOS 0.0.7 and EMBER16 stay on your stick, keep their settings and appear in the new menu.
+To return to your earlier menu, copy your old autoexec.bin back.
+
+
 IF IT DOES NOT START
 
-The ZIP is still in updates: the menu says why. Without any message, the stick has an older start menu.
+The SP-16's own software stays: autoexec.bin has to be at the top of the stick with exactly that name, and the stick FAT32.
+Your old menu comes up, or a ZIP stays in updates without a message: use the version with bootloader.
+A ZIP stays in updates with a message: the menu says why.
 Still stuck? Report it at {package['REPOSITORY']}/issues with the file data/bootmenu/log.txt from your stick.
 """
 
@@ -117,17 +164,20 @@ def build(directory, ident):
               "Chords/MIDI.tsv": package["chord_bank"](), "LICENSES.txt": licenses,
               "THIRD_PARTY.md": (ROOT / "THIRD_PARTY.md").read_bytes()}
     files = {FOLDER + name: (body, 0o755 if name == "driftmix" else 0o644) for name, body in bodies.items()}
-    files[LIST] = (package_list(ident, files).encode(), 0o644)
     docs = {"INSTALL.txt": (install_text(ident).encode(), 0o644), "LICENSES.txt": (licenses, 0o644),
             Path(MANUAL).name: ((ROOT / MANUAL).read_bytes(), 0o644)}
-
     stem = f"{ident['NAME']}-{ident['VERSION']}"
+    outputs = {}
+    for bootloader, edition in EDITIONS.items():
+        contents = files | ({BOOTLOADER: (package["launcher_image"](), 0o644)} if bootloader else {})
+        outputs[f"{stem}-{edition}.zip"] = contents | {LIST: (package_list(ident, contents).encode(), 0o644)}
     directory.mkdir(parents=True, exist_ok=True)
-    outputs = [directory / f"{stem}.zip", directory / f"{stem}-docs.zip"]
-    for path, contents in zip(outputs, (files, docs)):
-        package["write_zip"](path, contents)
-    check_zip(outputs[0], ident)
-    sums = "".join(f"{digest(path.read_bytes())}  {path.name}\n" for path in outputs)
+    for name, contents in outputs.items():
+        package["write_zip"](directory / name, contents)
+        check_zip(directory / name, ident)
+    outputs[f"{stem}-docs.zip"] = docs
+    package["write_zip"](directory / f"{stem}-docs.zip", docs)
+    sums = "".join(f"{digest((directory / name).read_bytes())}  {name}\n" for name in outputs)
     (directory / f"{stem}.sha256").write_text(sums, encoding="utf-8")
     print(sums, end="")
 
@@ -138,6 +188,8 @@ def check_zip(path, ident):
         if len({name.casefold() for name in names}) != len(names):
             raise Refused("program ZIP: a file appears twice")
         check({name: archive.read(name) for name in names}, ident)
+    if path.name != f"{ident['NAME']}-{ident['VERSION']}-{EDITIONS[BOOTLOADER in names]}.zip":
+        raise Refused(f"program ZIP: {path.name} is not the name of what is in it")
 
 
 def main():

@@ -30,29 +30,36 @@ Bug reports, ideas and pull requests for DriftMix are welcome. Open an issue in 
 
 ## Releasing
 
-DriftMix ships on its own. Its ZIP adds one program to a stick that has a start menu. It never brings a start menu, a
-plug-in, firmware, or a folder that can hold a user's files, and `tools/driftmix-app.py` refuses anything else.
+DriftMix ships on its own, in two ZIPs with the same program. One brings the bootloader, for a new stick and for one with an
+older start menu. The other does not, for the `updates` folder of a stick that has it. Neither has a plug-in, firmware, or a
+folder that can hold a user's files, and `tools/driftmix-app.py` refuses anything else.
+
+The bootloader is DriftOS's: `boot/` and `boot/autoexec.bin` are copied from DriftOS's `main` together and never changed here.
+`tools/stick-package.py --check-launcher` checks that the two belong together.
 
 1. Set the version in `CMakeLists.txt`. Build the [manual](docs/manual/README.md) again, because its cover and its first
    steps show the version, with `-alpha` or `-experimental` if the release has it. Compare the README's
-   [steps](README.md#run-on-the-sp-16), the manual and `install_text` in `tools/driftmix-app.py` with each other.
+   [steps](README.md#run-on-the-sp-16), the manual and `install_text` in `tools/driftmix-app.py` with each other. Write
+   `docs/release-notes.md` for this version. The release shows it.
 2. Run the **DriftMix** workflow by hand on the branch. It runs every host test and makes the release files. For an
    alpha, choose the suffix `-alpha` there, so that the files you test have the release's name. Check that
    `gh run view RUN_ID --json headSha,event,conclusion` shows the commit you want and a success.
-3. Take **release-files** from that run and check it against its `.sha256`. Put the ZIP in `updates` on two disposable
-   sticks, one without DriftMix and one with an earlier version, and start both on a real SP-16. Check that the stick
-   reaches the start menu at power-on, that **POWER** switches the unit off, and that songs play on all four decks.
+3. Take **release-files** from that run and check it against its `.sha256`. On a real SP-16, use disposable sticks: an empty
+   one and one with the last DriftOS release for the ZIP with bootloader, and one with the new bootloader for the other. Check
+   that each stick reaches the menu at power-on, that **POWER** switches the unit off, that the other programs on it still
+   start, and that songs play on all four decks.
 4. Tag that commit with `v<version>`. The tag can end in `-alpha` or `-experimental`, and the version on the screen then
    does too. If anything changes, start again at step 2.
-5. The tag's run repeats the checks and creates a **draft** release. Publish it by hand after comparing its four files.
+5. The tag's run repeats the checks and creates a **draft** release. Publish it by hand after comparing its five files.
 
 A release has exactly these files:
 
-- `driftmix-<version>.zip`, the one file people need: `package.txt` and `apps/driftmix/`.
-  [The release ZIP](docs/release-zip.md) has the format. `tools/driftmix-app.py --check <zip>` checks a finished one.
+- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/` and `autoexec.bin`.
+- `driftmix-<version>-without-bootloader.zip`: `package.txt` and `app/`. [The release ZIP](docs/release-zip.md#driftmixs-two-zips)
+  has the format. `tools/driftmix-app.py --check <zip>` checks a finished one of either.
 - `driftmix-<version>-docs.zip`: the manual, `INSTALL.txt` and the licenses. For the computer, not for the stick.
 - `driftmix-<version>-source.tar.gz`: the matching source. The program's Web Display page and `LICENSES.txt` link to it.
-- `driftmix-<version>.sha256`: the checksums of the other three.
+- `driftmix-<version>.sha256`: the checksums of the other four.
 
 **The source has to reach everyone who gets the program** (AGPL-3.0). The links point to this repository's release, so they
 work only while the repository is public. From a private one, pass on the source archive with every copy.

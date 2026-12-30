@@ -4,7 +4,7 @@
   tools/driftmix-pictures.py <folder with driftmix-*.ppm>
 
 Writes .github/screenshots/home-themes.gif (one HOME frame for each theme, in the order of kTheme) and
-docs/manual/images/*.png with docs/manual/images.sha256. Needs Pillow.
+docs/manual/images/*.png with docs/manual/images.sha256. Needs Pillow. The setup guide's are tools/setup-pictures.py's.
 """
 import hashlib
 import pathlib
@@ -33,13 +33,13 @@ def main() -> None:
                    duration=HOLD_MS, loop=0, disposal=1, optimize=False)
     images = ROOT / "docs/manual/images"
     images.mkdir(exist_ok=True)
-    sums = []
     for source, name in sorted(PAGES.items(), key=lambda item: item[1]):
         path = images / f"{name}.png"
         frame(source).save(path, optimize=True)
-        sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  images/{name}.png\n")
-    (ROOT / "docs/manual/images.sha256").write_text("".join(sums), encoding="utf-8")
-    print(f"{len(slides)} themes, {len(sums)} pictures")
+    (ROOT / "docs/manual/images.sha256").write_text("".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  images/{path.name}\n" for path in sorted(images.glob("*.png"))),
+        encoding="utf-8")
+    print(f"{len(slides)} themes, {len(PAGES)} pictures")
 
 
 if __name__ == "__main__":

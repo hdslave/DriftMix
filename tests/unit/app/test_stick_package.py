@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import io
+import itertools
 import os
 import pathlib
 import re
@@ -28,6 +29,7 @@ APP_ID = re.search(r'^set\(APP_INFO_ID "([^"]+)"\)$', CMAKE, re.M)[1]
 ZIP_NAME = f"{NAME}-{VERSION}.zip"
 DOCS_NAME = f"{NAME}-{VERSION}-docs.zip"
 SUM_NAME = f"{NAME}-{VERSION}.sha256"
+EDITIONS = {True: f"{NAME}-{VERSION}-with-bootloader.zip", False: f"{NAME}-{VERSION}-without-bootloader.zip"}
 LV2_NOTICES_NAME = f"{NAME}-{VERSION}-lv2-notices.txt"
 PROGRAM = f"app/{NAME}"
 LICENSES = "app/LICENSES.txt"
@@ -123,56 +125,80 @@ class PackageTest(unittest.TestCase):
         return lambda *options: subprocess.run([sys.executable, str(script), *options], env=self.env, capture_output=True,
                                                text=True)
 
+    def zip_files(self, name):
+        with zipfile.ZipFile(self.output / name) as archive:
+            return {path: archive.read(path) for path in archive.namelist()}
+
     def test_driftmix_release_files(self):
         release = self.driftmix_release()
         result = release()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertCountEqual([path.name for path in self.output.iterdir()], [ZIP_NAME, DOCS_NAME, SUM_NAME])
+        self.assertCountEqual([path.name for path in self.output.iterdir()], [*EDITIONS.values(), DOCS_NAME, SUM_NAME])
         sums = {name: sha for sha, name in (line.split() for line in (self.output / SUM_NAME).read_text().splitlines())}
         self.assertEqual(sums, {name: hashlib.sha256((self.output / name).read_bytes()).hexdigest()
-                                for name in (ZIP_NAME, DOCS_NAME)})
-        folder = "apps/driftmix/"
-        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            files = {name: archive.read(name) for name in archive.namelist()}
-            self.assertTrue(archive.getinfo(folder + "driftmix").external_attr >> 16 & 0o111)
-        self.assertCountEqual(files, [LIST, *(folder + name for name in ("driftmix", "app.ini", "MIDI/presets.tsv",
-                              "Chords/MIDI.tsv", "LICENSES.txt", "THIRD_PARTY.md"))])
-        self.assertEqual(files[folder + "driftmix"], app_elf())
-        self.assertIn(b"prefix=DRIFTMIX_", files[folder + "app.ini"].splitlines())
-        self.assertIn(b"exe=driftmix", files[folder + "app.ini"].splitlines())
-        with zipfile.ZipFile(self.output / DOCS_NAME) as archive:
-            self.assertCountEqual(archive.namelist(), ["INSTALL.txt", "LICENSES.txt", f"{DISPLAY} User Manual.pdf"])
-            self.assertIn(ZIP_NAME, archive.read("INSTALL.txt").decode())
+                                for name in (*EDITIONS.values(), DOCS_NAME)})
+        program = [f"app/{name}" for name in ("driftmix", "app.ini", "MIDI/presets.tsv", "Chords/MIDI.tsv", "LICENSES.txt",
+                                              "THIRD_PARTY.md")]
+        both = {bootloader: self.zip_files(name) for bootloader, name in EDITIONS.items()}
+        self.assertCountEqual(both[False], [LIST, *program])
+        self.assertCountEqual(both[True], [LIST, BOOT_IMAGE, *program])
+        self.assertEqual(both[True][BOOT_IMAGE], self.boot_image)
+        for path in program:
+            self.assertEqual(both[True][path], both[False][path], path)
+        for bootloader, name in EDITIONS.items():
+            with zipfile.ZipFile(self.output / name) as archive:
+                self.assertTrue(archive.getinfo(PROGRAM).external_attr >> 16 & 0o111)
+            self.assertEqual(b"\nlauncher=driftos " in both[bootloader][LIST], bootloader)
+        self.assertEqual(both[False][PROGRAM], app_elf())
+        self.assertIn(b"prefix=DRIFTMIX_", both[False]["app/app.ini"].splitlines())
+        self.assertIn(b"exe=driftmix", both[False]["app/app.ini"].splitlines())
+        docs = self.zip_files(DOCS_NAME)
+        self.assertCountEqual(docs, ["INSTALL.txt", "LICENSES.txt", f"{DISPLAY} User Manual.pdf"])
+        for name in EDITIONS.values():
+            self.assertIn(name, docs["INSTALL.txt"].decode())
         first = {path.name: path.read_bytes() for path in self.output.iterdir()}
         self.assertEqual(release().returncode, 0)
         self.assertEqual({path.name: path.read_bytes() for path in self.output.iterdir()}, first)  # reproducible
 
-        # --check reads the finished ZIP again, as CI does before a release.
-        self.assertEqual(release("--check", str(self.output / ZIP_NAME)).returncode, 0)
-        broken = {"a changed program": {folder + "driftmix": app_elf() + b"x"}, "a folder with settings": {"data/x": b"x"},
-                  "a start menu": {BOOT_IMAGE: b"x"}, "no list": {LIST: None},
-                  "another version": {LIST: files[LIST].replace(VERSION.encode(), b"9.9.9")}}
-        for what, change in broken.items():
-            with self.subTest(what):
-                with zipfile.ZipFile(self.root / "broken.zip", "w") as archive:
-                    for name, body in (files | change).items():
-                        if body is not None:
-                            archive.writestr(name, body)
-                self.assertEqual(release("--check", str(self.root / "broken.zip")).returncode, 1)
+        # --check reads the finished ZIPs again, as CI does before a release.
+        broken = self.root / "broken"
+        broken.mkdir()
+        for bootloader, name in EDITIONS.items():
+            files = both[bootloader]
+            self.assertEqual(release("--check", str(self.output / name)).returncode, 0)
+            changes = {"a changed program": {PROGRAM: app_elf() + b"x"}, "a folder with settings": {"data/x": b"x"},
+                       "a folder of every program": {"apps/driftmix/driftmix": app_elf()}, "no list": {LIST: None},
+                       "another version": {LIST: files[LIST].replace(VERSION.encode(), b"9.9.9")},
+                       "another bootloader": {BOOT_IMAGE: b"x"}, "the other edition": both[not bootloader] |
+                       ({} if not bootloader else {BOOT_IMAGE: None})}
+            for what, change in changes.items():
+                with self.subTest(what, edition=name):
+                    with zipfile.ZipFile(broken / name, "w") as archive:
+                        for path, body in (files | change).items():
+                            if body is not None:
+                                archive.writestr(path, body)
+                    self.assertEqual(release("--check", str(broken / name)).returncode, 1)
 
-    def test_driftmix_texts_agree_on_how_to_add_it_to_a_stick(self):
+    def test_driftmix_needs_the_bootloader_of_this_source(self):
+        self.set_launcher(state="0" * 12)
+        result = self.driftmix_release()()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("boot/ is now", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_driftmix_texts_agree_on_how_to_set_up_a_stick(self):
         self.assertEqual(self.driftmix_release()().returncode, 0)
-        with zipfile.ZipFile(self.output / DOCS_NAME) as archive:
-            texts = {"INSTALL.txt": archive.read("INSTALL.txt").decode()}
+        texts = {"INSTALL.txt": self.zip_files(DOCS_NAME)["INSTALL.txt"].decode()}
         for path in ("README.md", "docs/manual/Manual.md"):
             texts[path] = (ROOT / path).read_text(encoding="utf-8")
         for name, text in texts.items():
+            plain = re.sub(r"[`*]|\s+", lambda found: " " if found[0].isspace() else "", text)
             with self.subTest(text=name):
-                for step in (r"\bupdates\b", r"start menu of DriftOS 0\.0\.8 or later|the one of DriftOS 0\.0\.8 or later",
-                             r"[Dd]o not format", r"[Dd]o not unpack it|Leave it zipped", r"without (it|the stick)",
-                             r"folder named `?Tracks`? at the top of the stick", r"SHIFT \+ BACK", r"rear (\*\*)?POWER"):
-                    self.assertTrue(re.search(step, text), step)
-                self.assertNotIn("autoexec.bin", text)
+                for step in ("with-bootloader.zip", "without-bootloader.zip", "FAT32", "MS-DOS (FAT)", "Master Boot Record",
+                             "autoexec.bin, package.txt and app", "folder updates", "Do not unpack it", "EMBER16", "0.0.7",
+                             "Do not format a stick that is in use", "Keep the old autoexec.bin", "folder named Tracks",
+                             "SHIFT + BACK", "rear POWER", "data/bootmenu/log.txt", "after 8 seconds"):
+                    self.assertIn(step.casefold(), plain.casefold())
 
     def test_driftmix_release_refuses_another_program(self):
         for app in (app_elf(version="0.0.1"), app_elf(app_id="io.github.hdslave.driftos"), app_elf(machine=62)):
@@ -180,28 +206,38 @@ class PackageTest(unittest.TestCase):
             self.assertFalse(self.output.exists())
 
     def test_the_launcher_installs_driftmix(self):
-        """The ZIP in updates beside DriftOS, as an addition and then as an update of a changed copy."""
+        """Both ZIPs, unpacked onto the stick and in updates, on every kind of stick, first as an addition and then as an
+        update of a changed copy. Each way ends the same, and every other file stays."""
         launcher = self.root / "launcher"
         subprocess.run(["sh", str(ROOT / "boot/build.sh"), "host", str(launcher)], check=True)
         self.assertEqual(self.driftmix_release()().returncode, 0)
-        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
-            files = {name: archive.read(name) for name in archive.namelist() if name != LIST}
-        own = {"autoexec.bin": b"the menu", "apps/driftos/driftos": b"the sampler", "Plugins/Mine.clap": b"my plug-in",
-               "data/driftmix/settings": b"mine", "PIONEER DJ SAMPLER/Samples/Song.wav": b"song"}
-        stick = self.root / "stick"
-        for path, body in own.items():
-            (stick / path).parent.mkdir(parents=True, exist_ok=True)
-            (stick / path).write_bytes(body)
-        (stick / "updates").mkdir()
-        for before in (None, b"an older version"):
-            if before is not None:
-                (stick / "apps/driftmix/driftmix").write_bytes(before)
-            shutil.copy(self.output / ZIP_NAME, stick / "updates")
-            run = subprocess.run([str(launcher), "install", "--stick", str(stick)], capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, run.stdout)
-            self.assertEqual(list((stick / "updates").iterdir()), [])
-            for path, body in (own | files).items():
-                self.assertEqual((stick / path).read_bytes(), body, path)
+        for (bootloader, name), unpacked, kind in itertools.product(EDITIONS.items(), (True, False), self.STICKS):
+            with self.subTest(zip=name, unpacked=unpacked, stick=kind):
+                files, stick = self.zip_files(name), self.write_stick(kind)
+                stick.mkdir(exist_ok=True)
+                installed = {f"apps/{path}".replace("/app/", f"/{NAME}/"): body for path, body in files.items()
+                             if path.startswith("app/")}
+                before = self.tree(stick)
+                for update in (False, True):
+                    if update:
+                        (stick / "apps" / NAME / NAME).write_bytes(b"an older version")
+                    if unpacked:
+                        with zipfile.ZipFile(self.output / name) as archive:
+                            archive.extractall(stick)
+                    else:
+                        (stick / "updates").mkdir(exist_ok=True)
+                        shutil.copy(self.output / name, stick / "updates")
+                    run = subprocess.run([str(launcher), "install", "--stick", str(stick)], capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 0, run.stdout)
+                    after = self.tree(stick)
+                    for path, body in installed.items():
+                        self.assertEqual(after.get(path), body, path)
+                    if bootloader and (unpacked or BOOT_IMAGE in before):
+                        self.assertEqual(after.get(BOOT_IMAGE), self.boot_image)
+                    else:
+                        self.assertEqual(after.get(BOOT_IMAGE), before.get(BOOT_IMAGE))
+                    self.assertEqual([path for path in after if path.startswith(("updates/", "app/")) or path == LIST], [])
+                    self.assert_kept(before, after, {BOOT_IMAGE, *installed, f"apps/{NAME}/{LIST}"})
 
     def test_repository_bundle_matches_documented_releases(self):
         pins = packager.read_pins(ROOT / "tools/bundled-plugins.tsv")
@@ -441,6 +477,17 @@ class PackageTest(unittest.TestCase):
     # Where files of the user's are after the first start with this layout; everything else stays where it is.
     MOVED = [("driftos-data/driftos/Projects/Old.sixteen", None), ("driftos-data/", "data/"), ("hdslaveos-sp16-data/", "data/")]
 
+    def assert_kept(self, before, after, replaced):
+        """Every file from before is there, byte for byte, apart from what is replaced. The launcher tidies old manuals
+        only when DriftOS already provides its consolidated licenses."""
+        tidy = "apps/driftos/LICENSES.txt" in before
+        manuals = {"driftos-data/driftos-docs/INSTALL.txt", "PluginDocs/Test-docs/README.md"} if tidy else set()
+        for path, data in before.items():
+            if path not in replaced | manuals:
+                places = [path, *(new + path[len(old):] for old, new in self.MOVED if new and path.startswith(old))]
+                self.assertIn(data, [after.get(place) for place in places], path)
+        self.assertFalse(manuals & set(after))
+
     def test_the_launcher_installs_the_package(self):
         """The whole way on this PC: the ZIP in updates on every kind of stick, and its files on a new stick, with the
         launcher of boot/. Every file of the user's stays, byte for byte."""
@@ -453,7 +500,6 @@ class PackageTest(unittest.TestCase):
         installed |= {f"apps/{NAME}/{LIST}": files[LIST], "Plugins/Test.clap": self.clap}
 
         replaced = {BOOT_IMAGE, NAME, f"apps/{NAME}/{NAME}", f"apps/{NAME}/{LIST}"}
-        manuals = {"driftos-data/driftos-docs/INSTALL.txt", "PluginDocs/Test-docs/README.md"}
         for name, before in self.STICKS.items():
             for unpacked in (False, True):
                 with self.subTest(stick=name, unpacked=unpacked):
@@ -478,16 +524,7 @@ class PackageTest(unittest.TestCase):
                     for path, data in expected.items():
                         self.assertIn(path, own)
                         self.assertEqual(own[path], data, path)
-                    # DriftMix is a separate app. The launcher tidies old manuals only
-                    # when DriftOS already provides its consolidated licenses.
-                    tidy = "apps/driftos/LICENSES.txt" in before
-                    for path, data in before.items():
-                        if path in replaced or (tidy and path in manuals):
-                            continue
-                        places = [path, *(new + path[len(old):] for old, new in self.MOVED if new and path.startswith(old))]
-                        self.assertIn(data, [after.get(place) for place in places], path)
-                    if tidy:
-                        self.assertFalse(manuals & set(after))
+                    self.assert_kept(before, after, replaced)
                     self.assertEqual([p for p in after if p.startswith(("updates/", "app/", "plugins/"))], [])
                     found = subprocess.run([str(launcher), "list", "--stick", str(stick)], check=True, capture_output=True, text=True).stdout
                     self.assertIn(f"{NAME}@stick\t{DISPLAY}\t{VERSION}\t", found)

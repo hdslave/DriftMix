@@ -144,7 +144,7 @@ jobs:
           read -r name version < <(python3 tools/stick-package.py --identity)
           cd deliverables/package
           sha256sum --check --strict "$name-$version.sha256"
-          test "$(find . -type f | wc -l)" -eq 4
+          test "$(find . -type f | wc -l)" -eq 5
           offer="<a href=\"$(python3 "$GITHUB_WORKSPACE/tools/stick-package.py" --source-url)\""
           grep -aqF "$offer" "$GITHUB_WORKSPACE/deliverables/unit-armel/$name"
       - uses: actions/upload-artifact@v4
@@ -172,10 +172,12 @@ jobs:
       - name: Check the downloaded files
         run: |
           read -r name version < <(python3 tools/stick-package.py --identity)
-          python3 tools/driftmix-app.py --check "release-files/$name-$version.zip"
+          python3 tools/driftmix-app.py --check "release-files/$name-$version-with-bootloader.zip"
+          python3 tools/driftmix-app.py --check "release-files/$name-$version-without-bootloader.zip"
+          grep -qF "$name-$version-with-bootloader.zip" docs/release-notes.md  # written for this version
           cd release-files
           sha256sum --check --strict "$name-$version.sha256"
-          test "$(find . -type f | wc -l)" -eq 4
+          test "$(find . -type f | wc -l)" -eq 5
       - name: Who can open the source link
         if: github.event.repository.private
         run: >-
@@ -188,4 +190,4 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" release-files/* --draft --verify-tag --title "DriftMix ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "DriftMix is a four-deck DJ application for the TORAIZ SP-16. It needs a USB stick with the start menu of DriftOS 0.0.8 or later. Back up the stick, put the ZIP that has only the version in its name in the folder updates on it, unopened, and start the SP-16 with it. Songs, sets, settings and other programs stay as they are. The ZIP that ends in -docs.zip has the manual, for the computer. The .sha256 file has the checksums, and the source archive is the matching source code. Every step: https://github.com/${GITHUB_REPOSITORY}#run-on-the-sp-16"
+          --notes-file docs/release-notes.md
