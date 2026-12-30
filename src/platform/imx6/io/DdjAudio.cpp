@@ -332,8 +332,10 @@ private:
             if (bytes > packet.length)
                 return fail("oversize feedback", static_cast<int>(bytes));
             received += static_cast<int>(bytes);
-            if (! packet.status && bytes == 0 && framesSent_ == 0 && warmup_ < 8)
+            if (! packet.status && bytes == 0 && framesSent_ == 0)
             {
+                if (warmup_ >= 8)
+                    return fail("feedback clock did not start", warmup_);
                 empty = true;
                 continue;
             }

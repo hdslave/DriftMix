@@ -4982,13 +4982,15 @@ TEST_CASE("DDJ connection orders the screen, panel and direct hits without movin
         shell.frame(dl, now += 50);
         for (int i = 0; i < base::kDecks; ++i)
         {
-            const auto name = "DECK " + std::to_string(layout[i]);
+            const auto name = std::to_string(layout[i]);
             CHECK(std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
                 return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == name &&
-                       cmd.rect.x > i * 314 && cmd.rect.x < (i + 1) * 314;
+                       gui::baseTextStyle(cmd.style) == gui::TextStyleId::Value &&
+                       cmd.rect.y >= 145 && cmd.rect.y < 217 &&
+                       cmd.rect.x > i * 320 && cmd.rect.x < (i + 1) * 320;
             }));
         }
-        touch(160, 353);
+        touch(160, 406);
         CHECK(ui.selectedTrack == 3);
         CHECK(rig.engine.engine().cueSelection().pads == 4);
         open("mixer.cue");
@@ -5003,18 +5005,18 @@ TEST_CASE("DDJ connection orders the screen, panel and direct hits without movin
         touch(906, 78);
         CHECK(ui.selectedTrack == 1);
         open("mixer");
-        finger(T::Down, 160, 353);
+        finger(T::Down, 160, 406);
         connect(false);
         CHECK(ui.deckOrder.mixer);
-        finger(T::Up, 160, 353);
+        finger(T::Up, 160, 406);
         draw();
         CHECK_FALSE(ui.deckOrder.mixer);
-        touch(160, 353);
+        touch(160, 406);
         CHECK(ui.selectedTrack == 1);
         CHECK(rig.engine.engine().cueSelection().pads == 1);
         connect(true);
         REQUIRE(ui.deckOrder.mixer);
-        touch(160, 353);
+        touch(160, 406);
         CHECK(ui.selectedTrack == 3);
         CHECK(rig.engine.engine().cueSelection().pads == 5);
     }

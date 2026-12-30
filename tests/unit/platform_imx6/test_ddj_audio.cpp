@@ -345,6 +345,8 @@ TEST_CASE("DDJ: reject broken clock and partial completion reports", "[ddj-audio
     CHECK(b.alt == 0);
     CHECK(b.packets == expectedPeriods * 16);
     CHECK(device.stats().periods == static_cast<std::uint64_t>(expectedPeriods));
+    if (b.fault != Bus::Stale && b.fault != Bus::WrongRate)
+        CHECK(device.stats().xruns == 3); // two packet faults and one stream loss
     if (b.fault == Bus::Stale)
         CHECK(b.retries < 200);
 }

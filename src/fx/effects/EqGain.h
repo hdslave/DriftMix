@@ -1,5 +1,7 @@
 #pragma once
 
+#include "base/Compiler.h"
+
 #include <algorithm>
 #include <array>
 #include <numbers>
@@ -8,7 +10,7 @@ namespace fx::eq
 {
 // Split the bounded ±33 dB sum into a whole-dB factor and a residual.
 // |t| < ln(10)/40, so the degree-seven remainder is below 4e-15.
-inline double designGain(float db) noexcept
+APP_NOINLINE inline double designGain(float db) noexcept
 {
     constexpr int limit = 33;
     static constexpr auto factors = [] {
