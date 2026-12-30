@@ -28,37 +28,108 @@ using gui::screens::DeckView;
 
 namespace
 {
+// Original covers for the four fictional songs. Keep each silhouette readable in a HOME strip.
+static_assert(base::SongInfo::kSize == 48);
+
+std::uint32_t harbour(int x, int y)
+{
+    const int d = std::abs(x - 15);
+    if (y >= 38)
+        return (y % 3 == 0 && d < 9 - y % 5) ? 0xffffad47 : 0xff102354;
+    if (y >= 33 + d / 5)
+        return 0xff090f2e;
+    if (y >= 16 && d <= 4 + (y - 16) / 6)
+        return y >= 22 && y < 27 ? 0xffff4837 : 0xffffeed4;
+    if ((y >= 14 && y < 17 && d <= 7) || (y >= 5 + d / 2 && y < 10 && d <= 6))
+        return 0xfffc503b;
+    if (y >= 10 && y < 14 && d <= 4)
+        return 0xfffffaac;
+    if (x > 19 && 3 * std::abs(y - 12) <= x - 14)
+        return 0xffffbb46;
+    if ((x == 5 && y == 16) || (x == 27 && y == 5) || (x == 34 && y == 23))
+        return 0xffffffff;
+    return y < 28 ? 0xff132053 : 0xff514484;
+}
+
+std::uint32_t plane(int x, int y)
+{
+    // Four paper folds meet at the nose (43, 6).
+    const int dx = 43 - x, dy = y - 6;
+    if (dx >= 0 && dy >= 0)
+    {
+        if (dy * 40 >= dx * 15 && dy * 27 < dx * 20 && dy * 13 + 5 * dx <= 395)
+            return 0xfffff9dc;
+        if (dy * 27 >= dx * 20 && dy * 11 < dx * 12 && dx <= 27)
+            return 0xff893155;
+        if (dy * 11 >= dx * 12 && dy * 12 <= dx * 33 && 10 * dy + 9 * dx <= 438)
+            return 0xffffffff;
+    }
+    return y < 40 - x / 2 ? 0xffed295c : 0xffff7748;
+}
+
+std::uint32_t tide(int x, int y)
+{
+    const auto square = [](int v) { return v * v; };
+    const int outside = square(x - 25) + square(y - 31);
+    const int curl = square(x - 33) + square(y - 25);
+    if (y >= 39 - x / 7 || (outside <= 23 * 23 && x + y < 65 && curl > 12 * 12))
+    {
+        if ((outside > 19 * 19 && y < 26) || curl < 15 * 15 || (y + x / 7) % 8 == 0)
+            return 0xfff3ffe9;
+        return x + y < 37 ? 0xff29ded1 : 0xff0059a1;
+    }
+    if (square(x - 34) + square(y - 16) <= 14)
+        return 0xfff3ffe9;
+    if (square(x - 40) + square(y - 13) <= 6 || square(x - 33) + square(y - 5) <= 3)
+        return 0xffffffff;
+    return 0xff10b9d1;
+}
+
+std::uint32_t arcade(int x, int y)
+{
+    // A pixel robot wearing headphones.
+    const int d = std::abs(2 * x - 47) / 6;
+    const int row = y / 3;
+    if ((row == 3 && d < 4) || (row == 4 && d == 4) || (row >= 5 && row <= 9 && d == 5))
+        return 0xfff4e5ff;
+    if (row >= 7 && row <= 10 && d >= 5 && d <= 6)
+        return 0xffff3189;
+    if (row >= 6 && row <= 12 && d <= 4)
+    {
+        if ((row == 8 || row == 9) && d == 2)
+            return 0xff191435;
+        if (row == 11 && d <= 1)
+            return 0xff191435;
+        return 0xffcaff34;
+    }
+    return (x / 6 + y / 6) % 2 ? 0xff401475 : 0xff681ead;
+}
+
 struct Song
 {
     std::string_view title, artist;
     double bpm = 0, seconds = 0, drop = 0; // drop: the share of the song where the full beat comes in
     int key = 0;                           // base::SongTags
-    std::uint32_t top = 0, bottom = 0;     // of its cover
+    std::uint32_t (*cover)(int, int);
 };
 constexpr std::array<Song, base::kDecks> kSongs {{
-    {"Harbour Lights", "Nine Lanterns", 124.0, 372.4, 0.16, 15, 0xff1c3f7a, 0xffef8354},
-    {"Paper Planes at Dusk", "Marlo Finch", 124.0, 341.0, 0.12, 17, 0xff5b2a86, 0xfff2c14e},
-    {"Low Tide", "Sable & Co", 126.0, 402.6, 0.22, 13, 0xff0b6e4f, 0xffbfe3b4},
-    {"Glass Arcade", "Ada Wren", 122.0, 318.2, 0.10, 16, 0xff7a1f3d, 0xff49c6e5},
+    {"Harbour Lights", "Nine Lanterns", 124.0, 372.4, 0.16, 15, harbour},
+    {"Paper Planes at Dusk", "Marlo Finch", 124.0, 341.0, 0.12, 17, plane},
+    {"Low Tide", "Sable & Co", 126.0, 402.6, 0.22, 13, tide},
+    {"Glass Arcade", "Ada Wren", 122.0, 318.2, 0.10, 16, arcade},
 }};
 constexpr double kPerSecond = 120;
 
-// A cover: two colours and a sun over the line between them.
 gui::SongCardPtr card(const Song& song)
 {
     base::SongInfo info;
     info.title = song.title;
     info.artist = song.artist;
     constexpr int n = base::SongInfo::kSize;
-    info.pixels.resize(static_cast<std::size_t>(n * n));
+    info.pixels.reserve(n * n);
     for (int y = 0; y < n; ++y)
         for (int x = 0; x < n; ++x)
-        {
-            const int dx = x - n / 2, dy = y - n * 5 / 9;
-            const bool sun = dx * dx + dy * dy < 13 * 13 && y < n * 2 / 3;
-            info.pixels[static_cast<std::size_t>(y * n + x)] =
-                y >= n * 2 / 3 ? (y / 2 % 2 ? song.top : song.bottom) : sun ? song.bottom : song.top;
-        }
+            info.pixels.push_back(song.cover(x, y));
     return std::make_shared<const gui::SongCard>(std::move(info));
 }
 
