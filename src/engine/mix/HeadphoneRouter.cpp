@@ -14,6 +14,7 @@ namespace
 {
 constexpr int kN = kBlockFrames;
 constexpr int kGate = HeadphoneRouter::kGateFrames;
+constexpr int kMasterSource = 3 * kRouterPairs; // after the pairs and the mono channels
 
 float levelGain(int index) noexcept
 {
@@ -142,9 +143,9 @@ void HeadphoneRouter::prepare(double rate) noexcept
 {
     link_.prepare(rate);
     active_ = pending_ = effectiveCue(requested_, mode_);
-    curSrc_ = tgtSrc_ = sourceOf(active_);
+    curSrc_ = tgtSrc_ = source(active_);
     sel_.reset(1.0f);
-    gate_.reset(active_ == Cue::Master);
+    gate_.reset(active_ == Cue::Master || curSrc_ == kMasterSource);
     level_.reset(level_.target());
     normalGain_.reset(cue_.active() ? 0.0f : 1.0f);
     masterMix_.reset(masterMix_.target());
@@ -166,8 +167,14 @@ void HeadphoneRouter::setCue(int cueIndex) noexcept
 
 void HeadphoneRouter::setMode(AssignMode m) noexcept
 {
+    const bool master = active_ == Cue::Master || curSrc_ == kMasterSource;
     mode_ = m;
     retarget(effectiveCue(requested_, mode_));
+    if (master && requested_ == Cue::Master) // the same mix from its other input
+    {
+        curSrc_ = tgtSrc_;
+        active_ = pending_;
+    }
 }
 
 void HeadphoneRouter::setLevel(float index) noexcept
@@ -257,10 +264,15 @@ void HeadphoneRouter::mixCue(const MonitorBuses& mon, float* l, float* r) noexce
     }
 }
 
+int HeadphoneRouter::source(Cue c) const noexcept
+{
+    return requested_ == Cue::Master && mode_ != AssignMode::MasterPlus6 ? kMasterSource : sourceOf(c);
+}
+
 void HeadphoneRouter::retarget(Cue c) noexcept
 {
     pending_ = c; // the selection (research setHeadphoneSource stores the target; process() fades)
-    tgtSrc_ = sourceOf(c);
+    tgtSrc_ = source(c);
     if (tgtSrc_ == curSrc_)
         active_ = c; // the same selector input (MASTER / OUT 1-2, or a re-selection)
 }
@@ -286,10 +298,10 @@ void HeadphoneRouter::process(const OutputBuffers& out, const float* const* mast
     // 1. the selected source (one pair, or one channel duplicated), × the selector fade.
     const float* sl = nullptr;
     const float* sr = nullptr;
-    if (requested_ == Cue::Master && mode_ != AssignMode::MasterPlus6 && master != nullptr)
+    if (curSrc_ == kMasterSource)
     {
-        sl = master[0];
-        sr = master[1];
+        sl = master != nullptr ? master[0] : out.channel(0);
+        sr = master != nullptr ? master[1] : out.channel(1);
     }
     else if (curSrc_ < kRouterPairs)
     {
@@ -319,8 +331,8 @@ void HeadphoneRouter::process(const OutputBuffers& out, const float* const* mast
         routing::copyGain(r, sr, selGain_, kN);
     }
 
-    // 2. the monitor buses at unity, behind the 44-sample gates (closed while the cue is MASTER).
-    gate_.set((quirk_ ? pending_ : active_) == Cue::Master);
+    // 2. the monitor buses at unity, behind the 44-sample gates (closed while the cue is MASTER, which carries them).
+    gate_.set((quirk_ ? pending_ : active_) == Cue::Master || (quirk_ ? tgtSrc_ : curSrc_) == kMasterSource);
     const auto kind = gate_.fill(gateGain_, kN);
     if (! cueOnly && kind != Gate::Kind::Closed)
         addMonitors(l, r, mon, kind == Gate::Kind::Buffer ? gateGain_ : nullptr);

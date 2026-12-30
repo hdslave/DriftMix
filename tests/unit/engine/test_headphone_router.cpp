@@ -287,6 +287,62 @@ TEST_CASE("routing.headphones: preview/metronome and the input monitor are added
     CHECK(h.l[5] == 0.2f + 0.25f + 0.125f);
 }
 
+TEST_CASE("routing.headphones: MASTER carries the click and the input monitor in 8CH too, so they are added once",
+          "[routing]")
+{
+    // The master as the mixer makes it: the tracks, the click and the monitored input. OUT 1-2 has its own tracks.
+    HpRig h;
+    engine::StereoBlock aux {}, in {};
+    for (int i = 0; i < kN; ++i)
+    {
+        aux.l[i] = aux.r[i] = 0.25f;
+        in.l[i] = in.r[i] = 0.125f;
+    }
+    const auto eightChannel = [&] {
+        h.hp.setMode(AssignMode::EightChannel);
+        std::fill_n(h.pairs[0].l, kN, 0.1f);
+        std::fill_n(h.pairs[0].r, kN, 0.1f);
+    };
+    const auto steady = [&](int blocks, float l, float r) {
+        for (int b = 0; b < blocks; ++b)
+        {
+            h.block();
+            for (int i = 0; i < kN; ++i)
+            {
+                REQUIRE(h.l[i] == l);
+                REQUIRE(h.r[i] == r);
+            }
+        }
+    };
+    h.mon = {aux.l, aux.r, in.l, in.r};
+    SECTION("the mode changes while it plays: no dip and no copy")
+    {
+        steady(1, 0.5f, -0.5f);
+        eightChannel();
+        steady(5, 0.5f, -0.5f);
+        h.hp.setMode(AssignMode::MasterPlus6);
+        std::fill_n(h.pairs[0].l, kN, 0.5f);
+        std::fill_n(h.pairs[0].r, kN, -0.5f);
+        steady(5, 0.5f, -0.5f);
+    }
+    SECTION("in it from the start")
+    {
+        eightChannel();
+        h.hp.prepare(44100.0);
+        steady(3, 0.5f, -0.5f);
+    }
+    SECTION("a deck's pair does not carry them")
+    {
+        eightChannel();
+        h.hp.setCue(static_cast<int>(Cue::Out12));
+        h.settle();
+        steady(1, 0.1f + 0.25f + 0.125f, 0.1f + 0.25f + 0.125f);
+        h.hp.setCue(static_cast<int>(Cue::Master));
+        h.settle();
+        steady(1, 0.5f, -0.5f);
+    }
+}
+
 TEST_CASE("routing.headphones: the HEADPHONES level is the fader law x 0.5 with a 100-sample ramp (MIX-041)", "[routing]")
 {
     HpRig h;

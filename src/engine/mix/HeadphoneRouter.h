@@ -7,7 +7,8 @@
 //              router duplicated to both ears (MIX-040). Per scene (the stage applies the current scene's). MASTER and
 //              OUT 1-2 are one selector input, the router's OUT 1-2 (the master in M + 6CH), as in the reference (F209:
 //              CueMaster and Cue12 both select in2/3): a mode change that turns one into the other does not fade the
-//              headphones, the router's own dip does.
+//              headphones, the router's own dip does. In 8CH no pair carries the master, so MASTER is an input of its
+//              own there: the internal mix. A mode change goes on with it without a fade.
 //   valid cues M + 6CH: MASTER, OUT3-4, OUT5-6, OUT7-8, 3…8; 8CH: OUT1-2…7-8, 1…8 (the 1.60 lists, F211). An invalid
 //              cue is corrected while the mode makes it invalid (our choice: M + 6CH OUT1-2 / 1 / 2 → MASTER, 8CH
 //              MASTER → OUT1-2); the stored value is kept, so it comes back with the mode.
@@ -23,7 +24,7 @@
 //              no gate: the master never carries it.
 //   monitors   metronome (the aux bus) and the input monitor are added at unity (MIX-041), each behind a
 //              44-sample gate (the research MuteSmoother(44), F210) that is closed while the cue is MASTER (the master
-//              already carries them in the app). App: the audible cue decides; reference profile: the selected
+//              already carries them in the app, in 8CH too). App: the audible cue decides; reference profile: the selected
 //              one, from the change on (the reference's CueMaster flag is set with the selection).
 //   level      headphoneVolume 0–127, the fader law × 0.5 (127 = unity, 100 = −6 dB), 100-sample linear ramp.
 //
@@ -122,6 +123,7 @@ public:
     };
 
 private:
+    int source(Cue c) const noexcept; // the selector input that plays `c` for what is requested, in this mode
     void retarget(Cue c) noexcept;
     void mixCue(const MonitorBuses&, float* l, float* r) noexcept;
 
@@ -135,7 +137,8 @@ private:
 
     Cue requested_ = Cue::Master, active_ = Cue::Master, pending_ = Cue::Master;
     AssignMode mode_ = AssignMode::MasterPlus6;
-    int curSrc_ = 0, tgtSrc_ = 0; // selector inputs: 0…3 = OUT 1-2 (= MASTER) … 7-8, 4…11 = mono channel 1…8
+    // Selector inputs: 0…3 = OUT 1-2 (= MASTER in M + 6CH) … 7-8, 4…11 = mono channel 1…8, 12 = MASTER in 8CH.
+    int curSrc_ = 0, tgtSrc_ = 0;
     bool quirk_ = false;
     routing::SelectorFade sel_;
     Gate gate_;
