@@ -17,6 +17,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <utility>
@@ -103,6 +104,8 @@ struct Rig
     {
         auto& sc = p->scenes[static_cast<std::size_t>(s)];
         std::swap(sc.tracks[static_cast<std::size_t>(a)], sc.tracks[static_cast<std::size_t>(bt)]);
+        for (auto& pat : sc.patterns)
+            std::swap(pat.xfadeB[static_cast<std::size_t>(a)], pat.xfadeB[static_cast<std::size_t>(bt)]);
         auto x = std::make_unique<engine::bridge::TrackExchange>();
         x->scene = static_cast<std::uint8_t>(s);
         x->a = static_cast<std::uint8_t>(a);
@@ -115,8 +118,10 @@ struct Rig
         }
         REQUIRE(b->installTrackExchange(std::move(x)));
     }
-    void run(int blocks)
+    // The lowest and highest MAIN L sample.
+    std::pair<float, float> run(int blocks)
     {
+        float low = 1.0e9f, high = -1.0e9f;
         std::vector<std::vector<float>> bufs(Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
         std::array<float*, Engine::kOutputs> out {};
         for (int c = 0; c < Engine::kOutputs; ++c)
@@ -135,8 +140,14 @@ struct Rig
                 base::rt::ScopedRealtimeThread rt;
                 e->process(io);
             }
+            for (const float v : bufs[0])
+            {
+                low = std::min(low, v);
+                high = std::max(high, v);
+            }
             b->collect();
         }
+        return {low, high};
     }
     engine::voice::TrackVoice& voice(int t) { return e->sources().sample(t).voice(); }
 };
@@ -166,6 +177,34 @@ TEST_CASE("track exchange: looping voices go on unbroken on the other lane", "[e
     CHECK(r.voice(0).mainActive());
     CHECK(r.voice(1).playPosition() == Catch::Approx(posA + kStep).margin(1e-6));
     CHECK(r.voice(0).playPosition() == Catch::Approx(posB + kStep).margin(1e-6));
+}
+
+TEST_CASE("track exchange: the crossfader hides and lets through the same songs in every sample",
+          "[engine][track-exchange][xfader]")
+{
+    // Tracks 1 and 2 on opposite sides, the fader all the way at track 1's: only its level is heard.
+    Rig r;
+    for (auto& pat : r.p->scenes[0].patterns)
+        pat.xfadeB[1] = true;
+    r.installScene(0);
+    r.samples(0);
+    r.run(1);
+    REQUIRE(r.b->control(engine::bridge::ControlId::Xfade, 0.0f, false, static_cast<int>(engine::mix::XfField::Pos)));
+    r.pad(0, 127);
+    r.pad(1, 127);
+    r.run(200);
+    const auto before = r.run(4);
+    REQUIRE(before.first == before.second);
+    REQUIRE(before.first > 0.05f);
+
+    r.exchange(0, 0, 1);
+    const auto after = r.run(4);
+    CHECK(after.first == before.first);
+    CHECK(after.second == before.second);
+    r.exchange(0, 0, 1);
+    const auto back = r.run(4);
+    CHECK(back.first == before.first);
+    CHECK(back.second == before.second);
 }
 
 TEST_CASE("track exchange: a held GATE pad releases the voice it started", "[engine][track-exchange]")
