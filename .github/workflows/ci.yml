@@ -65,11 +65,11 @@ jobs:
           ./tests_model '[model]'
           ./tests_params '[params]'
           ./tests_fx '[channeleq],[dynamiceq],[contract],[automation],[ring],[wet-mix]'
-      - name: Deck headers, themes and strip alignment
+      - name: Song browser, deck headers, themes and strip alignment
         run: |
           ulimit -s 65536
           cd build/driftmix-check/tests
-          ./tests_snapshot '[strip],[classic-strip],[theme],snapshot.deck:*,snapshot.header:*,snapshot.trackSetting:*,snapshot.text:*'
+          ./tests_snapshot '[browse],[strip],[classic-strip],[theme],snapshot.deck:*,snapshot.header:*,snapshot.trackSetting:*,snapshot.text:*'
       - name: Decks, streaming, routing and synchronisation
         run: |
           ulimit -s 65536
