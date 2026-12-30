@@ -16,6 +16,11 @@ namespace
 constexpr std::string_view kCompatible[] = {"CDJ-3000",    "CDJ-2000NXS2", "CDJ-2000NXS", "CDJ-TOUR1", "XDJ-1000MK2",
                                             "XDJ-1000",    "XDJ-700",      "XDJ-XZ",      "XDJ-RX3",   "CDJ-3000X"};
 
+// The numbers AUTO announces itself with: clear of the players (1–6) and of the mixer.
+constexpr int kFirstNumber = 7, kNumbers = 9;
+// Every device repeats its keep-alive within about 2 s. Hear them all before taking a number.
+constexpr std::int64_t kListenNs = 2'200'000'000;
+
 std::string_view nameOf(const std::array<char, 21>& n) noexcept { return {n.data(), ::strnlen(n.data(), n.size())}; }
 } // namespace
 
@@ -55,13 +60,13 @@ Device* ProDjLinkFollower::upsert(const Packet& p, std::int64_t at) noexcept
         d->name = p.name;
     switch (p.kind)
     {
+        case PacketKind::KeepAlive: d->ip = p.ip; break;
         case PacketKind::CdjStatus:
             d->player = true;
-            d->flags = p.flags;
-            d->bpm = p.effectiveBpm();
-            break;
+            [[fallthrough]];
         case PacketKind::MixerStatus:
             d->flags = p.flags;
+            d->statusNs = at;
             d->bpm = p.effectiveBpm();
             break;
         case PacketKind::Beat: d->bpm = p.effectiveBpm(); break;
@@ -125,10 +130,12 @@ bool ProDjLinkFollower::onPacket(const Packet& p, std::int64_t at) noexcept
         return changed;
     if (p.kind == PacketKind::KeepAlive)
         return changed; // A keep-alive carries no tempo.
-    masterSeenNs_ = at;
     const double bpm = p.effectiveBpm();
-    if (! (bpm > 0.0))
-        return invalidate() || changed; // no track loaded
+    if (bpm > kMaxBpm)
+        return changed; // a damaged packet
+    masterSeenNs_ = at;
+    if (bpm < kMinBpm)
+        return invalidate() || changed; // no track loaded, or its pitch turned down to a stop
     if (p.kind == PacketKind::Beat)
     {
         grid_.valid = true;
@@ -160,10 +167,15 @@ bool ProDjLinkFollower::tick(std::int64_t now) noexcept
 {
     for (int i = 0; i < count_;)
     {
-        if (now - devices_[static_cast<std::size_t>(i)].seenNs > kForgetNs)
-            devices_[static_cast<std::size_t>(i)] = devices_[static_cast<std::size_t>(--count_)];
-        else
-            ++i;
+        Device& d = devices_[static_cast<std::size_t>(i)];
+        if (now - d.seenNs > kForgetNs)
+        {
+            d = devices_[static_cast<std::size_t>(--count_)];
+            continue;
+        }
+        if (now - d.statusNs > kLossNs)
+            d.flags = 0; // its beats go on, but nothing says any more that it is the master
+        ++i;
     }
     bool changed = false;
     const int m = choose();
@@ -278,6 +290,8 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
     UdpSocket audio;
     std::vector<NetInterface> interfaces;
     std::int64_t next = 0, announce = 0;
+    std::int64_t hello = 0; // AUTO's next announcement, 0 = none wanted
+    int self = 0;           // the number it announces, 0 = none
     constexpr unsigned kAudio = 4;
     const auto local = [&](Ipv4 from) -> const NetInterface*
     {
@@ -295,6 +309,17 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
                 if (p.active && local(p.address))
                     audio.sendTo(p.address, ports_.peerTouch, clock);
     };
+    // The packets we broadcast come back to our own sockets.
+    const auto ours = [&](const Packet& p, Ipv4 from)
+    {
+        return p.kind == PacketKind::KeepAlive &&
+               ((self != 0 && p.device == self) || (touch && p.device == TouchMixer::kMixer) ||
+                (player && player->number() != 0 && p.device == static_cast<int>(player->number()))) &&
+               std::any_of(interfaces.begin(), interfaces.end(),
+                           [&](const NetInterface& nic) { return nic.address == from && ! nic.loopback; });
+    };
+    const auto broadcast = [&](const NetInterface& nic, Ipv4 heard, std::span<const std::byte> packet)
+    { sockets[0].sendTo(nic.broadcastAddress == Ipv4::any() ? heard : nic.broadcastAddress, ports_.peerAnnounce, packet); };
     const auto closeCue = [&]
     {
         if (touch)
@@ -352,7 +377,7 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
                 interfaces = networkInterfaces();
                 linkState_.store(State::Waiting);
                 // Listen for occupied numbers before advertising either role.
-                next = announce = before + 2'200'000'000;
+                next = announce = before + kListenNs;
             }
         }
         const auto timeout = audio.valid() ? std::clamp<std::int64_t>(next - before, 0, 250'000'000) : 250'000'000;
@@ -394,22 +419,18 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
                     continue;
                 }
                 const Packet p = parse(bytes, kRoles[tag]);
-                if (touch)
-                {
-                    // Do not insert our own mixer announcements into the clock follower.
-                    if (p.kind == PacketKind::KeepAlive && p.device == TouchMixer::kMixer &&
-                        std::any_of(interfaces.begin(), interfaces.end(), [&](const NetInterface& nic)
-                                    { return nic.address == info.from && ! nic.loopback; }))
-                        continue;
-                    if (local(info.from))
-                        touch->observe(p, info.from, at);
-                }
+                if (ours(p, info.from))
+                    continue;
+                if (touch && local(info.from))
+                    touch->observe(p, info.from, at);
                 if (player && local(info.from))
                     player->observe(p, info.from, at);
                 changed = f.onPacket(p, at) || changed;
             }
         }
         const auto now = monotonicNs();
+        const bool automatic = following_.load(std::memory_order_relaxed) &&
+                               static_cast<MasterChoice>(master_.load(std::memory_order_relaxed)) == MasterChoice::Auto;
         if (player && now >= next && cue_.load(std::memory_order_acquire) == Input::LinkSend)
         {
             const auto previous = player->number();
@@ -424,8 +445,10 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
             const auto target = player->mixer();
             if (const auto* nic = local(target); nic && player->number())
             {
-                // A preview source has no tempo or deck to announce to the other players.
-                if (advertise)
+                // A preview source has no tempo or deck to announce to the other players, but AUTO needs their status.
+                if (advertise && automatic)
+                    broadcast(*nic, target, player->presence(*nic));
+                else if (advertise)
                     sockets[0].sendTo(target, ports_.peerAnnounce, player->presence(*nic));
                 sockets[2].sendTo(target, ports_.peerStatus, player->status());
             }
@@ -453,8 +476,7 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
                                                        { return p.seen > now && local(p.address) == &nic; });
                         if (peer == peers.end())
                             continue;
-                        const auto to = nic.broadcastAddress == Ipv4::any() ? peer->address : nic.broadcastAddress;
-                        sockets[0].sendTo(to, ports_.peerAnnounce, touch->presence(nic));
+                        broadcast(nic, peer->address, touch->presence(nic));
                     }
             }
             if (touch->ready())
@@ -466,6 +488,38 @@ void ProDjLinkListener::loop(std::array<base::os::UdpSocket, 3>& sockets) noexce
                              : touch->audible() ? State::Preview
                              : touch->ready()   ? State::Ready
                                                 : State::Waiting);
+        }
+        if (! automatic)
+            hello = self = 0;
+        else if (hello == 0)
+            hello = now + kListenNs;
+        else if (now >= hello)
+        {
+            hello = now + TouchMixer::kAnnounce;
+            interfaces = networkInterfaces();
+            const auto taken = [&](int number)
+            { return std::ranges::any_of(f.devices(), [&](const Device& d) { return d.number == number; }); };
+            // LINK CUE's mixer and LINK SEND's player are announced already. The players answer those as well.
+            if ((touch && ! touch->conflict()) || (player && player->number() != 0 && local(player->mixer())))
+                self = 0;
+            else if (self == 0 || taken(self))
+            {
+                // From a random start, so that two units that took the same number do not move on together.
+                const int offset = static_cast<int>(now / 1000 % kNumbers);
+                self = 0;
+                for (int i = 0; i < kNumbers && self == 0; ++i)
+                    if (const int number = kFirstNumber + (offset + i) % kNumbers; ! taken(number))
+                        self = number;
+            }
+            if (self != 0)
+                for (const auto& nic : interfaces)
+                {
+                    const auto devices = f.devices();
+                    const auto known = std::ranges::find_if(devices, [&](const Device& d) { return local({d.ip}) == &nic; });
+                    if (known != devices.end())
+                        broadcast(nic, {known->ip}, keepAlive(Announce::Player, self, 1 + static_cast<int>(devices.size()),
+                                                              nic.mac, nic.address.octets));
+                }
         }
         changed = f.tick(now) || changed;
         if (changed)

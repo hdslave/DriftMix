@@ -133,6 +133,8 @@ Open **HOME → IN 1-2**. Start with levels down. **CUE IN 1-2** previews the st
 
 ## Link Cue
 
+PRO DJ LINK and Link Cue need no router. With one, the SP-16 asks it for an address. On a plain switch or a direct cable it takes a 169.254.x.x address of its own after about ten seconds, as players do, and returns it when both are off. An address the SP-16 already has stays as it is.
+
 Open **HP / LINK CUE** in the header or **SYNC I/O → LINK CUE**. Choose one direction at a time.
 
 | Headphones connected to | Select on DriftMix | Audio source |
@@ -172,7 +174,7 @@ With **INTERNAL** selected, start any deck with **SYNC** on and a beat grid. The
 Choose **SYNC I/O** from either performance view. Select the tempo source, then turn **SYNC** on for each deck that should follow it. With the internal clock, hold **SHIFT** and tap **BPM** to copy a deck’s current playback tempo into the project. Beat sync needs a usable song grid. Check the grid and phase in headphones.
 
 - **INTERNAL** uses the project tempo. **MIDI CLOCK** follows the port selected in **SYNC SETUP**. Enable incoming clock in **MIDI SETUP**. Choose whether a clock loss holds the last tempo or stops transport.
-- **PRO DJ LINK** follows a tempo master over Ethernet. Choose **AUTO** or player 1–4, then BPM, beat or bar alignment. Sync alone is passive. Enabling **LINK CUE** adds mixer traffic. **LINK SEND** advertises an idle player to the mixer. Neither sends master beats. Leave the MIDI service enabled. **AUDIO IN** and **ABLETON LINK** are also available.
+- **PRO DJ LINK** follows a tempo master over Ethernet. Choose **AUTO** or player 1–4, then BPM, beat or bar alignment. **AUTO** announces DriftMix on the link with a free number from 7 to 15, because players only tell devices they know which of them is the master. Player 1–4 only listens. Enabling **LINK CUE** adds mixer traffic. **LINK SEND** advertises an idle player to the mixer, and with **AUTO** to the players too. None of them sends master beats. Leave the MIDI service enabled. **AUDIO IN** and **ABLETON LINK** are also available.
 - **MIDI OUTPUT** gives independent clock, transport, note/CC, song position and clock-while-stopped switches. **MIDI PORTS** configures DIN and USB routing and offsets. **CHANNELS** assigns a transmit channel per deck. Check return routing before enabling through or merge modes.
 - **MIDI SEQ** edits the selected deck's triggers. Hold **SHIFT** and press **PLAY** or **STOP** for sequencer transport. The panel transport lights continue to follow the selected deck. For example, put steps on deck 1, load Ducker into deck 2's chain, and choose deck 1 as its source. A step can key the effect without restarting the song. Leave **STEP OUT** off for internal triggers. To drive external gear, enable **NOTE / CC** and **STEP OUT**, then set note, velocity and length. Deck cue presses and incoming notes do not become step output.
 - **DRIFTNET** opens network audio settings. Stereo sends decks 1–4 on channels 1–8. Mono uses channels 1–4. Unused track channels are silent. The stereo layout with buses preserves master 33–34, combined effects return 35–36, phones 37–38 and inputs 39–40. The network master is the internal sum even when each physical output carries one deck.

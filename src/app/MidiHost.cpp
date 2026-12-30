@@ -1,6 +1,7 @@
 #include "app/MidiHost.h"
 
 #include "app/EngineHost.h"
+#include "app/LinkAddress.h"
 #include "app/LinkSync.h"
 #include "app/SettingsValues.h"
 #include "base/Log.h"
@@ -55,12 +56,14 @@ bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
 
 MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
                    SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network,
-                   base::os::Event* ccWake)
+                   base::os::Event* ccWake, bool wiredPort)
     : system_(system), engine_(engine), settings_(settings), bus_(bus), network_(network)
 {
     auto& hub = engine_.engine().midi().hub();
     ports_ = std::make_unique<midi::PortManager>(hub, map, ccWake);
     pdjl_ = std::make_unique<pdjl::ProDjLinkListener>(hub, map, &engine_.engine().outputs().headphones().linkCue());
+    if (wiredPort)
+        linkAddress_ = std::make_unique<LinkAddress>(map);
     audio_ = std::make_unique<AudioBeatSync>(engine_.engine(), map);
 }
 
@@ -400,7 +403,10 @@ void MidiHost::apply(const Config& c)
                 attachSlot(s);
         }
     // Preview does not change the tempo source. Keep the listener alive for either function.
+    if (linkAddress_)
+        linkAddress_->want(c.pdjl || c.linkCue);
     pdjl_->setLinkCue(c.linkCue, c.linkSend);
+    pdjl_->setFollowing(c.pdjl);
     pdjl_->setMaster(static_cast<pdjl::MasterChoice>(std::clamp(c.pdjlMaster, 0, 4)));
     pdjl_->setMode(static_cast<mrt::BeatGrid::Mode>(std::clamp(c.pdjlMode, 0, 2)));
     if ((c.pdjl || c.linkCue) && ! pdjl_->running() &&

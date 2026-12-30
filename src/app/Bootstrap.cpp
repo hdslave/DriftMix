@@ -640,7 +640,7 @@ int run(hal::PlatformSettings settings)
     std::unique_ptr<MidiHost> midi;
     if (get(settings, "midi", "1") != "0")
         midi = std::make_unique<MidiHost>(platform.midi(), *engine, map, utility, &bus, platform.network(),
-                                           platform.inputWake());
+                                           platform.inputWake(), unit);
     if (midi)
         samples.setLinkAudition(midi->proDjLink().auditionTarget());
     // The MIDI controllers (ports whose ROLE is CONTROLLER drive the logical controls).
