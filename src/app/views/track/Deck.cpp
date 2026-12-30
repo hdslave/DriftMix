@@ -75,6 +75,12 @@ struct DeckPart : std::enable_shared_from_this<DeckPart>
                 out.track = track + 1;
                 out.sample = channel.type == model::TrackType::Sample;
                 out.plugin = channel.type == model::TrackType::Plugin;
+                if (out.plugin && sh.ctx.engine)
+                {
+                    out.sync = (sh.ctx.engine->engine().pluginSync() & (1u << track)) != 0;
+                    if (out.sync)
+                        out.syncDeck = sh.ctx.engine->shownFeed().pluginLeader + 1;
+                }
                 out.name = channel.name;
                 if (out.name.empty() && out.plugin)
                     out.name = channel.plugin.name.empty() ? channel.plugin.id : channel.plugin.name;
@@ -281,6 +287,17 @@ void registerDeck(UiRouter& r, Shared& sh)
     r.addCommand(screens::kDeckDrag, part->with([part](DeckHost& d, int scene, int track, const Command& c) {
         d.drag(scene, track, part->status().sampleRate * c.a / screens::kDeckDragSpan);
     }));
+    r.addCommand(screens::kPluginSyncKey, [part](const Command& c) {
+        auto* host = part->sh.ctx.engine;
+        const auto* channel = part->fill();
+        if (! host || ! channel->plugin)
+            return false;
+        auto& engine = host->engine();
+        const auto bit = 1u << (channel->track - 1);
+        const auto mask = engine.pluginSync();
+        engine.setPluginSync(static_cast<std::uint16_t>(c.a ? mask | bit : mask & ~bit));
+        return true;
+    });
     r.addCommand(screens::kDeckSyncKey, part->with([](DeckHost& d, int scene, int track, const Command& c) {
         d.setSync(scene, track, c.a != 0);
     }));

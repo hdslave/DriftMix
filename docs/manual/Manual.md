@@ -656,9 +656,13 @@ A channel does not have to be a deck. It can play a sample or a plug-in instrume
 1. Hold **TRACK** and tap a pad to select the channel. Pause its deck.
 2. Tap **SOURCE** on HOME and choose **SAMPLE** or **PLUGIN**.
 3. Tap **LOAD** for a sample or **PICK** for a plug-in.
-4. Tap **EDIT SAMPLE** or **EDIT PLUGIN** in the wave area for its sound, and **SEQ** for its steps.
+4. Tap **EDIT SAMPLE** or **EDIT PLUGIN** for its sound. Tap **MIDI SEQ** on the bottom panel for its steps.
 
-**DECK** brings the player back with the song it had. Changing the source clears the channel's recorded knob movements. Undo brings them back.
+With **INTERNAL** selected, play a song with its **SYNC** off. Tap **SYNC** beside **FX** on each plug-in strip you want to join. **SYNC ARMED** waits for a beat grid. **SYNC DECK 2** means the pattern follows deck 2 at its playing speed. Use **MIDI SEQ** or the plug-in's own pattern mode.
+
+A synced song runs the whole sequencer as usual. Opening a set clears the plug-in switches.
+
+**DECK** recalls the song. A source change clears the channel's knob movements. Undo restores them.
 
 Plug-ins are shared by every program on the stick, in the folder `Plugins`. DriftMix has none of its own.
 

@@ -3573,6 +3573,10 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(rig.track(0, 0).type == model::TrackType::Sample);
     CHECK(drew("SMPL 1"));
     CHECK(drew("EDIT SAMPLE"));
+    tap(265, 505); // sample strips retain their own SEQ shortcut
+    REQUIRE(shell.current().id == "track.sequence");
+    REQUIRE(shell.open("home"));
+    draw();
     tap(194, 257);
     REQUIRE(shell.current().id == "track.menu");
     REQUIRE(shell.open("home"));
@@ -3582,8 +3586,39 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(rig.track(0, 0).type == model::TrackType::Plugin);
     CHECK(drew("PLUG 1"));
     CHECK(drew("EDIT PLUGIN"));
-    tap(265, 505); // SEQ replaces SYNC on an instrument
+    CHECK_FALSE(shell.command({gui::screens::kDeckSyncKey, 1}));
+    CHECK_FALSE(drew("SEQ"));
+    CHECK(drew("MIDI SEQ"));
+    tap(265, 505); // plug-in SYNC beside FX
+    REQUIRE(shell.current().id == "home");
+    CHECK(rig.engine.engine().pluginSync() == 1);
+    CHECK(drew("ARMED"));
+    CHECK_FALSE(rig.track(0, 0).deck.sync);
+    REQUIRE(shell.open("waves.four"));
+    draw();
+    tap(1090, 195);
+    CHECK(rig.engine.engine().pluginSync() == 0);
+    REQUIRE(shell.open("waves.two"));
+    draw();
+    tap(1090, 195);
+    CHECK(rig.engine.engine().pluginSync() == 1);
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(194, 285); // the whole waveform area opens EDIT PLUGIN
+    REQUIRE(shell.current().id == "track.menu");
+    CHECK(rig.engine.engine().pluginSync() == 1);
+    REQUIRE(shell.open("home"));
+    draw();
+    tapRow(245, 380); // bottom MIDI SEQ edits the selected plug-in
     REQUIRE(shell.current().id == "track.sequence");
+    CHECK(shell.state().selectedTrack == 1);
+    CHECK(rig.engine.engine().pluginSync() == 1);
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(265, 505);
+    REQUIRE(shell.current().id == "home");
+    CHECK(rig.engine.engine().pluginSync() == 0);
+    CHECK_FALSE(drew("ARMED"));
     REQUIRE(shell.open("home"));
     draw();
     shell.values().set("track.type", scope, 5);

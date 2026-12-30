@@ -75,6 +75,16 @@ public:
     void command(const TransportCmd&) noexcept;            // from the bridge drain
     void setTempo(double bpm) noexcept;                    // = SetTempo (ParamChange transport.tempo)
     void setNudge(int direction, float amount) noexcept;   // SYN-005: tempo × (1 + direction · amount) while ≠ 0
+    // A free song temporarily drives the internal sequencer. Leave the project and external clocks intact.
+    void setDeckTempo(double bpm) noexcept
+    {
+        if (deckBpm_ != bpm)
+        {
+            rebase();
+            deckBpm_ = bpm;
+            updateRate();
+        }
+    }
     void setCorrection(CorrectionFn fn, void* user) noexcept
     {
         correction_ = fn;
@@ -92,12 +102,19 @@ public:
     double bpm() const noexcept { return bpm_; }            // the stored tempo (the display)
     double effectiveBpm() const noexcept
     {
+        if (deckBpm_ > 0.0)
+            return deckBpm_;
         return (syncBpm_ > 0.0 ? syncBpm_ : bpm_) * (1.0 + nudgeDir_ * static_cast<double>(nudgeAmount_));
     }
     // The tempo a bar lasts at: while a clock is followed, its tempo (the hook's or startAt's) without the steer
     // that holds its phase (the steered one until it names one); else the stored tempo. No nudge (it moves the
     // phase). What a take of bars is sized at.
-    double barBpm() const noexcept { return syncBpm_ > 0.0 ? (syncTempo_ > 0.0 ? syncTempo_ : syncBpm_) : bpm_; }
+    double barBpm() const noexcept
+    {
+        if (deckBpm_ > 0.0)
+            return deckBpm_;
+        return syncBpm_ > 0.0 ? (syncTempo_ > 0.0 ? syncTempo_ : syncBpm_) : bpm_;
+    }
     double barBpmAt(double bpm) const noexcept; // barBpm() once SetTempo(bpm) is in (a followed clock's wins)
     double ppqPerFrame() const noexcept { return ppf_; }    // effective, quarters per frame
     double sampleRate() const noexcept { return sampleRate_; }
@@ -125,6 +142,7 @@ private:
 
     double sampleRate_ = base::kEngineRate;
     double bpm_ = 120.0;
+    double deckBpm_ = 0.0;
     double syncBpm_ = 0.0; // the correction hook's tempo, 0 = the stored tempo
     double syncTempo_ = 0.0; // the followed tempo without the steer (the hook's `tempo`, startAt's), 0 = none yet
     int nudgeDir_ = 0;
