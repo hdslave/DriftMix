@@ -4769,6 +4769,32 @@ TEST_CASE("DriftMix FILES auditions only a manual file action", "[driftmix][musi
     shell.home();
 }
 
+TEST_CASE("DriftMix keeps the browser still during a wandering tap or sideways swipe", "[driftmix][music]")
+{
+    gui::BrowseScroll motion;
+    int first = 8, selected = -1;
+    auto touch = [&](std::int16_t kind, std::int16_t x, std::int16_t y, double now) {
+        hal::ControlEvent e {hal::ControlEvent::Kind::Touch, hal::Control::Screen, kind, 0, 0, x, y};
+        REQUIRE(motion.handle(e, now, false, 40, first, [&](int row, bool) { selected = row; }));
+        CHECK_FALSE(motion.moving());
+        CHECK(motion.offset() == 0);
+        CHECK(first == 8);
+    };
+    using namespace gui::touch;
+    touch(kDown, 330, 250, 0);
+    touch(kDrag, 354, 231, 16);
+    touch(kDrag, 315, 269, 32);
+    CHECK(selected == -1);
+    touch(kUp, 315, 269, 48);
+    CHECK(selected == 10);
+
+    selected = -1;
+    touch(kDown, 330, 250, 100);
+    touch(kDrag, 355, 240, 116);
+    touch(kUp, 330, 250, 132);
+    CHECK(selected == -1);
+}
+
 TEST_CASE("DriftMix touch scrolling follows the drag and catches a flick without selecting", "[driftmix][music]")
 {
     gui::BrowseScroll motion;
@@ -4777,7 +4803,7 @@ TEST_CASE("DriftMix touch scrolling follows the drag and catches a flick without
         hal::ControlEvent e {hal::ControlEvent::Kind::Touch, hal::Control::Screen, kind};
         e.x = 330;
         e.y = y;
-        REQUIRE(motion.handle(e, now, reduced, 40, first, [&](int i) { selected = i; }));
+        REQUIRE(motion.handle(e, now, reduced, 40, first, [&](int i, bool) { selected = i; }));
     };
     using namespace gui::touch;
     touch(kDown, 300, 10);
@@ -4792,9 +4818,15 @@ TEST_CASE("DriftMix touch scrolling follows the drag and catches a flick without
     motion.frame(165, first);
     CHECK(first >= 2);
     touch(kDown, 300, 170);
-    touch(kUp, 300, 180);
+    const int caught = first;
+    const float offset = motion.offset();
+    touch(kDrag, 288, 186); // A tap to stop a flick must not start another one.
+    CHECK(first == caught);
+    CHECK(motion.offset() == offset);
+    touch(kUp, 288, 202);
     CHECK(selected == -1);
     motion.frame(800, first);
+    CHECK(first == caught + (offset >= gui::ListTable::kRowH / 2 ? 1 : 0));
     CHECK_FALSE(motion.moving());
     CHECK(motion.offset() == 0);
     touch(kDown, 200, 840);

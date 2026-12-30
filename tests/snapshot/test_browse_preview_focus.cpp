@@ -32,10 +32,17 @@ struct BrowseRig
     std::vector<gui::TreeRowModel> rows;
     std::vector<gui::screens::BrowseRowInfo> info;
     int loads = 0, order = -1, loadedRow = -1;
+    int browseReads = 0;
     std::function<void(const gui::UiCommand&)> onCommand;
     std::vector<int> previews; // explicit starts only
     int pauses = 0;
     std::vector<int> toggles;  // the rows of every "browse.toggle" sent
+
+    void touch(std::int16_t phase, std::int16_t x, std::int16_t y)
+    {
+        now += 16;
+        shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0, x, y}, now);
+    }
 
     void tapBackButton()
     {
@@ -74,7 +81,12 @@ struct BrowseRig
                 toggles.push_back(c.a);
             return true;
         };
-        cfg.views = [this](std::string_view n) -> const void* { return n == "browse" ? &view : nullptr; };
+        cfg.views = [this](std::string_view n) -> const void* {
+            if (n != "browse")
+                return nullptr;
+            ++browseReads;
+            return &view;
+        };
         shell = std::make_unique<gui::Shell>(std::move(cfg));
         snapshot::homeTracks(shell->state());
     }
@@ -320,6 +332,90 @@ TEST_CASE("browse: a take opened from a plug-in's file choice, BACK returns to t
     r.settle();
     CHECK(r.shell->current().id == "track.plugin");
     CHECK(r.shell->state().selectedTrack == 2);
+}
+
+TEST_CASE("browse: a short tap keeps the song under the finger for a second tap", "[browse][file-workflows]")
+{
+    int focus = -1;
+    BrowseRig r;
+    r.view.deck = true;
+    r.list({"1", "2", "3", "4", "5", "6", "7", "8"}, 1);
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+    r.onCommand = [&](const gui::UiCommand& c) {
+        if (c.id == "browse.focus")
+            focus = c.a;
+    };
+    using namespace gui::touch;
+    SECTION("diagonal movement and a lift just across a divider still select the pressed song")
+    {
+        r.touch(kDown, 330, 240);
+        r.touch(kDrag, 350, 225);
+        CHECK(focus == -1);
+        r.touch(kUp, 350, 225);
+        CHECK(focus == 2);
+        CHECK(r.loads == 0);
+        r.settle();
+        r.touch(kDown, 330, 232);
+        r.touch(kUp, 330, 226); // A lift over the divider cannot load either song.
+        CHECK(focus == 2);
+        CHECK(r.loads == 0);
+        r.touch(kDown, 330, 250);
+        r.touch(kUp, 344, 262);
+        CHECK(r.loadedRow == 2);
+    }
+    SECTION("tapping the bottom song twice does not scroll the next song into its place")
+    {
+        r.touch(kDown, 330, 395);
+        r.touch(kUp, 330, 395);
+        CHECK(focus == 5);
+        CHECK(r.loads == 0);
+        r.settle();
+        r.touch(kDown, 330, 395);
+        r.touch(kUp, 330, 395);
+        CHECK(r.loadedRow == 5);
+    }
+    CHECK(r.loads == 1);
+    CHECK(r.previews.empty());
+    CHECK(r.toggles.empty());
+}
+
+TEST_CASE("browse: stopping a flick before its last frame never picks a song", "[browse][file-workflows]")
+{
+    int stops = 0, selections = 0;
+    BrowseRig r;
+    r.view.deck = true;
+    r.view.previewing = true;
+    r.list({"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}, 1);
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+    r.onCommand = [&](const gui::UiCommand& c) {
+        if (c.id == "browse.preview" && c.a < 0)
+            ++stops;
+        if (c.id == "browse.focus")
+            ++selections;
+    };
+    using namespace gui::touch;
+    r.touch(kDown, 330, 300);
+    r.browseReads = 0;
+    r.touch(kDrag, 330, 289);
+    CHECK(stops == 0);
+    r.touch(kDrag, 330, 280);
+    r.touch(kDrag, 330, 260);
+    CHECK(stops == 1);
+    CHECK(r.browseReads == 3);
+    r.touch(kUp, 330, 260);
+
+    // Input can win the race with the next draw even after the animation's clock runs out.
+    r.now += 400;
+    r.touch(kDown, 330, 250);
+    r.touch(kUp, 330, 250);
+    CHECK(selections == 0);
+    CHECK(r.loads == 0);
+    r.settle();
+    r.touch(kDown, 330, 250);
+    r.touch(kUp, 330, 250);
+    CHECK(selections == 1);
 }
 
 TEST_CASE("Browse touch scrolling stays silent and SORT includes key", "[file-workflows]")
