@@ -33,10 +33,11 @@ Bug reports, ideas and pull requests for DriftMix are welcome. Open an issue in 
 DriftMix ships on its own. Its ZIP adds one program to a stick that has a start menu. It never brings a start menu, a
 plug-in, firmware, or a folder that can hold a user's files, and `tools/driftmix-app.py` refuses anything else.
 
-1. Set the version in `CMakeLists.txt`. Build the [manual](docs/manual/README.md) again, because its cover shows the
-   version. Compare the README's [steps](README.md#run-on-the-sp-16), the manual and `install_text` in
-   `tools/driftmix-app.py` with each other.
-2. Run the **DriftMix** workflow by hand on the branch. It runs every host test and makes the release files. Check that
+1. Set the version in `CMakeLists.txt`. Build the [manual](docs/manual/README.md) again, because its cover and its first
+   steps show the version, with `-alpha` or `-experimental` if the release has it. Compare the README's
+   [steps](README.md#run-on-the-sp-16), the manual and `install_text` in `tools/driftmix-app.py` with each other.
+2. Run the **DriftMix** workflow by hand on the branch. It runs every host test and makes the release files. For an
+   alpha, choose the suffix `-alpha` there, so that the files you test have the release's name. Check that
    `gh run view RUN_ID --json headSha,event,conclusion` shows the commit you want and a success.
 3. Take **release-files** from that run and check it against its `.sha256`. Put the ZIP in `updates` on two disposable
    sticks, one without DriftMix and one with an earlier version, and start both on a real SP-16. Check that the stick
