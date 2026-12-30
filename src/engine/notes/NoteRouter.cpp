@@ -176,8 +176,9 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
 
 bool NoteRouter::pushLive(const LiveNote& t) noexcept
 {
-    // Pads 5-16 have no channel. They play in SCALE, where every pad is the selected one's; a lift always counts.
-    if (t.pad >= base::kDecks && t.velocity > 0 && ! t.pressure && pads_.mode != PadMode::Scale)
+    // Pads 5-16 have no channel. They play in SLICE and SCALE, where every pad is the selected one's; a lift always counts.
+    if (t.pad >= base::kDecks && t.velocity > 0 && ! t.pressure && pads_.mode != PadMode::Slice &&
+        pads_.mode != PadMode::Scale)
         return true; // also gates the audio thread's direct pad path
     if (numEvents_ >= kMaxLiveEvents)
         return false; // not dropped: the engine keeps it queued for the next block

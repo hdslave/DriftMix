@@ -1142,17 +1142,51 @@ TEST_CASE("deck: SLICE and SCALE pads reach the selected DECK track through the 
         }
         router.setShift(false);
         CHECK(a.deck->state().playing);
-        // Anywhere else pads 5-16 have no channel.
-        for (const auto mode : {engine::notes::PadMode::Play, engine::notes::PadMode::Slice})
-        {
-            router.setPadMode(mode);
-            rig.pad(8, 100);
-            rig.pad(8, 0);
+        // In PLAY pads 5-16 have no channel.
+        router.setPadMode(engine::notes::PadMode::Play);
+        rig.pad(8, 100);
+        rig.pad(8, 0);
+        rig.run(4);
+        CHECK(a.deck->state().key == -15);
+        CHECK(a.deck->state().playing);
+        CHECK_FALSE(a.deck->nextMark(mark));
+
+        // In SLICE each of the sixteen is a hot cue of its own: set where the song is, played from, and cleared.
+        router.setPadMode(engine::notes::PadMode::Slice);
+        a.deck->setPlaying(false);
+        rig.run(20);
+        const auto press = [&](int pad) {
+            rig.pad(pad, 100);
+            rig.pad(pad, 0);
             rig.run(4);
-            CHECK(a.deck->state().key == -15);
-            CHECK(a.deck->state().playing);
+        };
+        for (int pad = 0; pad < base::kPads; ++pad)
+        {
+            CAPTURE(pad);
+            a.deck->seek(20000 + 1000 * pad);
+            rig.run(20);
+            press(pad);
+            REQUIRE(a.deck->nextMark(mark));
+            CHECK(mark.hotCue == pad);
+            CHECK(mark.frame == 20000 + 1000 * pad);
             CHECK_FALSE(a.deck->nextMark(mark));
         }
+        a.deck->seek(400000);
+        rig.run(20);
+        press(15);
+        CHECK(a.deck->state().playing);
+        CHECK(a.deck->state().position < 100000); // back at the sixteenth, 35000
+        CHECK_FALSE(a.deck->nextMark(mark));
+        router.setShift(true);
+        for (int pad = 0; pad < base::kPads; ++pad)
+        {
+            CAPTURE(pad);
+            press(pad);
+            REQUIRE(a.deck->nextMark(mark));
+            CHECK(mark.hotCue == pad);
+            CHECK(mark.frame == DeckSource::kNoCue);
+        }
+        CHECK(a.deck->state().playing);
     }
 }
 

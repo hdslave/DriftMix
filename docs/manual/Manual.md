@@ -168,7 +168,7 @@ While the deck plays, **CUE** stops it and returns to the cue point.
 
 Tap **HOT CUES** in the player. The loop keys change into sixteen slots. Tap an empty slot to store the position and a filled one to jump there. Hold **SHIFT** and tap a slot to clear it. **LOOPS** brings the loop keys back.
 
-In **SLICE** pad mode, pads 1 to 4 store and recall hot cues 1 to 4 of the selected deck.
+In **SLICE** pad mode, the sixteen pads store and recall the sixteen hot cues of the selected deck.
 
 > Cues land on the nearest beat while **QUANTIZE** is on. Turn it off to place one freely.
 
@@ -243,13 +243,13 @@ The wave key on HOME shows decks under one centre line. Beats that line up on th
 
 ## The pads {pads}
 
-Pads 1 to 4 belong to decks 1 to 4. In **SCALE** all sixteen pads play the selected deck. In the other modes pads 5 to 16 stay dark. Choose the mode with the keys beside them.
+Pads 1 to 4 belong to decks 1 to 4. In **SLICE** and **SCALE** all sixteen pads play the selected deck. In the other modes pads 5 to 16 stay dark. Choose the mode with the keys beside them.
 
 | Mode | Pads | With SHIFT |
 | **PLAY** | Play or pause the deck | Pause the deck |
 | **TRACK** | Select the deck, and nothing else | The same |
 | **MUTE** | Mute or unmute the deck | Mute the other three. Again to unmute all |
-| **SLICE** | Store or recall hot cues 1 to 4 | Clear the cue |
+| **SLICE** | Store or recall hot cues 1 to 16 | Clear the cue |
 | **SCALE** | Key 0 to +15, one semitone a pad. Pad 1 is the song's own key | Key 0 to −15 |
 
 Hold **MUTE** and tap pads for a quick mute. The earlier mode returns when you let go. Hold **TRACK** and tap a pad to select a deck from any mode.

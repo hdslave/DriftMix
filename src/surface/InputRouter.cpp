@@ -238,7 +238,7 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
     updateSilence(); // PATTERN went down / up, a popup opened that takes the pads
 }
 
-// A pad above 4 has no channel: a press counts in SCALE alone, and never for a screen that takes the pads as channels.
+// A pad above 4 has no channel: a press counts in SLICE and SCALE, and never for a screen that takes the pads as channels.
 // What follows a press goes the same way as it did, whatever the mode is by then.
 bool InputRouter::padReaches(const hal::ControlEvent& e) noexcept
 {
@@ -246,7 +246,7 @@ bool InputRouter::padReaches(const hal::ControlEvent& e) noexcept
     if (base::deckIndex(pad))
         return true;
     const auto bit = static_cast<std::uint16_t>(1u << pad);
-    auto& down = scalePads_[e.source];
+    auto& down = upperPads_[e.source];
     if (e.kind == Kind::Press)
     {
         const bool plays = pads_.live(pad) && ! (shell_.captures() & kCapturePads);

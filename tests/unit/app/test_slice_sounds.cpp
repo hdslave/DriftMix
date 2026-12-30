@@ -425,7 +425,7 @@ TEST_CASE("app: SLICE mode lights the pads in the track's colour, a slice with i
     r.press(hal::Control::PadModeSlice);
     const auto one = pads();
     for (int t = 0; t < base::kPads; ++t)
-        CHECK(one[static_cast<std::size_t>(t)] == (base::deckIndex(t) ? colour(9) : hal::Rgb {}));
+        CHECK(one[static_cast<std::size_t>(t)] == colour(9));
 
     REQUIRE(r.cmd("slice.setCount", 0, 32));
     REQUIRE(r.cmd("slice.setColour", 0, 18, 3));

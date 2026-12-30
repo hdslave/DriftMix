@@ -191,7 +191,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         const bool solo = view == View::Solo, armed = view == View::Armed; // warn: SOLO, MUTES ARMED
         const std::string_view label = solo                  ? "SOLO"
                                        : armed               ? "MUTES ARMED"
-                                       : view == View::HotCues ? "HOT CUES 1-4"
+                                       : view == View::HotCues ? "HOT CUES 1-16"
                                        : view == View::PitchUp ? "KEY  0 TO +15"
                                        : view == View::PitchDown ? "KEY  0 TO -15"
                                        : view == View::Latch ? "MUTE LATCH"

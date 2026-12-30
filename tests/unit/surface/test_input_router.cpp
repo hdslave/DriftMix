@@ -3245,6 +3245,54 @@ TEST_CASE("DriftMix inactive pads cannot select, trigger or light", "[driftmix]"
     CHECK(r.shell.selected == 3);
 }
 
+TEST_CASE("DriftMix SLICE plays the selected channel from all sixteen pads", "[driftmix][slice]")
+{
+    Rig r;
+    r.shell.selected = 2;
+    r.router.frame(r.now);
+    surface::LampFrame lamps;
+    surface::LampFeed feed;
+    const auto lit = [&](Control pad) {
+        r.router.lamps(lamps, feed, r.now);
+        return lamps[pad].mode != surface::LampMode::Off;
+    };
+    r.tap(Control::PadModeSlice);
+    REQUIRE(r.router.pads().mode() == PadMode::Slice);
+    std::vector<int> slices;
+    for (int t = 1; t <= base::kPads; ++t)
+    {
+        CAPTURE(t);
+        CHECK_FALSE(lit(hal::pad(t))); // nothing on it: dark
+        feed.sliceColours[static_cast<std::size_t>(t - 1)] = 7;
+        CHECK(lit(hal::pad(t)));
+        r.tap(hal::pad(t));
+        CHECK(r.playedTracks() == std::vector<int> {2});
+        slices.push_back(t - 1);
+        CHECK(r.shell.slices == slices);
+    }
+    CHECK(r.shell.selected == 2);
+
+    // MUTE or TRACK held, and SLICE off again: the pads are channels, and only four of those exist.
+    for (const auto key : {Control::PadModeMute, Control::PadModeTrack})
+    {
+        CAPTURE(static_cast<int>(key));
+        r.silent(true);
+        REQUIRE(r.router.pads().mode() == PadMode::Slice);
+        r.press(key);
+        r.tap(Control::Pad9);
+        CHECK_FALSE(lit(Control::Pad9));
+        r.release(key);
+        CHECK(r.playedTracks().empty());
+    }
+    r.tap(Control::PadModeSlice);
+    REQUIRE(r.router.pads().mode() != PadMode::Slice);
+    r.tap(Control::Pad9);
+    CHECK_FALSE(lit(Control::Pad9));
+    CHECK(r.playedTracks().empty());
+    CHECK(r.shell.slices == slices);
+    CHECK(r.shell.selected == 2);
+}
+
 TEST_CASE("DriftMix SCALE plays the selected channel from all sixteen pads", "[driftmix]")
 {
     Rig r;

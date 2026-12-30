@@ -156,7 +156,7 @@ private:
     StepKeys steps_;
     EncoderAccel accel_;
     SurfaceOptions options_ {};
-    std::array<std::uint16_t, 256> scalePads_ {}; // pads 5-16 pressed in SCALE, until release
+    std::array<std::uint16_t, 256> upperPads_ {}; // pads 5-16 pressed in SLICE or SCALE, until release
     std::array<std::uint16_t, 256> capturedPads_ {}; // presses owned by the foreground editor until release
     std::array<std::uint16_t, 256> shellStepKeys_ {}; // step releases follow the shell's presses from the same source
     std::bitset<256> shiftDown_; // physical presses by source, independent of the effective modifier

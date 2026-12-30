@@ -882,9 +882,10 @@ struct PadLights final : hal::Panel
 };
 } // namespace
 
-// HOT CUE PAD COLOR (UTILITY › PADS & STRIP). PER CUE, the default: the four pads differ at every brightness and have the
-// colours the screen shows. DECK COLOR: every set cue in the deck's colour. An empty cue's pad stays dark in both.
-TEST_CASE("app: hot cue pads light in four different colours, or all in the deck's", "[app][deck][driftmix][colour]")
+// HOT CUE PAD COLOR (UTILITY › PADS & STRIP). PER CUE, the default: all sixteen pads have the colours the screen shows,
+// and the first four, the ones used most, differ well at every brightness. DECK COLOR: every set cue in the deck's
+// colour. An empty cue's pad stays dark in both.
+TEST_CASE("app: hot cue pads light in sixteen different colours, or all in the deck's", "[app][deck][driftmix][colour]")
 {
     using C = hal::Control;
     using K = hal::ControlEvent::Kind;
@@ -903,7 +904,10 @@ TEST_CASE("app: hot cue pads light in four different colours, or all in the deck
         rig.bus.replaceProject(std::move(p));
         rig.run(4);
     };
-    cues({{0, 1000, {}}, {1, 2000, {}}, {2, 3000, {}}, {3, 4000, {}}});
+    std::vector<model::DeckCue> all;
+    for (int i = 0; i < base::kPads; ++i)
+        all.push_back({i, 1000 * (i + 1), {}});
+    cues(all);
     app::SettingsValues settings;
     app::AppContext context;
     context.settings = &settings;
@@ -917,8 +921,8 @@ TEST_CASE("app: hot cue pads light in four different colours, or all in the deck
     host->control({K::Release, C::PadModeSlice, 0}, ++now);
     const auto pads = [&] {
         host->surface().frame(now += 1000, nullptr); // the settings are read every 250 ms
-        std::array<PadLights::Light, base::kDecks> out;
-        for (int i = 0; i < base::kDecks; ++i)
+        std::array<PadLights::Light, base::kPads> out;
+        for (int i = 0; i < base::kPads; ++i)
             out[static_cast<std::size_t>(i)] = lights.lit[hal::pad(i + 1)];
         return out;
     };
@@ -929,8 +933,13 @@ TEST_CASE("app: hot cue pads light in four different colours, or all in the deck
         return hal::Rgb {static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
     };
     const auto cued = pads();
-    for (int i = 0; i < base::kDecks; ++i)
+    for (int i = 0; i < base::kPads; ++i)
+    {
+        CHECK(cued[static_cast<std::size_t>(i)].level > 0);
         CHECK(cued[static_cast<std::size_t>(i)].rgb == rgbOf(surface::ledColour(DeckView::colourOf(i) - 1).dim));
+        for (int other = 0; other < i; ++other)
+            CHECK_FALSE(cued[static_cast<std::size_t>(i)].rgb == cued[static_cast<std::size_t>(other)].rgb);
+    }
 
     for (const auto palette : {surface::PadPalette::Stock, surface::PadPalette::Soft})
         for (int brightness = 0; brightness < 4; ++brightness)
@@ -938,8 +947,8 @@ TEST_CASE("app: hot cue pads light in four different colours, or all in the deck
             values.set("lamps.padPalette", 0, static_cast<float>(palette));
             values.set("lamps.brightness", 0, static_cast<float>(brightness));
             const auto now4 = pads();
-            for (std::size_t a = 0; a < now4.size(); ++a)
-                for (std::size_t b = a + 1; b < now4.size(); ++b)
+            for (std::size_t a = 0; a < base::kDecks; ++a)
+                for (std::size_t b = a + 1; b < base::kDecks; ++b)
                 {
                     CAPTURE(static_cast<int>(palette), brightness, a, b);
                     const auto x = now4[a].steps(), y = now4[b].steps();
@@ -970,10 +979,8 @@ TEST_CASE("app: hot cue pads light in four different colours, or all in the deck
     {
         values.set("lamps.hotCuePadColour", 0, setting);
         const auto one = pads();
-        CHECK(one[0].level == 0);
-        CHECK(one[1].level > 0);
-        CHECK(one[2].level == 0);
-        CHECK(one[3].level == 0);
+        for (std::size_t i = 0; i < one.size(); ++i)
+            CHECK((one[i].level > 0) == (i == 1));
     }
 
     // The screen's sixteen cues all differ.
@@ -1780,6 +1787,14 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
     tap(C::Pad3);
     up(C::Shift);
     CHECK(rig.track(0, 1).deck.hotCues.empty());
+    tap(C::Pad16);
+    REQUIRE(rig.track(0, 1).deck.hotCues.size() == 1);
+    CHECK(rig.track(0, 1).deck.hotCues.front().pad == 15);
+    down(C::Shift);
+    tap(C::Pad16);
+    up(C::Shift);
+    CHECK(rig.track(0, 1).deck.hotCues.empty());
+    CHECK(rig.status(1).playing);
 
     tap(C::PadModeScale);
     tap(C::Pad4);

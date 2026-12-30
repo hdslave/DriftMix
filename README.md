@@ -177,10 +177,10 @@ If the controller input disappears, DriftMix returns to **1 · 2 · 3 · 4**. Re
 | TRACK | Select the channel without triggering or stopping it. | Select the channel. |
 | PLAY | Toggle the matching deck or trigger its instrument or sample. | Pause the deck or stop the note. |
 | MUTE | Toggle mute on that channel. Tap MUTE to stay in this mode or hold MUTE while tapping pads to return to the previous mode on release. | Mute the other mixer channels. Repeat to unmute all four. |
-| SLICE | Store or recall hot cues 1–4 on the selected player. | Clear that cue. |
+| SLICE | All sixteen pads store or recall the selected player's hot cues, 1 to 16. On a sample they play its slices. | Clear that cue. |
 | SCALE | All sixteen pads set the selected player's key, one semitone a pad: pad 1 restores the original pitch, pad 2 is +1 and pad 16 is +15. On an instrument or sample they play its scale. | The same downward, 0 to −15 semitones. |
 
-Pitch changes leave playback tempo alone. Choose another player with the numbered keys in the header. The touchscreen gives access to all sixteen hot cue slots. Pads 5–16 work in SCALE. In the other modes they stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
+Pitch changes leave playback tempo alone. Choose another player with the numbered keys in the header. The touchscreen gives access to the same sixteen hot cue slots. Pads 5–16 work in SLICE and SCALE. In the other modes they stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
 
 ### Stacked waves
 
@@ -219,7 +219,7 @@ In **DJ SETTINGS → PADS & STRIP**, **SHIFT LATCH** defaults to **OFF**. Turn i
 
 The pads light in the stock SP-16's colors (measured on the stock firmware for tristantinus's EMBER16). **PAD PALETTE**, in **DJ SETTINGS → PADS & STRIP**, changes that: **STOCK** is the default, **SOFT** has the paler colors of earlier builds and **AMBER** lights every pad in one color, where the selected pad is the bright one. The screen keeps its theme's colors.
 
-In SLICE mode, hot cues 1–4 light red, gold, blue and purple, the colors they have on the screen. Set **HOT CUE PAD COLOR** to **DECK COLOR** to light them all in the deck's color instead. **SLICE PAD COLOR** does the same for the slices of a channel set to **SAMPLE**, which use the deck's color unless you choose **PER SLICE**.
+In SLICE mode, each stored hot cue lights its pad in the color it has on the screen: 1–4 are red, gold, blue and purple. A pad without a cue stays dark. Set **HOT CUE PAD COLOR** to **DECK COLOR** to light them all in the deck's color instead. **SLICE PAD COLOR** does the same for the slices of a channel set to **SAMPLE**, which use the deck's color unless you choose **PER SLICE**.
 
 **PROJECT** recalls or saves a set. **SAVE AS PACKAGE** collects its audio. **SONG DATA** manages cached analysis. Scene import, export and copy are under **SCENE TOOLS**. The inherited offline sampler renderer is unavailable for DJ sets.
 
