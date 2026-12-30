@@ -4962,9 +4962,10 @@ TEST_CASE("DDJ connection orders the screen, panel and direct hits without movin
         CHECK(rig.engine.engine().lineInput().route == 0);
         open("mixer");
         shell.selectTrack(2);
-        touch(162, 423);
+        touch(162, 506); // first column, track FX row below cue
         CHECK(ui.selectedTrack == 3);
         CHECK(shell.current().id == "mixer.busFx");
+        CHECK(base::effectScope(ui.rackSlot) == base::FxScope::Track);
     }
     SECTION("touch, selector, mixer cue mask and a layout change during a gesture")
     {
