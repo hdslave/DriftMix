@@ -918,6 +918,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.xfadeAuto = xfader_.autoRunning();
     feedAcc_.xfadeEngaged = xfader_.engaged();
     feedAcc_.xfadeProgress = xfader_.autoProgress();
+    feedAcc_.audibleMask = mixer_.audibleMask();
     for (int t = 0; t < base::kDecks; ++t)
         feedAcc_.xfadeGain[static_cast<std::size_t>(t)] = xfader_.gain(t);
     feedAcc_.ownTranspose = router_.ownTranspose();

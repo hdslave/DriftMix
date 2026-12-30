@@ -63,51 +63,59 @@ int discover()
     return result;
 }
 
-struct Output
+// Commit cursors only after a whole report is accepted. On a busy
+// descriptor the next tick uses the newest motion and song, at the same offset.
+struct Progress
 {
-    hal::DdjScreen screen;
     std::size_t grid = 0, cues = 0, wave = 0;
     std::int64_t liveDue = 0;
-    bool beforeWave = true;
+    bool beforeWave = true, lastLive = false;
 
-    void update(const hal::DdjScreen& next)
-    {
-        if (screen.grid != next.grid)
-            grid = cues = wave = 0;
-        if (screen.cues != next.cues)
-            cues = 0;
-        if (screen.wave != next.wave)
-        {
-            wave = 0;
-            beforeWave = true;
-        }
-        screen = next;
-    }
-
-    const hal::DdjReport* next(std::int64_t now)
+    const hal::DdjReport* report(const hal::DdjScreen& screen, std::int64_t now)
     {
         if (! screen.grid)
             return nullptr;
-        if (now >= liveDue)
+        const bool metadata = grid < screen.grid->size() || cues < screen.cues->size();
+        const bool drawing = wave < screen.wave->size();
+        const bool startWave = ! metadata && drawing && beforeWave;
+        // With four decks on a slow link, live data can be overdue on every
+        // turn. Reserve at least every other turn for the static drawing.
+        if (startWave || (now >= liveDue && (! lastLive || (! metadata && ! drawing))))
         {
+            if (startWave)
+                beforeWave = false;
+            lastLive = true;
             liveDue = now + 20'000'000;
             return &screen.live;
         }
+        lastLive = false;
         if (grid < screen.grid->size())
             return &(*screen.grid)[grid++];
         if (cues < screen.cues->size())
             return &(*screen.cues)[cues++];
-        if (wave < screen.wave->size())
-        {
-            if (beforeWave)
-            {
-                beforeWave = false;
-                liveDue = now + 20'000'000;
-                return &screen.live;
-            }
+        if (drawing)
             return &(*screen.wave)[wave++];
-        }
         return nullptr;
+    }
+};
+
+struct Output
+{
+    hal::DdjScreen screen;
+    Progress sent;
+
+    void update(const hal::DdjScreen& next)
+    {
+        if (screen.grid != next.grid)
+            sent = {};
+        if (screen.cues != next.cues)
+            sent.cues = 0;
+        if (screen.wave != next.wave)
+        {
+            sent.wave = 0;
+            sent.beforeWave = true;
+        }
+        screen = next;
     }
 };
 
@@ -162,7 +170,7 @@ private:
         std::array<Output, base::kDecks> out {};
         std::size_t cursor = 0;
         const auto opened = monotonicNs();
-        std::int64_t lastInput = 0;
+        std::int64_t lastInput = 0, blocked = 0;
         while (! quit_.load() && reset == reset_.load() && monotonicNs() < until_.load())
         {
             // Wait for the 64-byte performance-mode input before sending display data.
@@ -206,12 +214,28 @@ private:
             {
                 const auto i = cursor;
                 cursor = (cursor + 1) % out.size();
-                if (const auto* report = out[i].next(now))
+                auto next = out[i].sent;
+                if (const auto* report = next.report(out[i].screen, now))
                 {
                     std::array<std::uint8_t, 65> bytes {}; // hidraw requires the unnumbered report's leading zero
                     std::copy(report->begin(), report->end(), bytes.begin() + 1);
-                    if (reset != reset_.load() || ::write(fd, bytes.data(), bytes.size()) != 65)
+                    if (reset != reset_.load())
                         return;
+                    const auto wrote = ::write(fd, bytes.data(), bytes.size());
+                    if (wrote == 65)
+                    {
+                        out[i].sent = next;
+                        blocked = 0;
+                    }
+                    else if (wrote < 0 && (errno == EAGAIN || errno == EINTR))
+                    {
+                        if (! blocked)
+                            blocked = now;
+                        if (now - blocked >= 50'000'000)
+                            return;
+                    }
+                    else
+                        return; // partial report or device failure, redraw on the next verified session
                     break;
                 }
             }

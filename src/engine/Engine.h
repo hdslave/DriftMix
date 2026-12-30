@@ -228,6 +228,7 @@ struct UiFeed
     // XFADER (freesp16): the fader 0 = A … 1 = B, AUTO running and its progress 0–1, each track's crossfade gain.
     float xfadePos = 0.0f, xfadeProgress = 0.0f;
     bool xfadeAuto = false, xfadeEngaged = false;
+    std::uint16_t audibleMask = 0; // mute and solo gates, including the playing pattern and live locks
     std::array<float, kTracks> xfadeGain {};
     // The selected track's FX inserts as heard (the knobs' live markers and the effect pictures; FxInsertLive).
     fxbank::FxInsertLive fxInserts {};
@@ -488,6 +489,7 @@ public:
     // One field of the feed's clock, for a caller that needs nothing else of it.
     bool uiPlaying() const noexcept { return feed_.loadField<offsetof(UiFeed, playing), bool>(); }
     std::uint64_t uiBlocks() const noexcept { return feed_.loadField<offsetof(UiFeed, blocks), std::uint64_t>(); }
+    std::uint32_t uiPublishes() const noexcept { return feed_.loadField<offsetof(UiFeed, publishes), std::uint32_t>(); }
     // The UI shows this snapshot's peaks: the next ones hold what comes after it (GuiHost, once a UI frame).
     void peaksTaken(const UiFeed& f) noexcept { peaksTaken_.store(f.publishes, std::memory_order_relaxed); }
 

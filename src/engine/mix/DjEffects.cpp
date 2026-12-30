@@ -194,7 +194,11 @@ struct Channel
     }
     void process(float* l, float* r, const fx::ProcessContext& ctx, bool enabled) noexcept
     {
-        trim.apply(l, r, kN);
+        // On a full cut the ramp belongs after the wet signal, including a frozen Roll.
+        if (trim.target == 0)
+            dsp::strip::GainRamp {trim.cur, trim.cur}.apply(l, r, kN);
+        else
+            trim.apply(l, r, kN);
         if (settle)
             eq.process(l, r, ctx);
         if (mode == Color::Off)
@@ -464,15 +468,32 @@ DjEffects* DjEffects::beginBlock(double bpm, int scene, bool internal) noexcept
     s.ctx.bpm = tempo;
     s.pending = false;
     s.mask = s.tails = 0;
+    bool mutedTarget = false;
     for (std::size_t t = 0; t < s.channels.size(); ++t)
     {
         auto& ch = s.channels[t];
+        // Retire the old capture before workers start, even if pickup
+        // immediately follows the ramp. Never change the shared target mid-block.
+        if (ch.trim.cur == 0)
+        {
+            if (s.beat.target == static_cast<int>(t))
+                s.beat.target = -1;
+            if (c.strip[t].trim == -1)
+            {
+                s.mask |= 1u << t;
+                mutedTarget |= c.target == static_cast<int>(t);
+                continue;
+            }
+        }
         if (ch.update(c.strip[t], c.color, tempo, s.pending))
             s.mask |= 1u << t;
         if (ch.mode != Color::Off || ch.settle || ch.trim.cur != ch.trim.target)
             s.tails |= 1u << t;
     }
-    s.beat.update(c, tempo);
+    if (mutedTarget)
+        s.beat.target = -1;
+    else
+        s.beat.update(c, tempo);
     if (s.beat.target >= 0 && (! c.on || c.depth == 0))
         s.pending = true;
     if (base::deckIndex(s.beat.target))
@@ -491,7 +512,7 @@ bool DjEffects::fourStripsEngaged() const noexcept
     if (! c.on || c.depth <= 0 || ! base::deckIndex(c.target) || c.color == Color::Off)
         return false;
     for (const auto& strip : c.strip)
-        if (strip.color == 0 || strip.low == 0 || strip.mid == 0 || strip.hi == 0)
+        if (strip.trim == -1 || strip.color == 0 || strip.low == 0 || strip.mid == 0 || strip.hi == 0)
             return false;
     return true;
 }
@@ -519,13 +540,31 @@ void DjEffects::process(int target, float* l, float* r) noexcept
     const auto& c = s.applied;
     if (target == kMaster ? target != s.beat.target : (s.mask & (1u << target)) == 0)
         return;
-    kernels::clearNonFinite(l, r);
-    if (target != kMaster)
+    if (target == kMaster)
     {
-        const auto t = static_cast<std::size_t>(target);
-        s.channels[t].process(l, r, s.ctx, c.color != Color::Off && c.strip[t].color != 0);
+        kernels::clearNonFinite(l, r);
+        s.beat.process(l, r, s.ctx, c);
+        return;
     }
+    const auto t = static_cast<std::size_t>(target);
+    auto& ch = s.channels[t];
+    if (ch.trim.cur == 0 && ch.trim.target == 0)
+    {
+        std::fill_n(l, kN, 0.0f);
+        std::fill_n(r, kN, 0.0f);
+        return;
+    }
+    kernels::clearNonFinite(l, r);
+    ch.process(l, r, s.ctx, c.color != Color::Off && c.strip[t].color != 0);
     if (s.beat.target == target)
         s.beat.process(l, r, s.ctx, c);
+    if (ch.trim.target == 0)
+    {
+        dsp::strip::GainRamp {1, 0}.apply(l, r, kN);
+        ch.trim.snap(0);
+        ch.sweep.reset();
+        ch.blend = {};
+        ch.eq.reset();
+    }
 }
 } // namespace engine::mix
