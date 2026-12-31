@@ -3300,6 +3300,31 @@ TEST_CASE("DriftMix SLICE plays the selected channel from all sixteen pads", "[d
     CHECK(r.shell.selected == 2);
 }
 
+TEST_CASE("DriftMix SCALE marks the pad of the song's own key, with and without SHIFT", "[driftmix][deck]")
+{
+    Rig r;
+    scaleTrack(r, 2, model::TrackType::Deck);
+    r.tap(Control::PadModeScale);
+    REQUIRE(r.router.pads().selectedIsDeck());
+    const auto marked = [&] {
+        surface::LampFrame lamps;
+        r.router.lamps(lamps, {}, r.now + 10000);
+        std::vector<int> pads;
+        for (int t = 1; t <= base::kPads; ++t)
+        {
+            CHECK(lamps[hal::pad(t)].mode != surface::LampMode::Off);
+            if (lamps[hal::pad(t)].mode == surface::LampMode::On)
+                pads.push_back(t);
+        }
+        return pads;
+    };
+    CHECK(marked() == std::vector<int> {5}); // -4 ... +11
+    r.press(Control::Shift);
+    CHECK(marked() == std::vector<int> {5}); // +4 ... -11
+    r.release(Control::Shift);
+    CHECK(marked() == std::vector<int> {5});
+}
+
 TEST_CASE("DriftMix SCALE plays the selected channel from all sixteen pads", "[driftmix]")
 {
     Rig r;

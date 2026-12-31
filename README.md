@@ -178,7 +178,7 @@ If the controller input disappears, DriftMix returns to **1 · 2 · 3 · 4**. Re
 | PLAY | Toggle the matching deck or trigger its instrument or sample. | Pause the deck or stop the note. |
 | MUTE | Toggle mute on that channel. Tap MUTE to stay in this mode or hold MUTE while tapping pads to return to the previous mode on release. | Mute the other mixer channels. Repeat to unmute all four. |
 | SLICE | All sixteen pads store or recall the selected player's hot cues, 1 to 16. On a sample they play its slices. | Clear that cue. |
-| SCALE | All sixteen pads set the selected player's key, one semitone a pad: pad 1 restores the original pitch, pad 2 is +1 and pad 16 is +15. On an instrument or sample they play its scale. | The same downward, 0 to −15 semitones. |
+| SCALE | All sixteen pads set the selected player's key, one semitone a pad. Pad 5 is the original pitch: pads 1 to 4 are −4 to −1, and pads 6 to 16 are +1 to +11. On an instrument or sample they play its scale. | The other way around pad 5: pads 1 to 4 are +4 to +1, and pads 6 to 16 are −1 to −11. |
 
 Pitch changes leave playback tempo alone. Choose another player with the numbered keys in the header. The touchscreen gives access to the same sixteen hot cue slots. Pads 5–16 work in SLICE and SCALE. In the other modes they stay dark and cannot trigger or select tracks. The separate sixteen step keys remain available for sequencing. Spare storage slots preserve project and network indexing. Keep DriftOS project originals separate and save DJ sets under new names.
 

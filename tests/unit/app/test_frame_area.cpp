@@ -3,6 +3,7 @@
 #include "app/AnalogFilterCv.h"
 #include "app/EngineHost.h"
 #include "app/ModelParamSource.h"
+#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
@@ -185,6 +186,9 @@ TEST_CASE("Frame area: SCENE MANAGER refreshes only edited pattern summaries")
 TEST_CASE("Frame area: SCENE MANAGER shows only active full and half triggers across the grid")
 {
     Rig r;
+    app::SettingsValues settings;
+    settings.set("seq.barMode", 0, 1); // 8 BARS
+    r.context.settings = &settings;
     auto project = model::newProject();
     constexpr std::array lengths {1, 31, 32, 33, 63, 64, 65, 95, 96, 97, 127, base::kStepsPerPattern};
     constexpr std::array trigs {model::Trig::Off, model::Trig::Half, model::Trig::Param, model::Trig::Full,
@@ -652,6 +656,9 @@ TEST_CASE("Frame area: SCENE MANAGER's FOLLOW knobs (SHIFT on the PATTERN tab, t
 TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
 {
     Rig r;
+    app::SettingsValues settings;
+    settings.set("seq.barMode", 0, 1); // 8 BARS
+    r.context.settings = &settings;
     auto project = model::newProject();
     auto& source = project->scenes[3].patterns[4];
     source.length = base::kStepsPerPattern;
@@ -673,6 +680,7 @@ TEST_CASE("Frame area: SCENE MANAGER SEQ edits the range selected from HOME")
                               ++sceneViewReads;
                           return r.router.view(key);
                       }});
+    shell.state().maxBars = base::kBarsPerPattern;
     REQUIRE(shell.open("home"));
     shell.state().scene = 3;
     shell.state().pattern = 4;

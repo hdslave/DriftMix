@@ -297,6 +297,9 @@ TEST_CASE("track area: SEQUENCE randomizes only targeted slice locks in the disp
     app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
 
     Area a(&samples);
+    app::SettingsValues settings;
+    settings.set("seq.barMode", 0, 1); // 8 BARS: SHIFT shows an upper bank
+    a.ctx.settings = &settings;
     auto& scene = a.edit().scenes[0];
     scene.tracks[0].slices.gridCount = 2;
     const model::StepCell full {model::Trig::Full, 92, -5, 3};
@@ -326,6 +329,7 @@ TEST_CASE("track area: SEQUENCE randomizes only targeted slice locks in the disp
     gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &a.router.values(),
                       .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
                       .views = [&](std::string_view key) { return a.router.view(key); }});
+    shell.state().maxBars = base::kBarsPerPattern;
     REQUIRE(shell.open("track.sequence"));
     double now = 1000;
     gui::DrawList draw;
