@@ -68,6 +68,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -2229,6 +2230,245 @@ TEST_CASE("DriftMix estimates all 24 keys under a loud bass and rejects ambiguou
     CHECK(index.read(file, true).key == 0);
 }
 
+TEST_CASE("DriftMix separates a quiet third from the harmonics of a loud bass", "[driftmix][music]")
+{
+    const auto file = folder("dj-key-bass") / "Samples" / "bass.wav";
+    services::library::SongIndex index;
+    for (int root = 0; root < 12; ++root)
+        for (bool minor : {false, true})
+        {
+            CAPTURE(root, minor);
+            const double step = 6.283185307179586 / 44100 * 440 * std::exp2((root - 33.2) / 12);
+            const double third = std::exp2((minor ? 3.0 : 4.0) / 12);
+            const double fifth = std::exp2(7.0 / 12);
+            writeSignal(file, 3 * 44100, [=](int i) {
+                const double a = i * step;
+                const double bass = 16000 * std::sin(a) + 6200 * std::sin(2 * a) + 4100 * std::sin(3 * a);
+                return bass + 830 * (std::sin(2 * a * third) + std::sin(2 * a * fifth));
+            });
+            index.clear();
+            const auto tags = index.read(file, true);
+            CHECK(tags.estimatedKey);
+            CHECK(tags.key == base::SongTags::camelot(root, minor));
+        }
+    // Neither an open fifth nor a bass with a fifth harmonic establishes the mode.
+    for (const double ratio : {std::exp2(7.0 / 12), 5.0})
+    {
+        writeSignal(file, 3 * 44100, [=](int i) {
+            const double a = i * 6.283185307179586 * 82.41 / 44100;
+            return 16000 * std::sin(a) + 6200 * std::sin(2 * a) + 4100 * std::sin(3 * a) + 900 * std::sin(ratio * a);
+        });
+        index.clear();
+        CHECK(index.read(file, true).key == 0);
+    }
+    // A pitched kick with bursts of noise still has no major or minor third.
+    std::minstd_rand random(7719);
+    writeSignal(file, 12 * 44100, [&](int i) {
+        const double t = (i % 22050) / 44100.0;
+        const double kick = std::exp(-15 * t) * std::sin(6.283185307179586 * (69 * t - 1.4 * std::exp(-48 * t)));
+        const double noise = 2.0 * random() / random.max() - 1;
+        return 20000 * kick + (1500 + 4500 * std::exp(-25 * std::fmod(t, 0.25))) * noise;
+    });
+    index.clear();
+    CHECK(index.read(file, true).key == 0);
+}
+
+TEST_CASE("DriftMix recovers the chord above a repeating off-key kick", "[driftmix][music]")
+{
+    const auto file = folder("dj-key-kick") / "Samples" / "kick.wav";
+    services::library::SongIndex index;
+    for (bool minor : {false, true})
+    {
+        CAPTURE(minor);
+        const double third = std::exp2((minor ? 3.0 : 4.0) / 12);
+        const double fifth = std::exp2(7.0 / 12);
+        writeSignal(file, 4 * 44100, [=](int i) {
+            const double t = i * (6.283185307179586 / 44100);
+            const double kick = 18000 * std::sin(t * 95) * std::exp(-6.0 * (i % 22050) / 44100);
+            const double a = t * 261.625565;
+            return kick + 2000 * (std::sin(a) + std::sin(a * third) + std::sin(a * fifth));
+        });
+        index.clear();
+        CHECK(index.read(file, true).key == base::SongTags::camelot(0, minor));
+    }
+}
+
+TEST_CASE("DriftMix hears a quiet bass chord under a louder pulsing fifth in a short scan", "[driftmix][music]")
+{
+    const auto file = folder("dj-key-bass-chord") / "Samples" / "chord.wav";
+    services::library::SongIndex index;
+    for (bool minor : {false, true})
+    {
+        CAPTURE(minor);
+        const double third = std::exp2((minor ? 3.0 : 4.0) / 12);
+        const double fifth = std::exp2(7.0 / 12);
+        writeSignal(file, 15 * 44100, [=](int i) {
+            const double t = i * (6.283185307179586 / 44100);
+            const double a = t * 110;
+            const double bass = 1750 * (std::sin(a) + 0.84 * std::sin(a * third) + 0.78 * std::sin(a * fifth));
+            const double e = 2 * a * fifth;
+            return bass + 5000 * (1 + 0.72 * std::sin(4 * t)) * (std::sin(e) + 0.72 * std::sin(e * third));
+        });
+        index.clear();
+        CHECK(index.read(file, true).key == base::SongTags::camelot(9, minor));
+    }
+}
+
+TEST_CASE("DriftMix hears the sustained chord during gaps in a conflicting bass loop", "[driftmix][music]")
+{
+    const auto file = folder("dj-key-bass-loop") / "Samples" / "loop.wav";
+    services::library::SongIndex index;
+    std::atomic<float> progress {0};
+    for (bool minor : {false, true})
+    {
+        CAPTURE(minor);
+        const double third = std::exp2((minor ? 3.0 : 4.0) / 12);
+        const double other = std::exp2((minor ? 4.0 : 3.0) / 12);
+        const double fifth = std::exp2(7.0 / 12);
+        writeSignal(file, 60 * 44100, [=](int i) {
+            const double t = i * (6.283185307179586 / 44100);
+            const double a = t * 261.625565;
+            const double chord = 2700 * std::sin(a) + 1850 * std::sin(a * third) + 1600 * std::sin(a * fifth);
+            // The low notes suggest the opposite mode for five seconds out of six.
+            if (i / 44100 % 6 == 5)
+                return chord;
+            return chord + 10500 * (1 + 0.72 * std::sin(t * 4)) * std::sin(a / 2) + 5200 * std::sin(a * other / 2);
+        });
+        const auto tags = index.analyze(file, "$Lib/Samples/loop.wav", nullptr, progress, {});
+        REQUIRE(tags);
+        CHECK(tags.value().key == base::SongTags::camelot(0, minor));
+    }
+}
+
+TEST_CASE("DriftMix favors the sustained minor chord after a relative major intro", "[driftmix][music]")
+{
+    const auto file = folder("dj-key-intro") / "Samples" / "intro.wav";
+    services::library::SongIndex index;
+    writeSignal(file, 8 * 44100, [](int i) {
+        const double a = i * (6.283185307179586 / 44100);
+        const double voice = i < 3 * 44100 ? 392.0 : 220.0;
+        return 5000 * (std::sin(a * 261.63) + std::sin(a * 329.63) + std::sin(a * voice));
+    });
+    CHECK(index.read(file, true).keyName() == "8A");
+}
+
+TEST_CASE("DriftMix checks beyond a sparse opening and keeps the intro if the next section is silent", "[driftmix][music]")
+{
+    const auto root = folder("driftmix-key-excerpt");
+    for (const bool inIntro : {false, true})
+    {
+        CAPTURE(inIntro);
+        const auto file = root / "Samples" / (inIntro ? "early.wav" : "late.wav");
+        // Either the only chord starts beyond the 24-second sequential
+        // budget, or it occupies just a third of the opening scan.
+        writeSignal(file, 100 * 44100, [=](int i) {
+            if (inIntro ? i >= 5 * 44100 : (i < 25 * 44100 || i >= 31 * 44100))
+                return 0.0;
+            const double a = i * 6.283185307179586 / 44100;
+            return 4800 * (std::sin(a * 261.63) + std::sin(a * 329.63) + std::sin(a * 392.0));
+        });
+        tagTone(file, 1, false); // tempo only
+        auto load = std::make_shared<services::library::AnalysisLoad>();
+        services::library::SongIndex index(load);
+        int calls = 0;
+        // Interrupt during the later section (2048 frames per read).
+        const auto partial = index.read(file, true, [&] {
+            if (++calls == 360)
+                load->preview = true;
+            return false;
+        });
+        REQUIRE(index.held());
+        CHECK_FALSE(partial.checked);
+        load->preview = false;
+        const auto result = index.read(file, true);
+        CHECK(result.checked);
+        CHECK(result.tempo == 12400);
+        CHECK_FALSE(result.estimatedTempo);
+        CHECK(result.estimatedKey);
+        CHECK(result.keyName() == "8B");
+    }
+}
+
+TEST_CASE("DriftMix checks beyond a held chord at different starting positions", "[driftmix][music]")
+{
+    const auto file = folder("driftmix-key-position") / "Samples" / "held.wav";
+    for (const int offset : {0, 5333, 10667, 16333})
+    {
+        CAPTURE(offset);
+        // A single E minor chord can agree across all bands. The rest of
+        // the excerpt is in B minor. Vary the transition within an FFT window.
+        writeSignal(file, 100 * 44100, [=](int i) {
+            if (i >= 32 * 44100)
+                return 0.0;
+            const int j = i + offset;
+            const double t = j * 6.283185307179586 / 44100;
+            if (j < 15 * 44100)
+                return 4800 * (std::sin(t * 329.628) + 0.84 * std::sin(t * 392.0) + 0.78 * std::sin(t * 493.883));
+            return 5100 * (std::sin(t * 246.942) + 0.80 * std::sin(t * 293.665) + 0.70 * std::sin(t * 369.994));
+        });
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == "10A");
+        CHECK(tags.tempo == 12400);
+        CHECK_FALSE(tags.estimatedTempo);
+    }
+}
+
+TEST_CASE("DriftMix weighs the quieter note that separates relative keys in a long intro", "[driftmix][music]")
+{
+    const auto root = folder("driftmix-key-relative");
+    for (const bool minor : {false, true})
+    {
+        CAPTURE(minor);
+        const auto file = root / "Samples" / (minor ? "minor.wav" : "major.wav");
+        // C and E dominate both versions. A below them completes A minor,
+        // whereas G above them completes C major.
+        writeSignal(file, 92 * 44100, [=](int i) {
+            if (i >= 15 * 44100)
+                return 0.0;
+            const double a = i * 6.283185307179586 / 44100;
+            return 6000 * (std::sin(a * 261.63) + 0.90 * std::sin(a * 329.63) +
+                           0.45 * std::sin(a * (minor ? 220.0 : 392.0)));
+        });
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.keyName() == (minor ? "8A" : "8B"));
+        CHECK(tags.estimatedKey);
+        CHECK(tags.tempo == 12400);
+        CHECK_FALSE(tags.estimatedTempo);
+    }
+}
+
+TEST_CASE("DriftMix checks the chord below a loud fifth in a short scan", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-dominant") / "Samples";
+    for (const bool lowerChord : {false, true})
+    {
+        CAPTURE(lowerChord);
+        const auto file = dir / (lowerChord ? "layered.wav" : "plain.wav");
+        writeSignal(file, 92 * 44100, [=](int i) {
+            if (i >= 15 * 44100)
+                return 0.0;
+            const double t = i * 6.283185307179586 / 44100;
+            // The high F# minor chord stays louder in both mixes.
+            const double high = 1.4 * std::sin(t * 739.989) + 1.2 * std::sin(t * 880) +
+                                0.9 * std::sin(t * 1108.731);
+            if (! lowerChord)
+                return 2300 * high;
+            // B and D now recur in two registers over a quieter B minor chord.
+            const double low = std::sin(t * 246.942) + 0.9 * std::sin(t * 293.665) + 0.8 * std::sin(t * 184.997);
+            return 2300 * (high + std::sin(t * 493.883) + 0.9 * std::sin(t * 587.330) + 0.4 * low);
+        });
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == (lowerChord ? "10A" : "11A"));
+        CHECK(tags.tempo == 12400);
+        CHECK_FALSE(tags.estimatedTempo);
+    }
+}
+
 TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", "[driftmix][music]")
 {
     const auto samples = folder("dj-index") / "Samples";
@@ -2392,6 +2632,61 @@ TEST_CASE("DriftMix reads a saved song analysis back after a restart, wherever t
     services::library::SongIndex index;
     index.setStore(store);
     CHECK(index.read(moved, true).key == 0);
+}
+
+TEST_CASE("DriftMix refreshes an old key without losing the tempo, waveform or cues", "[driftmix][music]")
+{
+    const auto root = folder("driftmix-key-refresh");
+    const auto file = root / "Samples" / "chord.wav";
+    writeSignal(file, 4 * 44100, [](int i) {
+        const double a = i * 6.283185307179586 / 44100;
+        return 4800 * (std::sin(a * 261.63) + std::sin(a * 329.63) + std::sin(a * 392.0));
+    });
+    const auto store = std::make_shared<services::decks::SongStore>(root / "Songs");
+    services::library::SongIndex index;
+    index.setStore(store);
+    std::atomic<float> progress {0};
+    const auto analyze = [&] { return index.analyze(file, "$Lib/Samples/chord.wav", store.get(), progress, {}); };
+    REQUIRE(analyze());
+    const auto id = store->list().at(0).song;
+    const auto record = root / "Songs" / (id.substr(5) + ".song");
+    const auto wave = root / "Songs" / (id.substr(5) + ".wave");
+    const auto before = fs::last_write_time(wave);
+    // Existing song record with a good tempo and an obsolete key.
+    std::ifstream in(record);
+    std::string line, old;
+    while (std::getline(in, line))
+        if (! line.starts_with("key-version ") && ! line.starts_with("music "))
+            old += line + "\n";
+    in.close();
+    std::ofstream(record) << old << "key-version 4\nmusic 12600 5\n";
+    auto data = store->read(id);
+    REQUIRE(data);
+    REQUIRE(data->analysed);
+    CHECK_FALSE(data->music.checked);
+    CHECK(data->music.key == 0);
+    data->hotCues[1] = 17500;
+    data->beatOne = 12000;
+    data->grid = {21000.0, 12000.0};
+    REQUIRE(store->write(id, *data, nullptr, store->turn()));
+    index.clear();
+    const auto refreshed = index.read(file, true);
+    CHECK(refreshed.tempo == 12600);
+    CHECK(refreshed.keyName() == "8B");
+    const auto cached = store->read(id);
+    REQUIRE(cached);
+    CHECK_FALSE(cached->music.checked);
+    CHECK(cached->music.tempo == 12600);
+    CHECK(cached->grid == data->grid);
+    // A full ANALYZE recomputes the tempo and grid and keeps manual edits.
+    REQUIRE(analyze());
+    const auto saved = store->read(id);
+    REQUIRE(saved);
+    CHECK(saved->music.checked);
+    CHECK(saved->music.keyName() == "8B");
+    CHECK(saved->hotCues[1] == 17500);
+    CHECK(saved->beatOne == 12000);
+    CHECK(fs::last_write_time(wave) == before);
 }
 
 TEST_CASE("DriftMix keeps the BPM and key tags of a file over its saved analysis", "[driftmix][music]")

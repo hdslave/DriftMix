@@ -15,6 +15,7 @@
 #include "services/store/Pace.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -131,11 +132,22 @@ private:
 // Weigh each window separately so a single loud hit cannot set the key.
 class Tonality
 {
+    struct Match
+    {
+        double fit, margin;
+        std::size_t root;
+        std::uint8_t key, candidate;
+    };
+
 public:
-    explicit Tonality(double rate)
+    struct Bands { Match full, upper; };
+
+    explicit Tonality(double rate, bool opening = false)
         : step_(std::max(1, static_cast<int>(rate / 4000.0))), scale_(1.0f / static_cast<float>(step_)),
-          hz_(static_cast<float>(rate / (step_ * kSize))), first_(std::max(3, static_cast<int>(std::ceil(58 / hz_)))),
-          mid_(static_cast<int>(100 / hz_) + 1), last_(std::min(kSize / 2 - 3, static_cast<int>(1700 / hz_)))
+          hz_(static_cast<float>(rate / (step_ * kSize))), first_(std::max(3, static_cast<int>(std::ceil(55 / hz_)))),
+          mid_(static_cast<int>(100 / hz_) + 1), upper_(static_cast<int>(180 / hz_) + 1),
+          bassStart_(static_cast<int>(85 / hz_) + 1), treble_(static_cast<int>(300 / hz_) + 1),
+          last_(std::min(kSize / 2 - 3, static_cast<int>(1700 / hz_))), opening_(opening)
     {
     }
 
@@ -187,53 +199,603 @@ public:
             sum_ += sample(i++);
     }
 
-    std::uint8_t result() const
+    // The two early readings can describe the same loop. Only spend more
+    // of the browser budget when the opening gives reason to doubt it.
+    enum class Check { None, Sparse, Thin, Conflict, Ambiguous, NoBass, LowOnly };
+
+    Check recheck(std::uint8_t first, std::uint8_t now, const Bands& bands) const
+    {
+        const auto& [full, upper] = bands;
+        const bool thin = bassWindows_ * 5 < analysed_;
+        const bool mixed = ! heldChord();
+        // A few isolated peaks can cross the reporting threshold as the
+        // window moves. Choose the section from coverage and fit first.
+        if (mixed && thin && full.fit >= 0.60 && highWindows_ * 5 < analysed_ &&
+            (windows_ * 5 < 3 * analysed_ || upper.fit >= 0.65))
+        {
+            const bool treble = highWindows_ && (upperWindows_ * 3 < analysed_ || highWindows_ * 3 >= upperWindows_);
+            return treble ? Check::NoBass : Check::LowOnly;
+        }
+        if (windows_ * 2 < analysed_)
+        {
+            if (now && ! bassWindows_ && highWindows_ * 2 < analysed_ && full.fit >= 0.65)
+                return Check::NoBass;
+            return Check::Sparse;
+        }
+        if (mixed && thin && full.candidate != upper.candidate && full.fit >= 0.60 && upper.fit > 0.40 &&
+            upper.margin >= kMinMargin && upperWindows_ * 2 >= analysed_ && (now == full.key || full.margin < 0.08))
+        {
+            if (bassWindows_ && full.margin >= 0.15 && upper.margin < 0.08 && upper.fit >= 0.60)
+                return Check::Ambiguous;
+            return Check::Conflict;
+        }
+        // Two weak readings can agree even if neither cleared the margin.
+        if (mixed && ! thin && full.candidate == upper.candidate && upper.fit >= 0.60 &&
+            full.fit >= 0.55 && full.fit < 0.70 && full.margin < 0.12)
+            return Check::Ambiguous;
+        if (! now)
+            return ! first && ! full.key ? Check::Sparse : Check::None;
+        if (now != full.key)
+            return Check::None;
+        if (! thin)
+            return full.fit < 0.65 && full.margin < 0.12 && upper.key == now ? Check::Ambiguous : Check::None;
+        if (upper.key && upper.key != full.key)
+            return Check::Conflict;
+        if (! upper.key && full.margin > 0.10)
+            return Check::Ambiguous;
+        return first == now && full.fit >= 0.60 ? Check::Thin : Check::None;
+    }
+
+    void restart()
+    {
+        // Never join samples across a seek. Reuse the FFT buffers, which
+        // are overwritten in full before the next spectrum is evaluated.
+        tail_ = false;
+        at_ = samples_ = 0;
+        analysed_ = windows_ = upperWindows_ = clearWindows_ = bassWindows_ = highWindows_ = 0;
+        sum_ = 0;
+        chroma_ = harmony_ = clearTones_ = bass_ = high_ = {};
+    }
+
+    std::uint8_t confirm(Check which, std::uint8_t intro) const
+    {
+        if (windows_ < 3 || windows_ * 2 < analysed_)
+            return intro;
+        const auto pair = bands();
+        const auto& [full, upper] = pair;
+        const auto later = result(pair, false);
+        // A newly audible bass chord can break a tie in the main mix.
+        if (which == Check::NoBass && ! later && bassWindows_ >= 4 && bassWindows_ * 2 >= windows_)
+        {
+            const auto bass = match(bass_);
+            if (bass.key && bass.fit >= 0.80 && bass.margin >= 0.08)
+                return bass.key;
+        }
+        if (highWindows_ * 2 >= analysed_ && which != Check::Thin && which != Check::NoBass)
+        {
+            const auto high = match(high_);
+            // A sparse intro has little weight. Listen for agreement above
+            // the bass, including a relative minor over a major chord.
+            if (which == Check::Sparse && high.fit >= 0.65 && upper.fit >= 0.65)
+            {
+                if ((high.candidate & 1) && high.candidate + 1 == upper.candidate && upper.margin >= 0.05)
+                    return high.candidate;
+                if (high.key && high.key == upper.candidate && high.fit >= 0.75 && upper.fit >= 0.75)
+                    return high.key;
+            }
+            if (which == Check::Ambiguous)
+            {
+                // A single prominent partial can tip the high register.
+                // Require the same bass or a clear lead over the runner-up.
+                if (high.key && high.fit >= 0.55 && bassWindows_ >= 4 && high.key == match(bass_).candidate)
+                    return high.key;
+                if ((full.key & 1) && full.fit >= 0.55 && full.margin >= 0.04 &&
+                    high.margin < 0.10 && upper.margin < 0.10)
+                    return full.key;
+                if (full.key == intro && high.key && high.fit >= 0.55 && high.margin >= 0.10)
+                    return high.key;
+            }
+            if (high.key && (intro || which == Check::Conflict) && which != Check::Sparse)
+            {
+                const double margin = which == Check::Conflict && upper.fit < 0.50 ? 0.04 : 0.08;
+                if (which == Check::LowOnly ? high.fit >= 0.70 && high.margin >= 0.05
+                                             : high.fit >= 0.65 && high.margin >= margin)
+                    return high.key;
+            }
+        }
+        if (! intro || which == Check::Sparse || which == Check::NoBass)
+            return later ? later : intro;
+        if (! later || later == intro)
+            return intro;
+        if (which == Check::Ambiguous && (full.key == later || upper.key == later))
+            return later;
+        if (full.key == later && (full.fit >= 0.70 || upper.key == later))
+            return later;
+        return intro;
+    }
+
+    // Called only for a long browser excerpt at its second checkpoint.
+    // Repeated early readings can follow the same drum loop or mistake a
+    // minor triad for its relative major when the third is the loudest note.
+    std::uint8_t resolveOpening(std::uint8_t first, std::uint8_t now, const Bands& bands)
+    {
+        opening_ = false;
+        if (upperWindows_ < 8 || upperWindows_ * 3 < windows_)
+            return 0;
+        const auto& [full, upper] = bands;
+        // For a repeatable reading with no clear harmony, require the
+        // same pitches two octaves apart and corroborate the third.
+        if (pairedWindows_ >= 8 && full.key && (! first || first == now) && full.key == now && upper.fit < 0.45 &&
+            bassWindows_ * 3 >= analysed_ && highWindows_ * 2 >= analysed_)
+        {
+            Chroma common {};
+            for (std::size_t i = 0; i < common.size(); ++i)
+                common[i] = std::sqrt(lowerBass_[i] * upperBass_[i]);
+            const auto chord = match(common);
+            if ((chord.key & 1) && chord.fit >= 0.65 && chord.margin >= 0.10 &&
+                common[chord.root] > std::accumulate(common.begin(), common.end(), 0.0) / 12 &&
+                match(bass_).key != now && chroma_[(chord.root + 3) % 12] > chroma_[(chord.root + 4) % 12])
+                return chord.key;
+        }
+        // Keep the normal tempo scan contiguous. Start a fresh bass
+        // comparison only if neither register could resolve the intro.
+        if (! full.key && ! upper.key && bassWindows_ * 2 >= analysed_ && full.fit >= 0.60)
+        {
+            tail_ = true;
+            lowerBass_ = upperBass_ = {};
+            pairedWindows_ = 0;
+        }
+        if (auto answer = corroborate(full, upper))
+            return answer;
+        if (upperWindows_ * 2 < analysed_)
+            return 0;
+        if (auto answer = sustained(first, full, upper))
+            return answer;
+        if (first != now)
+            return 0;
+        if (now && now == full.key && ! upper.key && highWindows_ * 2 < analysed_ && steadyWindows_ >= 8)
+        {
+            // The kick can swamp a sparse melody. Require a decisive fit
+            // from sustained peaks outside the lowest octave.
+            const auto steady = match(steady_);
+            if (steady.key && steady.fit >= 0.65 && steady.margin >= 0.15)
+                return steady.key;
+        }
+        if (bassWindows_ * 5 >= analysed_ || ! upper.key || (upper.key & 1) ||
+            upper.fit < 0.60 || full.fit < 0.60 || (now && now != upper.key))
+            return 0;
+        const auto root = upper.root;
+        const auto relative = (root + 9) % 12;
+        const auto minor = base::SongTags::camelot(static_cast<int>(relative), true);
+        if (full.candidate != upper.key && full.candidate != minor)
+            return 0;
+
+        // The two triads share the major tonic and third. Require the
+        // relative minor tonic to outweigh the major fifth in both bands.
+        const auto supportsMinor = [&](const Chroma& h) {
+            const double mean = std::accumulate(h.begin(), h.end(), 0.0) / 12;
+            return h[relative] > 1.5 * h[(root + 7) % 12] &&
+                   h[relative] > mean && h[root] > mean && h[(root + 4) % 12] > 0.8 * mean;
+        };
+        return supportsMinor(chroma_) && supportsMinor(harmony_) ? minor : 0;
+    }
+
+    // The tempo detector still needs contiguous audio. Give those last
+    // windows more weight if the initial key had little support.
+    bool followOpening(std::uint8_t tone, const Match& full)
+    {
+        if (tone != full.key || (bassWindows_ * 5 >= analysed_ && full.margin >= 0.10))
+            return false;
+        for (auto& value : chroma_)
+            value *= 0.5;
+        return true;
+    }
+
+    std::uint8_t finishOpening(std::uint8_t opening) const
+    {
+        const auto full = match(chroma_);
+        return full.key && full.fit >= 0.65 && full.margin >= 0.035 ? full.key : opening;
+    }
+
+    // If the opening was tied, use the bass that arrived afterwards.
+    // A relative major without its third is weak evidence against a
+    // minor tonic heard in both octaves.
+    std::uint8_t finishExcerpt() const
+    {
+        constexpr int minPairedWindows = 6; // about three seconds of bass in both octaves
+        if (tail_ && pairedWindows_ >= minPairedWindows && windows_ * 2 >= analysed_)
+        {
+            const auto low = match(lowerBass_);
+            if (low.key && ! (low.key & 1) && low.fit >= 0.70)
+            {
+                const auto relative = (low.root + 9) % 12;
+                const auto third = (low.root + 4) % 12;
+                if (lowerBass_[relative] > 1.5 * lowerBass_[third] && upperBass_[relative] > upperBass_[third] &&
+                    lowerBass_[relative] > std::accumulate(lowerBass_.begin(), lowerBass_.end(), 0.0) / 12 &&
+                    upperBass_[relative] > std::accumulate(upperBass_.begin(), upperBass_.end(), 0.0) / 12)
+                    return base::SongTags::camelot(static_cast<int>(relative), true);
+            }
+        }
+        return result();
+    }
+
+    // Reuse both profile rankings throughout a checkpoint. Keep them
+    // local so a seek or another spectrum can never reuse an old result.
+    Bands bands() const
+    {
+        const auto full = match(chroma_);
+        const bool weakLong = upperWindows_ >= kLongScanWindows && full.fit < 0.60;
+        return {full, match(harmony_, weakLong ? 1.20 : 1.35)};
+    }
+
+    std::uint8_t result() const { return result(bands(), false); }
+
+    std::uint8_t result(const Bands& bands, bool provisional) const
     {
         // Require musical evidence in at least a fifth of the excerpt.
         if (windows_ < 3 || windows_ * 5 < analysed_)
             return 0;
-        const auto mean = std::accumulate(chroma_.begin(), chroma_.end(), 0.0) / 12;
+        const auto& [full, upper] = bands;
+        if (full.fit == 0 || upperWindows_ * 5 < analysed_)
+            return full.key;
+
+        const bool longScan = upperWindows_ >= kLongScanWindows;
+        const bool noisy = clearWindows_ * 5 < analysed_;
+        if (longScan && ! noisy && full.fit >= 0.60)
+            return full.key;
+
+        // In a noisy mix even a good fit can follow the kick or bass. Require
+        // about eight seconds of clear notes, and at least one window in 64.
+        constexpr int minClearWindows = 16;
+        if (longScan && full.fit >= 0.60 && full.key && clearWindows_ >= minClearWindows &&
+            clearWindows_ * 64LL >= analysed_)
+        {
+            const auto clear = match(clearTones_);
+            if (clear.key && clear.fit >= 0.70 && clearTones_[clear.root] >= 0.20 * clearWindows_ &&
+                harmony_[clear.root] >= 0.125 * upperWindows_)
+                return clear.key;
+        }
+
+        // A weak fit can hide a coherent chord above the bass. Only allow
+        // less contrast with roughly half a minute of upper-band evidence.
+        const bool weak = full.fit < 0.60;
+        const bool preferUpper = weak ? upper.fit + 0.10 >= full.fit
+                                      : longScan && full.fit < 0.70 && upper.margin >= 0.10 &&
+                                            upper.fit + 0.15 >= full.fit;
+        const auto choice = preferUpper && upper.key ? upper.key : full.key;
+        // Compare the leading candidates even when a narrow margin kept
+        // one of the matches below the reporting threshold.
+        if (upper.candidate == full.candidate)
+            return choice;
+        const bool sameRoot = upper.key && full.key && full.root == upper.root;
+        if (! noisy && ! sameRoot)
+            return choice;
+        return resolveConflict(full, upper, choice, noisy, sameRoot, provisional);
+    }
+
+private:
+    static constexpr double kMinMargin = 0.025;
+    static constexpr int kLongScanWindows = 64;
+    using Chroma = std::array<double, 12>;
+    // The same clear chord can dominate every register of a loop. In
+    // that case keep the ordinary second check for a change of phrase.
+    bool heldChord() const
+    {
+        return clearWindows_ * 2 >= analysed_ &&
+               *std::max_element(chroma_.begin(), chroma_.end()) >
+                   0.30 * std::accumulate(chroma_.begin(), chroma_.end(), 0.0);
+    }
+
+    // Require agreement with another register or the first checkpoint
+    // before promoting a near tie to a reported key.
+    std::uint8_t sustained(std::uint8_t first, const Match& full, const Match& upper) const
+    {
+        if (full.fit < 0.60 || heldChord())
+            return 0;
+        // The loudest upper note can be the fifth of the lower chord.
+        if (highWindows_ * 2 <= analysed_ && (full.candidate & 1) && upper.key &&
+            upper.root == (full.root + 7) % 12 && upper.fit >= 0.65)
+            return full.candidate;
+        if (bassWindows_ * 4 >= analysed_ && full.candidate != upper.candidate)
+        {
+            const auto bass = match(bass_);
+            if ((bass.key & 1) && bass.fit >= 0.80 && bass.margin >= 0.08 && match(high_).key == bass.key + 1)
+                return bass.key;
+        }
+        // A clear minor chord in the upper voices and the whole mix
+        // survives a change in which note was loudest at the first check.
+        if ((full.key & 1) && full.key == upper.key && full.fit >= 0.75 && upper.margin >= 0.15 &&
+            highWindows_ * 2 >= analysed_ && match(high_).key == full.key && match(voices_).key == full.key)
+            return full.key;
+        if (full.margin >= 0.08 || upper.fit < 0.60)
+            return 0;
+        if (voiceWindows_ * 2 >= analysed_)
+        {
+            const auto voices = match(voices_);
+            if (voices.fit >= 0.70)
+            {
+                if (first == voices.candidate && voices.margin >= 0.01 && first != full.candidate)
+                    return first;
+                if (upper.margin < 0.05 && bassWindows_ * 2 < analysed_ && recurringWindows_ * 2 >= analysed_)
+                {
+                    const auto recurring = match(recurring_);
+                    if (recurring.candidate == voices.candidate && recurring.fit >= 0.70 &&
+                        recurring.margin + voices.margin >= kMinMargin)
+                        return voices.candidate;
+                }
+            }
+        }
+        if (upper.margin < 0.10 && narrowWindows_ * 2 >= analysed_ && midWindows_ * 2 >= analysed_)
+        {
+            const auto sharp = match(narrowTones_);
+            const auto mids = match(lowMids_);
+            if (sharp.key && sharp.key != full.key && sharp.key == mids.key && sharp.fit >= 0.70 &&
+                mids.fit >= 0.70 && sharp.margin + mids.margin >= 0.10)
+                return sharp.key;
+        }
+        if (full.candidate == upper.candidate && full.fit >= 0.70 && upper.fit >= 0.65 &&
+            steadyWindows_ * 3 >= analysed_ && match(bass_).candidate == full.candidate)
+        {
+            const auto steady = match(steady_);
+            if (steady.key == full.candidate && steady.fit >= 0.70)
+                return steady.key;
+        }
+        return 0;
+    }
+
+    static bool minorTriad(const Chroma& h, std::size_t root)
+    {
+        const double mean = std::accumulate(h.begin(), h.end(), 0.0) / 12;
+        const double third = h[(root + 3) % 12];
+        return third > h[(root + 4) % 12] && std::min({h[root], third, h[(root + 7) % 12]}) > mean;
+    }
+
+    // At the second checkpoint only. An agreement across registers or
+    // across successive spectra can spare a seek to an unrelated phrase.
+    std::uint8_t corroborate(const Match& full, const Match& upper) const
+    {
+        // A single held chord is not independent confirmation. Let the
+        // normal second section check whether it is only the intro.
+        const double mass = std::accumulate(chroma_.begin(), chroma_.end(), 0.0);
+        if (*std::max_element(chroma_.begin(), chroma_.end()) > 0.30 * mass)
+            return 0;
+        if (upper.key && upper.key != full.key && upper.fit >= 0.65)
+        {
+            // Do not let a kick or an isolated bass note decide a tie.
+            if (! full.key && match(steady_).key == upper.key && steadyWindows_ * 2 >= analysed_)
+                return upper.key;
+            if (upper.fit >= 0.80 && upper.margin >= 0.15 && upper.fit > full.fit && ! bassWindows_)
+                return upper.key;
+            if (highWindows_ * 2 >= analysed_ && match(high_).key == upper.key &&
+                (upper.key & 1) && full.key && (upper.root == full.root || upper.key + 1 == full.key))
+                return upper.key;
+        }
+        if (full.key && full.fit >= 0.70 && full.candidate == upper.candidate &&
+            bassWindows_ * 2 >= analysed_ && match(bass_).key == full.key)
+            return full.key;
+
+        // A loud fifth can outweigh the tonic. Check for a complete
+        // minor triad a fourth up, independently supported by narrow
+        // partials or by the voices between the bass and treble.
+        const auto high = match(high_);
+        if (high.key && high.fit >= 0.65 && highWindows_ * 2 >= analysed_ &&
+            (full.candidate == high.key || ((high.key & 1) && full.candidate == high.key + 1)))
+        {
+            const auto root = (high.root + 5) % 12;
+            if (minorTriad(high_, root))
+            {
+                const auto minor = base::SongTags::camelot(static_cast<int>(root), true);
+                if (narrowWindows_ * 2 >= analysed_ && minorTriad(narrowTones_, root))
+                {
+                    const auto sharp = match(narrowTones_);
+                    if (sharp.key == minor && sharp.fit >= 0.50 && sharp.margin >= 0.04)
+                        return minor;
+                }
+                if (narrowWindows_ * 2 >= analysed_ && minorTriad(chroma_, root) &&
+                    minorTriad(harmony_, root) && minorTriad(narrowTones_, root) &&
+                    chroma_[(root + 3) % 12] > 2 * chroma_[(root + 4) % 12])
+                    return minor;
+                if (midWindows_ * 2 >= analysed_ && minorTriad(chroma_, root) &&
+                    bassWindows_ * 5 < analysed_ && full.margin < 0.10)
+                {
+                    const auto mids = match(lowMids_);
+                    if (mids.candidate == minor && mids.fit >= 0.60)
+                        return minor;
+                }
+            }
+        }
+        if (full.key && (full.fit < 0.60 || bassWindows_ * 5 >= analysed_ || highWindows_ < 8))
+            return 0;
+        const auto recurring = match(recurring_);
+        if (! full.key && ! upper.key && recurringWindows_ * 2 >= analysed_)
+        {
+            // In a tie, pitches that persist across boundaries carry
+            // more evidence than transient peaks in a single window.
+            if (full.fit >= 0.60 && upper.fit >= 0.60 && recurring.key &&
+                recurring.fit >= 0.70 && recurring.margin >= 0.06)
+            {
+                const auto voices = match(voices_);
+                if (voiceWindows_ * 2 >= analysed_ && voices.fit >= 0.70 && voices.root == recurring.root)
+                    return voices.candidate;
+            }
+            // A root and fifth can dominate the high register while
+            // the third that establishes the mode sits lower.
+            if (full.fit < 0.45 && upper.fit < 0.45 && high.key && high.key == recurring.key &&
+                high.fit >= 0.60 && recurring.margin >= 0.10)
+            {
+                const auto root = high.root;
+                const auto third = (root + 3) % 12, major = (root + 4) % 12;
+                const double mean = std::accumulate(high_.begin(), high_.end(), 0.0) / 12;
+                if (high_[root] > mean && high_[(root + 7) % 12] > mean && high_[major] < mean &&
+                    chroma_[third] > chroma_[major] && harmony_[third] > harmony_[major] &&
+                    harmony_[third] > std::accumulate(harmony_.begin(), harmony_.end(), 0.0) / 12)
+                    return base::SongTags::camelot(static_cast<int>(root), true);
+            }
+        }
+        if (! full.key)
+            return 0;
+
+        // A minor triad can be hidden by its relative major or by a
+        // stronger major third in the accompaniment.
+        if ((recurring.key & 1) && recurring.key == high.candidate && recurring.fit >= 0.60 &&
+            recurring.margin >= 0.05 && recurringWindows_ * 2 >= analysed_ &&
+            minorTriad(chroma_, recurring.root) && minorTriad(high_, recurring.root))
+            return recurring.key;
+        if (! (full.key & 1) && full.key == upper.key)
+        {
+            for (const auto root : {full.root, (full.root + 9) % 12})
+                if ((root == full.root || high.root == root || (high.key && high.root == (root + 7) % 12)) &&
+                    minorTriad(chroma_, root) && minorTriad(high_, root) &&
+                    chroma_[(root + 3) % 12] > 1.5 * chroma_[(root + 4) % 12] &&
+                    high_[(root + 3) % 12] > 1.5 * high_[(root + 4) % 12])
+                    return base::SongTags::camelot(static_cast<int>(root), true);
+        }
+        return 0;
+    }
+
+    std::uint8_t resolveConflict(const Match& full, const Match& upper, std::uint8_t choice,
+                                 bool noisy, bool sameRoot, bool provisional) const
+    {
+        // A recurring bass chord can be masked by a louder upper voice.
+        // Require both a good fit and coverage of the tonal windows.
+        constexpr int minBassWindows = 10, minHighWindows = 8;
+        const auto bass = noisy && bassWindows_ >= 4 ? match(bass_) : Match {};
+        if (bass.key && bassWindows_ >= minBassWindows && bassWindows_ * 5 >= windows_ && bass.fit >= 0.80)
+            return bass.key;
+
+        // Check above the low mids for a clearer chord or a more decisive
+        // third when the two readings disagree on major versus minor.
+        const auto high = highWindows_ >= 4 ? match(high_) : Match {};
+        if (high.key && highWindows_ >= minHighWindows && highWindows_ * 8 >= analysed_)
+        {
+            if (! upper.key && high.fit >= 0.60 &&
+                (high.root == full.root || (full.key && high.fit >= upper.fit + 0.10)))
+                return high.key;
+            if (noisy && full.key && full.fit < 0.60 && high.fit >= upper.fit + 0.20)
+                return high.key;
+            if (sameRoot && full.fit < 0.70 && high.key == upper.key && upper.margin > full.margin + 0.05)
+                return high.key;
+        }
+
+        // A promising but short disagreement breaks the browser's streak.
+        // Always return the best supported answer at the end of the scan.
+        if (provisional && noisy && full.key)
+        {
+            if (bassWindows_ < minBassWindows && bass.key && bass.key != choice &&
+                bass.root == full.root && bass.margin > 0.10)
+                return 0;
+            if (highWindows_ < minHighWindows && ! upper.key && high.key && high.key != choice && high.margin > 0.10)
+                return 0;
+        }
+        return choice;
+    }
+
+    static Match match(const Chroma& chroma, double minContrast = 1.35)
+    {
+        const auto mean = std::accumulate(chroma.begin(), chroma.end(), 0.0) / 12;
         double energy = 0, strongest = 0;
         int distinct = 0;
-        for (double v : chroma_)
+        for (double v : chroma)
         {
             energy += (v - mean) * (v - mean);
             strongest = std::max(strongest, v);
-            distinct += v > 0.85 * mean;
+            distinct += v > 0.8 * mean;
         }
         // Avoid assigning a key to one or two notes or a nearly flat pitch distribution.
-        if (distinct < 3 || strongest < 1.4 * mean)
-            return 0;
-        // Tonic, third and fifth carry most weight. Penalise pitches outside the scale.
-        constexpr double major[] = {5,-2,1,-2,3,1,-2,4,-2,1,-2,1};
-        constexpr double minor[] = {5,-2,1,3,-2,1,-2,4,1,-2,1,0};
+        if (distinct < 3 || strongest < minContrast * mean)
+            return {};
+        // Give the recurring tonic more weight than the fifth, which is also
+        // a strong bass harmonic. The third distinguishes parallel keys.
+        // The second pair favors the fourth and fifth and gives the natural
+        // seventh in minor extra weight while allowing the raised seventh.
+        constexpr double major[] = {6,0,1,-2,3,1,-1,3,0,1,0,1};
+        constexpr double minor[] = {6,0,1,3,-2,1,-1,3,1,0,1,1};
+        constexpr double diatonicMajor[] = {6,0,1,-1,3,2,0,4,0,1,0,1};
+        constexpr double diatonicMinor[] = {6,0,1,3,-1,2,0,4,1,0,2,1};
+        // All roots use the same four profiles. Centre those once and
+        // avoid dividing or taking a square root in the ranking loop.
+        struct Profile
+        {
+            Chroma weight {};
+            double norm = 0;
+
+            constexpr explicit Profile(const double* w)
+            {
+                const double centre = std::accumulate(w, w + 12, 0.0) / 12;
+                for (std::size_t i = 0; i < weight.size(); ++i)
+                {
+                    weight[i] = w[i] - centre;
+                    norm += weight[i] * weight[i];
+                }
+            }
+        };
+        static constexpr Profile profiles[] {Profile(major), Profile(minor), Profile(diatonicMajor),
+                                             Profile(diatonicMinor)};
+        std::array<double, 4> inverse {};
+        for (std::size_t i = 0; i < inverse.size(); ++i)
+            inverse[i] = 1.0 / std::sqrt(profiles[i].norm * energy);
+        std::array<double, 24> shifted {};
+        for (std::size_t i = 0; i < chroma.size(); ++i)
+            shifted[i] = shifted[i + 12] = chroma[i] - mean;
+        const auto fit = [&](int root, int index) {
+            const auto& w = profiles[index].weight;
+            return std::inner_product(w.begin(), w.end(), shifted.begin() + root, 0.0) * inverse[index];
+        };
         double best = 0, second = 0;
+        std::size_t tonicIndex = 0;
         std::uint8_t choice = 0;
         for (int root = 0; root < 12; ++root)
             for (bool isMinor : {false, true})
             {
-                const auto* weights = isMinor ? minor : major;
-                const double centre = std::accumulate(weights, weights + 12, 0.0) / 12;
-                double score = 0, norm = 0;
-                for (int i = 0; i < 12; ++i)
-                {
-                    score += (chroma_[(i + root) % 12] - mean) * (weights[i] - centre);
-                    norm += (weights[i] - centre) * (weights[i] - centre);
-                }
-                score /= std::sqrt(norm * energy);
+                // Rank each key once so the confidence margin always
+                // compares two different keys.
+                const double scale = fit(root, isMinor ? 3 : 2);
+                const double tonic = fit(root, isMinor ? 1 : 0);
+                const double score = std::max(tonic, scale);
                 if (score > best)
                 {
                     second = best;
                     best = score;
+                    tonicIndex = static_cast<std::size_t>(root);
                     choice = base::SongTags::camelot(root, isMinor);
                 }
                 else
                     second = std::max(second, score);
             }
-        return best >= 0.45 && best - second >= 0.025 ? choice : 0;
+        const auto candidate = choice;
+        if (best < 0.45 || best - second < kMinMargin)
+            choice = 0;
+        return {best, best - second, tonicIndex, choice, candidate};
     }
 
-private:
+    using Tones = std::array<float, 12>;
+    static void voteFor(const Tones& tones, double vote, Chroma& chroma, int& windows)
+    {
+        const float mass = std::accumulate(tones.begin(), tones.end(), 0.0f);
+        if (mass <= 0)
+            return;
+        ++windows;
+        const float inverse = static_cast<float>(vote) / mass;
+        for (std::size_t i = 0; i < tones.size(); ++i)
+            chroma[i] += static_cast<double>(tones[i] * inverse);
+    }
+
+    // Compare normalized shares so a loud transient cannot dominate both
+    // windows. Discard a note that appears on only one side of a boundary.
+    static void overlap(const Tones& tones, Tones& previous, double vote, Chroma& out, int& windows)
+    {
+        const float mass = std::accumulate(tones.begin(), tones.end(), 0.0f);
+        const float inverse = mass > 0 ? 1.0f / mass : 0.0f;
+        Tones common {};
+        for (std::size_t i = 0; i < tones.size(); ++i)
+        {
+            const float share = tones[i] * inverse;
+            common[i] = std::min(previous[i], share);
+            previous[i] = share;
+        }
+        voteFor(common, vote, out, windows);
+    }
+
     // Estimate the fractional bin from the two sides of a Hann peak.
     float frequency(int k) const
     {
@@ -241,11 +803,46 @@ private:
         return static_cast<float>(k) + 2 * (right - left) / (left + 2 * std::sqrt(input_[k]) + right);
     }
 
+    // A kick can blur the top of a bass peak enough to fail narrow().
+    // Compare octaves independently so a single loud partial gets no
+    // vote of its own. Count occurrences in the opening. In a tie,
+    // measure the prominence of new notes in the remaining windows.
+    void bassOctaves()
+    {
+        const auto collect = [this](int first, int last, int startNote, Chroma& band) {
+            bool heard = false;
+            for (int k = first; k < last; ++k)
+            {
+                const float b = input_[k];
+                if (b <= 0.001f || b <= input_[k - 1] || b <= input_[k + 1])
+                    continue;
+                const float sides = input_[k - 2] + input_[k + 2];
+                if (sides >= 1.6f * b)
+                    continue;
+                const auto note = std::lround(69.0f + 12.0f * std::log2(frequency(k) * hz_ / 440.0f));
+                if (note < startNote || note >= startNote + 12)
+                    continue;
+                const float weight = opening_ ? 1.0f : std::sqrt(b) * b / (b + 1.5f * sides);
+                band[static_cast<std::size_t>(note % 12)] += static_cast<double>(weight);
+                heard = true;
+            }
+            return heard;
+        };
+        // A0 and A2 during the opening, A1 and A2 after a tie.
+        const int split = static_cast<int>(105 / hz_);
+        const bool low = opening_ ? collect(static_cast<int>(25 / hz_), first_, 21, lowerBass_)
+                                  : collect(first_, split + 2, 33, lowerBass_);
+        if (collect(split, static_cast<int>(220 / hz_) + 1, 45, upperBass_) && low)
+            ++pairedWindows_;
+    }
+
     void analyse()
     {
         static const KeySpectrum spectrum;
         ++analysed_;
-        spectrum.power(input_.data(), real_.data(), imag_.data(), first_ - 2, last_ + 2);
+        spectrum.power(input_.data(), real_.data(), imag_.data(), opening_ ? 3 : first_ - 2, last_ + 2);
+        if (opening_ || tail_)
+            bassOctaves();
         float energy = 0, peak = 0, upperEnergy = 0, upperPeak = 0;
         int strongest = 0;
         for (int k = first_; k <= last_; ++k)
@@ -281,8 +878,9 @@ private:
         // Allow for the power in the neighbouring bins of a single Hann-windowed tone.
         // Raise the floor in noisy spectra while retaining soft voices under a loud bass.
         const float quietFloor = std::min(0.04f, 0.01f * peak);
-        const float floor = std::max(quietFloor, 0.0002f * peak + 0.00025f * std::max(0.0f, energy - 1.8f * peak));
-        std::array<float, 12> tones {};
+        const float floor = std::max(quietFloor, 0.0002f * peak + 0.0005f * std::max(0.0f, energy - 1.8f * peak));
+        const bool clear = input_[strongest - 2] + input_[strongest + 2] < 0.15f * peak;
+        Tones tones {}, upper {}, sustained {}, bass {}, high {}, steady {}, sharp {}, lowMids {};
         float harmonic = 0, independent = 0;
         std::size_t dominant = 0;
         int lower = 0;
@@ -292,6 +890,10 @@ private:
             if (b < floor || ! narrow(k))
                 continue;
             const auto bin = k == strongest ? fundamental : frequency(k);
+            // Broad peaks often come from a kick or a transient. Prefer
+            // narrow sustained partials for the pitch-class histogram.
+            const float sides = input_[k - 2] + input_[k + 2];
+            float weight = b / (b + 1.5f * sides);
             if (k < strongest)
                 ++lower;
             else if (k > strongest)
@@ -300,26 +902,77 @@ private:
                 if (std::abs(bin - multiple * fundamental) > bin * 0.014f)
                     independent = std::max(independent, b);
                 else
+                {
                     harmonic = std::max(harmonic, b);
+                    // Octaves support the same pitch. Other partials can sound
+                    // like an extra fifth or third when the bass is very loud.
+                    if (! std::has_single_bit(static_cast<unsigned>(multiple)))
+                        weight *= 0.4f;
+                }
             }
             const auto note = std::lround(69.0f + 12.0f * std::log2(bin * hz_ / 440.0f));
             const auto pc = static_cast<std::size_t>(note % 12);
             if (k == strongest)
                 dominant = pc;
-            tones[pc] = std::max(tones[pc], std::sqrt(b));
+            const float strength = weight * std::sqrt(b);
+            if (opening_ && k >= mid_ && sides < 0.15f * b)
+                steady[pc] = std::max(steady[pc], strength);
+            tones[pc] = std::max(tones[pc], strength);
+            if (k >= upper_)
+            {
+                if (opening_)
+                {
+                    if (k < treble_)
+                        lowMids[pc] = std::max(lowMids[pc], strength);
+                    if (sides < 0.40f * b)
+                        sharp[pc] = std::max(sharp[pc], strength);
+                }
+                upper[pc] = std::max(upper[pc], strength);
+                if (k >= treble_ && sides < 0.8f * b)
+                    high[pc] = std::max(high[pc], strength);
+                // In windows with a sharp main peak, count octave support
+                // from other narrow peaks without admitting broad transients.
+                if (clear && sides < 0.40f * b)
+                    sustained[pc] += strength;
+            }
+            else if (k >= bassStart_ && sides < 0.15f * b)
+                bass[pc] = std::max(bass[pc], strength);
         }
         ++windows_;
+        // Ramp up over roughly four seconds so a short intro in a relative
+        // key has less influence. Short clips still contribute from the start.
+        const double vote = std::min(1.0, static_cast<double>(analysed_) / 8);
         const float others = std::accumulate(tones.begin(), tones.end(), 0.0f) - tones[dominant];
         // A note and its overtones, even with one lower kick, give little evidence of a chord.
-        const bool overtones = harmonic > 0 && independent <= 0.02f * harmonic && lower <= 1;
+        const bool overtones = harmonic > 0 && independent <= 0.004f * harmonic && lower <= 1;
         if (others <= 0 || overtones)
         {
-            chroma_[dominant] += 0.12;
+            chroma_[dominant] += 0.12 * vote;
             return;
         }
-        // Limit one pitch class to two thirds of a window's vote.
-        tones[dominant] = std::min(tones[dominant], 2 * others);
-        const double scale = 1.0 / static_cast<double>(tones[dominant] + others);
+        // Normalize the voices above 180 Hz separately, before limiting the
+        // bass. Reuse this window's peaks so no extra audio or FFT is needed.
+        if (opening_)
+        {
+            voteFor(lowMids, vote, lowMids_, midWindows_);
+            voteFor(sharp, vote, narrowTones_, narrowWindows_);
+            voteFor(steady, vote, steady_, steadyWindows_);
+            overlap(high, previous_, vote, recurring_, recurringWindows_);
+            overlap(tones, previousVoices_, vote, voices_, voiceWindows_);
+        }
+        voteFor(upper, vote, harmony_, upperWindows_);
+        // Separate narrow 85–180 Hz peaks from voices above 300 Hz.
+        voteFor(bass, vote, bass_, bassWindows_);
+        voteFor(high, vote, high_, highWindows_);
+        if (clear)
+            voteFor(sustained, vote, clearTones_, clearWindows_);
+        // Keep a loud bass from overwhelming a quieter third.
+        tones[dominant] = std::min(tones[dominant], others);
+        // Reduce the vote of noisy windows. A uniform distribution has a
+        // largest share of 1/12. Clear chords still get a full vote.
+        const double total = tones[dominant] + others;
+        const double focus = static_cast<double>(*std::max_element(tones.begin(), tones.end())) / total;
+        const double scale = vote * std::clamp(8.0 * (focus - 1.0 / 12), 0.0, 1.0) / total;
         for (std::size_t i = 0; i < tones.size(); ++i)
             chroma_[i] += static_cast<double>(tones[i]) * scale;
     }
@@ -329,18 +982,28 @@ private:
         const float b = input_[k];
         // Be stricter in the bass, where a kick can span several adjacent bins.
         return b > input_[k - 1] && b > input_[k + 1] &&
-               input_[k - 2] + input_[k + 2] < (k < mid_ ? 0.5f : 1.8f) * b;
+               input_[k - 2] + input_[k + 2] < (k < mid_ ? 0.40f : 1.6f) * b;
     }
 
     static constexpr int kSize = KeySpectrum::kSize;
     const int step_;
     const float scale_, hz_;
-    const int first_, mid_, last_;
-    int at_ = 0, samples_ = 0, windows_ = 0, analysed_ = 0;
+    const int first_, mid_, upper_, bassStart_, treble_, last_;
+    int at_ = 0, samples_ = 0, windows_ = 0, upperWindows_ = 0, clearWindows_ = 0, analysed_ = 0;
+    bool tail_ = false;
+    int pairedWindows_ = 0;
+    Chroma lowerBass_ {}, upperBass_ {};
+    bool opening_; // collect narrow peaks only until the second browser checkpoint
+    int steadyWindows_ = 0, recurringWindows_ = 0;
+    int voiceWindows_ = 0, narrowWindows_ = 0, midWindows_ = 0;
+    Chroma narrowTones_ {}, lowMids_ {};
+    Tones previous_ {}, previousVoices_ {};
+    Chroma recurring_ {}, voices_ {};
+    int bassWindows_ = 0, highWindows_ = 0;
     float sum_ = 0;
     std::array<float, kSize> input_ {};
     std::array<float, kSize / 2> real_ {}, imag_ {};
-    std::array<double, 12> chroma_ {};
+    Chroma steady_ {}, chroma_ {}, harmony_ {}, clearTones_ {}, bass_ {}, high_ {};
 };
 
 // Worker-local pacing. A thread-local Pace::Scope must never survive a yield.
@@ -436,11 +1099,16 @@ struct SongIndex::Analysis
     std::uint32_t serial = 0;
     double rate = 0, lastTempo = 0;
     std::uint8_t lastKey = 0;
+    std::uint8_t early = 0; // retain a fallback while tempo settles
+    using Check = Tonality::Check;
+    using Listener = decks::Mp3Listener;
+    Check second = Check::None;
+    std::optional<AudioFileInfo> excerpt;
     std::int64_t frames = 0, pos = 0, check = 0;
     bool asked = false; // the store was looked in, so a scan that resumes does not ask again
 
-    // What analyze() saved of the song, known by its content wherever it is now. All of it was heard, so nothing is left
-    // to listen for. Tags in the file stay.
+    // Recall by content even if the song moved. Keep embedded tags and retry
+    // the key if the saved analysis used an older detector.
     bool recall(const decks::SongStore& store, AnalysisPace& pace)
     {
         input.paceBy(&pace);
@@ -448,7 +1116,7 @@ struct SongIndex::Analysis
         input.paceBy(nullptr);
         const auto saved = id ? store.read(id.value()) : std::nullopt;
         asked = ! pace.interrupted;
-        if (! saved || ! saved->analysed || ! saved->music.checked)
+        if (! saved || ! saved->analysed)
             return false;
         if (! tags.tempo)
         {
@@ -460,7 +1128,7 @@ struct SongIndex::Analysis
             tags.key = saved->music.key;
             tags.estimatedKey = saved->music.estimatedKey;
         }
-        return true;
+        return saved->music.checked || tags.complete();
     }
 
     bool begin(bool full = false)
@@ -479,8 +1147,12 @@ struct SongIndex::Analysis
         if (info.channels < 1 || frames <= 0 || (! full && frames < static_cast<std::int64_t>(rate)) ||
             (full && info.truncated))
             return false;
+        // At 320 kbps, 3.6 MB covers 90 seconds even without a duration
+        // header. Never count frames or build a seek index for a short scan.
+        const bool longSong = probe->frames ? probe->seconds() >= 90.0 : info.dataBytes >= 3'600'000;
+        const bool browser = ! full && ! tags.key && longSong;
         if (decks::SongScan::framesPerSample(rate) == 2)
-            mono = decks::Mp3Listener::open(input, info);
+            mono = Listener::open(input, info, browser ? Listener::Range::Excerpt : Listener::Range::Song);
         if (! mono)
         {
             auto opened = decks::SongReader::openAgain(std::make_unique<ExcerptSource>(input), info);
@@ -488,6 +1160,8 @@ struct SongIndex::Analysis
                 return false;
             reader = std::move(opened.value());
         }
+        if (browser && (mono || info.container == AudioContainer::Wav || info.container == AudioContainer::Aiff))
+            excerpt = probe.value();
         if (full)
         {
             const auto width = decks::SongScan::framesPerColumn(frames, rate);
@@ -503,9 +1177,74 @@ struct SongIndex::Analysis
             scan.emplace(*beats, rate, width);
         }
         if (! tags.key)
-            key = std::make_unique<Tonality>(mono ? rate / 2 : rate);
+            key = std::make_unique<Tonality>(mono ? rate / 2 : rate, excerpt.has_value());
         check = static_cast<std::int64_t>(rate * 9);
         return true;
+    }
+
+    bool changeSection()
+    {
+        // Look just past a sparse intro, farther into the arrangement for
+        // conflicting readings. For VBR the byte position is approximate.
+        int percent = 25;
+        if (second == Check::Conflict)
+            percent = 40;
+        else if (second == Check::NoBass)
+            percent = 50;
+        else if (second == Check::Ambiguous || second == Check::LowOnly)
+            percent = 67;
+        const int seconds = second == Check::Thin ? 4 : second == Check::Ambiguous ? 9 : 6;
+        const auto part = [percent](std::int64_t size) {
+            return (size / 100) * percent + (size % 100) * percent / 100;
+        };
+        if (mono)
+        {
+            mono.reset();
+            excerpt->dataOffset += part(excerpt->dataBytes);
+            mono = Listener::open(input, *excerpt, Listener::Range::Excerpt);
+            if (! mono)
+                return false;
+        }
+        else if (! reader->seek(part(excerpt->frames)))
+            return false;
+        excerpt.reset();
+        key->restart();
+        // pos counts work across both sections, independent of file position.
+        frames = std::min(frames, pos + static_cast<std::int64_t>(rate * seconds));
+        return true;
+    }
+
+    void checkKey(bool opening)
+    {
+        const auto bands = key->bands();
+        const auto tone = key->result(bands, true);
+        const bool stable = tone && tone == lastKey;
+        std::uint8_t choice = 0;
+        if (opening)
+        {
+            choice = key->resolveOpening(lastKey, tone, bands);
+            if (! choice)
+            {
+                // Never move the tempo detector past a gap. If it still
+                // needs audio, use the same blocks to confirm a weak key.
+                if (! scan)
+                    second = key->recheck(lastKey, tone, bands);
+                else if (stable && key->followOpening(tone, bands.full))
+                    early = tone;
+                if (second != Check::None || early)
+                {
+                    lastKey = tone ? tone : key->result(bands, false);
+                    return;
+                }
+            }
+        }
+        if (choice || stable)
+        {
+            tags.key = choice ? choice : tone;
+            tags.estimatedKey = true;
+            key.reset();
+        }
+        lastKey = tone;
     }
 
     bool advance(AnalysisPace& pace, std::atomic<float>* progress = nullptr)
@@ -531,6 +1270,12 @@ struct SongIndex::Analysis
         {
             if (! pace.proceed())
                 return false;
+            if (second != Check::None && excerpt)
+            {
+                if (! changeSection())
+                    break;
+                continue; // check playback pressure again before decoding
+            }
             const auto want = std::min<std::int64_t>(2048, frames - pos);
             if (mono)
             {
@@ -563,8 +1308,9 @@ struct SongIndex::Analysis
             }
             // Settle each field independently. A tagged or uncertain key must not change
             // which tempo we report. Wait for two fresh readings at least six seconds apart.
-            if (pos >= check)
+            if (pos >= check && second == Check::None)
             {
+                const bool atFifteen = check == static_cast<std::int64_t>(rate * 15);
                 check += static_cast<std::int64_t>(rate * 6);
                 if (scan && grid.read(found, serial))
                 {
@@ -573,18 +1319,9 @@ struct SongIndex::Analysis
                         finishTempo();
                     lastTempo = current;
                 }
-                if (key)
-                {
-                    const auto tone = key->result();
-                    if (tone && tone == lastKey)
-                    {
-                        tags.key = tone;
-                        tags.estimatedKey = true;
-                        key.reset();
-                    }
-                    lastKey = tone;
-                }
-                if (! scan && ! key)
+                if (key && ! early)
+                    checkKey(excerpt && atFifteen);
+                if (! scan && (! key || early))
                     break;
             }
         }
@@ -592,7 +1329,13 @@ struct SongIndex::Analysis
             finishTempo();
         if (key)
         {
-            tags.key = key->result();
+            // A failed seek, short read or weak second excerpt keeps the intro.
+            if (early)
+                tags.key = pos >= static_cast<std::int64_t>(rate * 21) ? key->finishOpening(early) : early;
+            else if (second == Check::None)
+                tags.key = excerpt && pos >= frames ? key->finishExcerpt() : key->result();
+            else
+                tags.key = pos < frames ? lastKey : key->confirm(second, lastKey);
             tags.estimatedKey = tags.key != 0;
         }
         return true;

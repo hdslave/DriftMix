@@ -201,6 +201,13 @@ TEST_CASE("deck song: listening to an MP3 hears the lower half of it, both chann
         got = listener->read(std::int64_t {1} + n % 700, half.data() + n);
     CHECK(n >= (song->frames() + 1) / 2);
 
+    auto excerpt = decks::Mp3Listener::open(source, song->info(), decks::Mp3Listener::Range::Excerpt);
+    REQUIRE(excerpt != nullptr);
+    std::array<float, 512> opening {};
+    REQUIRE(n >= 512);
+    REQUIRE(excerpt->read(512, opening.data()) == 512);
+    CHECK(std::equal(opening.begin(), opening.end(), half.begin()));
+
     // Against the whole decoder's sound without what is above a quarter of its rate.
     constexpr int kReach = 32;
     std::vector<double> low;

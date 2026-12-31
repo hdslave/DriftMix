@@ -41,8 +41,12 @@ protected:
 class Mp3Listener
 {
 public:
+    // A bounded browser excerpt ends before the trailer. Avoid probing the end of the file again.
+    enum class Range { Song, Excerpt };
+
     // Null: not an MP3 at 44.1 or 48 kHz, or it cannot be read.
-    static std::unique_ptr<Mp3Listener> open(library::ByteSource& source, const library::AudioFileInfo& info);
+    static std::unique_ptr<Mp3Listener> open(library::ByteSource& source, const library::AudioFileInfo& info,
+                                             Range range = Range::Song);
     ~Mp3Listener();
     Mp3Listener(const Mp3Listener&) = delete;
     Mp3Listener& operator= (const Mp3Listener&) = delete;
