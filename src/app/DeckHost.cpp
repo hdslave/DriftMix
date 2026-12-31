@@ -182,6 +182,8 @@ void DeckHost::start(Deck& deck)
     if (prepared.opened.feed != nullptr && prepared.song == deck.song)
     {
         Opened ready = std::move(prepared.opened);
+        if (! ready.data.analysed)
+            deck.cueScene = scene_;
         deck.file = prepared.file;
         prepared = {};
         opened(deck, std::move(ready));
@@ -267,6 +269,7 @@ void DeckHost::latestCues(std::string_view song, decks::SongData& data) const
             data.beatOne = d->data.beatOne;
             data.cue = d->data.cue;
             data.hotCues = d->data.hotCues;
+            data.cleared = d->data.cleared;
         }
 }
 
@@ -507,7 +510,7 @@ void DeckHost::followTrack(Deck& deck)
                         d->data.cue = cues.cue;
                     for (std::size_t i = 0; i < cues.hot.size(); ++i)
                         if (cues.hot[i] != deck.cues.hot[i])
-                            d->data.hotCues[i] = cues.hot[i];
+                            d->data.setHotCue(i, cues.hot[i]);
                 }
             deck.unsaved = kKeepAfter;
         }
@@ -527,6 +530,40 @@ void DeckHost::followTrack(Deck& deck)
         deck.pad->reload();
     }
     deck.pad->follow();
+}
+
+void DeckHost::finishAnalysis(Deck& deck)
+{
+    auto& data = deck.data;
+    std::uint32_t seen = 0;
+    data.grid = {};
+    (void) deck.feed->grid()->read(data.grid, seen);
+    data.markers = deck.feed->markers();
+    data.analysed = true;
+    data.offerMarkers();
+    for (auto& other : decks_)
+        if (other->kept == deck.kept && other->player != nullptr)
+            other->data.hotCues = data.hotCues;
+    deck.unsaved = kKeepAfter;
+
+    // A project owns its track's cues. Only complete a new load, and never
+    // interrupt an edit group or discard an undo's pending redo.
+    const int scene = std::exchange(deck.cueScene, -1);
+    if (scene != scene_ || deck.kept != deck.song || data.markers.first < 0 || bus_.inGroup() || bus_.canRedo())
+        return;
+    const auto& track = trackAt(bus_.project(), scene, deck.track);
+    if (! names(track, deck.song))
+        return;
+    auto next = track.deck;
+    for (int pad = 0; pad < 2; ++pad)
+    {
+        const auto i = static_cast<std::size_t>(pad);
+        const auto marker = pad == 0 ? data.markers.first : data.markers.full;
+        if (marker >= 0 && data.hotCues[i] == marker && deck.cues.hot[i] == decks::SongData::kNoCue)
+            setHotCue(next, pad, marker);
+    }
+    if (domain::setDeck(bus_, scene, deck.track, std::move(next), "AUTO HOT CUES"))
+        followTrack(deck);
 }
 
 void DeckHost::followLoad()
@@ -615,13 +652,7 @@ void DeckHost::follow(int scene, int queued)
         else if (deck->padTouched)
             setTouch(*deck, false);
         if (! deck->data.analysed && deck->feed->analysed())
-        {
-            std::uint32_t seen = 0;
-            deck->data.grid = {};
-            (void) deck->feed->grid()->read(deck->data.grid, seen);
-            deck->data.analysed = true;
-            deck->unsaved = kKeepAfter;
-        }
+            finishAnalysis(*deck);
         if (deck->unsaved > 0 && --deck->unsaved == 0)
             keep(*deck);
     }

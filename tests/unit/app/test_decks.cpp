@@ -2881,6 +2881,78 @@ TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", 
     CHECK(index.read(samples / "broken.wav", true).complete());
 }
 
+TEST_CASE("DriftMix intro cues follow the finished scan and respect deck edits", "[driftmix][music][deck]")
+{
+    Rig rig("driftmix-intro-cues");
+    const auto song = rig.lib / "Samples" / "intro.wav";
+    constexpr int first = 13230, full = first + 16 * 22050;
+    writeSignal(song, 44100 * 26, [](int i) {
+        if (i < first)
+            return 0.0;
+        const int beat = (i - first) / 22050;
+        const double t = ((i - first) % 22050) / 44100.0;
+        const double tick = 4200 * std::sin(6.283185307 * t * 580) * std::exp(-32 * t);
+        const double kick = (beat % 4 == 0 ? 24500 : 16000) * std::sin(6.283185307 * t * 72) * std::exp(-14 * t);
+        return tick + (i >= full ? kick : 0);
+    });
+    auto* store = rig.decks->songs();
+    services::library::SongIndex index;
+    std::atomic<float> progress {0};
+    const auto analyze = [&] { return index.analyze(song, "$Lib/Samples/intro.wav", store, progress, {}); };
+    SECTION("BROWSE prepares the two pads before loading")
+    {
+        REQUIRE(analyze());
+        const auto songs = store->list();
+        REQUIRE(songs.size() == 1);
+        const auto& data = songs.front().data;
+        REQUIRE(data.markers.first == Catch::Approx(first).margin(530));
+        REQUIRE(data.markers.full == Catch::Approx(full).margin(530));
+        CHECK(data.hotCues[0] == data.markers.first);
+        CHECK(data.hotCues[1] == data.markers.full);
+    }
+    SECTION("a fresh deck adds them once, after the final grid")
+    {
+        REQUIRE(store->list().empty());
+    }
+    rig.decks->load(0, 0, song, {});
+    REQUIRE(rig.ready(0));
+    REQUIRE(rig.wait([&] { return rig.status(0).analysed; }));
+    rig.run(1);
+    const auto& deck = rig.track(0, 0).deck;
+    REQUIRE(deck.hotCues.size() == 2);
+    CHECK(deck.cue == 0);
+    CHECK(deck.hotCues[0].pad == 0);
+    CHECK(deck.hotCues[0].frame == Catch::Approx(first).margin(530));
+    CHECK(deck.hotCues[1].pad == 1);
+    CHECK(deck.hotCues[1].frame == Catch::Approx(full).margin(530));
+    CHECK_FALSE(rig.status(0).playing);
+    rig.decks->hotCue(0, 0, 1);
+    REQUIRE(rig.wait([&] { return rig.status(0).playing && ! rig.status(0).waiting; }));
+    CHECK(rig.status(0).position == Catch::Approx(full).margin(2048));
+    rig.decks->setPlaying(0, 0, false);
+    REQUIRE(rig.wait([&] { return ! rig.status(0).playing; }));
+    rig.decks->clearHotCue(0, 0, 0);
+    rig.decks->clearHotCue(0, 0, 1);
+    rig.run(2);
+    rig.decks->seek(0, 0, 90000);
+    REQUIRE(rig.wait([&] { return rig.status(0).position == 90000 && ! rig.status(0).waiting; }));
+    rig.decks->hotCue(0, 0, 0);
+    REQUIRE(rig.wait([&] { return rig.track(0, 0).deck.hotCues.size() == 1; }));
+    const auto edited = rig.track(0, 0).deck.hotCues;
+    REQUIRE(edited.front().frame > first + 22050);
+    rig.run(75);
+    rig.samples.workers().drain();
+    REQUIRE(analyze());
+    const auto saved = store->read(rig.track(0, 0).deck.song);
+    REQUIRE(saved);
+    CHECK(saved->hotCues[0] == edited.front().frame);
+    CHECK(saved->hotCues[1] == services::decks::SongData::kNoCue);
+    CHECK(saved->markers.full == Catch::Approx(full).margin(530));
+    rig.decks->load(0, 1, song, {});
+    REQUIRE(rig.ready(1));
+    CHECK(rig.track(0, 1).deck.hotCues == edited);
+}
+
 TEST_CASE("DriftMix manual song analysis hears past the intro and preserves DJ edits", "[driftmix][music]")
 {
     const auto root = folder("driftmix-offline-analysis");

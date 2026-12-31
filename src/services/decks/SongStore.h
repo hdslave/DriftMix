@@ -1,4 +1,4 @@
-// What DriftOS knows about the songs of the DECK tracks, kept in one folder of its data so that a song has it again
+// What DriftMix knows about the songs of the DECK tracks, kept in one folder of its data so that a song has it again
 // wherever it is loaded: its picture and beats (which take a minute to find) and its cues. A song is known by its id
 // (SongReader.h songIdOf: its content, not its place or name).
 //
@@ -16,9 +16,11 @@
 #include "base/SongTags.h"
 #include "dsp/SongGrid.h"
 #include "dsp/SongPeaks.h"
+#include "services/decks/SongMarkers.h"
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -38,6 +40,7 @@ struct SongData
     double sampleRate = 0;
     bool analysed = false; // read through: `grid` and the picture are final
     dsp::BeatGrid grid {};
+    SongMarkers markers {};
     std::int64_t framesPerColumn = 0; // the picture's
     std::int64_t beatOne = -1; // source frame marked by the DJ, independent of the analyser's grid
     std::int64_t cue = 0;
@@ -46,7 +49,10 @@ struct SongData
         none.fill(kNoCue);
         return none;
     }();
+    unsigned cleared = 0; // bits 0 and 1: the DJ cleared a slot, including during a scan
     base::SongTags music {}; // full manual analysis, independent of the DJ’s cues
+    void setHotCue(std::size_t pad, std::int64_t frame) noexcept;
+    void offerMarkers() noexcept;
     bool hasCues() const noexcept;
     friend bool operator== (const SongData&, const SongData&) = default;
 };

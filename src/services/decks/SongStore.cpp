@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr std::string_view kFirstLine = "driftos-song 2"; // another analysis is another number
+constexpr std::string_view kFirstLine = "driftos-song 3"; // another analysis is another number
 constexpr std::string_view kAnyVersion = "driftos-song ";
 constexpr std::string_view kWave = "DWV1";
 constexpr std::size_t kMostText = 64 * 1024;
@@ -67,6 +67,32 @@ bool numbers(std::string_view text, std::array<T, N>& out)
 bool SongData::hasCues() const noexcept
 {
     return cue != 0 || std::ranges::any_of(hotCues, [](std::int64_t c) { return c != kNoCue; });
+}
+
+void SongData::setHotCue(std::size_t pad, std::int64_t frame) noexcept
+{
+    if (pad >= hotCues.size())
+        return;
+    hotCues[pad] = frame;
+    if (pad < 2)
+    {
+        const unsigned bit = 1u << pad;
+        cleared = frame == kNoCue ? cleared | bit : cleared & ~bit;
+    }
+}
+
+void SongData::offerMarkers() noexcept
+{
+    if (! analysed || ! grid.known() || markers.first < 0 || markers.first >= frames)
+        return;
+    const auto put = [&](std::size_t pad, std::int64_t at) {
+        if (hotCues[pad] == kNoCue && !(cleared & (1u << pad)) && at < frames &&
+            std::ranges::find(hotCues, at) == hotCues.end())
+            hotCues[pad] = at;
+    };
+    put(0, markers.first);
+    if (markers.full > markers.first)
+        put(1, markers.full);
 }
 
 fs::path SongStore::file(std::string_view song, std::string_view extension) const
@@ -130,6 +156,10 @@ std::optional<SongData> SongStore::read(std::string_view song) const
             d.framesPerColumn = one[0];
         else if (key == "beat-one" && numbers(value, one))
             d.beatOne = one[0];
+        else if (key == "markers" && numbers(value, two))
+            d.markers = {two[0], two[1]};
+        else if (key == "cleared" && numbers(value, one) && one[0] >= 0 && one[0] <= 3)
+            d.cleared = static_cast<unsigned>(one[0]);
         else if (key == "cue" && numbers(value, one))
             d.cue = one[0];
         else if (key == "hotcue" && numbers(value, two) && two[0] >= 0 && two[0] < base::kPads)
@@ -160,6 +190,10 @@ std::optional<SongData> SongStore::read(std::string_view song) const
         d.analysed = false; // to be found again; the cues stay
         d.grid = {};
     }
+    if (! d.analysed || ! d.grid.known() || d.markers.first < 0 || d.markers.first >= d.frames)
+        d.markers = {};
+    if (d.markers.full <= d.markers.first || d.markers.full >= d.frames)
+        d.markers.full = -1;
     return d;
 }
 
@@ -217,6 +251,7 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         {
             data.cue = now->cue;
             data.hotCues = now->hotCues;
+            data.cleared = now->cleared;
             data.beatOne = now->beatOne;
         }
         else if (fs::exists(path, ec) || ec)
@@ -228,9 +263,13 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
     {
         data.analysed = true;
         data.grid = now->grid;
+        data.markers = now->markers;
         data.framesPerColumn = now->framesPerColumn;
         peaks = nullptr;
     }
+    // Apply after merging edits under the lock, including a deck save that
+    // started before the browser finished scanning the same song.
+    data.offerMarkers();
     const auto size = kWave.size() + static_cast<std::size_t>(peaks != nullptr ? 3 * peaks->count() : 0);
     const bool same = now && now->analysed && now->framesPerColumn == data.framesPerColumn &&
                       fs::file_size(wave, ec) == size && ! ec;
@@ -272,6 +311,10 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         text += "music " + std::to_string(data.music.tempo) + " " + std::to_string(data.music.key) + "\n";
     if (data.beatOne >= 0)
         text += "beat-one " + std::to_string(data.beatOne) + "\n";
+    if (data.markers.first >= 0)
+        text += "markers " + std::to_string(data.markers.first) + " " + std::to_string(data.markers.full) + "\n";
+    if (data.cleared)
+        text += "cleared " + std::to_string(data.cleared) + "\n";
     for (std::size_t i = 0; i < data.hotCues.size(); ++i)
         if (data.hotCues[i] != SongData::kNoCue)
             text += "hotcue " + std::to_string(i) + " " + std::to_string(data.hotCues[i]) + "\n";

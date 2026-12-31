@@ -11,16 +11,15 @@
 //   4. the song is laid over one bar of each tempo that this may stand for, kMinBpm … kMaxBpm. Every place in it is
 //      judged by how far what is heard on the sixteenths from there on is what drums play in a bar. The best one tells
 //      the tempo from its double and its half, the beat from what lies between, and mostly the bar's first beat;
-//   5. for that last one it also counts where parts of the song begin.
+//   5. for that last one it also counts where parts of the song begin. Only the final answer places the cues.
 // A song whose rises do not repeat, or whose beats drift apart from one steady tempo, gets no grid.
 //
-// It is made to be cheap: a column costs some 800 instructions, an answer after five minutes of music some seven
-// million: ten to twenty milliseconds of the SP-16, in pieces of 0.3 with rests between them (Pace). The song's answers
-// come to a twentieth of what reading an MP3 for them takes at most.
+// The worker paces the analysis in small pieces so it can refill the players between them.
 // One thread; no allocation after the constructor, and nothing is freed before release().
 #pragma once
 
 #include "dsp/SongGrid.h"
+#include "services/decks/SongMarkers.h"
 
 #include <array>
 #include <cstddef>
@@ -46,6 +45,8 @@ public:
               Mode mode = Mode::Grid);
     // Browser excerpt only. Zero unless there is a regular train of isolated attacks.
     double isolatedBpm() const noexcept;
+
+    SongMarkers markers() const noexcept { return markers_; } // after finish(), survives release()
 
     void add(const Levels& column) noexcept; // the song's columns in order, from its first one
     void finish() noexcept;                  // no more come
@@ -99,9 +100,11 @@ private:
     void lay() noexcept;               // the song over the first tried_ of bars_
     void judge(const Bar& bar, float& best, int& at) noexcept;
     double place(const Bar& bar, int near) const noexcept;
-    int partsBegin(const Found& bar) noexcept; // beats from there to where bars begin by all that was heard, −3 … 3
+    int partsBegin(const Found& bar) noexcept; // whole beats from there to the chosen bar origin
+    void findMarkers(int downbeat, double first, double beat) noexcept;
 
     dsp::SongGrid& grid_;
+    SongMarkers markers_;
     const Mode mode_;
     const std::int64_t framesPerColumn_;
     const double perSecond_; // columns

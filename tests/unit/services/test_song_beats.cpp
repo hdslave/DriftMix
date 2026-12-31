@@ -132,6 +132,7 @@ Music play(const Groove& g, double bpm, double start, double seconds)
 struct Heard
 {
     dsp::BeatGrid grid;
+    services::decks::SongMarkers markers;
     double firstAnswer = 0; // seconds of the song it had heard then
     int answers = 0;
 };
@@ -160,6 +161,8 @@ Heard listen(const Music& m)
         scan.finish();
     }
     grid.read(h.grid, seen);
+    beats.release();
+    h.markers = beats.markers();
     return h;
 }
 
@@ -419,6 +422,97 @@ TEST_CASE("song beats: a cut can begin on any beat of a four-beat bar", "[servic
                 m.note(t + 0.22, 0.24, 82, 0.25);
         }
         check(m, 120, 0.025 + 0.5 * pickup);
+    }
+}
+
+TEST_CASE("song beats: cue the first audible bar and a sustained full beat", "[services][deck][beats][driftmix]")
+{
+    constexpr double start = 4.31;
+    Music m(40);
+    for (int i = 0; i < 70; ++i)
+    {
+        const double t = start + i * 0.5;
+        m.note(t, 0.17, 600, 0.09);
+        if (i >= 16)
+            m.kick(t, i % 4 == 0 ? 0.8 : 0.6);
+        if (i >= 16 && i % 2 == 1)
+            m.clap(t);
+    }
+    m.kick(0.31); // one stray hit, then silence
+    const auto h = listen(m);
+    REQUIRE(h.grid.bpm(kRate) == Catch::Approx(120).margin(0.03));
+    CHECK(h.markers.first / kRate == Catch::Approx(start).margin(0.012));
+    CHECK(h.markers.full / kRate == Catch::Approx(start + 8).margin(0.012));
+    for (auto frame : {h.markers.first, h.markers.full})
+        CHECK(std::abs(std::remainder(h.grid.beatsAt(static_cast<double>(frame)), 4.0)) < 0.0001);
+}
+
+TEST_CASE("song beats: the full beat can enter over a kick already playing", "[services][deck][beats][driftmix]")
+{
+    Music m(36);
+    for (int i = 0; i < 70; ++i)
+    {
+        const double t = 0.29 + i * 0.5;
+        m.kick(t, i % 4 == 0 ? 0.7 : 0.5);
+        if (i >= 8)
+            m.hat(t + 0.25, 0.08); // offbeat alone does not make the full beat
+        if (i >= 24 && i % 2 == 1)
+            m.clap(t, 0.55);
+    }
+    const auto h = listen(m);
+    REQUIRE(h.grid.known());
+    CHECK(h.markers.first / kRate == Catch::Approx(0.29).margin(0.012));
+    CHECK(h.markers.full / kRate == Catch::Approx(12.29).margin(0.012));
+}
+
+TEST_CASE("song beats: a single accent and a breakdown do not create a second cue", "[services][deck][beats][driftmix]")
+{
+    Music m(45);
+    for (int i = 0; i < 89; ++i)
+    {
+        if (i >= 40 && i < 56)
+            continue;
+        const double t = i * 0.5;
+        m.kick(t, i == 16 ? 1.0 : 0.36);
+        if (i % 2 == 1)
+            m.clap(t);
+    }
+    const auto h = listen(m);
+    REQUIRE(h.grid.known());
+    CHECK(h.markers.first >= 0);
+    CHECK(h.markers.first < kRate * 0.012);
+    CHECK(h.markers.full == -1);
+    CHECK(listen(Music(8)).markers == services::decks::SongMarkers {});
+}
+
+TEST_CASE("song beats: loud mids and noisy offbeats leave the kick and its accent intact", "[services][deck][beats][driftmix]")
+{
+    constexpr int columns = 7200, width = 368;
+    constexpr double start = 1.42;
+    for (double bpm : {102.0, 120.0, 128.0, 146.0})
+    {
+        CAPTURE(bpm);
+        dsp::SongGrid grid;
+        SongBeats beats(grid, columns, width, kRate);
+        std::mt19937 gen(5);
+        const auto noise = [&] { return std::uniform_real_distribution<float>(-1, 1)(gen); };
+        for (int i = 0; i < columns; ++i)
+        {
+            const double at = (i * width / kRate - start) * bpm / 60;
+            const int n = static_cast<int>(std::floor(at));
+            const auto kick = n < 0 ? 0.0f : (n % 4 == 0 ? 0.066f : 0.046f) * static_cast<float>(std::exp(-14 * (at - n)));
+            const auto hat = n < 0 ? 0.0f : 0.09f * static_cast<float>(std::exp(-24 * std::fmod(at + 0.5, 1.0)));
+            beats.add({0.09f + kick + 0.005f * noise(), 0.46f + 0.013f * noise(), 0.37f + hat + 0.027f * noise()});
+        }
+        CHECK(beats.markers() == services::decks::SongMarkers {});
+        beats.finish();
+        dsp::BeatGrid g;
+        std::uint32_t serial = 0;
+        REQUIRE(grid.read(g, serial));
+        REQUIRE(g.bpm(kRate) == Catch::Approx(bpm).margin(0.03));
+        CHECK(g.downbeat / kRate == Catch::Approx(start).margin(0.012));
+        CHECK(beats.markers().first / kRate == Catch::Approx(start).margin(0.012));
+        CHECK(beats.markers().full == -1);
     }
 }
 

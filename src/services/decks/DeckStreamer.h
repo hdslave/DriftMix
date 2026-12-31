@@ -104,6 +104,7 @@ public:
     }
     // The whole song has been read: its picture and its beats stay as they are.
     bool analysed() const noexcept { return analysed_.load(std::memory_order_acquire); }
+    SongMarkers markers() const noexcept { return analysed() ? beats_.markers() : SongMarkers {}; }
     // … or could not be, because the file could not: a pulled stick.
     bool cutOff() const noexcept { return cutOff_.load(std::memory_order_relaxed); }
     // The file could not be read on (a pulled stick, a damaged file): the song ends where the window does.

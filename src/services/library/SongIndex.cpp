@@ -2135,6 +2135,7 @@ struct SongIndex::Analysis
     std::optional<decks::SongScan> scan;
     std::unique_ptr<Tonality> key;
     dsp::BeatGrid found;
+    decks::SongMarkers markers;
     std::uint32_t serial = 0;
     double rate = 0, lastTempo = 0;
     std::uint8_t lastKey = 0;
@@ -2448,8 +2449,9 @@ struct SongIndex::Analysis
         const auto finishTempo = [this] {
             scan->finish();
             grid.read(found, serial);
+            markers = beats->markers();
             double bpm = found.bpm(rate);
-            if (const double pulse = beats->isolatedBpm(); ! peaks && pulse > 0)
+            if (const double pulse = peaks ? 0 : beats->isolatedBpm(); pulse > 0)
                 bpm = pulse;
             tags.tempo = base::SongTags::bpm(std::round(bpm * 10) / 10);
             tags.estimatedTempo = tags.tempo != 0;
@@ -2736,6 +2738,7 @@ base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& fil
         data.sampleRate = work.rate;
         data.framesPerColumn = work.peaks->framesPerColumn();
         data.grid = work.found;
+        data.markers = work.markers;
         data.music = tags;
         data.analysed = true;
         if (! pace.proceed())
