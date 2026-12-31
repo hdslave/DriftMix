@@ -8,6 +8,7 @@
 #include "SongArtworkFixture.h"
 #include "unit/app/StickPlatform.h"
 #include "unit/services/CompressedFixtures.h"
+#include "services/library/OpeningKey.h"
 #include "services/library/SongArtwork.h"
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
@@ -2389,6 +2390,60 @@ TEST_CASE("DriftMix checks beyond a sparse opening and keeps the intro if the ne
     }
 }
 
+TEST_CASE("DriftMix rotates the opening vote with the chord and abstains on flat bands", "[driftmix][music]")
+{
+    using namespace services::library::detail;
+    PitchClasses empty {}, chord {};
+    OpeningBands bands;
+    bands.fill(&chord);
+    CHECK(openingKey(bands) == 0);
+    chord.fill(1);
+    CHECK(openingKey(bands) == 0);
+    // A minor triad in all but the bass and low mids. Its transpositions
+    // must have identical support even as the fifth wraps past B.
+    bands[2] = bands[9] = &empty;
+    for (int root = 0; root < 12; ++root)
+    {
+        CAPTURE(root);
+        chord = {};
+        chord[root] = 10;
+        chord[(root + 3) % 12] = 8;
+        chord[(root + 7) % 12] = 6;
+        CHECK(openingKey(bands) == base::SongTags::camelot(root, true));
+    }
+}
+
+TEST_CASE("DriftMix separates a quiet chord tone from noise around one note", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-voices") / "Samples";
+    for (const bool noise : {false, true})
+    {
+        CAPTURE(noise);
+        const auto file = dir / (noise ? "single.wav" : "quiet.wav");
+        std::uint32_t state = 1;
+        writeSignal(file, 92 * 44100, [&](int i) {
+            if (i >= 32 * 44100)
+                return 0.0;
+            const double t = i * 6.283185307179586 / 44100;
+            if (noise)
+            {
+                state = 1664525u * state + 1013904223u;
+                return 4700 * std::sin(220 * t) + 2200 * (state / 2147483648.0 - 1.0) +
+                       14000 * std::sin(53 * t) * std::exp(-10 * std::fmod(t, 3.141592653589793));
+            }
+            const double pulse = i % 22050 < 11025 ? 1.0 : 0.25;
+            return 6000 * (std::sin(261.63 * t) + 0.45 * std::sin(220 * t) + 0.15 * pulse * std::sin(329.63 * t));
+        });
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.checked);
+        CHECK(tags.tempo == 12400);
+        CHECK(tags.estimatedKey == ! noise);
+        CHECK(tags.keyName() == (noise ? "" : "8A"));
+    }
+}
+
+
 TEST_CASE("DriftMix checks beyond a held chord at different starting positions", "[driftmix][music]")
 {
     const auto file = folder("driftmix-key-position") / "Samples" / "held.wav";
@@ -2410,6 +2465,38 @@ TEST_CASE("DriftMix checks beyond a held chord at different starting positions",
         const auto tags = services::library::SongIndex().read(file, true);
         CHECK(tags.estimatedKey);
         CHECK(tags.keyName() == "10A");
+        CHECK(tags.tempo == 12400);
+        CHECK_FALSE(tags.estimatedTempo);
+    }
+}
+
+TEST_CASE("DriftMix keeps a recurring chord across gaps in a short scan", "[driftmix][music]")
+{
+    const auto file = folder("driftmix-key-gaps") / "Samples" / "gaps.wav";
+    for (const int offset : {0, 1709, 5851, 9343})
+    {
+        CAPTURE(offset);
+        // Fifteen A major stabs separated by rests. A brief D minor
+        // passage at the quarter mark should not displace the repeated chord.
+        writeSignal(file, 100 * 44100, [=](int i) {
+            const int j = i + offset;
+            const double t = j * 6.283185307179586 / 44100;
+            if (j < 15 * 44100 && j % 44100 < 22050)
+            {
+                const double third = 220.0 * 1.25992105;
+                return 4900 * (std::sin(220.0 * t) + 0.9 * std::sin(third * t) +
+                               0.8 * std::sin(220.0 * 1.498307 * t) + 0.45 * std::sin(440.0 * t) +
+                               0.3 * std::sin(2 * third * t));
+            }
+            if (j >= 24 * 44100 && j < 29 * 44100)
+                return 4900 * (std::sin(146.832 * t) + 0.9 * std::sin(174.614 * t) + 0.8 * std::sin(220.0 * t));
+            return 0.0;
+        });
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.checked);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == "11B");
         CHECK(tags.tempo == 12400);
         CHECK_FALSE(tags.estimatedTempo);
     }
