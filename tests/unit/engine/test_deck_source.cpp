@@ -1480,13 +1480,14 @@ namespace
 struct Finger
 {
     static constexpr double kFrame = 1.0 / 59.5, kReport = 1.0 / 333.0;
-    Finger(Song& song, bool withTimes) : player(song), timed(withTimes)
+    Finger(Song& song, bool withTimes, DeckSource::Grip grip = DeckSource::Grip::Panel)
+        : player(song), timed(withTimes)
     {
         player.ctx.timeNs = kStart;
         (void) player.run(8);
         song.deck->seek(400000);
         run(30);
-        song.deck->grab(true);
+        song.deck->grab(true, grip);
         run(200);
     }
     std::vector<float> run(int blocks)
@@ -1501,23 +1502,69 @@ struct Finger
         return out;
     }
     // … where it is after so many seconds, for so long.
-    std::vector<float> follow(const std::function<double(double)>& place, double seconds)
+    std::vector<float> follow(const std::function<double(double)>& place, double seconds,
+                              std::vector<std::int64_t>* path = nullptr, double report = kReport,
+                              bool grouped = false, bool live = false)
     {
         std::vector<float> out;
         const auto begin = kStart + static_cast<std::int64_t>(blocksDone * kBlockFrames * 1.0e9 / 44100);
-        double next = kReport; // the next report
+        // Live MIDI arrives independently of the screen, in 192-frame
+        // device periods. UI confirmation still comes 59.5 times a second.
+        struct Turn
+        {
+            double time, frames;
+            std::int64_t stamp;
+            std::uint32_t serial;
+        };
+        std::vector<Turn> turns;
+        std::size_t confirmed = 0;
+        constexpr double count = 0.0009 * 44100;
+        int ticks = 0;
+        if (live)
+        {
+            motion.enable(true);
+            const auto touch = motion.append(begin, {0x90, 54, 127});
+            motion.publish();
+            player.song.deck->drag(0, begin, {&motion, touch, 0xb022, 0x8036, count});
+        }
+        double next = report; // the next report
         for (int i = 0; i * kBlockFrames < seconds * 44100; ++i)
         {
             const double screen = std::floor(i * kBlockFrames / 44100.0 / kFrame) * kFrame;
-            for (; next <= screen; next += kReport)
-                player.song.deck->drag(place(next), timed ? begin + static_cast<std::int64_t>(next * 1.0e9) : 0);
+            const auto read = live ? (i / 3) * (3.0 * kBlockFrames / 44100) : screen;
+            for (; next <= read; next += report)
+            {
+                const auto stamp = begin + static_cast<std::int64_t>((grouped ? screen : next) * 1.0e9);
+                if (! live)
+                    player.song.deck->drag(place(next), timed ? stamp : 0);
+                else if (const int now = static_cast<int>(std::lround(place(next) / count)); now != ticks)
+                {
+                    // The mixer can move at the same time as the platter.
+                    motion.append(stamp, {0xb6, 31, 65});
+                    const auto serial = motion.append(stamp, {0xb0, 34, static_cast<std::uint8_t>(64 + now - ticks)});
+                    turns.push_back({next, count * now, stamp, serial});
+                    ticks = now;
+                }
+            }
+            if (live)
+            {
+                motion.publish();
+                while (confirmed < turns.size() && turns[confirmed].time <= screen)
+                {
+                    const auto& turn = turns[confirmed++];
+                    player.song.deck->drag(turn.frames, turn.stamp, {&motion, turn.serial, 0xb022, 0x8036, count});
+                }
+            }
             const auto one = run(1);
+            if (path != nullptr)
+                path->push_back(player.song.deck->state().position);
             out.insert(out.end(), one.begin(), one.end());
         }
         return out;
     }
 
     static constexpr std::int64_t kStart = 5'000'000'000;
+    engine::midi_rt::SurfaceMotion motion;
     Player player;
     bool timed;
     int blocksDone = 0;
@@ -1556,6 +1603,470 @@ TEST_CASE("deck: a scratch follows the finger's own movement, not the screen's f
     CAPTURE(spread[0], spread[1]);
     CHECK(spread[1] < 0.03);
     CHECK(spread[1] < 0.3 * spread[0]);
+}
+
+TEST_CASE("deck: a small pitch bend keeps the top end and fast play still rejects aliases", "[deck][nudge][key]")
+{
+    const auto level = [](double hz, double tempo, int key) {
+        Song song(150000, 44100, tone(hz), 18);
+        Player player(song);
+        song.deck->setTempo(tempo);
+        song.deck->setKey(key);
+        song.deck->setPlaying(true);
+        (void) player.run(100);
+        const auto out = player.run(128);
+        double energy = 0;
+        for (float x : out)
+            energy += static_cast<double>(x) * static_cast<double>(x);
+        return std::sqrt(energy / static_cast<double>(out.size()));
+    };
+    const double normal = level(15500, 0, 0);
+    CHECK(level(15500, 0.1, 0) > 0.95 * normal);
+    CHECK(level(15500, 4, 0) > 0.9 * normal);
+    CHECK(level(15500, 0, 1) > 0.85 * normal);
+    CHECK(level(16700, 50, 0) < 0.005 * normal);
+    CHECK(level(16700, 0, 7) < 0.005 * normal);
+}
+
+TEST_CASE("deck: grabbing a playing record brakes without playing a backwards tail", "[deck][scratch]")
+{
+    Song song(150000, 44100, tone(400));
+    Player player(song);
+    song.deck->setPlaying(true);
+    (void) player.run(120);
+    auto last = song.deck->state().position;
+    const auto start = last;
+    song.deck->grab(true);
+    for (int i = 0; i < 50; ++i)
+    {
+        (void) player.run(1);
+        const auto now = song.deck->state().position;
+        CHECK(now >= last);
+        last = now;
+    }
+    CHECK(last - start < 256);
+    CHECK(peak(player.run(8)) == 0.0f);
+}
+
+TEST_CASE("deck: timed scratch strokes stay in tune through batched and stepped input", "[deck][scratch]")
+{
+    for (const double speed : {1.06, -0.25})
+        for (const double ticks : {0.0, 120.0})
+        {
+            CAPTURE(speed, ticks);
+            Song song(2000000, 44100, tone(800), 18);
+            Finger finger(song, true);
+            const auto out = finger.follow([=](double t) {
+                const double at = speed * t;
+                return 44100 * (ticks == 0 ? at : std::round(at * ticks) / ticks);
+            }, 1.2);
+            CHECK(frequency(out, 20000) == Catch::Approx(800 * std::abs(speed)).epsilon(0.01));
+            CHECK(unevenness(out, 20000) < (ticks == 0 ? 0.005 : 0.08));
+        }
+}
+
+TEST_CASE("deck: a regular jog with an occasional extra tick keeps a steady pitch", "[deck][scratch]")
+{
+    // Long runs of equal tick counts interspersed with one more or one less.
+    struct Drag
+    {
+        double speed, interval = Finger::kReport, maxSpread = 0.015;
+        bool live = false;
+    };
+    constexpr Drag drags[] = {{1.225}, {-1.51}, {1.795}, {1.51, 1.0 / 125, 0.007},
+                              {-1.51, Finger::kReport, 0.012, true}, {1.51, 1.0 / 125, 0.007, true}};
+    for (const auto& drag : drags)
+    {
+        const auto speed = drag.speed;
+        CAPTURE(speed, drag.interval, drag.live);
+        // Keep the whole stroke resident, including the long backward drag.
+        Song song(600000, 44100, tone(400), 20);
+        Finger finger(song, true, DeckSource::Grip::Platter);
+        const int restarts = song.restarts;
+        const auto out = finger.follow([=](double t) {
+            constexpr double tick = 0.0009;
+            return 44100 * tick * std::round(t * speed / tick);
+        }, 1.2, nullptr, drag.interval, false, drag.live);
+        CHECK(song.restarts == restarts);
+        CHECK(frequency(out, 20000) == Catch::Approx(400 * std::abs(speed)).epsilon(0.01));
+        CHECK(unevenness(out, 20000) < drag.maxSpread);
+        if (drag.live)
+        {
+            // Check the onset as well. A brief pitch wobble can disappear
+            // completely before the sustained pitch check starts.
+            REQUIRE(out.size() >= 17640);
+            const std::vector<float> opening(out.begin(), out.begin() + 17640);
+            CHECK(unevenness(opening, 1764) < 0.06);
+        }
+    }
+}
+
+TEST_CASE("deck: a scratch follows the hand through slow and quick reversals", "[deck][scratch]")
+{
+    // Measure phase and travel over complete cycles after the initial grab.
+    // The UI still delivers the original timestamps one screen update at a time.
+    struct Stroke
+    {
+        double travel, tick, maxDelay, minAmplitude;
+        bool grouped = false; // several counts in one MIDI read
+        bool live = false;
+        double hz = 5.0;
+        double report = Finger::kReport;
+    };
+    constexpr Stroke strokes[] = {{0.014, 0, 0.034, 0.96}, {0.048, 0, 0.034, 0.96},
+                                  {0.048, 1.0 / 120, 0.050, 0.89}, {0.048, 0.0009, 0.036, 0.97},
+                                  {0.014, 0.0009, 0.037, 0.97}, {0.005, 0.0009, 0.047, 0.95},
+                                  {0.002, 0.0009, 0.060, 0.78}, {0.014, 0.0009, 0.050, 0.94, true},
+                                  {0.048, 0.0009, 0.009, 0.97, false, true},
+                                  {0.014, 0.0009, 0.009, 0.97, false, true},
+                                  {0.048, 0.0009, 0.009, 0.93, false, true, 10.0},
+                                  {0.014, 0.0009, 0.009, 0.93, false, true, 10.0},
+                                  {0.005, 0.0009, 0.009, 0.98, false, true},
+                                  {0.005, 0.0009, 0.009, 0.90, false, true, 10.0},
+                                  {0.005, 0.0009, 0.009, 0.95, false, true, 5.0, 1.0 / 125},
+                                  // Just four or five counts from one end to the other.
+                                  {0.002, 0.0009, 0.009, 0.92, false, true},
+                                  {0.002, 0.0009, 0.009, 0.88, false, true, 10.0}};
+    for (const auto& stroke : strokes)
+    {
+        const double omega = 2.0 * kPi * stroke.hz;
+        Song song(2000000, 44100, tone(400), 18);
+        using Grip = DeckSource::Grip;
+        Finger finger(song, true, stroke.tick == 0.0009 ? Grip::Platter : Grip::Panel);
+        std::vector<std::int64_t> path;
+        (void) finger.follow([&](double t) {
+            const double at = stroke.travel * (1.0 - std::cos(omega * t));
+            return 44100 * (stroke.tick == 0 ? at : std::round(at / stroke.tick) * stroke.tick);
+        }, 2.4, &path, stroke.report, stroke.grouped, stroke.live);
+        double inPhase = 0, quadrature = 0;
+        int count = 0;
+        for (std::size_t i = 0; i < path.size(); ++i)
+        {
+            const double t = static_cast<double>((i + 1) * kBlockFrames) / 44100;
+            if (t <= 0.4 || t > 2.4)
+                continue;
+            const double offset = 1.0 - static_cast<double>(path[i] - 400000) / (44100 * stroke.travel);
+            inPhase += offset * std::cos(omega * t);
+            quadrature += offset * std::sin(omega * t);
+            ++count;
+        }
+        REQUIRE(count > 1000);
+        const double delay = std::atan2(quadrature, inPhase) / omega;
+        const double amplitude = 2.0 * std::hypot(inPhase, quadrature) / count;
+        CAPTURE(stroke.travel, stroke.hz, stroke.tick, stroke.grouped, stroke.live, stroke.report, delay, amplitude);
+        CHECK(delay >= 0.0);
+        CHECK(delay < stroke.maxDelay);
+        CHECK(amplitude > stroke.minAmplitude);
+        CHECK(amplitude < 1.01);
+        if (stroke.live)
+        {
+            // Check the first push and pull separately. The settled phase
+            // measurement would miss a sluggish start, first return or handoff.
+            const auto middle = 400000.0 + 44100.0 * stroke.travel;
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                const double crossing = (0.25 + 0.5 * pass) / stroke.hz;
+                const double push = stroke.report > Finger::kReport ? 0.036 : stroke.travel < 0.003 ? 0.026 : 0.022;
+                const double limit = pass == 0 ? push : pass == 1 ? 0.009 : 0.010;
+                // Interpolate between block ends. Rounding up would hide
+                // almost another 1.5 ms of lag on a very short scratch.
+                const double deadline = (crossing + limit) * 44100 / kBlockFrames;
+                const auto block = static_cast<std::size_t>(deadline);
+                REQUIRE(block > 0);
+                REQUIRE(block < path.size());
+                const double before = static_cast<double>(path[block - 1]);
+                const double after = static_cast<double>(path[block]);
+                const double at = before + (deadline - static_cast<double>(block)) * (after - before);
+                CAPTURE(pass, before, after, at);
+                CHECK((pass == 1 ? -1.0 : 1.0) * (at - middle) > 0.0);
+            }
+            // Remaining position variation after removing the mean and the
+            // fitted sinusoid. A jerky staircase can pass a phase test alone.
+            double sum = 0, energy = 0;
+            for (std::size_t i = 0; i < path.size(); ++i)
+            {
+                const double t = static_cast<double>((i + 1) * kBlockFrames) / 44100;
+                if (t <= 0.4 || t > 2.4)
+                    continue;
+                const double offset = 1.0 - static_cast<double>(path[i] - 400000) / (44100 * stroke.travel);
+                const double residual = offset - amplitude * std::cos(omega * (t - delay));
+                sum += residual;
+                energy += residual * residual;
+            }
+            const double mean = sum / count;
+            const double variation = std::sqrt(std::max(0.0, energy / count - mean * mean));
+            CHECK(variation < (stroke.travel < 0.003 ? 0.05 : 0.03));
+            (void) finger.run(200);
+            CHECK(peak(finger.run(40)) == 0.0f);
+            CHECK(song.deck->state().held);
+        }
+    }
+}
+
+TEST_CASE("deck: an abrupt hold on the first or a repeated live jog turn settles on the last count", "[deck][scratch]")
+{
+    for (const double travel : {0.002, 0.005, 0.014, 0.048})
+        for (const double stop : {0.14, 0.17, 0.65, 0.75})
+        {
+            CAPTURE(travel, stop);
+            Song song(2000000, 44100, tone(400), 18);
+            Finger finger(song, true, DeckSource::Grip::Platter);
+            double held = 0;
+            const auto out = finger.follow([&](double t) {
+                if (t < stop)
+                    held = 44100 * 0.0009 * std::round(travel * (1.0 - std::cos(10 * kPi * t)) / 0.0009);
+                return held;
+            }, stop + 0.2, nullptr, Finger::kReport, false, true);
+            const double settling = stop < 0.2 ? 0.045 : 0.065;
+            CHECK(peak(out, static_cast<std::size_t>((stop + settling) * 44100)) < 0.0001f);
+            CHECK(peak(out, static_cast<std::size_t>((stop + 0.09) * 44100)) == 0.0f);
+            CHECK(std::abs(static_cast<double>(song.deck->state().position - 400000) - held) <= 1.0);
+            CHECK(song.deck->state().held);
+        }
+}
+
+TEST_CASE("deck: the live jog only continues an accepted touch", "[deck][scratch]")
+{
+    Song song(2000000, 44100, tone(400), 18);
+    Finger finger(song, true, DeckSource::Grip::Platter);
+    auto& deck = *song.deck;
+    auto& motion = finger.motion;
+    const auto here = deck.state().position;
+    const auto now = finger.player.ctx.timeNs;
+    motion.enable(true);
+    const auto touch = motion.append(now, {0x90, 54, 127});
+    motion.publish();
+    deck.drag(0, now, {&motion, touch, 0xb022, 0x8036, 39.69});
+    (void) finger.run(1);
+    SECTION("published counts sound before the UI and never repeat")
+    {
+        const auto first = motion.append(now, {0xb0, 34, 70});
+        const auto last = motion.append(now, {0xb0, 34, 68});
+        CHECK(peak(finger.run(4)) == 0.0f);
+        motion.publish();
+        CHECK(peak(finger.run(18)) > 0.01f);
+        (void) finger.run(100);
+        CHECK(std::abs(deck.state().position - here - 397) < 3);
+        deck.drag(6 * 39.69, now, {&motion, first, 0xb022, 0x8036, 39.69});
+        deck.drag(10 * 39.69, now, {&motion, last, 0xb022, 0x8036, 39.69});
+        CHECK(peak(finger.run(60)) == 0.0f);
+        CHECK(std::abs(deck.state().position - here - 397) < 3);
+        return;
+    }
+    SECTION("a held deck lifts on note off before the screen catches up")
+    {
+        motion.append(now, {0xb6, 31, 65});
+        motion.append(now, {0x80, 54, 64});
+        (void) finger.run(1);
+        REQUIRE(deck.state().held); // not published
+        motion.publish();
+        (void) finger.run(1);
+        CHECK_FALSE(deck.state().held);
+        CHECK(deck.state().position == here);
+        return;
+    }
+    SECTION("a velocity-zero lift respects the last tick and stops the live read")
+    {
+        const auto last = motion.append(now, {0xb0, 34, 70});
+        motion.append(now, {0x90, 54, 0});
+        motion.append(now, {0xb0, 34, 100});
+        motion.publish();
+        CHECK(peak(finger.run(12)) > 0.01f);
+        (void) finger.run(220);
+        REQUIRE_FALSE(deck.state().held);
+        const auto stopped = deck.state().position;
+        CHECK(stopped > here + 40);
+        CHECK(stopped < here + 1000);
+        deck.drag(6 * 39.69, now, {&motion, last, 0xb022, 0x8036, 39.69});
+        deck.grab(false, DeckSource::Grip::Platter);
+        CHECK(peak(finger.run(20)) == 0.0f);
+        CHECK(deck.state().position == stopped);
+        return;
+    }
+    SECTION("a future release waits for its audio block")
+    {
+        motion.append(now + 8'000'000, {0x80, 54, 0});
+        motion.publish();
+        (void) finger.run(3);
+        CHECK(deck.state().held);
+        (void) finger.run(5);
+        CHECK_FALSE(deck.state().held);
+        return;
+    }
+    SECTION("a note from another deck still blocks the early read")
+    {
+        motion.append(now, {0x81, 54, 0});
+        motion.append(now, {0x80, 54, 0});
+        motion.publish();
+        (void) finger.run(10);
+        CHECK(deck.state().held);
+        return;
+    }
+    SECTION("the last absolute position survives a full queue")
+    {
+        for (int i = 1; i <= 160; ++i)
+        {
+            const auto serial = motion.append(now, {0xb0, 34, 65});
+            deck.drag(i * 39.69, now, {&motion, serial, 0xb022, 0x8036, 39.69});
+        }
+        motion.publish();
+        (void) finger.run(180);
+        CHECK(std::abs(deck.state().position - here - 6350) < 4);
+        return;
+    }
+    SECTION("a learned count cannot replay after resuming")
+    {
+        motion.enable(false);
+        motion.append(now, {0xb0, 34, 70});
+        motion.publish();
+        motion.enable(true);
+    }
+    SECTION("a release in the same read stops further counts") { motion.append(now, {0x80, 54, 0}); }
+    SECTION("the rim cannot become a scratch") { motion.append(now, {0xb0, 33, 71}); }
+    SECTION("a damaged read or a reconnected port cannot continue the grab") { motion.interrupt(); }
+    SECTION("learning suspends early delivery") { motion.enable(false); }
+    SECTION("a wrapped history waits for the UI")
+    {
+        for (int i = 0; i < 64; ++i)
+            motion.append(now, {0xb0, 34, 68});
+    }
+    SECTION("panel takeover discards late wheel movement") { deck.grab(true); }
+    motion.append(now, {0xb0, 34, 70});
+    motion.publish();
+    CHECK(peak(finger.run(48)) == 0.0f);
+    CHECK(deck.state().position == here);
+}
+
+TEST_CASE("deck: an immediate jog lift keeps the tap level in both directions", "[deck][scratch]")
+{
+    for (const int counts : {1, -1, 4, -4, 11, -11})
+    {
+        CAPTURE(counts);
+        // DC measures the envelope independently of phase at the cue.
+        Song song(900000, 44100, [](std::int64_t) { return 0.5; }, 18);
+        Finger finger(song, true, DeckSource::Grip::Platter);
+        auto& motion = finger.motion;
+        auto& deck = *song.deck;
+        motion.enable(true);
+        const auto now = finger.player.ctx.timeNs;
+        const auto touch = motion.append(now, {0x90, 54, 127});
+        motion.publish();
+        deck.drag(0, now, {&motion, touch, 0xb022, 0x8036, 39.69});
+        (void) finger.run(1);
+        const auto here = deck.state().position;
+        const auto when = finger.player.ctx.timeNs;
+        motion.append(when, {0xb0, 34, static_cast<std::uint8_t>(64 + counts)});
+        motion.append(when, {0x80, 54, 0});
+        motion.publish();
+        const auto attack = peak(finger.run(4));
+        CHECK(attack >= (std::abs(counts) == 1 ? 0.026f : std::abs(counts) == 4 ? 0.350f : 0.49f));
+        CHECK(attack < 0.501f);
+        CHECK(peak(finger.run(200)) < 0.501f);
+        CHECK_FALSE(deck.state().held);
+        CHECK((deck.state().position - here) * counts > 0);
+        CHECK(peak(finger.run(8)) == 0.0f);
+        if (counts == 1)
+        {
+            // A new held stroke starts with its ordinary gain curve.
+            Song fresh(900000, 44100, [](std::int64_t) { return 0.5; }, 18);
+            Finger reference(fresh, true, DeckSource::Grip::Platter);
+            const auto oneTick = [](Finger& stroke)
+            {
+                auto& live = stroke.motion;
+                auto& source = *stroke.player.song.deck;
+                live.enable(true);
+                const auto time = stroke.player.ctx.timeNs;
+                const auto press = live.append(time, {0x90, 54, 127});
+                live.publish();
+                source.grab(true, DeckSource::Grip::Platter);
+                source.drag(0, time, {&live, press, 0xb022, 0x8036, 39.69});
+                (void) stroke.run(1);
+                live.append(stroke.player.ctx.timeNs, {0xb0, 34, 65});
+                live.publish();
+                return peak(stroke.run(4));
+            };
+            const auto ordinary = oneTick(reference);
+            REQUIRE(ordinary > 0.016f);
+            CHECK(ordinary < attack);
+            CHECK(oneTick(finger) == Catch::Approx(ordinary).margin(1e-6));
+        }
+    }
+}
+
+TEST_CASE("deck: a quick platter cut and its lift can share a MIDI batch", "[deck][scratch]")
+{
+    using Grip = DeckSource::Grip;
+    Song song(2000000, 44100, tone(400), 18);
+    Finger finger(song, true);
+    auto& deck = *song.deck;
+    const auto here = deck.state().position;
+    const auto now = finger.player.ctx.timeNs;
+    deck.grab(true, Grip::Platter);
+    SECTION("the final counts sound, then the motor lets the paused song stop")
+    {
+        deck.drag(3 * 39.69, now);
+        deck.drag(6 * 39.69, now);
+        deck.grab(false, Grip::Platter);
+        const auto cut = finger.run(24);
+        CHECK(peak(cut) > 0.02f);
+        CHECK(deck.state().position > here + 40);
+        (void) finger.run(240);
+        CHECK_FALSE(deck.state().held);
+        CHECK(peak(finger.run(24)) == 0.0f);
+    }
+    SECTION("stopping after a short reversal settles on the last count in silence")
+    {
+        deck.drag(6 * 39.69, now);
+        (void) finger.run(15);
+        deck.drag(2 * 39.69, finger.player.ctx.timeNs);
+        (void) finger.run(150);
+        CHECK(deck.state().held);
+        CHECK(std::abs(deck.state().position - here - 79) < 3);
+        CHECK(peak(finger.run(24)) == 0.0f);
+    }
+    SECTION("the next hand owns its own position and release")
+    {
+        deck.drag(5000, now);
+        deck.grab(false, Grip::Platter);
+        deck.grab(true);
+        deck.drag(-2000, now);
+        (void) finger.run(200);
+        CHECK(deck.state().held);
+        CHECK(std::abs(deck.state().position - here + 2000) < 4);
+    }
+    SECTION("a full queue cannot strand a touch")
+    {
+        for (int i = 1; i <= 300; ++i)
+            deck.drag(i * 39.69, now);
+        deck.grab(false, Grip::Platter);
+        (void) finger.run(240);
+        CHECK_FALSE(deck.state().held);
+    }
+    SECTION("disconnect cancels immediately even with a lift pending")
+    {
+        deck.drag(1000, now);
+        deck.grab(false, Grip::Platter);
+        deck.grab(false);
+        CHECK(peak(finger.run(30)) == 0.0f);
+        CHECK_FALSE(deck.state().held);
+        CHECK(deck.state().position == here);
+    }
+}
+
+TEST_CASE("deck: a slow scratch changes direction without losing the stroke", "[deck][scratch]")
+{
+    Song song(2000000, 44100, tone(400), 18);
+    Finger finger(song, true);
+    constexpr double travel = 0.028 * 44100;
+    for (int i = 1; i <= 10; ++i)
+    {
+        const double at = (i % 2 ? travel : 0.0);
+        (void) finger.follow([=](double t) {
+            return at + (travel - 2 * at) * 0.5 * (1 + std::cos(2 * kPi * 5 * t));
+        }, 0.1);
+        if (i > 1)
+            CHECK(std::abs(static_cast<double>(song.deck->state().position - 400000) - at) < 0.45 * travel);
+    }
 }
 
 TEST_CASE("deck: a scratch is heard soon after the finger sets off", "[engine][deck][scratch]")

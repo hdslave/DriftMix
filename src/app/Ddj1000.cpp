@@ -630,7 +630,7 @@ void Ddj1000::padInput(DeckHost& decks, int channel, int number, bool down)
     }
 }
 
-void Ddj1000::receive(DeckHost& decks, const midi::TapMessage& m)
+void Ddj1000::receive(DeckHost& decks, const midi::TapMessage& m, const engine::midi_rt::SurfaceMotion* motion)
 {
     if (m.size != 3 || m.bytes[1] >= 128 || m.bytes[2] >= 128)
         return;
@@ -781,17 +781,28 @@ void Ddj1000::receive(DeckHost& decks, const midi::TapMessage& m)
     }
     const auto& track = decks.bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[index].deck;
     const auto panelHeld = [&] { return std::ranges::find(decks.hands_, channel) != decks.hands_.end(); };
+    const auto wheel = [&] {
+        return engine::midi_rt::SurfaceMotion::Cursor {
+            motion, m.serial, static_cast<std::uint16_t>(((0xb0 | channel) << 8) | kVinyl),
+            static_cast<std::uint16_t>(((0x80 | channel) << 8) | kTouch), kSecondsPerCount * player->sampleRate()};
+    };
     const auto grab = [&](Hand hand) {
         if (lane.hand == hand)
             return;
+        using Grip = engine::sources::DeckSource::Grip;
         if (lane.hand != Hand::Off)
-            player->grab(false);
+        {
+            const bool lift = lane.hand == Hand::Scratch && note && number == kTouch && ! down;
+            player->grab(false, lift ? Grip::Platter : Grip::Panel);
+        }
         lane.hand = hand;
         lane.frames = 0;
         if (hand != Hand::Off)
         {
             player->setNudge(hand == Hand::Bend);
-            player->grab(true);
+            player->grab(true, hand == Hand::Scratch ? Grip::Platter : Grip::Panel);
+            if (hand == Hand::Scratch && motion && note)
+                player->drag(0, m.timeNs, wheel()); // the accepted touch anchors the first turn
             player->setNudge(track.nudge);
         }
     };
@@ -897,7 +908,10 @@ void Ddj1000::receive(DeckHost& decks, const midi::TapMessage& m)
         grab(lane.vinyl && lane.down[kTouch] && number == kVinyl ? Hand::Scratch : Hand::Bend);
         lane.frames += (value - 64) * kSecondsPerCount * player->sampleRate();
         lane.lastTurn = m.timeNs;
-        player->drag(lane.frames, m.timeNs);
+        if (lane.hand == Hand::Scratch && motion)
+            player->drag(lane.frames, m.timeNs, wheel());
+        else
+            player->drag(lane.frames, m.timeNs);
     }
 }
 

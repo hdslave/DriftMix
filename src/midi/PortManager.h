@@ -69,6 +69,7 @@ struct TapMessage
     std::int64_t timeNs = 0;
     std::uint8_t size = 0;
     std::array<std::uint8_t, 3> bytes {};
+    std::uint32_t serial = 0; // position in this controller’s motion history
 };
 
 struct PortStats
@@ -112,6 +113,7 @@ public:
     // MIDI OUT MODE (route()) and the unit's own transport outputs (the merge filter). Takes effect at once.
     void setRouting(const Routing& r, const OwnOutput& own) noexcept;
     PortStats stats(int slot) const noexcept;
+    engine::midi_rt::SurfaceMotion& motion(int slot) noexcept { return hub_.motion(slot); }
     SurfaceStatus surfaceStatus(int slot) const noexcept;
     // The messages a tapped input (PortOptions::tap) received since the last call, oldest first; at most out.size().
     // One consumer thread (the message thread).

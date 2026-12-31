@@ -609,6 +609,41 @@ TEST_CASE("stretch: in spread mode the output does not depend on when the parts 
         }
 }
 
+TEST_CASE("stretch: the deck keeps a bass fundamental under bright centred harmonics", "[stretch][wsola]")
+{
+    constexpr int frames = 44100;
+    for (const bool wide : {false, true})
+        for (const int key : {-3, 3, 7})
+        {
+            CAPTURE(wide, key);
+            // The deck has already resampled the file to the new pitch. Stretch
+            // back to the original duration, retaining the same bass frequency.
+            const double ratio = std::exp2(key / 12.0);
+            const double omega = 2 * k::kPiD * 52 * ratio / 44100;
+            std::vector<float> l(66000), r(l.size());
+            for (std::size_t i = 0; i < l.size(); ++i)
+            {
+                const double phase = omega * static_cast<double>(i);
+                const double bass = 0.6 * std::sin(phase) + 0.16 * std::sin(2 * phase) + 0.09 * std::sin(3 * phase);
+                const double high = 0.07 * std::sin(27 * phase) + 0.05 * std::sin(66 * phase);
+                l[i] = static_cast<float>(high + bass);
+                r[i] = static_cast<float>(high + (wide ? -bass : bass));
+            }
+            const auto out = runSpread(l, r, ratio, 0, frames);
+            for (const auto* channel : {&out.l, &out.r})
+            {
+                double real = 0, imag = 0;
+                for (int i = 0; i < frames; ++i)
+                {
+                    const double v = (*channel)[static_cast<std::size_t>(i)];
+                    real += v * std::cos(omega * i);
+                    imag += v * std::sin(omega * i);
+                }
+                CHECK(2 * std::hypot(real, imag) / frames > 0.49);
+            }
+        }
+}
+
 TEST_CASE("stretch: in spread mode a start plays the input as it comes and goes on without a step", "[stretch][wsola]")
 {
     constexpr int kIn = 20000;

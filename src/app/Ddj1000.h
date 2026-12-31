@@ -42,7 +42,7 @@ public:
     void begin(DeckHost& decks, std::uint64_t attachment, bool ddjAudio);
     std::span<const midi::TapMessage> takeInput(DeckHost& decks, midi::PortManager& ports, int slot,
                                                 std::uint64_t droppedBefore);
-    void receive(DeckHost& decks, const midi::TapMessage& m);
+    void receive(DeckHost& decks, const midi::TapMessage& m, const engine::midi_rt::SurfaceMotion* motion = nullptr);
     bool finish(DeckHost& decks, midi::PortManager& ports, int slot, std::int64_t now);
     void release(DeckHost& decks);
     std::string lastControl() const;
