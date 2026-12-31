@@ -831,6 +831,32 @@ void DeckSource::wheelTurn(std::int64_t timeNs) noexcept
     }
 }
 
+// A slow, steady drag can start with the very same two counts as a quick
+// push. Keep the ordinary smoothing while one speed can explain the reports.
+// Allow one tick for rounding at both ends combined and 1 ms of timing error.
+void DeckSource::followPush(const Report& report) noexcept
+{
+    auto& f = finger_;
+    auto& s = stroke_;
+    constexpr double increment = 0.055;
+    if (f.recent > 0.0)
+    {
+        // Give the newest position more weight gradually, without predicting
+        // motion beyond the last count. wheelTurn replaces this on reversal.
+        f.recent = std::min(0.35, f.recent + increment);
+        return;
+    }
+    const double elapsed = base::toDouble(report.timeNs - s.firstNs) * 1.0e-6;
+    const double tick = f.cursor.framesPerCount;
+    if (elapsed <= 1.0 || tick <= 0.0)
+        return;
+    const double distance = std::fabs(report.frames - s.firstAt);
+    if (s.fastestStart > 0.0 && distance - tick > s.fastestStart * (elapsed + 1.0))
+        f.recent = increment;
+    else if (s.fastestStart == 0.0 || distance + tick < s.fastestStart * (elapsed - 1.0))
+        s.fastestStart = (distance + tick) / (elapsed - 1.0);
+}
+
 void DeckSource::moveFinger(const Report& report) noexcept
 {
     auto& f = finger_;
@@ -839,7 +865,10 @@ void DeckSource::moveFinger(const Report& report) noexcept
                            : static_cast<std::int64_t>(f.age * (kBlockFrames * 1e9 / base::kEngineRate));
     const double step = report.frames - f.at;
     if (! f.timeNs && f.cursor.source)
+    {
         stroke_.firstNs = report.timeNs;
+        stroke_.firstAt = report.frames;
+    }
     // Platter counts already measure distance. Retain the tick filter even
     // when several MIDI messages share a timestamp in one USB read.
     if ((grabSeen_ & kPlatter) == 0)
@@ -886,6 +915,15 @@ void DeckSource::moveFinger(const Report& report) noexcept
             f.turnLeft = static_cast<int>(0.16 * base::kEngineRate);
             if (f.cursor.source && f.cursor.framesPerCount > 0.0)
                 wheelTurn(report.timeNs);
+        }
+        else if (! f.reversalNs && f.cursor.source && stroke_.firstNs && stroke_.fastestStart >= 0.0 &&
+                 step * f.step > 0.0)
+        {
+            // A batch has no timing information for this estimate.
+            if (together || report.timeNs - stroke_.firstNs > 85'000'000)
+                stroke_.fastestStart = -1.0;
+            else
+                followPush(report);
         }
         // One USB read can contain several counts. During a back-and-forth
         // stroke those counts still give us the speed of the hand. On a
@@ -1077,6 +1115,14 @@ void DeckSource::takeReports(std::int64_t nowNs, int frames) noexcept
         const double gap = f.target - mean;
         const double share = std::min(1.0, f.turnLeft * kTurnFade);
         double advance = f.recent * gap;
+        if (! f.reversalNs)
+        {
+            // Use the opening half of the 120 ms turn. Ease back into
+            // the full history over 32 ms as the hand approaches the end.
+            constexpr double remaining = 0.060 * base::kEngineRate;
+            constexpr double fade = 0.032 * base::kEngineRate;
+            advance *= std::clamp((f.turnLeft - remaining) / fade, 0.0, 1.0);
+        }
         if (f.weight > 0)
         {
             // Time already spent waiting for a block matters most on
