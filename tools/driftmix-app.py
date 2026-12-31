@@ -90,10 +90,11 @@ Not sure? The one with bootloader works on every stick.
 
 A NEW STICK
 
-It has to be FAT32. Formatting erases everything on the drive, so check that you chose the right one. Do not format a stick
-that is in use.
+It has to be FAT32, with one partition. Formatting erases everything on the drive, so check that you chose the right one. Do
+not format a stick that is in use.
 Windows: right-click the stick in This PC, choose Format, File system FAT32, Quick Format.
-Mac:     Disk Utility, View > Show All Devices, the stick's top line, Erase. Scheme Master Boot Record, Format MS-DOS (FAT).
+Mac:     Disk Utility, View > Show All Devices, the stick's top line, Erase. Scheme Master Boot Record (not GUID),
+         Format MS-DOS (FAT).
 Linux:   Disks, Format Partition, For use with Windows (FAT).
 
 
@@ -143,6 +144,8 @@ To return to your earlier menu, copy your old autoexec.bin back.
 IF IT DOES NOT START
 
 The SP-16's own software stays: autoexec.bin has to be at the top of the stick with exactly that name, and the stick FAT32.
+The menu comes up only at some starts: the stick may have a second, hidden partition, as a Mac makes it with GUID Partition Map.
+{package['REPOSITORY']}#check-that-the-stick-has-one-partition says how to look and what to do.
 Your old menu comes up, or a ZIP stays in updates without a message: use the version with bootloader.
 A ZIP stays in updates with a message: the menu says why.
 Still stuck? Report it at {package['REPOSITORY']}/issues with the file data/bootmenu/log.txt from your stick.

@@ -29,7 +29,7 @@ DriftMix runs from a USB stick, and nothing is installed on the SP-16 itself. Th
 
 ## Prepare a new stick {format}
 
-A new stick has to be FAT32. Do not format a stick that is in use: formatting erases everything on it.
+A new stick has to be FAT32, with one partition. Do not format a stick that is in use: formatting erases everything on it.
 
 ### Windows
 
@@ -39,7 +39,7 @@ A new stick has to be FAT32. Do not format a stick that is in use: formatting er
 ### Mac
 
 1. Open **Disk Utility** and choose **View > Show All Devices**. Select the stick's top line in the sidebar.
-2. Click **Erase**. Set **Scheme** to **Master Boot Record** and **Format** to **MS-DOS (FAT)**. Click **Erase** again.
+2. Click **Erase**. Set **Scheme** to **Master Boot Record**, not GUID Partition Map, and **Format** to **MS-DOS (FAT)**. Click **Erase** again.
 
 ### Linux
 
@@ -47,6 +47,10 @@ A new stick has to be FAT32. Do not format a stick that is in use: formatting er
 2. Choose **Format Partition** with the type **For use with Windows (FAT)**.
 
 > Check twice that you chose the right drive. A stick of 32 GB or less is easiest, because some versions of Windows do not offer FAT32 for bigger ones.
+
+### One partition
+
+A Mac adds a small, hidden partition with **GUID Partition Map**, and **Format** in Windows leaves it there. The SP-16 can then open the wrong one, and the menu comes up only at some starts. The [project page](https://github.com/hdslave/DriftMix#check-that-the-stick-has-one-partition) shows how to look for it on each computer, and how to format such a stick.
 
 ## Install with bootloader {stick}
 
@@ -110,6 +114,7 @@ With **RESUME** on, the next start opens the last set as you left it. **AUTOSAVE
 
 | What you see | What to do |
 | **The SP-16's own software stays** | `autoexec.bin` has to be at the top of the stick with exactly that name, and the stick has to be FAT32. Windows can show the name as `autoexec`. Take the stick out, wait for the home screen and insert it again |
+| **The menu comes up only at some starts** | The stick may have a second, hidden partition: see [[format]] |
 | **Your old menu comes up** | The old `autoexec.bin` is still there. Copy the one from the version with bootloader over it |
 | **The menu has no DriftMix row** | The bottom line says why. Copy the files again, or put the ZIP in `updates` |
 | **The ZIP stays in updates** | The menu says why: a damaged download, or no room. If it says nothing, the stick has an older menu. Use the version with bootloader |
