@@ -207,6 +207,7 @@ private:
     struct Stroke
     {
         std::int64_t firstNs = 0; // first count after the grab
+        double firstAt = 0, fastestStart = 0; // first count and upper bound on steady travel in frames per ms
         std::int64_t lastNs = 0, priorNs = 0;
         double span = 0, seconds = 0;
         double centre = 0, displacement = 0, velocity = 0;
@@ -304,6 +305,7 @@ private:
     bool moveByHand(float* l, float* r, int n) noexcept;
     void takeReports(std::int64_t nowNs, int frames) noexcept;
     void moveFinger(const Report&) noexcept;
+    void followPush(const Report&) noexcept;
     void wheelTurn(std::int64_t timeNs) noexcept;
     void measureStroke(std::int64_t timeNs, double ticks) noexcept;
     double followStroke(double mean) noexcept;

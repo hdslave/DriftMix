@@ -1763,6 +1763,25 @@ TEST_CASE("deck: a regular jog with an occasional extra tick keeps a steady pitc
     }
 }
 
+TEST_CASE("deck: sparse live counts at a steady speed keep their pitch on the first push", "[deck][scratch]")
+{
+    // Rounding and an occasional missing tick can look like acceleration.
+    // Check the opening for wobble and the settled pitch once up to speed.
+    constexpr double tick = 0.0009;
+    for (const double speed : {-0.25, 0.25})
+    {
+        CAPTURE(speed);
+        Song song(600000, 44100, tone(800), 20);
+        Finger finger(song, true, DeckSource::Grip::Platter);
+        const auto out = finger.follow([=](double t) { return 44100 * tick * std::round(t * speed / tick); },
+                                       1.2, nullptr, 1.0 / 250, false, true);
+        REQUIRE(out.size() > 20000);
+        const std::vector<float> opening(out.begin(), out.begin() + 17640);
+        CHECK(unevenness(opening, 1764) < 0.08);
+        CHECK(frequency(out, 20000) == Catch::Approx(200).epsilon(0.01));
+    }
+}
+
 TEST_CASE("deck: a scratch follows the hand through slow and quick reversals", "[deck][scratch]")
 {
     // Measure phase and travel over complete cycles after the initial grab.
@@ -1774,21 +1793,22 @@ TEST_CASE("deck: a scratch follows the hand through slow and quick reversals", "
         bool live = false;
         double hz = 5.0;
         double report = Finger::kReport;
+        double firstPush = 0.022;
     };
     constexpr Stroke strokes[] = {{0.014, 0, 0.034, 0.96}, {0.048, 0, 0.034, 0.96},
                                   {0.048, 1.0 / 120, 0.050, 0.89}, {0.048, 0.0009, 0.036, 0.97},
                                   {0.014, 0.0009, 0.037, 0.97}, {0.005, 0.0009, 0.047, 0.95},
                                   {0.002, 0.0009, 0.060, 0.78}, {0.014, 0.0009, 0.050, 0.94, true},
-                                  {0.048, 0.0009, 0.009, 0.97, false, true},
-                                  {0.014, 0.0009, 0.009, 0.97, false, true},
-                                  {0.048, 0.0009, 0.009, 0.93, false, true, 10.0},
-                                  {0.014, 0.0009, 0.009, 0.93, false, true, 10.0},
+                                  {0.048, 0.0009, 0.009, 0.97, false, true, 5.0, Finger::kReport, 0.019},
+                                  {0.014, 0.0009, 0.009, 0.97, false, true, 5.0, Finger::kReport, 0.0187},
+                                  {0.048, 0.0009, 0.009, 0.93, false, true, 10.0, Finger::kReport, 0.017},
+                                  {0.014, 0.0009, 0.009, 0.93, false, true, 10.0, Finger::kReport, 0.0188},
                                   {0.005, 0.0009, 0.009, 0.98, false, true},
                                   {0.005, 0.0009, 0.009, 0.90, false, true, 10.0},
-                                  {0.005, 0.0009, 0.009, 0.95, false, true, 5.0, 1.0 / 125},
+                                  {0.005, 0.0009, 0.009, 0.95, false, true, 5.0, 1.0 / 125, 0.036},
                                   // Just four or five counts from one end to the other.
-                                  {0.002, 0.0009, 0.009, 0.92, false, true},
-                                  {0.002, 0.0009, 0.009, 0.88, false, true, 10.0}};
+                                  {0.002, 0.0009, 0.009, 0.92, false, true, 5.0, Finger::kReport, 0.026},
+                                  {0.002, 0.0009, 0.009, 0.88, false, true, 10.0, Finger::kReport, 0.026}};
     for (const auto& stroke : strokes)
     {
         const double omega = 2.0 * kPi * stroke.hz;
@@ -1828,8 +1848,7 @@ TEST_CASE("deck: a scratch follows the hand through slow and quick reversals", "
             for (int pass = 0; pass < 3; ++pass)
             {
                 const double crossing = (0.25 + 0.5 * pass) / stroke.hz;
-                const double push = stroke.report > Finger::kReport ? 0.036 : stroke.travel < 0.003 ? 0.026 : 0.022;
-                const double limit = pass == 0 ? push : pass == 1 ? 0.009 : 0.010;
+                const double limit = pass == 0 ? stroke.firstPush : pass == 1 ? 0.009 : 0.010;
                 // Interpolate between block ends. Rounding up would hide
                 // almost another 1.5 ms of lag on a very short scratch.
                 const double deadline = (crossing + limit) * 44100 / kBlockFrames;

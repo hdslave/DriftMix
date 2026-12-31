@@ -66,6 +66,56 @@ TEST_CASE("snapshot.mixer: a first touch sets a channel fader and a drag covers 
     }
 }
 
+TEST_CASE("snapshot.mixer: only Cloud Pop lights the headphone cue mint", "[snapshot][theme][cue]")
+{
+    using gui::DrawCmd;
+    using gui::theme::Skin;
+    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir, Skin::CloudPop);
+    const auto& p = gui::theme::palette(skin);
+    constexpr auto mint = 0xff31f0bau, teal = 0xff005d51u;
+    constexpr auto px = gui::touch::kToCanvas;
+    gui::screens::MixerView mixer;
+    snapshot::ShellFixture fx;
+    fx.views["mixer"] = &mixer;
+    fx.shell->state().skin = skin;
+    for (const auto page : {"home", "waves.four", "waves.two"})
+    {
+        CAPTURE(page);
+        REQUIRE(fx.shell->open(page));
+        mixer.cue = {.pads = 1, .blend = 35};
+        const auto& dl = fx.settle();
+        const auto commands = dl.commands();
+        const auto label = std::ranges::find_if(commands, [&](const DrawCmd& c) {
+            return c.op == DrawCmd::Op::Text && dl.textOf(c) == "HP CUE";
+        });
+        REQUIRE(label != commands.end());
+        CHECK(label->argb == (skin == Skin::CloudPop ? p.text1 : p.bg));
+        const auto face = skin == Skin::CloudPop ? mint : p.warn;
+        CHECK(std::ranges::any_of(commands, [&](const DrawCmd& c) {
+            return c.op == DrawCmd::Op::Fill && c.argb == face && c.rect.x < label->rect.x &&
+                   c.rect.right() > label->rect.x && c.rect.y < label->rect.y && c.rect.bottom() > label->rect.y;
+        }));
+        const auto number = std::ranges::find_if(commands, [&](const DrawCmd& c) {
+            return c.op == DrawCmd::Op::Text && c.rect.x > 209 * px && c.rect.x < 300 * px && c.rect.y < 83 * px &&
+                   dl.textOf(c) == "1";
+        });
+        REQUIRE(number != commands.end());
+        CHECK(number->argb == (skin == Skin::CloudPop ? teal : p.warn));
+
+        const auto mintKeys = [&] {
+            return std::ranges::count_if(fx.settle().commands(), [](const DrawCmd& c) {
+                return c.op == DrawCmd::Op::Fill && c.argb == mint;
+            });
+        };
+        CHECK(mintKeys() == (skin == Skin::CloudPop ? 1 : 0));
+        fx.shell->state().tracks[0].muted = true;
+        CHECK(mintKeys() == 0);
+        fx.shell->state().tracks[0].muted = false;
+        mixer.cue.pads = 0;
+        CHECK(mintKeys() == 0);
+    }
+}
+
 TEST_CASE("snapshot.mixer: HP CUE toggles just the touched player", "[snapshot][cue]")
 {
     snapshot::ShellFixture fx;

@@ -723,6 +723,45 @@ BENCH(deck_block_platter, 30000)
     deck->release();
 }
 
+// Repeat the first push, including the sparse opening counts on each grab.
+// A single grab would only exercise this path during the harness warmup.
+BENCH(deck_block_platter_start, 30000)
+{
+    using engine::sources::DeckSource;
+    auto* deck = playingDeck(44100, 0);
+    deck->seek(kDeckFrames / 2);
+    engine::BlockContext ctx;
+    engine::StereoBlock block;
+    renderDeckBlock(*deck, ctx, block);
+    engine::midi_rt::SurfaceMotion motion;
+    motion.enable(true);
+    constexpr std::array counts {0, 1, 1, 2, 4, 6, 9, 12, 16, 20, 24, 27, 29, 30, 31, 31,
+                                 30, 28, 25, 22, 18, 14, 10, 6, 3, 1, 0, 0};
+    std::size_t phase = 0;
+    ctx.timeNs = 1'000'000'000;
+    state.run([&] {
+        const auto i = phase / 2;
+        if (phase == 0)
+        {
+            deck->grab(true, DeckSource::Grip::Platter);
+            const auto touch = motion.append(ctx.timeNs, {0x90, 54, 127});
+            motion.publish();
+            deck->drag(0, ctx.timeNs, {&motion, touch, 0xb022, 0x8036, 39.69});
+        }
+        else if (phase % 2 == 0 && counts[i] != counts[i - 1])
+        {
+            const auto value = static_cast<std::uint8_t>(64 + counts[i] - counts[i - 1]);
+            const auto serial = motion.append(ctx.timeNs, {0xb0, 34, value});
+            motion.publish();
+            deck->drag(39.69 * counts[i], ctx.timeNs, {&motion, serial, 0xb022, 0x8036, 39.69});
+        }
+        renderDeckBlock(*deck, ctx, block);
+        phase = (phase + 1) % (2 * counts.size());
+        ctx.timeNs += 1'451'247;
+    });
+    deck->release();
+}
+
 BENCH(engine_empty, 15000)
 {
     auto e = std::make_unique<Engine>();

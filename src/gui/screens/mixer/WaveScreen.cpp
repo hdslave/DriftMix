@@ -9,6 +9,7 @@
 #include "gui/screens/mixer/MutedDeck.h"
 #include "gui/screens/trackmenu/DeckWave.h"
 #include "gui/screens/xfader/XfaderView.h"
+#include "gui/theme/HeadphoneCue.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/DeckTransport.h"
 #include "gui/widgets/TrackTile.h"
@@ -114,9 +115,10 @@ public:
             Button::draw(dl, controls, key(r, 1), {"SYNC", active(d.sync), ! d.ready() && ! d.plugin});
             const bool pfl = (hp.pads & (1u << (t - 1))) != 0;
             const auto phones = key(r, 2);
-            draw::controlFace(dl, p, phones, pfl ? p.warn : p.surface2, tokens::radiusS);
+            const auto cueKey = theme::activeCueKey(p, muted, p.bg);
+            draw::controlFace(dl, p, phones, pfl ? cueKey.face : p.surface2, tokens::radiusS);
             dl.text(phones.x + phones.w / 2, CapMid {phones.y + phones.h / 2}, Align::Centre, TextStyleId::Label,
-                    pfl ? p.bg : p.text1, "HP CUE");
+                    pfl ? cueKey.label : p.text1, "HP CUE");
             if (two_)
             {
                 Button::draw(dl, controls, key(r, 3), {d.line ? "INPUT" : d.plugin ? "PICK" : "LOAD"});
