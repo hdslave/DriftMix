@@ -713,7 +713,9 @@ TEST_CASE("ExtAudioHost: each DDJ return ramps master and phones from silence af
         CHECK(sawFade == (pass > 0));
         CHECK(r.host->status()->bridge.playbackFadingIn == (pass == 1));
         CHECK(r.host->status()->bridge.playTarget == 334);
-        CHECK(r.host->status()->bridge.outputLatencyMs < 19.4);
+        // Master period, protected bridge, Standard filter and five USB transfers.
+        constexpr double expectedMs = (64 + 334 + 8 + 5 * 96) * 1000.0 / 44100.0;
+        CHECK(std::abs(r.host->status()->bridge.outputLatencyMs - expectedMs) < 0.0001);
         CHECK(error < 0.0001);
         CHECK(step < (pass ? 0.00005 : 0.004));
         CHECK(r.host->status()->bridge.playDrops == 0);
