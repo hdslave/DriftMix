@@ -260,8 +260,14 @@ public:
         if (scale.fit >= 0.70 || full.fit < 0.55 || ! partial || ! bright)
             return Check::None;
         if (windows_ * 5 <= analysed_ * 3 && upper.fit >= 0.55 && highWindows_ &&
-            match(high_).fit >= 0.70 && bassWindows_ * 4 >= windows_)
-            return Check::NoBass;
+            bassWindows_ * 4 >= windows_)
+        {
+            // A marginal treble reading alone should not redirect a
+            // partial intro to the section used for missing bass.
+            const auto high = match(high_);
+            if (high.fit >= (full.fit >= 0.60 ? 0.70 : 0.75))
+                return Check::NoBass;
+        }
         if (upper.fit < 0.60 || windows_ * 5 <= analysed_ * 3)
             return Check::None;
         if (upper.fit >= 0.65 && ((full.fit < 0.75 && bassWindows_ * 4 >= windows_) ||
@@ -453,7 +459,9 @@ public:
 
     detail::OpeningVote openingVote() const
     {
-        if (windows_ < kMinChordWindows || upperWindows_ < 5)
+        // Half of the minimum tonal windows can carry the upper chord
+        // in sparse intros. The vote must still clear its usual margin.
+        if (windows_ < kMinChordWindows || upperWindows_ < 3)
             return {};
         // When a clear chord persists in every window, let the chord
         // and scale checks below resolve it directly. A vote calibrated
@@ -523,8 +531,10 @@ public:
                  bassWindows_ >= 3 && bassWindows_ * 2 < analysed_ && pairedWindows_ >= kMinChordWindows)
         {
             const auto minor = (root + 9) % 12;
-            if (lowerBass_[minor] > lowerBass_[root] && pitchShare(chroma_, minor) > 0.07 &&
-                pitchShare(chroma_, (root + 4) % 12) < 0.125)
+            // When the two bass counts tie, let the missing major
+            // third decide. An empty bass register supplies no vote.
+            if (lowerBass_[minor] > 0 && lowerBass_[minor] >= lowerBass_[root] &&
+                pitchShare(chroma_, minor) > 0.07 && pitchShare(chroma_, (root + 4) % 12) < 0.125)
                 return full.candidate - 1;
         }
         return 0;
@@ -598,6 +608,7 @@ public:
         // the few treble notes outline the relative minor tonic.
         if (scale.fit < 0.60 && full.margin > 0.20 && highWindows_ * 3 < analysed_ &&
             pitchShare(high_, (full.root + 9) % 12) > 0.125 &&
+            (pitchShare(bass_, full.root) < 0.25 || bass_[(full.root + 9) % 12] > 0.5 * bass_[full.root]) &&
             upper.candidate == full.candidate && match(upperBass_).candidate == full.candidate)
             return full.candidate - 1;
         if (scale.fit < 0.80 && midWindows_ >= kMinChordWindows && pitchShare(chroma_, tonic) > 0.10 &&
@@ -629,8 +640,17 @@ public:
         const auto& [full, upper] = bands;
         if (pairedWindows_ < kMinChordWindows)
             return 0;
+        // When upper notes are intermittent, require the low mids to
+        // confirm the same chord before breaking a tie in the mix.
+        if (windows_ >= kMinChordWindows && upperWindows_ < 5 && midWindows_ >= 3 &&
+            upper.fit >= 0.50 && full.margin < kMinMargin)
+        {
+            const auto mids = match(lowMids_);
+            if (mids.fit >= 0.60 && mids.key == upper.candidate)
+                return mids.key;
+        }
         if (! (full.candidate & 1) && full.fit >= 0.55 && bassWindows_ * 5 < analysed_ &&
-            scale.fit < 0.60 && highWindows_ * 4 >= analysed_ * 3)
+            scale.fit < 0.60 && highWindows_ * 4 >= analysed_ * 3 && clearWindows_ < 3)
         {
             const auto bass = match(upperBass_);
             if (bass.candidate + 1 == full.candidate && bass.fit >= 0.45 &&
@@ -777,8 +797,11 @@ public:
             ! (full.candidate & 1) && bassWindows_ * 5 < analysed_ && highWindows_ * 2 >= analysed_ &&
             upper.fit >= 0.70)
             return Extension::Fresh;
+        // A relative major above a weak minor tonic can pull a longer
+        // scale estimate off the root. Keep the chord check in that case.
+        const bool relativeMajor = (full.candidate & 1) && upper.candidate == full.candidate + 1;
         if (scale.fit >= 0.50 && scale.fit < 0.60 && full.fit < 0.65 &&
-            ((scale.margin >= 0.10 && upper.fit >= 0.50) || scale.candidate == full.candidate))
+            ((scale.margin >= 0.10 && upper.fit >= 0.50) || (scale.candidate == full.candidate && ! relativeMajor)))
             return Extension::Scale;
         return Extension::None;
     }
