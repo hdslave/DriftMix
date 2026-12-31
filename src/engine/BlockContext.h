@@ -52,6 +52,8 @@ struct BlockContext
 
     bool deckClockArmed = false; // a ready synced deck can start the internal sequencer at its own position
 
+    bool pluginClockArmed = false; // a free song with a grid can start the selected plug-in sequences
+
     double barTempo() const noexcept { return barBpm > 0.0 ? barBpm : bpm; }
 };
 } // namespace engine

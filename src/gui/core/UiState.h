@@ -117,7 +117,7 @@ struct UiState
     base::BarSelection bars;
     // The playing pattern for the header's bar counter, read as the panel's BAR lamps are (the composition root, each
     // frame): the steps it plays, the bars BAR MODE allows, and the 0-based bar being heard (-1 = stopped).
-    int patternSteps = base::kStepsPerBar, maxBars = base::kBarsPerPattern, playBar = -1;
+    int patternSteps = base::kStepsPerBar, maxBars = base::kStockBarsPerPattern, playBar = -1;
     int clockBar = -1; // 0-based deck SYNC bar, independent of the sequence length and bar in view
     int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
     int generateTab = 0;       // GENERATE's last tab: the screen opens on it again

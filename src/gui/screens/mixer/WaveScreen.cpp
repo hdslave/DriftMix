@@ -111,7 +111,7 @@ public:
                 Button::draw(dl, controls, key(r, 0), {"IN 1-2", ButtonStyle::Primary});
             else
                 deckTransport(dl, controls, key(r, 0), d.ready(), d.playing && ! d.cueing);
-            Button::draw(dl, controls, key(r, 1), {"SYNC", active(d.sync), ! d.ready()});
+            Button::draw(dl, controls, key(r, 1), {"SYNC", active(d.sync), ! d.ready() && ! d.plugin});
             const bool pfl = (hp.pads & (1u << (t - 1))) != 0;
             const auto phones = key(r, 2);
             draw::controlFace(dl, p, phones, pfl ? p.warn : p.surface2, tokens::radiusS);
@@ -255,8 +255,8 @@ private:
                 host_->command({kDeckPlay});
             break;
         case 1:
-            if (d && d->ready())
-                host_->command({kDeckSyncKey, d->sync ? 0 : 1});
+            if (d && (d->ready() || d->plugin))
+                host_->command({d->plugin ? kPluginSyncKey : kDeckSyncKey, d->sync ? 0 : 1});
             break;
         case 2:
         {

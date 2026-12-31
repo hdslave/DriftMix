@@ -78,8 +78,7 @@ private:
 // The persisted STRETCH ENGINE index follows the built-in backend table.
 std::string_view stretchBackend(const gui::ParamSource* settings) noexcept;
 
-// BAR MODE (UTILITY › PLAYBACK › SEQUENCE, model/BarMode.h): the most steps a pattern plays and shows, 64 in 4 BARS,
-// 128 in 8 BARS and without settings.
+// BAR MODE limits playback and editing to 64 steps by default, or 128 when 8 BARS is selected.
 int maxPatternSteps(const gui::ParamSource* settings) noexcept;
 
 // AUTOSAVE (UTILITY › SYSTEM): whether timed recovery copies are written, and how long an unsaved edit waits for one.

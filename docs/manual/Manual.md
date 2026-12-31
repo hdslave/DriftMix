@@ -572,11 +572,15 @@ DriftMix can follow MIDI clock and send its own. Each part has its own switch in
 
 The sequencer starts with the first synced deck, at that song's bar and beat. It stops when the last deck stops. **SHIFT + PLAY** and **SHIFT + STOP** work it by hand.
 
+### Count four or eight bars
+
+DriftMix starts in **4 BARS**. The four blue markers under **BPM / CLOCK** and the blue BAR keys count bars 1–4, then repeat.
+
+Choose **8 BARS** in **DJ SETTINGS > DECKS > MIDI SEQUENCER > BAR MODE**. DriftMix remembers your choice. Switching back to four keeps the steps in bars 5–8.
+
 ### Pump one deck from another
 
 Put steps on deck 1. Load **Ducker** in deck 2's chain and choose deck 1 as its source. Leave **STEP OUT** off.
-
-The strip under **BPM / CLOCK** counts bars. **BAR MODE** in **DJ SETTINGS > DECKS** switches it between 4 and 8 bars.
 
 ## DriftNet {driftnet}
 
@@ -652,9 +656,13 @@ A channel does not have to be a deck. It can play a sample or a plug-in instrume
 1. Hold **TRACK** and tap a pad to select the channel. Pause its deck.
 2. Tap **SOURCE** on HOME and choose **SAMPLE** or **PLUGIN**.
 3. Tap **LOAD** for a sample or **PICK** for a plug-in.
-4. Tap **EDIT SAMPLE** or **EDIT PLUGIN** in the wave area for its sound, and **SEQ** for its steps.
+4. Tap **EDIT SAMPLE** or **EDIT PLUGIN** for its sound. Tap **MIDI SEQ** on the bottom panel for its steps.
 
-**DECK** brings the player back with the song it had. Changing the source clears the channel's recorded knob movements. Undo brings them back.
+With **INTERNAL** selected, play a song with its **SYNC** off. Tap **SYNC** beside **FX** on each plug-in strip you want to join. **SYNC ARMED** waits for a beat grid. **SYNC DECK 2** means the pattern follows deck 2 at its playing speed. Use **MIDI SEQ** or the plug-in's own pattern mode.
+
+A synced song runs the whole sequencer as usual. Opening a set clears the plug-in switches.
+
+**DECK** recalls the song. A source change clears the channel's knob movements. Undo restores them.
 
 Plug-ins are shared by every program on the stick, in the folder `Plugins`. DriftMix has none of its own.
 

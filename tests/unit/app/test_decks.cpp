@@ -3016,6 +3016,23 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     CHECK(rig.track(0, 2).deck.song.empty());
 }
 
+TEST_CASE("DriftMix starts with four blue bars and remembers an explicit eight-bar choice", "[driftmix][bar-mode]")
+{
+    const auto file = fs::path(APP_ARTIFACT_DIR) / "app" / "driftmix-bar-mode.settings";
+    fs::remove(file);
+    CHECK(app::maxPatternSteps(nullptr) == 64);
+    {
+        app::SettingsValues settings(file);
+        REQUIRE(app::maxPatternSteps(&settings) == 64);
+        settings.set("seq.barMode", 0, 1);
+    }
+    app::SettingsValues saved(file);
+    REQUIRE(app::maxPatternSteps(&saved) == 128);
+    REQUIRE(saved.reset("seq.barMode", 0));
+    app::SettingsValues reset(file);
+    CHECK(app::maxPatternSteps(&reset) == 64);
+}
+
 TEST_CASE("DriftMix console restarts only the selected long title and follows the master bar", "[driftmix]")
 {
     Rig rig("driftmix-clock");
@@ -3080,9 +3097,13 @@ TEST_CASE("DriftMix console restarts only the selected long title and follows th
     CHECK(shell.state().clockBar == 1);
     constexpr float px = gui::touch::kToCanvas;
     constexpr gui::RectF performanceTempo{90 * px, 31 * px, 119 * px, 52 * px};
+    // Exercise the untouched default first, then opt in to the second bank.
+    REQUIRE(shell.values().get("seq.barMode", 0) == 0);
+    REQUIRE(shell.state().maxBars == 4);
     for (int bars : {4, 8})
     {
-        shell.values().set("seq.barMode", 0, bars == 4 ? 0.0f : 1.0f);
+        if (bars == 8)
+            shell.values().set("seq.barMode", 0, 1);
         for (int bar = 0; bar <= bars; ++bar)
         {
             CAPTURE(bars, bar);
@@ -3554,6 +3575,10 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(rig.track(0, 0).type == model::TrackType::Sample);
     CHECK(drew("SMPL 1"));
     CHECK(drew("EDIT SAMPLE"));
+    tap(265, 505); // sample strips retain their own SEQ shortcut
+    REQUIRE(shell.current().id == "track.sequence");
+    REQUIRE(shell.open("home"));
+    draw();
     tap(194, 257);
     REQUIRE(shell.current().id == "track.menu");
     REQUIRE(shell.open("home"));
@@ -3563,8 +3588,39 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(rig.track(0, 0).type == model::TrackType::Plugin);
     CHECK(drew("PLUG 1"));
     CHECK(drew("EDIT PLUGIN"));
-    tap(265, 505); // SEQ replaces SYNC on an instrument
+    CHECK_FALSE(shell.command({gui::screens::kDeckSyncKey, 1}));
+    CHECK_FALSE(drew("SEQ"));
+    CHECK(drew("MIDI SEQ"));
+    tap(265, 505); // plug-in SYNC beside FX
+    REQUIRE(shell.current().id == "home");
+    CHECK(rig.engine.engine().pluginSync() == 1);
+    CHECK(drew("ARMED"));
+    CHECK_FALSE(rig.track(0, 0).deck.sync);
+    REQUIRE(shell.open("waves.four"));
+    draw();
+    tap(1090, 195);
+    CHECK(rig.engine.engine().pluginSync() == 0);
+    REQUIRE(shell.open("waves.two"));
+    draw();
+    tap(1090, 195);
+    CHECK(rig.engine.engine().pluginSync() == 1);
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(194, 285); // the whole waveform area opens EDIT PLUGIN
+    REQUIRE(shell.current().id == "track.menu");
+    CHECK(rig.engine.engine().pluginSync() == 1);
+    REQUIRE(shell.open("home"));
+    draw();
+    tapRow(245, 380); // bottom MIDI SEQ edits the selected plug-in
     REQUIRE(shell.current().id == "track.sequence");
+    CHECK(shell.state().selectedTrack == 1);
+    CHECK(rig.engine.engine().pluginSync() == 1);
+    REQUIRE(shell.open("home"));
+    draw();
+    tap(265, 505);
+    REQUIRE(shell.current().id == "home");
+    CHECK(rig.engine.engine().pluginSync() == 0);
+    CHECK_FALSE(drew("ARMED"));
     REQUIRE(shell.open("home"));
     draw();
     shell.values().set("track.type", scope, 5);

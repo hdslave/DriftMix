@@ -24,6 +24,7 @@ void Transport::prepare(double sampleRate) noexcept
     sampleRate_ = sampleRate > 0.0 ? sampleRate : base::kEngineRate;
     state_ = State::Stopped;
     wasPlaying_ = false;
+    deckBpm_ = 0.0;
     stopPending_ = stopEdge_ = StopAction::None;
     cueStopPending_ = cueStopEdge_ = false;
     locatedPending_ = locatedEdge_ = preCountBlock_ = false;
@@ -69,7 +70,10 @@ void Transport::updateRate() noexcept
 
 void Transport::setTempo(double bpm) noexcept { applyTempo(mt::clampBpm(bpm)); }
 
-double Transport::barBpmAt(double bpm) const noexcept { return syncBpm_ > 0.0 ? barBpm() : mt::clampBpm(bpm); }
+double Transport::barBpmAt(double bpm) const noexcept
+{
+    return deckBpm_ > 0.0 || syncBpm_ > 0.0 ? barBpm() : mt::clampBpm(bpm);
+}
 
 void Transport::applyTempo(double bpm) noexcept
 {

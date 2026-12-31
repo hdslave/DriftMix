@@ -126,12 +126,6 @@ TEST_CASE("track area: BAR MODE 4 BARS shows a long pattern's first four bars an
     a.edit().scenes[0].patterns[0].length = base::kStepsPerPattern; // made in 8 BARS
     const auto* v = a.view<gui::screens::SequenceView>("sequence");
     REQUIRE(v != nullptr);
-    CHECK(v->length == base::kStepsPerPattern); // 8 BARS by default
-    CHECK(v->maxBars == base::kBarsPerPattern);
-
-    settings.set("seq.barMode", 0, 0); // 4 BARS
-    v = a.view<gui::screens::SequenceView>("sequence");
-    REQUIRE(v != nullptr);
     CHECK(v->length == 64);
     CHECK(v->maxBars == 4);
     CHECK(v->loopLength == 64);
@@ -144,6 +138,7 @@ TEST_CASE("track area: BAR MODE 4 BARS shows a long pattern's first four bars an
     v = a.view<gui::screens::SequenceView>("sequence");
     REQUIRE(v != nullptr);
     CHECK(v->length == base::kStepsPerPattern);
+    CHECK(v->maxBars == base::kBarsPerPattern);
     CHECK(a.cmd("seq.loop", 0, 0, 64));
     CHECK(a.bus.project().scenes[0].patterns[0].loops.length[0] == 64);
 }

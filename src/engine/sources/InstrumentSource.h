@@ -28,6 +28,15 @@ struct LineInput
     base::TrackInputs tracks; // the other tracks it may listen to
 };
 
+// Position at the next render boundary. A held deck can still own the project
+// clock while its position is unavailable. A free song supplies its own tempo.
+struct DeckClock
+{
+    double ppq = -1, songBeat = 0, bpm = 0;
+    double wrapped = 0; // quarters skipped backwards by a loop in the last block
+    bool synced = false;
+};
+
 class InstrumentSource : public notes::NoteSink
 {
 public:
@@ -41,9 +50,8 @@ public:
     }
     // Still producing sound (held notes or a tail): the engine keeps rendering a fading instrument while true.
     virtual bool sounding() const noexcept = 0;
-    // Read before the next render, after both audio partitions have joined. A playing deck
-    // can supply its next quarter-note position for an internal transport start.
-    virtual bool deckPlaying(double* /*startPpq*/) const noexcept { return false; }
+    // Read after both audio partitions have joined. CUE alone never leads.
+    virtual bool deckPlaying(DeckClock* /*clock*/, bool /*includeFree*/) const noexcept { return false; }
     // Sampled for the UI after both audio partitions have joined.
     virtual bool deckPadHeld() const noexcept { return false; }
     // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones, a

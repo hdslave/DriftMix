@@ -371,9 +371,8 @@ constexpr Setting kSettings[] = {
     // MOTION RECORD into a lane that is OFF (domain::Recorder): the recorded point turns the lane ON, as it always did,
     // or the lane stays OFF and keeps the point for when it is turned ON.
     choice("motion.recOffLane", "REC INTO OFF LANE", lRecOffLane, 0),
-    // BAR MODE (model/BarMode.h): 8 BARS, patterns of up to 128 steps with SHIFT + BAR for bars 5-8; 4 BARS works as
-    // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
-    choice("seq.barMode", "BAR MODE", lBarMode, 1),
+    // Match model::kDefaultBarMode. Keep the existing 0 / 1 codes for saved preferences.
+    choice("seq.barMode", "BAR MODE", lBarMode, 0),
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
     // The view SEQUENCE opens in on a MIDI, AS-1 or PLUGIN track. A drum plug-in's track opens in ROLL either way.
     choice("seq.noteStart", "NOTE TRACKS OPEN IN", lNoteStart, 0),

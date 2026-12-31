@@ -10,6 +10,7 @@
 #include "engine/sources/DeckSource.h"
 #include "engine/sources/SourceBank.h"
 #include "model/Enums.h"
+#include "model/Pattern.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -2098,6 +2099,231 @@ TEST_CASE("deck: a command flood cannot strand a held hot cue", "[engine][deck][
     deck.holdHotCue(3, false);
     player.run(1);
     CHECK(deck.state().position == 31 * kBlockFrames);
+}
+
+TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[engine][deck][driftmix][sync][plugin-sync]")
+{
+    struct Instrument final : engine::sources::InstrumentSource
+    {
+        engine::BlockContext last {};
+        double first = -1;
+        int starts = 0, notes = 0, frame = -1;
+        void push(const engine::notes::NoteEvent& e) noexcept override
+        {
+            if (e.kind == engine::notes::NoteKind::On)
+            {
+                ++notes;
+                frame = e.frame;
+            }
+        }
+        void allNotesOff(int) noexcept override {}
+        bool sounding() const noexcept override { return false; }
+        bool render(const engine::BlockContext& ctx, float*, float*) noexcept override
+        {
+            if (ctx.playing && ! last.playing)
+            {
+                ++starts;
+                first = ctx.ppqStart;
+            }
+            last = ctx;
+            return false;
+        }
+    } a, b;
+    Song song(600000, 44100, tone(220), 18), other(600000, 48000, tone(330, 48000), 18);
+    Rig rig;
+    rig.songs = {&song, &other};
+    const dsp::BeatGrid grid {21000.0, 1000.0}; // 126 BPM
+    other.grid->publish({24000.0, 0.0});
+    rig.type(0, 2, model::TrackType::Deck);
+    rig.type(0, 0, model::TrackType::Deck);
+    REQUIRE(song.deck->installInto(*rig.bridge, 0, 2));
+    REQUIRE(other.deck->installInto(*rig.bridge, 0, 0));
+    using engine::bridge::InstallKind;
+    model::Pattern pattern;
+    pattern.length = 16;
+    for (int t : {1, 3})
+    {
+        rig.type(0, t, model::TrackType::Plugin);
+        REQUIRE(rig.bridge->installRaw(InstallKind::Instrument, 0, t, t == 1 ? &a : &b, [](const void*) noexcept {}));
+        for (auto& cell : pattern.cells[static_cast<std::size_t>(t)])
+            cell.trig = model::Trig::Full;
+    }
+    REQUIRE(rig.bridge->installRaw(InstallKind::Pattern, 0, 0, engine::seq::buildPattern(pattern),
+                                   &engine::seq::destroyPattern));
+    rig.e->setPluginSync(2);
+    rig.run(3);
+    auto& d = *song.deck;
+    SECTION("CUE and a missing grid do not start the clock. Analysis can finish during playback")
+    {
+        d.cue(true);
+        rig.run(8);
+        REQUIRE(d.state().cueing);
+        CHECK_FALSE(a.last.playing);
+        d.cue(false);
+        rig.run(10);
+        d.setPlaying(true);
+        rig.run(200);
+        CHECK_FALSE(a.last.playing);
+        CHECK(d.state().position > 0);
+        song.grid->publish(grid);
+        rig.run(3);
+        CHECK(a.last.playing);
+        CHECK(a.last.ppqEnd == Catch::Approx(grid.beatsAt(static_cast<double>(d.state().position))));
+        CHECK(a.last.bpm == Catch::Approx(126));
+    }
+    song.grid->publish(grid);
+    rig.run(2);
+    SECTION("A plug-in joins at the current fraction of the beat and receives the next step on its exact frame")
+    {
+        rig.e->setPluginSync(0);
+        d.setPlaying(true);
+        rig.run(90);
+        CHECK_FALSE(a.last.playing);
+        const auto at = d.state().position;
+        rig.e->setPluginSync(2);
+        rig.run(1);
+        REQUIRE(a.last.playing);
+        CHECK(a.first == Catch::Approx(grid.beatsAt(static_cast<double>(at))));
+        CHECK(a.last.bpm == Catch::Approx(126));
+        CHECK(d.state().position == at + kBlockFrames);
+        CHECK(rig.e->transport().bpm() == 120);
+        const int until = 1000 + 5250 - static_cast<int>(d.state().position);
+        REQUIRE(until > 0);
+        rig.run(until / kBlockFrames);
+        CHECK(a.notes == 0);
+        rig.run(1);
+        CHECK(a.notes == 1);
+        CHECK(a.frame == until % kBlockFrames);
+        CHECK_FALSE(b.last.playing);
+        CHECK(b.notes == 0);
+        rig.e->setPluginSync(10);
+        rig.run(100);
+        CHECK(b.last.ppqStart == a.last.ppqStart);
+        CHECK(b.notes > 0);
+        rig.e->setPluginSync(8);
+        rig.run(1);
+        CHECK_FALSE(a.last.playing);
+        CHECK(b.last.playing);
+        rig.e->setPluginSync(0);
+        rig.run(1);
+        CHECK_FALSE(b.last.playing);
+        CHECK(d.state().playing);
+        CHECK(rig.e->transport().effectiveBpm() == 120);
+    }
+    SECTION("Intro, tempo glide, seek and repeated short loops")
+    {
+        d.setPlaying(true);
+        rig.run(2);
+        REQUIRE(a.last.playing);
+        CHECK(a.first == Catch::Approx(32.0 - 1000.0 / 21000));
+        CHECK(a.last.ppqEnd == Catch::Approx(a.first + kBlockFrames / 21000.0));
+        rig.run(28);
+        CHECK(a.last.ppqEnd > 32);
+        d.setTempo(10);
+        rig.run(500);
+        CHECK(a.last.bpm == Catch::Approx(138.6).margin(0.001));
+        CHECK(a.last.ppqEnd == Catch::Approx(32 + grid.beatsAt(static_cast<double>(d.state().position))).margin(0.0001));
+        d.seek(130000);
+        rig.run(25);
+        REQUIRE(a.last.playing);
+        CHECK(a.starts == 1);
+        CHECK(a.last.ppqEnd == Catch::Approx(grid.beatsAt(static_cast<double>(d.state().position))).margin(0.0001));
+        d.loop(base::LoopAction::Auto, 4);
+        rig.run(200);
+        REQUIRE(d.state().loop.active);
+        const auto ppq = a.last.ppqEnd;
+        const int starts = a.starts;
+        rig.run(8000);
+        CHECK(a.starts == starts);
+        CHECK(a.last.ppqEnd == Catch::Approx(ppq + 8000 * kBlockFrames * 1.1 / 21000).margin(0.001));
+        d.setPlaying(false);
+        rig.run(4);
+        CHECK_FALSE(a.last.playing);
+        CHECK(rig.e->transport().effectiveBpm() == 120);
+    }
+    SECTION("Another song joins without stealing the clock and takes over at its own position on pause")
+    {
+        d.setPlaying(true);
+        rig.run(100);
+        other.deck->setPlaying(true);
+        rig.run(100);
+        CHECK(a.last.bpm == Catch::Approx(126));
+        d.seek(350000); // beyond the current window, with a lower-numbered song still playing
+        rig.run(20);
+        CHECK(a.last.bpm == Catch::Approx(126));
+        CHECK(a.last.ppqEnd == Catch::Approx(grid.beatsAt(static_cast<double>(d.state().position))).margin(0.0001));
+        d.setPlaying(false);
+        rig.run(6);
+        CHECK(a.last.bpm == Catch::Approx(120));
+        CHECK(a.last.ppqEnd == Catch::Approx(static_cast<double>(other.deck->state().position) / 24000).margin(0.0001));
+        CHECK(a.starts == 1);
+        rig.e->transport().command({engine::TransportCmd::Stop, 1.0});
+        rig.run(12);
+        CHECK_FALSE(a.last.playing);
+        rig.e->setPluginSync(0);
+        rig.run(1);
+        rig.e->setPluginSync(2);
+        rig.run(2);
+        CHECK(a.last.playing);
+    }
+    SECTION("Changing the clock source ends a song-only run and restores the stored tempo")
+    {
+        d.setPlaying(true);
+        rig.run(20);
+        REQUIRE(a.last.playing);
+        rig.e->midi().setSyncSource(engine::midi_rt::SyncSource::DinMidi);
+        rig.run(4);
+        CHECK_FALSE(a.last.playing);
+        CHECK_FALSE(b.last.playing);
+        CHECK(d.state().playing);
+        CHECK(rig.e->transport().effectiveBpm() == 120);
+    }
+    SECTION("Manual transport and an external master keep control")
+    {
+        rig.e->transport().command({engine::TransportCmd::Play, 0.0});
+        d.setPlaying(true);
+        rig.run(8);
+        CHECK(a.first == 0);
+        CHECK(a.last.bpm == 120);
+        CHECK(b.last.playing);
+        rig.e->transport().command({engine::TransportCmd::Stop, 1.0});
+        rig.e->midi().setSyncSource(engine::midi_rt::SyncSource::DinMidi);
+        rig.run(8);
+        CHECK_FALSE(a.last.playing);
+    }
+    SECTION("Holding a synced song keeps the project clock ahead of a free song")
+    {
+        other.deck->setSync(true);
+        other.deck->setPlaying(true);
+        rig.run(12);
+        d.setPlaying(true);
+        rig.run(80);
+        REQUIRE(a.last.bpm == 120);
+        REQUIRE(b.last.playing);
+        const double ppq = a.last.ppqEnd;
+        other.deck->grab(true);
+        rig.run(10);
+        CHECK(a.last.bpm == 120);
+        CHECK(b.last.playing);
+        CHECK(a.last.ppqEnd == Catch::Approx(ppq + 10 * kBlockFrames / 22050.0));
+        other.deck->grab(false);
+        rig.run(16);
+        CHECK(b.starts == 1);
+        other.deck->setPlaying(false);
+        rig.run(8);
+        CHECK(a.last.bpm == Catch::Approx(126));
+        CHECK_FALSE(b.last.playing);
+    }
+    SECTION("Deck SYNC still starts the whole project at the project tempo")
+    {
+        d.setSync(true);
+        d.setPlaying(true);
+        rig.run(8);
+        CHECK(a.last.playing);
+        CHECK(b.last.playing);
+        CHECK(a.last.bpm == 120);
+        CHECK(a.last.ppqStart == b.last.ppqStart);
+    }
 }
 
 TEST_CASE("deck: four independent loop transports share one audio callback", "[engine][deck][driftmix]")

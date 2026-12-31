@@ -7,6 +7,7 @@
 #include "PluginTestUtil.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/sources/DeckSource.h"
 #include "plugin/adapters/PluginInstrument.h"
 #include "plugin/clap/Events.h"
 #include "plugin/host/PluginTracks.h"
@@ -451,6 +452,47 @@ TEST_CASE("clap rules: an instrument the engine drops from its fades lets go at 
     CHECK(n.inst().detach());                  // the host can retire it now
     n.audio.run([&] { n.node->drop(n.ctx); }); // a second drop does nothing
     CHECK(fx.delta(&P::heldKeys) == 0);
+    fx.checkInTurn();
+}
+
+TEST_CASE("plug-in SYNC wakes a CLAP instrument on the playing song's beat without a note", "[plugin][plugin-sync]")
+{
+    Fixture fx;
+    DsoRegistry reg;
+    EngineRig rig;
+    plugin::host::PluginTracks tracks(reg, *rig.bridge, 44100.0);
+    REQUIRE(tracks.mount(0, kTrack, plugintest::effectFixture(), "test.instrument"));
+    auto grid = std::make_shared<dsp::SongGrid>();
+    grid->publish({21000, 0});
+    auto window = std::make_shared<dsp::SongWindow>(16);
+    constexpr int frames = 30000;
+    auto* deck = new engine::sources::DeckSource(window, frames, 44100, grid);
+    rig.e->router().setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Deck));
+    const bool installed = deck->installInto(*rig.bridge, 0, 0);
+    deck->release(); // the bridge owns the player now
+    REQUIRE(installed);
+    std::int64_t at = 0;
+    std::uint32_t serial = 0;
+    REQUIRE(window->asked(at, serial));
+    window->restart(at, serial);
+    const std::vector<std::int16_t> silence(2 * frames);
+    REQUIRE(window->append(silence.data(), frames));
+    window->finish();
+    deck->setPlaying(true);
+    for (int i = 0; i < 10; ++i)
+        rig.block();
+    const auto pos = deck->state().position;
+    REQUIRE(pos > 0);
+    rig.e->setPluginSync(1u << kTrack);
+    rig.block();
+    CHECK(fx->playing);
+    CHECK(fx->tempo.load() == Catch::Approx(126));
+    CHECK(fx->songBeats.load() == Catch::Approx(static_cast<double>(pos) / 21000).margin(1e-9));
+    CHECK(fx.delta(&P::noteOns) == 0);
+    rig.e->setPluginSync(0);
+    rig.block();
+    CHECK_FALSE(fx->playing);
+    CHECK(deck->state().playing);
     fx.checkInTurn();
 }
 

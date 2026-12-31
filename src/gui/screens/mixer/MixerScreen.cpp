@@ -341,7 +341,18 @@ public:
             key(Phones, "HP CUE", pfl, p.warn);
             key(Filter, "FILTER", assigned && mixer->filterActive, p.accent);
             key(Fx, "FX", false, p.accent);
-            if (d.plugin || d.sample)
+            if (d.plugin)
+            {
+                FixedText<16> status; // lint-ok: text size
+                if (d.syncDeck > 0)
+                    status.format("DECK %d", d.syncDeck);
+                else if (d.sync)
+                    status.set("ARMED");
+                Button::draw(dl, controls, button(slot - 1, Sync),
+                             {.label = "SYNC", .style = d.sync ? ButtonStyle::Primary : ButtonStyle::Plain,
+                              .line2 = status.view()});
+            }
+            else if (d.sample)
                 Button::draw(dl, controls, button(slot - 1, Sync), {"SEQ", ButtonStyle::Plain});
             else if (d.line)
                 Button::draw(dl, controls, button(slot - 1, Sync), {"LIVE", ButtonStyle::Primary});
@@ -420,7 +431,9 @@ public:
             const bool header = y < r.y + kHeader && ! hit(Load);
             if (instrument && (waveform || header))
                 return host_->open("track.menu");
-            if (instrument && hit(Sync))
+            if (source && source->plugin && hit(Sync))
+                return host_->state().selectedTrack == t && host_->command({kPluginSyncKey, source->sync ? 0 : 1});
+            if (source && source->sample && hit(Sync))
                 return host_->open("track.sequence");
             if (line && hit(Sync))
                 return host_->open("mixer.line");

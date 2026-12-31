@@ -1969,6 +1969,7 @@ TEST_CASE("LENGTH fills new bars with the active pattern on every track")
     CAPTURE(sourceBars, targetBars);
 
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     auto project = model::newProject();
     auto& pat = project->scenes[0].patterns[0];
     pat.length = sourceLength;
@@ -2023,6 +2024,7 @@ TEST_CASE("LENGTH fills new bars with the active pattern on every track")
 TEST_CASE("BAR and SHIFT + BAR set length, pin a page, and return to Follow")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     r.press(Control::Shift);
     r.tap(Control::Bar1); // bar 5 is outside the initial length
     CHECK(r.shell.barSelection().following());
@@ -2070,6 +2072,7 @@ TEST_CASE("BAR MODE 4 BARS: BAR keys reach bars 1-4, LENGTH stops at 64 and the 
           "[bar-mode]")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     REQUIRE(r.perf.setPatternLength(0, 0, 128)); // made in 8 BARS
     r.perf.setBarMode(model::BarMode::Four);
     CHECK(r.perf.patternLength(0, 0) == 64); // plays the first four bars
@@ -2242,6 +2245,7 @@ TEST_CASE("SLICE pads that a held step takes sound and stay out of the recording
 TEST_CASE("SHIFT + step copies once and replaces each destination with the cell and its locks", "[step-copy]")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     auto project = model::newProject();
     auto& pat = project->scenes[0].patterns[0];
     pat.length = 128;
