@@ -77,7 +77,7 @@ struct PackFileSource
     std::optional<std::filesystem::path> sidecar;
     std::uint64_t size = 0;        // exact uncompressed bytes of the archived sample
     std::uint64_t sidecarSize = 0; // 0: no sidecar
-    bool convertToWav = false;     // true for compressed inputs (.flac/.mp3)
+    bool convertToWav = false;     // true for compressed inputs
 };
 struct StreamedPackPlan
 {

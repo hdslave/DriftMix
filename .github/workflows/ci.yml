@@ -55,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
-        run: .github/scripts/install-ubuntu-deps.sh ninja-build
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build make
       - name: Build the headless player and focused tests
         run: |
           cmake --preset driftmix-check
@@ -90,7 +90,7 @@ jobs:
         with:
           submodules: true  # boot/, the bootloader
       - name: Dependencies
-        run: .github/scripts/install-ubuntu-deps.sh ninja-build
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build make
       - name: Build
         run: |
           cmake --preset driftmix-check

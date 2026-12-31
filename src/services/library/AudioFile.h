@@ -3,8 +3,8 @@
 // (NONE/twos, sowt, fl32, fl64, in24, in32, raw).
 //
 // An own bounded parser: no read past what a chunk declares, no allocation from an untrusted size before it is checked
-// against the file, at most kMaxChunks chunks visited (fuzzed: tests/unit/services/test_library_fuzz.cpp). Compressed
-// or unknown codings (ADPCM, µ-law, DRM wrappers, RF64) are refused with a message.
+// against the file, at most kMaxChunks chunks visited (fuzzed: tests/unit/services/test_library_fuzz.cpp). Unsupported
+// codings (ADPCM, µ-law, DRM wrappers, RF64) are refused with a message.
 //
 // Bytes come through a ByteSource (a file, or memory in tests and for embedded data). Worker threads only.
 #pragma once
@@ -66,8 +66,19 @@ enum class AudioContainer : std::uint8_t
     Wav,
     Aiff,
     Flac,
-    Mp3
+    Mp3,
+    M4a,
+    Aac,
+    Wma,
+    Ogg
 };
+
+constexpr bool compressedContainer(AudioContainer type) noexcept
+{
+    return type != AudioContainer::Wav && type != AudioContainer::Aiff;
+}
+
+struct AdtsIndex;
 
 enum class PcmEncoding : std::uint8_t
 {
@@ -96,6 +107,9 @@ struct AudioFileInfo
 
     std::optional<int> rootNote; // embedded MIDI note (WAV smpl or AIFF INST)
 
+    // Built once on the loader. Cue and analysis readers can reuse it.
+    std::shared_ptr<const AdtsIndex> adts;
+
     double seconds() const noexcept { return sampleRate > 0 ? static_cast<double>(frames) / sampleRate : 0.0; }
 };
 
@@ -103,10 +117,10 @@ inline constexpr int kMaxFileChannels = 64; // more is refused as damaged
 
 // Reads stream metadata. An MP3 without a frame count is scanned for its duration.
 class CompressedAudio;
-// A sequential preview takes the open MP3 reader without scanning to EOF. Only a tagged frame count is known.
-base::Result<AudioFileInfo> probeAudio(ByteSource& source, std::unique_ptr<CompressedAudio>* previewMp3 = nullptr);
+// A sequential preview may take the open compressed reader without scanning to EOF.
+base::Result<AudioFileInfo> probeAudio(ByteSource& source, std::unique_ptr<CompressedAudio>* previewReader = nullptr);
 // Excerpt analysis must never count an entire compressed file. A zero frame
-// count for MP3 or FLAC means to decode up to the excerpt limit or EOF.
+// count for a compressed file means to decode up to the excerpt limit or EOF.
 base::Result<AudioFileInfo> probeAnalysisAudio(ByteSource& source);
 base::Result<AudioFileInfo> probeAudioFile(const std::filesystem::path& file);
 

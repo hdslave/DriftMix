@@ -25,6 +25,7 @@ app_module(services
         library/AudioFile.cpp
         library/CompressedAudio.cpp
         library/Decoder.cpp
+        library/FileAudio.cpp
         library/FileOps.cpp
         library/Hash.cpp
         library/Locations.cpp
@@ -66,7 +67,7 @@ app_module(services
         universal/sp16app/TristanSidecar.cpp
         universal/sp16app/TristanUpdate.cpp
     DEPS app::base app::dsp app::model app::params app::edit
-    LIBS app::zlib app::dr_codecs)
+    LIBS app::zlib app::dr_codecs app::file_audio)
 target_include_directories(app_services SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
 # The vendored FLAC decoder's vector sums overflow on a damaged file. They are to wrap, as the processor's do.
 set_source_files_properties(decks/SongCodec.cpp PROPERTIES COMPILE_OPTIONS "-fwrapv")

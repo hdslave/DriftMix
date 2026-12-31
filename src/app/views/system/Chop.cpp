@@ -90,9 +90,9 @@ public:
 
     base::Result<void> open()
     {
-        if (info_.container == lib::AudioContainer::Flac || info_.container == lib::AudioContainer::Mp3)
+        if (lib::compressedContainer(info_.container))
         {
-            auto decoder = lib::CompressedAudio::open(source_, info_.container, false, info_.dataOffset);
+            auto decoder = lib::CompressedAudio::open(source_, info_.container, false, info_.dataOffset, &info_);
             if (! decoder)
                 return decoder.error();
             decoder_ = std::move(decoder.value());

@@ -110,6 +110,10 @@ dsp::SampleFormat Decoder::storageFor(const AudioFileInfo& info, double engineRa
             return dsp::SampleFormat::Int16;
         return info.bitsPerSample > 16 && info.bitsPerSample <= 24 ? dsp::SampleFormat::Int24 // lint-ok: PCM bit depth
                                                                    : dsp::SampleFormat::Float32;
+    case AudioContainer::Aac:
+    case AudioContainer::M4a:
+    case AudioContainer::Wma:
+    case AudioContainer::Ogg:
     case AudioContainer::Mp3: break;
     }
     return dsp::SampleFormat::Float32;
@@ -174,7 +178,7 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
     // int16 storage: 16-bit little-endian PCM is copied as it is (the values convertPcm reads as v / 32768); any
     // other source, and every 24-bit one, is converted to float first, then packed (and checked) into the buffer.
     bool packing = format != dsp::SampleFormat::Float32;
-    const bool s16Direct = packing && info.container != AudioContainer::Flac && info.container != AudioContainer::Mp3 &&
+    const bool s16Direct = packing && ! compressedContainer(info.container) &&
                            info.encoding == PcmEncoding::S16 && ! info.bigEndian && srcChannels == channels;
 
     std::vector<float> native[2], staging[2];

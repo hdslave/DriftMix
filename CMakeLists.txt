@@ -43,6 +43,7 @@ include(cmake/Deliverables.cmake) # app_deliverable(): the programs copied to de
 
 add_subdirectory(third_party/zlib) # stock project import/export
 add_subdirectory(third_party/dr_libs) # FLAC and MP3 samples
+add_subdirectory(third_party/ffmpeg)
 include(third_party/ableton-link/cmake_include/ConfigureAbletonLink.cmake)
 ConfigureAbletonLink(${CMAKE_CURRENT_SOURCE_DIR}/third_party/ableton-link)
 if(APP_PLATFORM STREQUAL "imx6" OR DEFINED SP16_ARCH_FLAGS)

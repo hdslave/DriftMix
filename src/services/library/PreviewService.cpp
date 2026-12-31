@@ -96,12 +96,13 @@ private:
     PreviewPace& pace_;
 };
 
-bool mp3File(const fs::path& path)
+bool streamedPreview(const fs::path& path, bool mp3Only)
 {
     auto ext = path.extension().string();
     for (auto& c : ext)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return ext == ".mp3";
+    return ext == ".mp3" || (! mp3Only && (ext == ".aac" || ext == ".m4a" || ext == ".wma" ||
+                                            ext == ".ogg" || ext == ".oga" || ext == ".opus"));
 }
 
 base::Result<DecodedAudio> readSection(const fs::path& path, int position, PreviewPace& pace,
@@ -117,7 +118,7 @@ base::Result<DecodedAudio> readSection(const fs::path& path, int position, Previ
     std::error_code ec;
     const auto stamp = fs::last_write_time(path, ec);
     std::string id;
-    if (! ec && mp3File(path))
+    if (! ec && streamedPreview(path, true))
     {
         auto songId = decks::songIdOf(*input);
         if (! songId)
@@ -181,7 +182,7 @@ base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const st
     if (! file)
         return file.error();
     SectionSource source(std::move(file.value()), pace);
-    if (mp3File(path))
+    if (streamedPreview(path, false))
     {
         std::unique_ptr<CompressedAudio> reader;
         auto probed = probeAudio(source, &reader);
@@ -192,11 +193,11 @@ base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const st
             const auto& info = reader->info();
             const auto capacity = static_cast<std::int64_t>(info.sampleRate * PreviewService::kMaxSeconds);
             if (capacity <= 0 || capacity > 1440000)
-                return Result::failure("Unsupported MP3 sample rate");
+                return Result::failure("Unsupported preview sample rate");
             DecodedAudio clip;
             clip.buffer.reset(dsp::allocateSampleBuffer(capacity, info.channels, info.sampleRate, dsp::SampleFormat::Int16));
             if (! clip.buffer)
-                return Result::failure("Cannot allocate MP3 preview");
+                return Result::failure("Cannot allocate audio preview");
             constexpr std::int64_t chunk = 1024;
             std::array<float, chunk * 2> samples {};
             std::int64_t written = 0;
@@ -220,7 +221,7 @@ base::Result<DecodedAudio> readStart(const fs::path& path, double rate, const st
             const auto expected = std::min(capacity, info.frames);
             if (! written || reader->broken() || cancel.load() ||
                 expected - written > static_cast<std::int64_t>(info.sampleRate))
-                return Result::failure("Cannot read MP3 preview");
+                return Result::failure("Cannot read audio preview");
             clip.buffer->frames = written;
             return clip;
         }

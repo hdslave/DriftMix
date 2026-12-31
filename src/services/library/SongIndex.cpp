@@ -2186,7 +2186,7 @@ struct SongIndex::Analysis
         if (! std::isfinite(rate) || rate < 4000 || rate > decks::SongReader::kMaxRate)
             return false;
         const auto limit = static_cast<std::int64_t>(rate * 24);
-        if (! full && ! info.frames && (info.container == AudioContainer::Mp3 || info.container == AudioContainer::Flac))
+        if (! full && ! info.frames && compressedContainer(info.container))
             info.frames = limit;
         frames = full ? info.frames : std::min(info.frames, limit);
         if (info.channels < 1 || frames <= 0 || (! full && frames < static_cast<std::int64_t>(rate)) ||

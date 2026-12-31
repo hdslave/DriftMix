@@ -429,7 +429,7 @@ int bytesPerSample(PcmEncoding e) noexcept
     return 0;
 }
 
-static base::Result<AudioFileInfo> probeHeader(ByteSource& s, std::unique_ptr<CompressedAudio>* previewMp3,
+static base::Result<AudioFileInfo> probeHeader(ByteSource& s, std::unique_ptr<CompressedAudio>* previewReader,
                                                 bool excerpt)
 {
     const std::int64_t fileSize = s.size();
@@ -440,7 +440,7 @@ static base::Result<AudioFileInfo> probeHeader(ByteSource& s, std::unique_ptr<Co
         return probeWav(s, fileSize);
     if (tagIs(h, "FORM") && (tagIs(h + 8, "AIFF") || tagIs(h + 8, "AIFC")))
         return probeAiff(s, fileSize, tagIs(h + 8, "AIFC"));
-    // ID3 can precede FLAC or MP3. The MP3 reader skips only one tag and needs its first frame
+    // ID3 can precede FLAC, ADTS or MP3. The MP3 reader skips only one tag and needs its first frame
     // for gapless playback. Give both probe and playback the same start, including after footers.
     std::int64_t start = 0;
     constexpr int kMaxTags = 16; // stacked tags are rare, avoid thousands of tiny USB reads
@@ -455,29 +455,40 @@ static base::Result<AudioFileInfo> probeHeader(ByteSource& s, std::unique_ptr<Co
             return damaged("truncated ID3 tag or audio header");
         start += bytes;
     }
-    if (tagIs(h, "fLaC") || start != 0 ||
-        (h[0] == 0xff && (h[1] & 0xe6) == 0xe2)) // MPEG sync, Layer III
-    {
-        const auto type = tagIs(h, "fLaC") ? AudioContainer::Flac : AudioContainer::Mp3;
-        const bool sequential = previewMp3 && type == AudioContainer::Mp3;
-        auto reader = CompressedAudio::open(s, type, ! excerpt && ! sequential, start);
-        if (! reader)
-            return reader.error();
-        auto info = reader.value()->info();
-        info.dataOffset = start;
-        info.dataBytes = fileSize - start;
-        if (sequential)
-            *previewMp3 = std::move(reader.value());
-        return info;
-    }
-    if (tagIs(h, "RIFX") || tagIs(h, "RF64"))
+    // Prefer the actual container over a suffix or a leading ID3 block.
+    AudioContainer type;
+    if (tagIs(h + 4, "ftyp"))
+        type = AudioContainer::M4a;
+    else if (tagIs(h, "OggS"))
+        type = AudioContainer::Ogg;
+    else if (std::memcmp(h, "\x30\x26\xb2\x75\x8e\x66\xcf\x11", 8) == 0)
+        type = AudioContainer::Wma;
+    else if (h[0] == 0xff && (h[1] & 0xf6) == 0xf0) // ADTS, layer 0
+        type = AudioContainer::Aac;
+    else if (tagIs(h, "fLaC"))
+        type = AudioContainer::Flac;
+    else if (start != 0 || (h[0] == 0xff && (h[1] & 0xe6) == 0xe2))
+        type = AudioContainer::Mp3;
+    else if (tagIs(h, "RIFX") || tagIs(h, "RF64"))
         return unsupported("RIFX/RF64");
-    return unsupported("expected WAV, AIFF, FLAC, or MP3");
+    else
+        return unsupported("expected WAV, AIFF, FLAC, MP3, M4A, AAC, WMA or Ogg");
+
+    const bool sequential = previewReader && type != AudioContainer::Flac;
+    auto reader = CompressedAudio::open(s, type, ! excerpt && ! sequential, start);
+    if (! reader)
+        return reader.error();
+    auto info = reader.value()->info();
+    info.dataOffset = start;
+    info.dataBytes = fileSize - start;
+    if (sequential)
+        *previewReader = std::move(reader.value());
+    return info;
 }
 
-base::Result<AudioFileInfo> probeAudio(ByteSource& source, std::unique_ptr<CompressedAudio>* previewMp3)
+base::Result<AudioFileInfo> probeAudio(ByteSource& source, std::unique_ptr<CompressedAudio>* previewReader)
 {
-    return probeHeader(source, previewMp3, false);
+    return probeHeader(source, previewReader, false);
 }
 
 base::Result<AudioFileInfo> probeAnalysisAudio(ByteSource& source)
@@ -504,7 +515,8 @@ bool isAudioFileName(std::string_view name) noexcept
     for (auto& c : ext)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ext == "wav" || ext == "wave" || ext == "aif" || ext == "aiff" || ext == "aifc" ||
-           ext == "flac" || ext == "mp3";
+           ext == "flac" || ext == "mp3" || ext == "m4a" || ext == "aac" || ext == "wma" ||
+           ext == "ogg" || ext == "oga" || ext == "opus";
 }
 
 void convertPcm(const unsigned char* src, PcmEncoding enc, bool be, int srcChannels, std::int64_t frames,

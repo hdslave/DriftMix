@@ -13,6 +13,9 @@ The project started from the v2 line of [freesp16](https://github.com/freesp16/f
 Earlier upstream releases keep the licenses under which they were published. See the license in the matching
 source revision for an older release.
 
+- DriftMix links the local audio libraries from [FFmpeg](third_party/ffmpeg/) under
+  [LGPL-2.1-or-later](third_party/ffmpeg/COPYING.LGPLv2.1). The source archive and
+  [build options](third_party/ffmpeg/CMakeLists.txt) are included for rebuilding and relinking.
 - The plug-in SDK under [`sdk/sp16-clap`](sdk/sp16-clap) is [MIT](sdk/sp16-clap/LICENSE).
 - The [launcher](https://github.com/hdslave/sp16-bootloader) in `boot/`, a separate program that the stick has as `autoexec.bin`, combines EMBER16's
   boot launcher (Copyright (C) 2026 the EMBER16 authors, AGPL-3.0), parts of the

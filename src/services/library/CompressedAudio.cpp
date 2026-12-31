@@ -1,6 +1,7 @@
 #include "services/library/CompressedAudio.h"
 
 #include "services/library/StreamCursor.h"
+#include "services/library/FileAudio.h"
 
 #include <dr_flac.h> // lint-ok: vendored FLAC decoder
 #include <dr_mp3.h> // lint-ok: vendored MP3 decoder
@@ -155,10 +156,13 @@ private:
 } // namespace
 
 base::Result<std::unique_ptr<CompressedAudio>> CompressedAudio::open(ByteSource& source, AudioContainer type,
-                                                                    bool countFrames, std::int64_t dataOffset)
+                                                                    bool countFrames, std::int64_t dataOffset,
+                                                                    const AudioFileInfo* known)
 {
     if (dataOffset < 0 || dataOffset >= source.size())
         return base::Result<std::unique_ptr<CompressedAudio>>::failure("Invalid audio offset");
+    if (type != AudioContainer::Flac && type != AudioContainer::Mp3)
+        return openFileAudio(source, type, countFrames, dataOffset, known);
     if (type == AudioContainer::Flac)
     {
         auto reader = std::make_unique<Flac>(source, dataOffset);
