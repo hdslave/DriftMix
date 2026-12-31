@@ -4,8 +4,11 @@ Pass an npz archive with 'bands' (examples x 12 bands x 12 pitch classes)
 and 'keys' (one integer per example, 2 * pitch from C + 1 for minor).
 Use the unnormalized 15-second histograms in SongIndex's openingKey order.
 Keep all slices of each recording together when validating on new music.
-The shipped weights used 64 locally labelled recordings from three sets,
-94 starts each. Neither the examples nor their labels are shipped.
+The shipped weights use 160 opening positions per recording across 116
+locally labelled recordings, plus the generated chords below.
+The first pass used 120 positions. For each recording, the 40 largest
+residuals on a further 192 staggered sample positions were added. Recorded
+examples and labels stay outside the repository.
 The reference fit used NumPy 2.5.5 and SciPy 1.18.1 with one BLAS thread.
 Changing the order of reductions or the solver can change the fit.
 """
@@ -15,7 +18,22 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import minimize
 
-FILTERS = 48
+FILTERS = 64
+
+
+def chord_examples():
+    """Keep both modes represented when the third or fifth is loudest."""
+    bands, keys = [], []
+    # Root C is sufficient because training rotates each example.
+    for minor in (0, 1):
+        for absent in ((), (2, 9), (2, 9, 10, 11), (2, 4, 8, 9, 10, 11)):
+            for levels in ((10, 8, 6), (9, 10, 8), (9, 8, 10)):
+                chord = np.zeros((12, 12))
+                chord[:, [0, 4 - minor, 7]] = levels
+                chord[list(absent)] = 0
+                bands.append(chord)
+                keys.append(minor)
+    return np.asarray(bands), np.asarray(keys)
 
 
 def train(bands, keys):
@@ -25,6 +43,10 @@ def train(bands, keys):
         raise ValueError("Expected finite nonnegative histograms")
     if keys.dtype.kind not in "iu" or keys.min() < 0 or keys.max() >= 24:
         raise ValueError("Expected major/minor indices in [0, 24)")
+
+    chords, modes = chord_examples()
+    bands = np.concatenate((bands, chords))
+    keys = np.concatenate((keys.astype(np.int64), modes))
 
     # Use a fixed band-major layout for reproducible reductions even
     # when training rows arrive as slices of a larger feature array.
@@ -51,19 +73,19 @@ def train(bands, keys):
         active = np.maximum(response, 0)
         active *= active
         delta = active @ votes - target
-        # Penalize large errors across starts more than small residuals.
+        # Cube the residual energy to emphasize the hardest starts.
         residual = (delta * delta).reshape(-1, 24).sum(axis=1)
-        loss = 0.5 * (residual @ residual) + 0.001 * (parameters @ parameters)
-        delta *= np.repeat(residual, 12)[:, None]
+        loss = (residual @ (residual * residual)) / 3 + 0.0001 * (parameters @ parameters)
+        delta *= np.repeat(residual * residual, 12)[:, None]
         gradient = delta @ votes.T
         gradient *= 2 * response
         gradient[response < 0] = 0
         grad = np.r_[(x.T @ gradient).ravel(), (active.T @ delta).ravel()]
-        return 0.5 * loss, grad + 0.001 * parameters
+        return 0.5 * loss, grad + 0.0001 * parameters
 
     start = np.random.default_rng(43).normal(0, 0.2, FILTERS * 146)
     fit = minimize(objective, start, jac=True, method="L-BFGS-B",
-                   options={"maxiter": 520, "ftol": 3e-10})
+                   options={"maxiter": 780, "ftol": 3e-11})
     if fit.status not in (0, 1) or not np.isfinite(fit.fun):
         raise RuntimeError(fit.message)
     weights, votes = split(fit.x)

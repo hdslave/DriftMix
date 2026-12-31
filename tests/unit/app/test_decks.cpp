@@ -67,6 +67,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -83,9 +84,9 @@ namespace
 void put32(std::ofstream& f, std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); }
 void put16(std::ofstream& f, std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); }
 
-// Mono 16-bit 44.1 kHz WAV (little-endian host).
+// Mono 16-bit WAV (little-endian host).
 template<typename Sample>
-void writeSignal(const fs::path& file, int frames, Sample sample)
+void writeSignal(const fs::path& file, int frames, Sample sample, int rate = 44100)
 {
     std::ofstream f(file, std::ios::binary);
     f.write("RIFF", 4);
@@ -94,8 +95,8 @@ void writeSignal(const fs::path& file, int frames, Sample sample)
     put32(f, 16);
     put16(f, 1);
     put16(f, 1);
-    put32(f, 44100);
-    put32(f, 44100 * 2);
+    put32(f, rate);
+    put32(f, rate * 2);
     put16(f, 2);
     put16(f, 16);
     f.write("data", 4);
@@ -2400,15 +2401,82 @@ TEST_CASE("DriftMix checks beyond a sparse opening and keeps the intro if the ne
     }
 }
 
+TEST_CASE("DriftMix distinguishes a rival tonic from diffuse opening votes", "[driftmix][music]")
+{
+    using services::library::detail::OpeningVote;
+    using services::library::detail::openingWinner;
+    std::array<float, 24> scores {};
+    CHECK(openingWinner(scores, 0).key == 0);
+    scores[23] = 0.80f;
+    CHECK(openingWinner(scores, 1).support == OpeningVote::Decisive);
+    scores[0] = 0.32f;
+    CHECK(openingWinner(scores, 1).support == OpeningVote::Strong);
+    scores[0] = scores[1] = scores[2] = scores[3] = 0.25f;
+    CHECK(openingWinner(scores, 1).key == base::SongTags::camelot(11, true));
+    CHECK(openingWinner(scores, 1).support == OpeningVote::ClearPeak);
+    // Same residual energy concentrated in a single rival.
+    scores[0] = 0.50f;
+    scores[1] = scores[2] = scores[3] = 0;
+    CHECK(openingWinner(scores, 1).key == 0);
+    scores[0] = 0;
+    CHECK(openingWinner(scores, 2).key == 0);
+    // Keep a softer winner available for comparison with the chord.
+    scores[23] = 0.65f;
+    scores[0] = 0.31f;
+    scores[1] = -0.20f;
+    CHECK(openingWinner(scores, 1).key == base::SongTags::camelot(11, true));
+    CHECK(openingWinner(scores, 1).support == OpeningVote::ClearPeak);
+    scores[23] = 0.62f;
+    CHECK(openingWinner(scores, 1).support == OpeningVote::Weak);
+    CHECK(openingWinner(scores, 1).key == base::SongTags::camelot(11, true));
+    scores[23] = 0.65f;
+    scores[0] = 0.33f;
+    CHECK(openingWinner(scores, 1).key == 0);
+    scores[0] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(openingWinner(scores, 1).key == 0);
+    scores[0] = scores[1] = scores[2] = 0.35f;
+    CHECK(openingWinner(scores, 1).key == 0);
+}
+
+TEST_CASE("DriftMix follows a bass change only with support beyond one note", "[driftmix][music]")
+{
+    using namespace services::library::detail;
+    for (int root = 0; root < 12; ++root)
+    {
+        for (int step : {-1, 1})
+        {
+            CAPTURE(root, step);
+            const auto shifted = (root + step + 12) % 12;
+            PitchClasses low {}, high {};
+            low[shifted] = 100;
+            CHECK(bassChange(root, low, high) == 0);
+            high[shifted] = 1;
+            CHECK(bassChange(root, low, high) == 0);
+            // A quiet upper octave can corroborate a move across B/C.
+            low[(shifted + 10) % 12] = 100;
+            low[(shifted + 3) % 12] = 100;
+            low[(shifted + 7) % 12] = 100;
+            high[(shifted + 10) % 12] = 1;
+            high[(shifted + 3) % 12] = 1;
+            high[(shifted + 7) % 12] = 1;
+            CHECK(bassChange(root, low, high) == base::SongTags::camelot(shifted, true));
+            CHECK(bassChange(shifted, low, high) == 0);
+            high.fill(1);
+            low.fill(1);
+            CHECK(bassChange(root, low, high) == 0);
+        }
+    }
+}
+
 TEST_CASE("DriftMix rotates the opening vote with the chord and abstains on flat bands", "[driftmix][music]")
 {
     using namespace services::library::detail;
     PitchClasses empty {}, chord {};
     OpeningBands bands;
     bands.fill(&chord);
-    CHECK(openingKey(bands) == 0);
+    CHECK(openingKey(bands).key == 0);
     chord.fill(1);
-    CHECK(openingKey(bands) == 0);
+    CHECK(openingKey(bands).key == 0);
     // A minor triad in all but the bass and low mids. Its transpositions
     // must have identical support even as the fifth wraps past B.
     bands[2] = bands[9] = &empty;
@@ -2419,7 +2487,7 @@ TEST_CASE("DriftMix rotates the opening vote with the chord and abstains on flat
         chord[root] = 10;
         chord[(root + 3) % 12] = 8;
         chord[(root + 7) % 12] = 6;
-        CHECK(openingKey(bands) == base::SongTags::camelot(root, true));
+        CHECK(openingKey(bands).key == base::SongTags::camelot(root, true));
     }
 }
 
@@ -2532,6 +2600,129 @@ TEST_CASE("DriftMix weighs the quieter note that separates relative keys in a lo
         const auto tags = services::library::SongIndex().read(file, true);
         CHECK(tags.keyName() == (minor ? "8A" : "8B"));
         CHECK(tags.estimatedKey);
+        CHECK(tags.tempo == 12400);
+        CHECK_FALSE(tags.estimatedTempo);
+    }
+}
+
+TEST_CASE("DriftMix uses quieter scale notes below a loud third in a long intro", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-phrase") / "Samples";
+    for (const bool minor : {false, true})
+    {
+        CAPTURE(minor);
+        const auto file = dir / (minor ? "minor.wav" : "major.wav");
+        // The third is the strongest pitch in both mixtures. Its relative
+        // major can win a chord comparison in the minor case.
+        writeSignal(file, 92 * 44100, [=](int i) {
+            if (i >= 24 * 44100)
+                return 0.0;
+            const double a = 261.6255653 * 6.283185307179586 * i / 44100;
+            const auto pitch = [a](int semitones) { return std::sin(a * std::exp2(semitones / 12.0)); };
+            return 3600 * (pitch(0) + 1.4 * pitch(minor ? 3 : 4) + 0.85 * pitch(7) +
+                           0.58 * pitch(2) + 0.63 * pitch(5) + 0.52 * pitch(minor ? 8 : 9) +
+                           0.49 * pitch(minor ? 10 : 11));
+        });
+        if (minor)
+            tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.checked);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == (minor ? "5A" : "8B"));
+        if (minor)
+        {
+            CHECK(tags.tempo == 12400);
+            CHECK_FALSE(tags.estimatedTempo);
+        }
+    }
+}
+
+TEST_CASE("DriftMix keeps a minor scale with a prominent third and no bass", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-relative") / "Samples";
+    constexpr int rate = 8000;
+    for (const int root : {7, 8})
+    {
+        CAPTURE(root);
+        const double hz = 261.6255653 * std::exp2(root / 12.0);
+        const auto file = dir / (root == 7 ? "g.wav" : "ab.wav");
+        // Repeat the same high-register mixture at a low sample rate.
+        // A strong third makes the relative major sound plausible.
+        writeSignal(file, 100 * rate, [=](int i) {
+            const double a = hz * (i % (2 * rate)) * 6.283185307179586 / rate;
+            const auto pitch = [a](int n) { return std::sin(a * std::exp2(n / 12.0)); };
+            return 3600 * (pitch(0) + 0.85 * pitch(7) + 1.4 * pitch(3) + 0.58 * pitch(2) +
+                           0.63 * pitch(5) + 0.52 * pitch(8) + 0.49 * pitch(10));
+        }, rate);
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.tempo == 12400);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.key == base::SongTags::camelot(root, true));
+    }
+}
+
+TEST_CASE("DriftMix checks a bright intro against a later chord and survives a preview hold", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-bright") / "Samples";
+    for (bool silent : {false, true})
+    {
+        CAPTURE(silent);
+        const auto file = dir / (silent ? "silent.wav" : "chord.wav");
+        writeSignal(file, 100 * 44100, [=](int i) {
+            if (i < 15 * 44100)
+            {
+                const double d = 261.6255653 * std::exp2(2.0 / 12.0) * i * 6.283185307179586 / 44100;
+                const auto pitch = [d](int n) { return std::sin(d * std::exp2(n / 12.0)); };
+                return 4200 * (1.2 * pitch(0) + 0.99 * pitch(7) + 0.94 * pitch(4) +
+                               0.35 * pitch(2) + 0.32 * pitch(8) + 0.36 * pitch(10));
+            }
+            if (silent || i < 50 * 44100 || i >= 60 * 44100)
+                return 0.0;
+            const double a = 110.0 * (i - 50 * 44100) * 6.283185307179586 / 44100;
+            return 5000 * (std::sin(a) + 0.93 * std::sin(a * std::exp2(3.0 / 12.0)) +
+                           0.81 * std::sin(a * std::exp2(7.0 / 12.0)));
+        });
+        tagTone(file, 1, false);
+        auto load = std::make_shared<services::library::AnalysisLoad>();
+        services::library::SongIndex index(load);
+        int calls = 0;
+        const auto partial = index.read(file, true, [&] {
+            if (++calls == 360)
+                load->preview = true;
+            return false;
+        });
+        REQUIRE(index.held());
+        CHECK_FALSE(partial.checked);
+        load->preview = false;
+        const auto tags = index.read(file, true);
+        CHECK(tags.tempo == 12400);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == (silent ? "10B" : "8A"));
+    }
+}
+
+TEST_CASE("DriftMix keeps the sustained low chord under quieter scale tones", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-registers") / "Samples";
+    for (const bool minor : {false, true})
+    {
+        CAPTURE(minor);
+        const auto file = dir / (minor ? "minor.wav" : "major.wav");
+        // Keep the complete F sharp triad below 300 Hz when softer
+        // notes in the next octave suggest the relative key.
+        writeSignal(file, 92 * 44100, [minor](int i) {
+            if (i >= 15 * 44100)
+                return 0.0;
+            const double a = 184.997211 * 6.283185307179586 * i / 44100;
+            const auto pitch = [a](int semitones) { return std::sin(a * std::exp2(semitones / 12.0)); };
+            return 4300 * (pitch(0) + 0.82 * pitch(minor ? 3 : 4) + 0.80 * pitch(7) +
+                           0.5 * (pitch(14) + pitch(21) + (minor ? pitch(22) + pitch(17) : pitch(23))));
+        });
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == (minor ? "11A" : "2B"));
         CHECK(tags.tempo == 12400);
         CHECK_FALSE(tags.estimatedTempo);
     }
