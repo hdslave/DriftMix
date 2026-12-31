@@ -787,9 +787,10 @@ void SecondaryBridge::updatePlayTarget() noexcept
         // Keep the full target and the normal acquisition in that case.
         if (! grouped && ppm != kUnknownPpm)
         {
-            // A clean, calibrated DDJ can finish a late render using an
-            // outstanding USB interval. Keep all jitter and filter lookahead.
-            const double reserve = (retained_ ? 0.0 : std::ceil(kAcquireSeconds * config_.masterRate)) +
+            // A late master render can coincide with a stalled USB worker.
+            // Keep 32 frames beyond jitter and lookahead so a 4 ms render
+            // stall need not hold the transfer just before a 6.9 ms USB stall.
+            const double reserve = (retained_ ? 32.0 : std::ceil(kAcquireSeconds * config_.masterRate)) +
                                    tableOut_.lookahead();
             playTarget_ = std::ceil(config_.masterPeriod + config_.devicePeriod / nominal_ + jitter + reserve);
             control_.seedPlayback(ppm);

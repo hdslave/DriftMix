@@ -712,7 +712,7 @@ TEST_CASE("ExtAudioHost: each DDJ return ramps master and phones from silence af
         CHECK(finite);
         CHECK(sawFade == (pass > 0));
         CHECK(r.host->status()->bridge.playbackFadingIn == (pass == 1));
-        CHECK(r.host->status()->bridge.playTarget == 302);
+        CHECK(r.host->status()->bridge.playTarget == 334);
         CHECK(r.host->status()->bridge.outputLatencyMs < 19.4);
         CHECK(error < 0.0001);
         CHECK(step < (pass ? 0.00005 : 0.004));
@@ -754,8 +754,9 @@ TEST_CASE("ExtAudioHost: DDJ keeps master and cue through a late render during c
     // USB reports 1000 ppm fast. When the USB timebase itself drifts, the
     // projected master position should veto that seed and retain the acquisition margin.
     // The master renders at 99% load with one 4 ms scheduling stall after priming.
-    enum class Startup { Regular, Mismatch, Grouped };
-    const auto startup = GENERATE(Startup::Regular, Startup::Mismatch, Startup::Grouped);
+    enum class Startup { Regular, Mismatch, Grouped, Overlap };
+    const auto startup = GENERATE(Startup::Regular, Startup::Mismatch, Startup::Grouped, Startup::Overlap);
+    const bool overlap = startup == Startup::Overlap;
     const std::int64_t interval = startup == Startup::Mismatch ? 2'001'500 : 2'000'000;
     const auto start = r.nowNs;
     int packet = 0;
@@ -763,9 +764,20 @@ TEST_CASE("ExtAudioHost: DDJ keeps master and cue through a late render during c
     auto& bridges = r.host->bridges();
     // Hold one completion until the next one arrives. Even though the total
     // frame count is correct, back-to-back callbacks need the phase margin.
-    const auto due = [&] { return (packet + 1 + (startup == Startup::Grouped && packet == 100)) * interval; };
+    const auto scheduled = [&](std::int64_t index) { return (index + 1) * interval + (overlap ? 1'750'000 : 0); };
+    const auto due = [&] {
+        const auto time = scheduled(packet + (startup == Startup::Grouped && packet == 100));
+        // A 6.9 ms USB stall just after the late master wake. Deferring the
+        // preceding transfer here would miss its slot despite a full ring.
+        if (overlap && time > 2'119'250'000 && time < 2'126'150'000)
+            return std::int64_t {2'126'150'000};
+        return time;
+    };
+    std::int64_t maxDelay = 0;
     hal::AudioIO pending {};
     const auto play = [&](const hal::AudioIO& io) {
+        const auto delay = r.nowNs - start - scheduled(static_cast<std::int64_t>(io.periodIndex));
+        maxDelay = std::max(maxDelay, delay);
         r.sys.sink->process(io);
         if (io.periodIndex >= 800)
             for (const auto& channel : usb)
@@ -796,8 +808,9 @@ TEST_CASE("ExtAudioHost: DDJ keeps master and cue through a late render during c
     for (int frame = 64; frame <= 3 * 44100; frame += 64)
     {
         std::int64_t wake = frame * 1'000'000'000LL / 44100;
-        if (wake > 1'869'170'000 && wake < 1'873'170'000)
-            wake = 1'873'170'000;
+        const std::int64_t stall = overlap ? 2'113'000'000 : 1'869'170'000;
+        if (wake > stall && wake < stall + 4'000'000)
+            wake = stall + 4'000'000;
         wake = std::max(wake, done);
         playUntil(wake);
         bridges.beginPeriod(64, r.period++, start + wake);
@@ -808,7 +821,8 @@ TEST_CASE("ExtAudioHost: DDJ keeps master and cue through a late render during c
     REQUIRE(r.host->status());
     CHECK(r.host->status()->bridge.playDrops == 0);
     CHECK(r.host->status()->bridge.overflows == 0);
-    const int expected = startup == Startup::Regular ? 302 : startup == Startup::Grouped ? 359 : 341;
+    CHECK(maxDelay < 8'000'000);
+    const int expected = startup == Startup::Grouped ? 359 : startup == Startup::Mismatch ? 341 : 334;
     CHECK(r.host->status()->bridge.playTarget == expected);
     CHECK(r.host->status()->bridge.extendedFrames == 0);
     CHECK(continuous);
