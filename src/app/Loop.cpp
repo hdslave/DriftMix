@@ -103,6 +103,20 @@ struct Loop::InputState
     hal::StripEvent stripEvent;
     hal::TouchEvent touchEvent;
     bool havePanel = false, haveStrip = false, haveTouch = false;
+
+    // A controller must not jump ahead of pending local input. Keep any report for drainInput.
+    bool pending(hal::Platform& platform)
+    {
+        if (havePanel || haveStrip || haveTouch)
+            return true;
+        if (auto* panel = platform.panel())
+            havePanel = panel->pop(control);
+        if (auto* ribbon = platform.strip())
+            haveStrip = ribbon->pop(stripEvent);
+        if (auto* screen = platform.touch())
+            haveTouch = screen->pop(touchEvent);
+        return havePanel || haveStrip || haveTouch;
+    }
 };
 
 bool Loop::drainInput(hal::Panel* panel, LoopResult& result, InputState& input, std::int64_t stripDeadline)
@@ -272,6 +286,17 @@ LoopResult Loop::run()
                 quietFrames = 0;
                 if (quit_.load(std::memory_order_relaxed))
                     break;
+            }
+            // The MIDI reader signals only a press. Never redraw, repeat the wait, or move
+            // the frame deadline for a burst. Ordinary turns and lifts already reach audio.
+            if (platterWait_ && ! idle && ! inputs.anyHeld())
+            {
+                const auto left = next - clock.monotonicNs();
+                if (left > stripGuardNs && platterWait_(left) && clock.monotonicNs() < next - stripGuardNs &&
+                    ! inputs.pending(platform_))
+                    platterAccept_();
+                if (clock.monotonicNs() >= next)
+                    continue;
             }
             clock.sleepUntilNs(next);
         }

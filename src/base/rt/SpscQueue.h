@@ -52,6 +52,19 @@ public:
         return true;
     }
 
+    // Consumer only. The producer cannot reuse this slot until pop releases it.
+    bool peek(T& out) noexcept
+    {
+#if APP_RT_CHECKS
+        checkOwner(consumer_, "peek");
+#endif
+        const auto tail = tail_.load(std::memory_order_relaxed);
+        if (tail == head_.load(std::memory_order_acquire))
+            return false;
+        out = slots_[tail & (Capacity - 1)];
+        return true;
+    }
+
     // Consumer thread only.
     bool pop(T& out) noexcept
     {

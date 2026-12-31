@@ -55,6 +55,7 @@ struct Profile
     std::vector<Binding> in;
 };
 
+inline constexpr int kDdjTouch = 54;
 inline constexpr std::string_view kDdj = "ddj-1000";
 bool ddjPort(std::string_view name);
 std::span<const Profile> builtinProfiles();

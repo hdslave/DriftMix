@@ -1,5 +1,6 @@
 #include "app/Ddj1000.h"
 
+#include "app/ControllerProfiles.h"
 #include "app/DeckHost.h"
 #include "app/EngineHost.h"
 #include "base/os/Time.h"
@@ -21,7 +22,7 @@ namespace
 {
 // DDJ-1000 MIDI Message List E1, pp. 2–8. Channel numbers here are zero-based.
 // https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-1000/DDJ-1000_MIDI_Message_List_E1.pdf
-constexpr int kPlay = 11, kCue = 12, kTouch = 54, kSync = 88, kQuantize = 53, kSlip = 64;
+constexpr int kPlay = 11, kCue = 12, kTouch = controllers::kDdjTouch, kSync = 88, kQuantize = 53, kSlip = 64;
 constexpr int kIn = 16, kOut = 17, kFour = 20, kReloop = 80, kSelect = 114, kPadsFirst = 7;
 constexpr int kRim = 33, kVinyl = 34, kJog = 35, kTempoHigh = 0, kTempoLow = 32;
 constexpr int kPfl = 84, kVolumeHigh = 19, kVolumeLow = 51;
@@ -258,6 +259,35 @@ void Ddj1000::begin(DeckHost& decks, std::uint64_t attachment, bool ddjAudio)
         if (std::ranges::find(decks.hands_, i) != decks.hands_.end())
             lane.hand = Hand::Off;
     }
+}
+
+bool Ddj1000::takePlatter(DeckHost& decks, midi::PortManager& ports, int slot, std::uint64_t attachment)
+{
+    // The UI may have installed a new player, project or port after the last controller frame.
+    midi::TapMessage m;
+    if (attachment != attachment_ || scene_ != decks.scene_ || ! sameMix(decks) ||
+        ! ports.peekTapped(slot, m) || m.size != 3 || (m.bytes[0] & 0xf0) != 0x90 ||
+        m.bytes[1] != kTouch || m.bytes[2] == 0)
+        return false;
+    const int channel = m.bytes[0] & (base::kMidiChannels - 1);
+    if (! base::deckIndex(channel) || std::ranges::find(decks.hands_, channel) != decks.hands_.end())
+        return false;
+    const auto index = static_cast<std::size_t>(channel);
+    const auto& lane = lanes_[index];
+    const auto& track = decks.bus_.project().scenes[static_cast<std::size_t>(scene_)].tracks[index];
+    if (lane.line || ! lane.vinyl || lane.down[kTouch] || lane.hand != Hand::Off ||
+        ! lane.ticket || track.type != model::TrackType::Deck)
+        return false;
+    const auto* deck = decks.find(channel, track.deck.song);
+    if (! deck || ! deck->player || deck->ticket != lane.ticket)
+        return false;
+
+    // This thread is the sole consumer. Leave every other message for its ordered frame drain.
+    const auto status = ports.surfaceStatus(slot);
+    if (! status.connected || status.dropped != dropped_ || ! ports.takeTapped(slot, {&m, 1}))
+        return false;
+    receive(decks, m, &ports.motion(slot));
+    return true;
 }
 
 std::span<const midi::TapMessage> Ddj1000::takeInput(DeckHost& decks, midi::PortManager& ports, int slot,

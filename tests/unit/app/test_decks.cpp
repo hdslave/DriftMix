@@ -7018,6 +7018,92 @@ TEST_CASE("DDJ-1000 through a USB host port drives four players and gets indepen
         REQUIRE(until([&] { return rig.status(1).playing; }));
         CHECK(host.ports()[0].deckInput == "D2 PLAY / 4");
     }
+    SECTION("a leading platter press, short cut and lift can finish between controller frames")
+    {
+        const auto before = rig.status(0).position;
+        send({0x90, 54, 127, 0xb0, 34, 67, 0xb0, 34, 67, 0x90, 54, 0});
+        REQUIRE(host.waitForPlatter(500'000'000));
+        REQUIRE(host.takePlatter());
+        CHECK_FALSE(host.takePlatter());
+        CHECK_FALSE(host.waitForPlatter(0));
+        rig.run(12, true);
+        CHECK(rig.status(0).position > before + 40);
+        rig.run(72);
+        CHECK_FALSE(rig.status(0).held);
+        const auto parked = rig.status(0).position;
+        frame();
+        rig.run(72);
+        CHECK_FALSE(rig.status(0).held);
+        CHECK_FALSE(rig.status(0).playing);
+        CHECK(rig.status(0).position == parked);
+    }
+    SECTION("early platter taps retain the normal attack level and settled position")
+    {
+        for (const int count : {1, 2, 3, 6, -1, -3})
+        {
+            CAPTURE(count);
+            const auto tap = [&](bool early) {
+                rig.decks->seek(0, 0, 44100);
+                rig.run(72, true);
+                frame();
+                send({0x90, 54, 127, 0xb0, 34, static_cast<std::uint8_t>(64 + count), 0x80, 54, 0});
+                REQUIRE(host.waitForPlatter(500'000'000));
+                if (early)
+                    REQUIRE(host.takePlatter());
+                else
+                    frame();
+                const auto peak = rig.run(12, true);
+                frame();
+                rig.run(72, true);
+                REQUIRE_FALSE(rig.status(0).held);
+                return std::pair {peak, rig.status(0).position};
+            };
+            const auto normal = tap(false);
+            const auto early = tap(true);
+            REQUIRE(normal.first > 0.001f);
+            CHECK(std::abs(early.first - normal.first) < 0.00001f);
+            CHECK(early.second == normal.second);
+        }
+    }
+    SECTION("a platter wake cannot pass an earlier command or claim a second USB connection")
+    {
+        const bool ambiguous = GENERATE(false, true);
+        if (ambiguous)
+        {
+            second.info.id = "usb:3";
+            second.info.fixedSlot = 3;
+            system.second = &second;
+            midi.rescan();
+            send({0x90, 54, 127});
+        }
+        else
+            send({0x91, 11, 127, 0x90, 54, 127});
+        REQUIRE(host.waitForPlatter(500'000'000));
+        CHECK_FALSE(host.takePlatter());
+        rig.run(4);
+        CHECK_FALSE(rig.status(0).held);
+        CHECK_FALSE(rig.status(1).playing);
+        frame();
+        rig.run(4);
+        CHECK(rig.status(0).held == ! ambiguous);
+        CHECK(rig.status(1).playing == ! ambiguous);
+    }
+    SECTION("a platter wake rejects a damaged sequence and never wakes for an ordinary turn")
+    {
+        send({0xb2, 34, 66, 0x82, 54, 0});
+        REQUIRE(rig.wait([&] { return wake.consume() > 0; }));
+        CHECK_FALSE(host.waitForPlatter(0));
+        frame();
+        send({0x90, 54, 127});
+        REQUIRE(host.waitForPlatter(500'000'000));
+        send({0xb0, 34, 0x90, 11, 127});
+        REQUIRE(rig.wait([&] { return midi.ports().surfaceStatus(2).dropped != 0; }));
+        CHECK_FALSE(host.takePlatter());
+        frame();
+        rig.run(4);
+        CHECK_FALSE(rig.status(0).held);
+        CHECK_FALSE(rig.status(0).playing);
+    }
     SECTION("a touched platter follows MIDI before the next controller frame")
     {
         send({0x90, 54, 127});

@@ -40,6 +40,7 @@ public:
     bool sameMix(const DeckHost& decks) const noexcept;
     void disconnect(DeckHost& decks);
     void begin(DeckHost& decks, std::uint64_t attachment, bool ddjAudio);
+    bool takePlatter(DeckHost& decks, midi::PortManager& ports, int slot, std::uint64_t attachment);
     std::span<const midi::TapMessage> takeInput(DeckHost& decks, midi::PortManager& ports, int slot,
                                                 std::uint64_t droppedBefore);
     void receive(DeckHost& decks, const midi::TapMessage& m, const engine::midi_rt::SurfaceMotion* motion = nullptr);

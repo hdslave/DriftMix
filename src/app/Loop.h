@@ -48,6 +48,12 @@ public:
     void setDrawHook(std::function<bool(hal::RenderSurface&)> hook) { drawHook_ = std::move(hook); }
     // Checked only with a waiting strip report. False leaves it for the normal pre-frame dispatch.
     void setEarlyStripPredicate(std::function<bool()> predicate) { earlyStripPredicate_ = std::move(predicate); }
+    // At most one leading platter press per active wait. The timeout is the time to the next frame.
+    void setPlatterWait(std::function<bool(std::int64_t)> wait, std::function<void()> accept)
+    {
+        platterWait_ = std::move(wait);
+        platterAccept_ = std::move(accept);
+    }
     void setIdlePredicate(std::function<bool()> predicate) { idlePredicate_ = std::move(predicate); }
     // Called once, right after the first frame the loop put on the screen (the draw hook drew, or the loop's own
     // frame): the program's screen is up (the boot menu's first-frame receipt, app/FirstFrameReceipt.h).
@@ -73,6 +79,8 @@ private:
     std::function<void(const hal::TouchEvent&)> touchHook_;
     std::function<bool(hal::RenderSurface&)> drawHook_;
     std::function<bool()> earlyStripPredicate_;
+    std::function<bool(std::int64_t)> platterWait_;
+    std::function<void()> platterAccept_;
     std::function<bool()> idlePredicate_;
     std::function<void()> firstFrameHook_;
     bool presented_ = false;

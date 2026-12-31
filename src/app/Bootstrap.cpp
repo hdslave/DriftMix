@@ -657,6 +657,9 @@ int run(hal::PlatformSettings settings)
     samples.songCards().index()->setStore(decks->songStore());
 
     ControllerHost controllers(midi.get(), utility, decks.get(), engine.get());
+    if (midi)
+        loop.setPlatterWait([&controllers](std::int64_t ns) { return controllers.waitForPlatter(ns); },
+                            [&controllers] { controllers.takePlatter(); });
 
     // A track exchange moves the two tracks' plug-ins and decks with them (the engine moves their instruments in the
     // same block).

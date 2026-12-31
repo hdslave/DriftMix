@@ -61,6 +61,7 @@ struct PortOptions
     bool tap = false; // a controller port: its input goes to takeTapped() instead of the engine (merge / THRU stay)
     CcRoute cc {};
     bool surface = false; // Dedicated controller feedback only. No engine or merge traffic.
+    int wakeNote = -1; // optional surface Note On that can interrupt the UI's active wait
 };
 
 // A short message of a tapped input (status first; realtime = 1 byte).
@@ -115,6 +116,9 @@ public:
     PortStats stats(int slot) const noexcept;
     engine::midi_rt::SurfaceMotion& motion(int slot) noexcept { return hub_.motion(slot); }
     SurfaceStatus surfaceStatus(int slot) const noexcept;
+    // A hint only. Recheck the queue head, connection and drop counters before dispatch.
+    bool waitSurfacePress(std::int64_t timeoutNs) noexcept;
+    bool peekTapped(int slot, TapMessage& out) noexcept;
     // The messages a tapped input (PortOptions::tap) received since the last call, oldest first; at most out.size().
     // One consumer thread (the message thread).
     std::size_t takeTapped(int slot, std::span<TapMessage> out) noexcept;
@@ -144,6 +148,7 @@ private:
     engine::midi_rt::MidiHub& hub_;
     const base::threads::ThreadMap& map_;
     base::os::Event* const ccWake_;
+    std::atomic<std::uint32_t> surfacePress_ {0};
     std::array<std::unique_ptr<Slot>, kSlots> slots_;
     // merge_[to][from]: input `from`'s messages for output `to` (producer: from's reader, consumer: to's writer).
     std::unique_ptr<std::array<std::array<base::rt::SpscQueue<MergeMsg, kMergeQueue>, kSlots>, kSlots>> merge_;
