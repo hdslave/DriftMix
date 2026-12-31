@@ -886,15 +886,16 @@ private:
         const auto marbleButton = marble ? kMarbleHalf : kMarbleRow;
         const auto ink = marble ? p.onAccent : p.text2;
         const float cy = kMarbleRow.y + kMarbleRow.h / 2;
-        dl.fill(marbleButton, marble ? p.accent : p.surface2, tk::radiusS);
+        const auto activeFill = draw::selectedKey(p);
+        dl.fill(marbleButton, marble ? activeFill : p.surface2, tk::radiusS);
         dl.fill({908, cy - 9, 18, 18}, ink, 9);
-        dl.fill({911, cy - 6, 6, 6}, marble ? p.accent : p.surface2, 3);
+        dl.fill({911, cy - 6, 6, 6}, marble ? activeFill : p.surface2, 3);
         dl.text(936, CapMid{cy}, Align::Left, TextStyleId::Label, ink, "MARBLE");
         if (marble)
         {
             const float mode = get(keys().gravity);
             const bool gravity = base::xy::gravity(mode) != base::xy::Gravity::Off;
-            dl.fill(kGravity, gravity ? p.accent : p.surface2, tk::radiusS);
+            dl.fill(kGravity, gravity ? activeFill : p.surface2, tk::radiusS);
             dl.text(kGravity.x + kGravity.w / 2, CapMid{cy - 9}, Align::Centre, TextStyleId::Caption,
                     gravity ? p.onAccent : p.text2, "GRAVITY");
             dl.text(kGravity.x + kGravity.w / 2, CapMid{cy + 9}, Align::Centre, TextStyleId::Label,
@@ -993,7 +994,7 @@ private:
                 {
                     const float sx = kOptSegX + sw * static_cast<float>(k);
                     if (k == cur)
-                        dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, p.accent, tk::radiusXs);
+                        dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, draw::selectedKey(p), tk::radiusXs);
                     const auto label = o.values[static_cast<std::size_t>(k)];
                     dl.text(sx + sw / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption,
                             k == cur ? p.onAccent : p.text1, label);

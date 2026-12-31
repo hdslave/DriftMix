@@ -74,7 +74,7 @@ void DeckPadCard::draw(DrawList& dl, const UiContext& ctx, const DeckView* v, bo
         ModuleCard::cornerTriangle(dl, name, p.accent);
     }
     const auto hold = holdKey();
-    dl.fill(hold, drawnHold_ ? p.accent : p.surface2, tk::radiusS);
+    dl.fill(hold, drawnHold_ ? draw::selectedKey(p) : p.surface2, tk::radiusS);
     dl.text(hold.x + hold.w / 2, CapMid {hold.y + hold.h / 2}, Align::Centre, TextStyleId::Label,
             drawnHold_ ? p.onAccent : p.text1, "HOLD");
     pad_.draw(dl, ctx, plays(v));

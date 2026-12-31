@@ -30,7 +30,7 @@ void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill
         }
         const auto face = fill == p.surface2
                               ? theme::withOpacity(selected ? p.accentWeak : p.surface1, selected ? 0.62f : 0.46f)
-                              : fill;
+                              : fill == p.accent ? selectedKey(p) : fill;
         dl.fill(r, face, round);
         const bool smallKey = fill == p.surface2 && r.w >= tk::sizeHitMin && r.h >= 2 * tk::space[4];
         if ((raised || smallKey) && ! recessed && r.h <= 2 * tk::sizeContextBar)

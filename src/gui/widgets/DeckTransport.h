@@ -14,8 +14,10 @@ inline void deckTransport(DrawList& dl, const UiContext& ctx, RectF r, bool read
 {
     const auto& p = ctx.palette;
     const bool running = ready && playing;
-    auto face = ! ready ? p.surface1 : running ? p.play : p.surface2;
-    auto ink = ! ready ? p.text3 : running ? p.bg : p.play;
+    const auto green = draw::playKey(p);
+    const auto pauseInk = p.cloudPop && p.play != p.text1 ? p.onAccent : p.bg;
+    auto face = ! ready ? p.surface1 : running ? green : p.surface2;
+    auto ink = ! ready ? p.text3 : running ? pauseInk : green;
     if (! ready && ! label.empty())
     {
         // The preview rail stays visible but loses all playback colour while unavailable.
