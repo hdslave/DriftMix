@@ -159,6 +159,7 @@ public:
         Jog     // a finger on it is one on the song
     };
     Strip strip(int track) const noexcept { return track == stripTrack_ ? strip_ : Strip::Off; }
+    bool stripSearchActive() const noexcept { return strip_ == Strip::Search; }
     void setStrip(int track, Strip mode); // one deck at a time has it
     void followStrip(int selected); // move the existing SEARCH or JOG assignment
     // Its contact, 0 … 127. False: no deck has the strip, or its song is not loaded.
