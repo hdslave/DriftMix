@@ -1766,7 +1766,7 @@ TEST_CASE("deck: a regular jog with an occasional extra tick keeps a steady pitc
 TEST_CASE("deck: sparse live counts at a steady speed keep their pitch on the first push", "[deck][scratch]")
 {
     // Rounding and an occasional missing tick can look like acceleration.
-    // Measure only the opening so that a wobble cannot hide in a long drag.
+    // Check the opening for wobble and the settled pitch once up to speed.
     constexpr double tick = 0.0009;
     for (const double speed : {-0.25, 0.25})
     {
@@ -1774,9 +1774,11 @@ TEST_CASE("deck: sparse live counts at a steady speed keep their pitch on the fi
         Song song(600000, 44100, tone(800), 20);
         Finger finger(song, true, DeckSource::Grip::Platter);
         const auto out = finger.follow([=](double t) { return 44100 * tick * std::round(t * speed / tick); },
-                                       0.4, nullptr, 1.0 / 250, false, true);
-        CHECK(frequency(out, 1764) == Catch::Approx(200).epsilon(0.02));
-        CHECK(unevenness(out, 1764) < 0.08);
+                                       1.2, nullptr, 1.0 / 250, false, true);
+        REQUIRE(out.size() > 20000);
+        const std::vector<float> opening(out.begin(), out.begin() + 17640);
+        CHECK(unevenness(opening, 1764) < 0.08);
+        CHECK(frequency(out, 20000) == Catch::Approx(200).epsilon(0.01));
     }
 }
 
