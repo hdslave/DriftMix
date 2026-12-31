@@ -3,6 +3,7 @@
 #include "gui/core/Layout.h"
 #include "gui/core/UiState.h"
 #include "gui/theme/ClassicMixer.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 
 #include <algorithm>
@@ -57,7 +58,7 @@ float meterY(float db, float top, float bottom, float topDb) noexcept
 
 std::uint32_t Meter::trackLevelColour(const tk::Palette& p, float db) noexcept
 {
-    if (p.outlined || p.noir) // LIGHT and NOIR have their own meter inks at all three levels.
+    if (p.outlined || p.noir) // Light skins and NOIR have their own meter inks at all three levels.
         return db >= kRedDb ? p.meterHigh : (db >= kOrangeDb ? p.meterMid : p.meterLow);
     if (db >= kRedDb)
         return theme::mix(0xffec6b65u, p.meterHigh, 0.25f);
@@ -101,7 +102,14 @@ void Meter::drawBars(DrawList& dl, const UiContext& ctx, float x, float top, flo
     for (int ch = 0; ch < 2; ++ch)
     {
         const float bx = x + pitch * static_cast<float>(ch);
-        if (p.outlined)
+        if (p.cloudPop)
+        {
+            // Keep the narrow stereo rails legible over both the clouds and grass.
+            constexpr float px = theme::cloud::px;
+            dl.fill({bx, top, 8, bottom - top}, p.surface2, 4);
+            dl.stroke({bx + px / 2, top + px / 2, 8 - px, bottom - top - px}, p.border, px, 4 - px / 2);
+        }
+        else if (p.outlined)
             draw::controlFace(dl, p, {bx, top, 8, bottom - top}, p.surface2, 2);
         else
             dl.fill({bx, top, 8, bottom - top}, p.surface3, 2);

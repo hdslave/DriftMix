@@ -627,7 +627,7 @@ Tap the gear. The top row has shortcuts, the eight tiles below hold everything e
 
 ![DJ SETTINGS with its shortcuts and eight pages.](images/settings.png)
 
-Tap a value or push the selector to change it. Turn, then push again to keep it. **BACK** leaves it as it was.
+Tap a value or push the selector to change it. Turn, then push again to keep it. **BACK** leaves it as it was. To try Cloud Pop, choose **DISPLAY → THEME → CLOUD POP**.
 
 | Page | Look here for |
 | **DECKS** | Load lock, preview level, song data, bar mode, metronome |

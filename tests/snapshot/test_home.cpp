@@ -28,7 +28,7 @@ TEST_CASE("snapshot.home: SEQ and EXT use the deck number size even with the inp
     gui::screens::MixerView mixer;
     snapshot::ShellFixture fx;
     fx.views["mixer"] = &mixer;
-    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir, Skin::CloudPop);
     for (const int route : {0, base::LineInput::kThru})
     {
         CAPTURE(route);

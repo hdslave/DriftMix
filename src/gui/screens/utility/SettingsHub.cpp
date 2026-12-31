@@ -6,6 +6,7 @@
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 
 #include <algorithm>
@@ -70,11 +71,23 @@ public:
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         const auto& p = ctx.palette;
+        if (p.cloudPop)
+        {
+            theme::cloud::Panels panels;
+            for (int i = 0; i < kCount; ++i)
+            {
+                const auto r = tile(i);
+                panels.add(r, theme::cloudPadRadius);
+                if (i >= kColumns)
+                    panels.add({r.x + r.w / 2 - 38, r.y + 5, 76, 76}, 38);
+            }
+            panels.draw(dl, p.onAccent);
+        }
         for (int i = 0; i < kCount; ++i)
         {
             const auto r = tile(i);
             const bool focused = i == focus_;
-            draw::controlFace(dl, p, r, focused ? p.surface3 : p.surface2, tk::radiusL, focused);
+            draw::panelFace(dl, p, r, focused ? p.surface3 : p.surface2, tk::radiusL, focused);
             if (focused)
                 draw::focusRing(dl, p, r, tk::radiusL);
             const float centre = r.x + r.w / 2;
