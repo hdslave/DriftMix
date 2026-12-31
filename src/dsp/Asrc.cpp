@@ -98,12 +98,30 @@ std::uint64_t sincFrames(const AsrcTable& t, const float* const* src, float* con
             const F32x4 c0 = F32x4::load(h0);
             h[j] = c0 + a * (F32x4::load(h0 + Taps) - c0);
         }
-        for (int c = 0; c < count; ++c)
-        {
+        const auto convolve = [&](int c) {
             const float* x = src[c] + k;
             F32x4 acc = F32x4::zero();
             for (int j = 0; j < kVectors; ++j, x += 4)
                 acc = acc + h[j] * F32x4::load(x);
+            return acc;
+        };
+#if APP_SIMD_NEON_64
+        if constexpr (Channels == 4)
+        {
+            // Reduce four channels together in the same pairwise order as storeSum.
+            const auto a01 = vpaddq_f32(convolve(0).v, convolve(1).v);
+            const auto a23 = vpaddq_f32(convolve(2).v, convolve(3).v);
+            const auto frame = vpaddq_f32(a01, a23);
+            vst1q_lane_f32(dst[0] + i, frame, 0);
+            vst1q_lane_f32(dst[1] + i, frame, 1);
+            vst1q_lane_f32(dst[2] + i, frame, 2);
+            vst1q_lane_f32(dst[3] + i, frame, 3);
+        }
+        else
+#endif
+        for (int c = 0; c < count; ++c)
+        {
+            const auto acc = convolve(c);
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
             if (! paired)
             {
@@ -225,44 +243,67 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
     const int taps = t.taps();
     const int centre = t.history();
 
-    if (t.quality() == AsrcQuality::LowCpu)
+    // Compact once per block. The four outputs of a master and cue pair
+    // share the position and coefficients just as a stereo pair does.
+    const float* src[kMaxChannels];
+    float* dst[kMaxChannels];
+    int active = 0;
+    for (int c = 0; c < channels; ++c)
+        if (out[c] != nullptr)
+        {
+            src[active] = in[c] - centre;
+            dst[active] = out[c];
+            ++active;
+        }
+    if (active == 0)
+        pos = walk(n, s1).next;
+    else if (t.quality() == AsrcQuality::LowCpu)
     {
+        using base::simd::F32x4;
+        bool four = active == 4;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        four &= neonMatchesVfp();
+#endif
         for (int i = 0; i < n; ++i)
         {
             const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
             const float f = static_cast<float>(static_cast<std::uint32_t>(pos)) * (1.0f / 4294967296.0f);
-            for (int c = 0; c < channels; ++c)
-                if (out[c] != nullptr)
+            if (four)
+            {
+                // One Hermite interpolator per lane, sharing the same phase.
+                auto m = F32x4::load(src[0] + k), a = F32x4::load(src[1] + k);
+                auto b = F32x4::load(src[2] + k), c = F32x4::load(src[3] + k);
+                transpose4(m, a, b, c);
+                const auto c1 = (b - m) * 0.5f;
+                const auto c2 = (m - a * 2.5f) + (b * 2.0f - c * 0.5f);
+                const auto c3 = (c - m) * 0.5f + (a - b) * 1.5f;
+                const auto y = ((c3 * f + c2) * f + c1) * f + a;
+                for (int channel = 0; channel < 4; ++channel)
+                    dst[channel][i] = y.lane(channel);
+            }
+            else
+                for (int c = 0; c < active; ++c)
                 {
-                    const float* x = in[c] + k;
-                    out[c][i] = interp::hermite(x[-1], x[0], x[1], x[2], f);
+                    const float* x = src[c] + k;
+                    dst[c][i] = interp::hermite(x[0], x[1], x[2], x[3], f);
                 }
             s += delta;
             pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
         }
     }
-    else
+    else if (taps == kHighTaps)
     {
-        // The channels that are written, with their windows' first frames: no per-frame test of out[c].
-        const float* src[kMaxChannels];
-        float* dst[kMaxChannels];
-        int active = 0;
-        for (int c = 0; c < channels; ++c)
-            if (out[c] != nullptr)
-            {
-                src[active] = in[c] - centre;
-                dst[active] = out[c];
-                ++active;
-            }
-        if (active == 0)
-            pos = walk(n, s1).next;
-        else if (taps == kHighTaps)
+        if (active == 4)
+            pos = sincFrames<kHighTaps, 4>(t, src, dst, active, n, pos, s, delta, s1);
+        else
             pos = active == 2 ? sincFrames<kHighTaps, 2>(t, src, dst, active, n, pos, s, delta, s1)
                               : sincFrames<kHighTaps, 0>(t, src, dst, active, n, pos, s, delta, s1);
-        else
-            pos = active == 2 ? sincFrames<kStandardTaps, 2>(t, src, dst, active, n, pos, s, delta, s1)
-                              : sincFrames<kStandardTaps, 0>(t, src, dst, active, n, pos, s, delta, s1);
     }
+    else if (active == 4)
+        pos = sincFrames<kStandardTaps, 4>(t, src, dst, active, n, pos, s, delta, s1);
+    else
+        pos = active == 2 ? sincFrames<kStandardTaps, 2>(t, src, dst, active, n, pos, s, delta, s1)
+                          : sincFrames<kStandardTaps, 0>(t, src, dst, active, n, pos, s, delta, s1);
     step_ = s1;
     const auto whole = static_cast<int>(pos >> 32);
     pos_ = pos & 0xffffffffu;

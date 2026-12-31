@@ -16,6 +16,7 @@
 #include "base/os/Event.h"
 #include "base/rt/SeqLock.h"
 #include "base/rt/SpscQueue.h"
+#include "engine/midi_rt/SurfaceMotion.h"
 
 #include <array>
 #include <atomic>
@@ -116,6 +117,8 @@ class MidiHub
 public:
     static constexpr std::size_t kInQueue = 1024;
     static constexpr std::size_t kOutQueue = 2048;
+
+    SurfaceMotion& motion(int port) noexcept { return motion_[slot(port)]; }
 
     // ---- reader threads (one producer per port) ----
     bool pushIn(int port, MidiInEvent e) noexcept
@@ -224,6 +227,7 @@ public:
 private:
     static std::size_t slot(int port) noexcept { return static_cast<std::size_t>(port & (kMaxPorts - 1)); }
 
+    std::array<SurfaceMotion, kMaxPorts> motion_;
     std::array<base::rt::SpscQueue<MidiInEvent, kInQueue>, kMaxPorts> in_;
     std::array<base::rt::SpscQueue<MidiOutEvent, kOutQueue>, kMaxPorts> out_;
     std::array<base::os::Event, kMaxPorts> outReady_;

@@ -244,7 +244,7 @@ struct Rig
         samples.detach();
     }
     // UI frames with one device period each; the peak of MAIN L.
-    float run(int frames)
+    float run(int frames, bool clocked = false)
     {
         float peak = 0;
         for (int i = 0; i < frames; ++i)
@@ -258,6 +258,8 @@ struct Rig
             io.inputs = std::span<const float* const>(ins, static_cast<std::size_t>(engine.inputChannels()));
             io.outputs = std::span<float* const>(outs, 2);
             io.frames = 256;
+            if (clocked)
+                io.wakeNs = base::os::monotonicNs();
             engine.process(io);
             engine.collect();
             samples.frame();
@@ -6966,6 +6968,42 @@ TEST_CASE("DDJ-1000 through a USB host port drives four players and gets indepen
         REQUIRE(until([&] { return rig.status(1).playing; }));
         CHECK(host.ports()[0].deckInput == "D2 PLAY / 4");
     }
+    SECTION("a touched platter follows MIDI before the next controller frame")
+    {
+        send({0x90, 54, 127});
+        REQUIRE(until([&] { return rig.status(0).held; }));
+        const auto before = rig.status(0).position;
+        send({0xb6, 31, 32, 0xb0, 34, 70});
+        // Run audio while the UI stays put, then let it confirm the very same count.
+        REQUIRE(rig.wait([&] {
+            rig.run(1, true);
+            return rig.status(0).position > before + 40;
+        }));
+        frame();
+        rig.run(32);
+        CHECK(std::abs(rig.status(0).position - before - 238) < 4);
+        send({0x80, 54, 0});
+        REQUIRE(rig.wait([&] {
+            rig.run(1, true);
+            return ! rig.status(0).held;
+        }));
+        frame();
+        rig.run(4);
+        CHECK_FALSE(rig.status(0).held);
+    }
+    SECTION("a DDJ vinyl cut delivered with its lift still moves the paused deck")
+    {
+        const auto before = rig.status(0).position;
+        const auto received = midi.ports().stats(2).messagesIn;
+        send({0x90, 54, 127, 0xb0, 34, 67, 0xb0, 34, 67, 0x90, 54, 0});
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).messagesIn >= received + 4; }));
+        frame();
+        rig.run(12);
+        CHECK(rig.status(0).position > before + 40);
+        rig.run(72);
+        CHECK_FALSE(rig.status(0).held);
+        CHECK_FALSE(rig.status(0).playing);
+    }
     SECTION("panel grab takes ownership from a DDJ touch")
     {
         send({0x90, 54, 127});
@@ -7124,7 +7162,7 @@ struct DdjMonitor final : hal::AudioSystem
     {
         explicit Device(DdjMonitor& monitor) : owner(monitor) {}
         DdjMonitor& owner;
-        hal::AudioFormat actual {44100, 192, 3, 0, 4, hal::SampleFormat::S24_3LE};
+        hal::AudioFormat actual {44100, 96, 5, 0, 4, hal::SampleFormat::S24_3LE};
         const hal::AudioDeviceInfo& info() const noexcept override { return owner.ddj; }
         const hal::AudioFormat& format() const noexcept override { return actual; }
         std::span<const hal::ChannelInfo> inputs() const noexcept override { return {}; }
@@ -7213,7 +7251,7 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
     std::array<float*, 10> out {};
     for (int i = 0; i < 10; ++i)
         out[i] = main[i].data();
-    std::array<std::array<float, 192>, 4> usb {};
+    std::array<std::array<float, 96>, 4> usb {};
     std::array<float*, 4> wires {};
     std::array<std::vector<float>, 4> captured;
     for (int i = 0; i < 4; ++i)
@@ -7222,8 +7260,8 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
     int rendered = 0;
     // The clock controller measures the device's burst size for its first second.
     // Allow 1.2 s for that and priming. Capture from 200 ms into playback through the end.
-    constexpr int warmup = 300;
-    const int periods = warmup + (moving ? 500 : 100);
+    constexpr int warmup = 600;
+    const int periods = warmup + (moving ? 1000 : 200);
     engine::parallel::ForkJoin fork;
     std::thread worker;
     if (profile >= 3)
@@ -7238,20 +7276,20 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
         if (p == warmup)
             for (int t = 0; t < 4; ++t)
                 rig.decks->setPlaying(0, t, true);
-        if ((profile == 5 || profile == 6) && p >= warmup && p % 4 == 0)
+        if ((profile == 5 || profile == 6) && p >= warmup && p % 8 == 0)
         {
             // Two-second pass with just MID on deck 2, then a separate pass adding LOW on deck 4.
-            const float u = static_cast<float>(std::abs(((p - warmup) / 4) % 64 - 32)) / 32;
+            const float u = static_cast<float>(std::abs(((p - warmup) / 8) % 64 - 32)) / 32;
             mix.strip[1].mid = -0.08f - 0.49f * u;
             if (profile == 6)
                 mix.strip[3].low = -0.09f - 0.45f * (1 - u);
             rig.engine.engine().djEffects().publish(mix);
         }
-        if (profile == 4 && p >= warmup && p % 4 == 0)
+        if (profile == 4 && p >= warmup && p % 8 == 0)
         {
             // A new UI snapshot every 16 ms. Exercise four pitch shifters, four EQs
             // and one reverb before changing the Color processor with audio running.
-            const int tick = (p - warmup) / 4;
+            const int tick = (p - warmup) / 8;
             mix.beat = Dj::Beat::Reverb;
             mix.target = tick < 42 ? 3 : 1;
             mix.color = tick < 64 ? Dj::Color::Pitch : Dj::Color::Dub;
@@ -7262,8 +7300,8 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
             }
             rig.engine.engine().djEffects().publish(mix);
         }
-        ns = start + (p + 1) * 4'000'000LL;
-        while (rendered + 64 <= (p + 1) * 44100 / 250)
+        ns = start + (p + 1) * 2'000'000LL;
+        while (rendered + 64 <= (p + 1) * 44100 / 500)
         {
             if (profile == 7 && p >= warmup)
             {
@@ -7287,9 +7325,9 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
             rig.engine.process({{}, out, 64, static_cast<std::uint64_t>(rendered / 64),
                                 start + rendered * 1'000'000'000LL / 44100});
         }
-        const int frames = (p + 1) * 44100 / 250 - p * 44100 / 250;
+        const int frames = (p + 1) * 44100 / 500 - p * 44100 / 500;
         monitor.sink->process({{}, wires, frames, static_cast<std::uint64_t>(p), ns});
-        if (p >= warmup + 50)
+        if (p >= warmup + 100)
             for (int c = 0; c < 4; ++c)
                 captured[c].insert(captured[c].end(), wires[c], wires[c] + frames);
     }
@@ -7305,7 +7343,7 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
     if (full)
     {
         // Count only the playing interval, allowing for the start event to cross a block boundary.
-        const auto expected = static_cast<std::uint64_t>((periods - warmup) * 44100 / (250 * 64));
+        const auto expected = static_cast<std::uint64_t>((periods - warmup) * 44100 / (500 * 64));
         CHECK(timing.elapsed.count() >= expected - 5);
         CHECK(timing.elapsed.count() <= expected + 2);
         CHECK(timing.longest <= timing.over);
@@ -7332,7 +7370,7 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
         }
         return std::hypot(x, y) / 4410;
     };
-    const auto capturedFrames = static_cast<std::size_t>((periods - warmup - 50) * 44100 / 250);
+    const auto capturedFrames = static_cast<std::size_t>((periods - warmup - 100) * 44100 / 500);
     if (profile == 7)
         for (int t = 0; t < base::kDecks; ++t)
         {

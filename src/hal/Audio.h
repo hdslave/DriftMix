@@ -103,6 +103,10 @@ class AudioCallback
 public:
     virtual ~AudioCallback() = default;
     virtual void prepare(const AudioFormat& format) = 0; // [message] before start
+    // [rt] Optional for queued, output-only devices. True asks the driver to
+    // render this period on the next completion, preserving its timestamp and
+    // order. The driver may still need to call process immediately.
+    virtual bool deferPlayback(int /*frames*/) const noexcept { return false; }
     virtual void process(const AudioIO& io) noexcept = 0; // [rt]
     // [rt] after process(): false while nothing needs the internal device's analog filter loop.
     virtual bool filterLoopInUse() const noexcept { return true; }

@@ -69,6 +69,8 @@ struct BridgeConfig
     double seedPpm = 0.0;
     int ringFrames = MirroredRing::kDefaultFrames;
     int playbackFadeFrames = 0; // extra gain ramp on attach, in device frames after playback primes
+    double playbackAcquireSeconds = 0.0; // fallback acquisition margin before converter lookahead
+    int fixedPlaybackHz = 0; // nonzero only for fixed-duration transfers with hardware frame counts
 };
 
 // A gain ramp: linear from the current gain to a target over n samples.
@@ -148,6 +150,7 @@ public:
 
     // ---- device thread (hal::AudioCallback of the secondary) ----
     void prepare(const hal::AudioFormat&) override {}
+    bool deferPlayback(int frames) const noexcept override;
     void process(const hal::AudioIO& io) noexcept override;
     void stopped() noexcept override { markLost(); }
 
@@ -170,6 +173,8 @@ private:
     void restartLearning() noexcept;
     void pullCapture(int frames) noexcept;
     void deviceCapture(const hal::AudioIO& io) noexcept;
+    int extendPlayback(std::uint64_t w, int n, double step, std::uint64_t& silentMask) noexcept;
+    void observePlaybackClock(std::uint64_t period, double masterFrames) noexcept;
     void devicePlayback(const hal::AudioIO& io) noexcept;
     void publish() noexcept;
     void updatePlayTarget() noexcept;
@@ -223,11 +228,22 @@ private:
     FillEstimator playFillEst_;      // device thread
     ReaderClock playClock_;          // device thread
     std::uint64_t devFrames_ = 0;    // device thread: frames of every period since prepare (its clock)
+    // During silent priming the device thread measures the feedback clock. Only
+    // the integer estimate crosses to the master, which publishes the final target.
+    static constexpr int kUnknownPpm = 2000;
+    double masterStart_ = 0.0;
+    std::uint64_t deviceStart_ = 0;
+    std::atomic<int> playbackPpm_ {kUnknownPpm};
     double playReserve_ = 0.0; // acquisition and converter look-ahead, in master frames
     double playTarget_ = 0.0; // immutable once published to the device by playArmed_
     double playStep_ = 1.0;          // device thread: the playback step, low-passed over kStepSeconds of device time
     double stepAlpha_ = 0.0;         // device thread: the low-pass coefficient for stepFrames_ frames
     int stepFrames_ = 0;
+    double alpha88_ = 0.0, alpha89_ = 0.0;
+    int retained_ = 0; // fixed feedback output only, history beyond the converter's own reach
+    int extended_ = 0;
+    std::uint64_t lastExtension_ = 0;
+    std::atomic<std::uint64_t> extendedFrames_ {0};
     std::uint64_t playBase_ = 0;     // device thread
     std::atomic<int> playFadeLeft_ {0}; // device thread writes, message thread displays progress
     bool playPrimed_ = false;        // device thread

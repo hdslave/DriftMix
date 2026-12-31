@@ -97,8 +97,8 @@ FakeDevice::FakeDevice(FakeSystem& s, const hal::AudioRequest& rq) : sys(s)
 {
     info_.id = rq.id;
     format_.rate = rq.rate;
-    format_.periodFrames = rq.id == hal::kDdj1000AudioId ? 192 : rq.periodFrames;
-    format_.periods = rq.periods;
+    format_.periodFrames = rq.id == hal::kDdj1000AudioId ? 96 : rq.periodFrames;
+    format_.periods = rq.id == hal::kDdj1000AudioId ? 5 : rq.periods;
     format_.inputChannels = rq.inputChannels < 0 ? 4 : rq.inputChannels;
     format_.outputChannels = rq.outputChannels < 0 ? 4 : rq.outputChannels;
 }
@@ -640,11 +640,11 @@ TEST_CASE("ExtAudioHost: each DDJ return ramps master and phones from silence af
     r.untilRunning();
     REQUIRE(r.sys.sink);
     // Four distinct levels through the real routing, converter and bridge. Device
-    // feedback alternates 176/177 frames. Count only frames after the silent prime.
+    // feedback alternates 88/89 frames. Count only frames after the silent prime.
     constexpr std::array levels {0.5f, -0.25f, 0.125f, -0.375f};
     std::array<std::array<float, 64>, 4> sources {};
     std::array<const float*, engine::kOutputChannels> mix {};
-    std::array<std::array<float, 192>, 4> usb {};
+    std::array<std::array<float, 96>, 4> usb {};
     std::array<float*, 4> wires {};
     for (int c = 0; c < 4; ++c)
     {
@@ -671,22 +671,22 @@ TEST_CASE("ExtAudioHost: each DDJ return ramps master and phones from silence af
         double error = 0, step = 0, previous = 0;
         bool finite = true, sawFade = false;
         // Unplug partway through the first return. The next one must start from zero.
-        const int periods = pass == 1 ? 360 : 600;
+        const int periods = pass == 1 ? 720 : 1200;
         auto& bridges = r.host->bridges();
         for (int p = 0; p < periods; ++p)
         {
-            const int due = (p + 1) * 44100 / 250;
+            const int due = (p + 1) * 44100 / 500;
             while (rendered + 64 <= due)
             {
                 rendered += 64;
                 bridges.beginPeriod(64, r.period++, start + rendered * 1'000'000'000LL / 44100);
                 bridges.endPeriod(mix.data(), engine::kOutputChannels, 64);
             }
-            r.nowNs = start + (p + 1) * 4'000'000LL;
-            r.nowMs += 4;
-            const int n = due - p * 44100 / 250;
+            r.nowNs = start + (p + 1) * 2'000'000LL;
+            r.nowMs += 2;
+            const int n = due - p * 44100 / 500;
             r.sys.sink->process({{}, wires, n, static_cast<std::uint64_t>(p), r.nowNs});
-            if (p % 25 == 0)
+            if (p % 50 == 0)
                 r.host->frame(r.nowMs);
             const auto state = r.host->status();
             REQUIRE(state);
@@ -712,6 +712,10 @@ TEST_CASE("ExtAudioHost: each DDJ return ramps master and phones from silence af
         CHECK(finite);
         CHECK(sawFade == (pass > 0));
         CHECK(r.host->status()->bridge.playbackFadingIn == (pass == 1));
+        CHECK(r.host->status()->bridge.playTarget == 334);
+        // Master period, protected bridge, Standard filter and five USB transfers.
+        constexpr double expectedMs = (64 + 334 + 8 + 5 * 96) * 1000.0 / 44100.0;
+        CHECK(std::abs(r.host->status()->bridge.outputLatencyMs - expectedMs) < 0.0001);
         CHECK(error < 0.0001);
         CHECK(step < (pass ? 0.00005 : 0.004));
         CHECK(r.host->status()->bridge.playDrops == 0);
@@ -724,4 +728,104 @@ TEST_CASE("ExtAudioHost: each DDJ return ramps master and phones from silence af
             CHECK(std::abs(previous - 1) < 0.0001);
         }
     }
+}
+
+TEST_CASE("ExtAudioHost: DDJ keeps master and cue through a late render during clock acquisition",
+          "[driftmix][ddj-audio][ddj-stall]")
+{
+    Rig r;
+    r.host->manager().setMaster({44100, 64});
+    r.sys.plug();
+    auto& ddj = r.sys.devices.back();
+    ddj.id = hal::kDdj1000AudioId;
+    ddj.layouts.front().inputChannels = 0;
+    r.step();
+    REQUIRE(r.host->select(1));
+    r.untilRunning();
+    REQUIRE(r.sys.sink);
+
+    std::array<float, 64> source {};
+    source.fill(0.25f);
+    std::array<const float*, engine::kOutputChannels> mix {};
+    mix.fill(source.data());
+    std::array<std::array<float, 96>, 4> usb {};
+    std::array<float*, 4> wires {};
+    for (int c = 0; c < 4; ++c)
+        wires[c] = usb[c].data();
+
+    // USB reports 1000 ppm fast. When the USB timebase itself drifts, the
+    // projected master position should veto that seed and retain the acquisition margin.
+    // The master renders at 99% load with one 4 ms scheduling stall after priming.
+    enum class Startup { Regular, Mismatch, Grouped, Overlap };
+    const auto startup = GENERATE(Startup::Regular, Startup::Mismatch, Startup::Grouped, Startup::Overlap);
+    const bool overlap = startup == Startup::Overlap;
+    const std::int64_t interval = startup == Startup::Mismatch ? 2'001'500 : 2'000'000;
+    const auto start = r.nowNs;
+    int packet = 0;
+    bool continuous = true;
+    auto& bridges = r.host->bridges();
+    // Hold one completion until the next one arrives. Even though the total
+    // frame count is correct, back-to-back callbacks need the phase margin.
+    const auto scheduled = [&](std::int64_t index) { return (index + 1) * interval + (overlap ? 1'750'000 : 0); };
+    const auto due = [&] {
+        const auto time = scheduled(packet + (startup == Startup::Grouped && packet == 100));
+        // A 6.9 ms USB stall just after the late master wake. Deferring the
+        // preceding transfer here would miss its slot despite a full ring.
+        if (overlap && time > 2'119'250'000 && time < 2'126'150'000)
+            return std::int64_t {2'126'150'000};
+        return time;
+    };
+    std::int64_t maxDelay = 0;
+    hal::AudioIO pending {};
+    const auto play = [&](const hal::AudioIO& io) {
+        const auto delay = r.nowNs - start - scheduled(static_cast<std::int64_t>(io.periodIndex));
+        maxDelay = std::max(maxDelay, delay);
+        r.sys.sink->process(io);
+        if (io.periodIndex >= 800)
+            for (const auto& channel : usb)
+                for (int i = 0; i < io.frames; ++i)
+                    continuous = continuous && std::abs(channel[i] - 0.25f) < 0.0001f;
+    };
+    const auto playUntil = [&](std::int64_t end) {
+        while (due() <= end)
+        {
+            const int n = static_cast<int>((packet + 1) * 882882LL / 10000 - packet * 882882LL / 10000);
+            r.nowNs = start + due();
+            if (pending.frames)
+            {
+                play(pending);
+                pending = {};
+            }
+            const hal::AudioIO io {{}, wires, n, static_cast<std::uint64_t>(packet), r.nowNs};
+            if (r.sys.sink->deferPlayback(n))
+                pending = io;
+            else
+                play(io);
+            r.nowMs += 2;
+            if (++packet % 50 == 0)
+                r.host->frame(r.nowMs);
+        }
+    };
+    std::int64_t done = 0;
+    for (int frame = 64; frame <= 3 * 44100; frame += 64)
+    {
+        std::int64_t wake = frame * 1'000'000'000LL / 44100;
+        const std::int64_t stall = overlap ? 2'113'000'000 : 1'869'170'000;
+        if (wake > stall && wake < stall + 4'000'000)
+            wake = stall + 4'000'000;
+        wake = std::max(wake, done);
+        playUntil(wake);
+        bridges.beginPeriod(64, r.period++, start + wake);
+        done = wake + 64 * 990'000'000LL / 44100;
+        playUntil(done);
+        bridges.endPeriod(mix.data(), engine::kOutputChannels, 64);
+    }
+    REQUIRE(r.host->status());
+    CHECK(r.host->status()->bridge.playDrops == 0);
+    CHECK(r.host->status()->bridge.overflows == 0);
+    CHECK(maxDelay < 8'000'000);
+    const int expected = startup == Startup::Grouped ? 359 : startup == Startup::Mismatch ? 341 : 334;
+    CHECK(r.host->status()->bridge.playTarget == expected);
+    CHECK(r.host->status()->bridge.extendedFrames == 0);
+    CHECK(continuous);
 }

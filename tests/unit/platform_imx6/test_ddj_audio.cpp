@@ -2,6 +2,7 @@
 #include "base/os/Time.h"
 #include "platform/imx6/io/DdjAudio.h"
 #include "platform/imx6/io/DdjDisplay.h"
+#include "platform/shared/audio/PcmFormat.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -26,19 +27,30 @@ constexpr std::uint8_t descriptors[] = {
     7, 5, 1, 5, 0, 4, 2,
     7, 5, 0x82, 5, 0, 4, 2};
 
+float ramp(int frame)
+{
+    return static_cast<float>((frame * 7919) % 65537 - 32768) / 30000.0f;
+}
+
 struct Source final : hal::AudioCallback
 {
     int channels = 0, frames = 0;
+    bool hold = false, orderOk = true;
+    std::uint64_t next = 0;
+    std::int64_t last = 0;
+    bool deferPlayback(int) const noexcept override { return hold && next >= 98 && next < 103; }
     std::atomic<bool> ended {false};
     void prepare(const hal::AudioFormat& f) override { channels = f.outputChannels; }
     void process(const hal::AudioIO& b) noexcept override
     {
+        orderOk &= b.periodIndex == next++ && b.wakeNs >= last;
+        last = b.wakeNs;
         // The fourth channel changes at every frame, including across packet and transfer boundaries.
         constexpr float cueRight[] = {-0.5f, std::numeric_limits<float>::quiet_NaN(), 1.0f,
                                       std::numeric_limits<float>::infinity(), -1.5f};
         for (int i = 0; i < b.frames; ++i)
         {
-            b.outputs[0][i] = 1.5f;
+            b.outputs[0][i] = ramp(frames);
             b.outputs[1][i] = -1.0f;
             b.outputs[2][i] = 0.5f;
             b.outputs[3][i] = cueRight[frames++ % 5];
@@ -52,15 +64,15 @@ struct Bus
     enum Fault
     {
         None, Busy, Rate, Submit, Short, Packet, Silent, Warmup, ShortOut, TotalOut, TotalIn,
-        WrongRate, Stale, Interrupted, Reordered, LossAfterStart, Alt, Stop,
-        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn
+        WrongRate, Stale, Interrupted, Split, Reordered, LossAfterStart, Alt, Stop,
+        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold
     } fault = None;
     int retries = 0, readBytes = 0, maxWrite = 0, checkedFrames = 0;
     std::atomic<bool> primed {false};
     bool ok = true;
     int claims = 0, alt = 0, sets = 0, releases = 0, cancelled = 0, sent = 0, packets = 0, completions = 0;
     std::array<usbdevfs_urb*, 16> queue {};
-    int count = 0;
+    int count = 0, feedback = 0, maxAhead = 0;
     static inline Bus* bus = nullptr;
     base::threads::ThreadMap map = base::threads::desktopThreadMap();
 
@@ -114,7 +126,7 @@ struct Bus
             if (fault == Submit && count == 3)
                 return -1;
             auto* u = static_cast<usbdevfs_urb*>(data);
-            if (count >= 16 || u->number_of_packets != 16 || (u->endpoint != 1 && u->endpoint != 0x82))
+            if (count >= 16 || u->number_of_packets != 8 || (u->endpoint != 1 && u->endpoint != 0x82))
             {
                 ok = false;
                 return -1;
@@ -123,20 +135,20 @@ struct Bus
             for (int i = 0; i < count; ++i)
                 ok &= queue[i] != u;
             queue[count++] = u;
-            if (count == 6)
+            if (count == 10)
                 primed = true;
             if (u->endpoint == 1)
             {
                 maxWrite = std::max(maxWrite, u->buffer_length);
                 auto* bytes = static_cast<const std::uint8_t*>(u->buffer);
-                if (sent++ < (fault == Warmup ? 4 : 3) || fault == Silent)
+                if (sent++ < (fault == Warmup ? 6 : 5) || fault == Silent)
                     ok &= std::all_of(bytes, bytes + u->buffer_length, [](auto c) { return c == 0; });
                 else
                 {
                     std::uint8_t sample[] = {255,255,127, 1,0,128, 0,0,64, 0,0,0, 0,0,0, 0,0,0};
                     constexpr unsigned right[] = {0xc00000, 0, 0x7fffff, 0, 0x800001};
                     int len = 0;
-                    for (int p = 0; p < 16; ++p)
+                    for (int p = 0; p < 8; ++p)
                     {
                         const int n = framesAt(packets++);
                         ok &= u->iso_frame_desc[p].length == static_cast<unsigned>(n * 18);
@@ -145,6 +157,9 @@ struct Bus
                     ok &= u->buffer_length == len;
                     for (int off = 0; off < len; off += 18)
                     {
+                        const auto left = static_cast<std::uint32_t>(platform::shared::toS24(ramp(checkedFrames)));
+                        for (int j = 0; j < 3; ++j)
+                            sample[j] = static_cast<std::uint8_t>(left >> (8 * j));
                         const auto cue = right[checkedFrames++ % 5];
                         for (int j = 0; j < 3; ++j)
                             sample[9 + j] = static_cast<std::uint8_t>(cue >> (8 * j));
@@ -155,19 +170,24 @@ struct Bus
         }
         else if (cmd == USBDEVFS_REAPURBNDELAY)
         {
+            if (fault == Split && (retries++ & 1))
+            {
+                errno = EAGAIN;
+                return -1;
+            }
             if (fault == Stale || fault == Stop || (fault == Interrupted && retries < 2))
             {
                 errno = ++retries == 1 ? EINTR : EAGAIN;
                 return -1;
             }
-            if (! count || completions++ == (fault == Warmup ? 502 : 500))
+            if (! count || completions++ == (fault == Warmup ? 1002 : 1000))
             {
                 errno = ENODEV;
                 return -1;
             }
-            // Let the three already queued output completions arrive in a burst.
+            // Let the five already queued output completions arrive in a burst.
             int at = 0;
-            if (fault == Reordered && completions <= 3)
+            if (fault == Reordered && completions <= 5)
                 while (at + 1 < count && queue[at]->endpoint != 1)
                     ++at;
             auto* u = queue[at];
@@ -178,10 +198,15 @@ struct Bus
             if (u->endpoint == 0x82)
             {
                 readBytes += u->buffer_length;
-                for (int p = 0; p < 16; ++p)
+                for (int p = 0; p < 8; ++p)
                 {
                     ok &= u->iso_frame_desc[p].length >= 432 && u->iso_frame_desc[p].length <= 1024;
-                    u->iso_frame_desc[p].actual_length = framesAt(packets + p) * 36;
+                    u->iso_frame_desc[p].actual_length = framesAt((fault == Hold ? feedback : packets) + p) * 36;
+                }
+                if (fault == Hold)
+                {
+                    maxAhead = std::max(maxAhead, feedback - packets);
+                    feedback += 8;
                 }
                 if (fault == Silent || (fault == Warmup && completions == 1) ||
                     (fault == LossAfterStart && completions > 1))
@@ -189,7 +214,7 @@ struct Bus
                 if (fault == Short)
                     u->iso_frame_desc[5].actual_length = 395;
                 if (fault == Packet)
-                    u->iso_frame_desc[13].status = 1;
+                    u->iso_frame_desc[6].status = 1;
                 if ((fault == OneShortIn && packets == 32) ||
                     (fault == Separated && (packets == 32 || packets == 64)))
                     u->iso_frame_desc[7].actual_length = 395; // includes a 12-frame interval
@@ -204,7 +229,7 @@ struct Bus
             }
             else
             {
-                for (int p = 0; p < 16; ++p)
+                for (int p = 0; p < 8; ++p)
                     u->iso_frame_desc[p].actual_length = u->iso_frame_desc[p].length;
                 if (fault == ShortOut || (fault == OneShortOut && completions == 8))
                     --u->iso_frame_desc[7].actual_length;
@@ -212,7 +237,7 @@ struct Bus
                     u->iso_frame_desc[3].status = 1;
             }
             u->actual_length = 0;
-            for (int p = 0; p < 16; ++p)
+            for (int p = 0; p < 8; ++p)
                 u->actual_length += u->iso_frame_desc[p].actual_length;
             if ((fault == TotalIn && u->endpoint == 0x82) || (fault == TotalOut && u->endpoint == 1))
                 --u->actual_length;
@@ -272,7 +297,9 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
 {
     Bus b;
     SECTION("one second then unplug") {}
+    SECTION("short master holds at most one transfer across packet size changes") { b.fault = Bus::Hold; }
     SECTION("OUT burst before IN feedback") { b.fault = Bus::Reordered; }
+    SECTION("only one completion ready per poll") { b.fault = Bus::Split; }
     SECTION("transient interruptions") { b.fault = Bus::Interrupted; }
     SECTION("empty packet before the clock starts") { b.fault = Bus::Warmup; }
     SECTION("clock never starts") { b.fault = Bus::Silent; }
@@ -283,12 +310,15 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     SECTION("two faults with clean feedback in between") { b.fault = Bus::Separated; }
     SECTION("queue failure") { b.fault = Bus::Submit; }
     Source audio;
+    audio.hold = b.fault == Bus::Hold;
     auto d = b.open();
     REQUIRE(d);
     auto& device = *d.value();
     REQUIRE_FALSE(device.info().canBeMaster);
     CHECK(device.inputs().empty());
     CHECK(device.outputs().size() == 4);
+    CHECK(device.format().periodFrames == 96);
+    CHECK(device.format().periods == 5);
     REQUIRE(device.start(audio));
     for (int n = 0; n < 1000 && ! audio.ended; ++n)
         base::os::sleepForNs(1'000'000);
@@ -298,6 +328,9 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     CHECK(device.lost());
     CHECK(b.ok);
     CHECK(audio.channels == 4);
+    CHECK(audio.orderOk);
+    if (audio.hold)
+        CHECK(b.maxAhead == 8);
     const bool played = b.fault != Bus::Silent && b.fault != Bus::Submit;
     if (played)
     {
@@ -305,8 +338,8 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
             (b.fault == Bus::OneShortIn || b.fault == Bus::OneBadIn ||
              b.fault == Bus::OneShortOut || b.fault == Bus::OneBadOut) ? 1u : 0u;
         CHECK(device.stats().xruns == faults + 1); // final unplug
-        CHECK(b.maxWrite <= 16 * 216);
-        CHECK(b.readBytes == (250 + (b.fault == Bus::Warmup)) * 8192);
+        CHECK(b.maxWrite <= 8 * 216);
+        CHECK(b.readBytes == (500 + (b.fault == Bus::Warmup)) * 4096);
     }
     CHECK(audio.frames == (played ? 44100 : 0));
     CHECK(b.checkedFrames == audio.frames);
@@ -326,7 +359,7 @@ TEST_CASE("DDJ: reject broken clock and partial completion reports", "[ddj-audio
     SECTION("short OUT packet") { b.fault = Bus::ShortOut; expectedPeriods = 2; }
     SECTION("short OUT total") { b.fault = Bus::TotalOut; expectedPeriods = 2; }
     SECTION("bad IN total") { b.fault = Bus::TotalIn; expectedPeriods = 1; }
-    SECTION("clock yields exactly 44000 Hz") { b.fault = Bus::WrongRate; expectedPeriods = 124; }
+    SECTION("clock yields exactly 44000 Hz") { b.fault = Bus::WrongRate; expectedPeriods = 249; }
     SECTION("feedback lost after playback starts") { b.fault = Bus::LossAfterStart; expectedPeriods = 2; }
     SECTION("ready but no completions") { b.fault = Bus::Stale; }
     Source audio;
@@ -343,7 +376,7 @@ TEST_CASE("DDJ: reject broken clock and partial completion reports", "[ddj-audio
     CHECK(b.cancelled == b.count);
     CHECK(b.releases == 1);
     CHECK(b.alt == 0);
-    CHECK(b.packets == expectedPeriods * 16);
+    CHECK(b.packets == expectedPeriods * 8);
     CHECK(device.stats().periods == static_cast<std::uint64_t>(expectedPeriods));
     if (b.fault != Bus::Stale && b.fault != Bus::WrongRate)
         CHECK(device.stats().xruns == 3); // two packet faults and one stream loss
@@ -369,7 +402,7 @@ TEST_CASE("DDJ: deliberate stop releases all queued USB requests exactly once", 
     CHECK_FALSE(audio.ended.load());
     CHECK_FALSE(device.lost());
     CHECK(b.ok);
-    CHECK(b.cancelled == 6);
+    CHECK(b.cancelled == 10);
     CHECK(b.releases == 1);
     CHECK(b.alt == 0);
     CHECK_FALSE(device.start(audio));
