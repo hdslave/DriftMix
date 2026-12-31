@@ -116,6 +116,19 @@ void encode(Packet& pkt, const Slices& audio, unsigned flow, std::uint16_t seq, 
             std::uint32_t ssrc, bool first) noexcept; // native
 void encodeVban(VbanTick& packets, std::array<base::os::Outgoing, kVbanStreams>& batch,
                 const Slices& audio, std::uint32_t frame) noexcept;
+// One set per native sender. Index by flow so that a reserved payload is
+// zero for its whole lifetime, independent of send order and bus routing.
+class DeckPackets
+{
+public:
+    const Packet& encodeFlow(const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
+                             std::uint32_t ssrc, bool first) noexcept;
+    void repair(RepairPacket& out, bool buses) const noexcept;
+
+private:
+    std::array<Packet, kFlows> packets_ {};
+};
+
 std::optional<base::os::Ipv4> destination(std::string_view text) noexcept;
 
 // The direct media timeline counts samples. Rescheduling an empty producer
