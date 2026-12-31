@@ -26,18 +26,22 @@ struct HeaderLayout
 };
 
 namespace grid = layout::performance;
-constexpr int kKeyGap = 5;
-// Keep the tempo panel fixed and give all four deck keys and Utility equal touch areas.
+constexpr int kKeyGap = grid::keyGap;
 constexpr int kMenuWidth = 66, kMenuPitch = kMenuWidth + kKeyGap;
 constexpr int kHeaderRight = grid::left.back() + grid::width;
-constexpr int kDeckKeysLeft = kHeaderRight - kMenuWidth - base::kDecks * kMenuPitch;
+constexpr int kSyncSlot = base::kDecks, kSetupSlot = kSyncSlot + 1;
+constexpr int kSyncLeft = kHeaderRight - kMenuWidth - kMenuPitch;
 constexpr int kTempoLeft = grid::left.front() + 75 + kKeyGap;
 constexpr int kTempoRight = kTempoLeft + 119;
-constexpr int kFaderLeft = kTempoRight + kKeyGap;
-constexpr int kCueLeft = kFaderLeft + 126 + kKeyGap;
-constexpr int kCueRight = kDeckKeysLeft - kKeyGap;
-// Allow the tempo digits ten more pixels than the clock badge, plus a one-pixel divider.
-constexpr int kClockLeft = kTempoLeft + (kTempoRight - kTempoLeft + 1) / 2 + 5;
+constexpr int kCueLeft = kTempoRight + kKeyGap;
+constexpr int kCueRight = kCueLeft + 90;
+// Share the space between CUE and SYNC evenly across all four deck shortcuts.
+constexpr int kDeckKeysLeft = kCueRight + kKeyGap;
+constexpr int kDeckPitch = (kSyncLeft - kDeckKeysLeft) / base::kDecks;
+static_assert(kDeckKeysLeft + base::kDecks * kDeckPitch == kSyncLeft);
+// A single panel pixel separates equal BPM and CLOCK columns.
+constexpr int kClockLeft = (kTempoLeft + kTempoRight + 1) / 2;
+static_assert(kClockLeft - 1 - kTempoLeft == kTempoRight - kClockLeft);
 
 constexpr RectF performanceKey(int from, int to) noexcept
 {
@@ -46,16 +50,16 @@ constexpr RectF performanceKey(int from, int to) noexcept
 
 constexpr RectF performanceMenu(int i) noexcept
 {
-    const int x = kDeckKeysLeft + i * kMenuPitch;
-    return performanceKey(x, x + kMenuWidth);
+    const bool deck = i < kSyncSlot;
+    const int x = deck ? kDeckKeysLeft + i * kDeckPitch : kSyncLeft + (i - kSyncSlot) * kMenuPitch;
+    return performanceKey(x, x + (deck ? kDeckPitch : kMenuPitch) - kKeyGap);
 }
 
 constexpr HeaderLayout headerLayout(const ContextBarModel& model) noexcept
 {
     if (model.performance)
         return {performanceKey(grid::left[0], kTempoLeft - kKeyGap),
-                performanceKey(kTempoLeft, kTempoRight),
-                performanceKey(kFaderLeft, kCueLeft - kKeyGap), performanceKey(kCueLeft, kCueRight)};
+                performanceKey(kTempoLeft, kTempoRight), {}, performanceKey(kCueLeft, kCueRight)};
     const auto project = model.alignToPads ? L::padSlotA : L::slotA;
     if (model.showSources)
     {
@@ -340,43 +344,30 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     const auto caption = [&](RectF r, std::string_view text) {
         dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 - 19}, Align::Centre, TextStyleId::Caption, p.text2, text);
     };
-    const auto value = [&](RectF r, std::string_view text, std::uint32_t ink) {
-        dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 + 13}, Align::Centre,
+    const auto value = [&](RectF r, std::string_view text, std::uint32_t ink, float offset = 13) {
+        dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 + offset}, Align::Centre,
                 fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS, TextStyleId::Label}, text, r.w - 8),
                 ink, text);
     };
     const auto bpm = slots.tempo;
-    // Centre each caption/value pair above the bar lights. Leave one pixel for the divider.
-    const float textBottom = bpm.bottom() - 6 * grid::px;
-    auto left = grid::bounds(kTempoLeft, kClockLeft - 1, bpm.y, textBottom);
-    auto right = grid::bounds(kClockLeft, kTempoRight, bpm.y, textBottom);
     face(bpm, m.pressed == ContextBar::Bpm ? ContextBar::Bpm : ContextBar::SyncSource);
+    // Centre each caption and readout together. Leave equal room around the two rows and the bar lights.
+    const float textBottom = bpm.bottom() - 8 * grid::px;
+    const auto left = grid::bounds(kTempoLeft, kClockLeft - 1, bpm.y, textBottom);
+    const auto right = grid::bounds(kClockLeft, kTempoRight, bpm.y, textBottom);
     dl.fill({left.right(), left.y + 6 * grid::px, grid::px, left.h - 12 * grid::px}, p.border);
     caption(left, "BPM");
     caption(right, "CLOCK");
-    left.y -= 2 * grid::px;
-    right.y = left.y;
-    // The ink in INT sits two panel pixels left of its typographic centre.
-    if (! m.clockLost && m.clock == "INT")
-        right.x += 2 * grid::px;
-    value(left, m.bpm, p.text1);
-    value(right, m.clockLost ? "LOST" : m.clock, m.clockLost ? p.warn : p.accent);
+    constexpr float readout = 6 * grid::px;
+    const auto clock = m.clock == "ABLETON LINK" ? "ABLETON" : m.clock;
+    value(left, m.bpm, p.text1, readout);
+    value(right, m.clockLost ? "LOST" : clock, m.clockLost ? p.warn : p.accent, readout);
     // The clock banks identify physical lights, including in the monochrome theme.
+    const RectF lights{bpm.x, bpm.y, bpm.w, bpm.h - 2 * grid::px};
     if (p.noir)
-        BarCounter::build(dl, theme::faded(tk::classic, static_cast<float>(p.play >> 24) / 255), bpm, m.bars);
+        BarCounter::build(dl, theme::faded(tk::classic, static_cast<float>(p.play >> 24) / 255), lights, m.bars);
     else
-        BarCounter::build(dl, p, bpm, m.bars);
-
-    const auto f = slots.scene;
-    face(f, ContextBar::Crossfader);
-    caption(f, m.crossfade ? "XFADER" : "XFADER OFF");
-    const float y = midY + 12;
-    dl.text(f.x + 18, CapMid{y}, Align::Centre, TextStyleId::Label, p.accent, "A");
-    dl.text(f.right() - 18, CapMid{y}, Align::Centre, TextStyleId::Label, p.warn, "B");
-    dl.fill({f.x + 34, y - 2, f.w - 68, 4}, p.borderStrong, 2);
-    dl.fill({f.x + f.w / 2 - 1, y - 8, 2, 16}, p.text3);
-    if (m.crossfade)
-        dl.fill({f.x + 28 + (f.w - 68) * std::clamp(m.crossfadePosition, 0.0f, 1.0f), y - 14, 12, 28}, p.text1, 3);
+        BarCounter::build(dl, p, lights, m.bars);
 
     const auto hp = slots.position;
     face(hp, ContextBar::Headphones);
@@ -412,17 +403,33 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
         face(r, ContextBar::Menu0 + slot);
         if (m.track == i + 1)
             dl.stroke(grid::inset(r), deck.muted ? p.text2 : ink, 2 * grid::px, tk::radiusM);
-        dl.fill({r.x + 10, r.y + 12, 7, r.h - 24}, ink, 3);
+        // Match the stripe and transport margins on the native panel.
+        constexpr float inset = 12 * grid::px;
+        dl.fill({r.x + inset, r.y + 12, 4 * grid::px, r.h - 24}, ink, 3);
         dl.text(r.x + r.w / 2, CapMid{midY}, Align::Centre, TextStyleId::Value,
                 deck.loaded && ! deck.muted ? p.text1 : p.text3, std::string_view("1234").substr(i, 1));
         if (deck.loaded || deck.status.waiting)
-            deck.status.draw(dl, p, r.right() - 22, midY, deck.muted);
+            deck.status.draw(dl, p, r.right() - inset - 6 * grid::px, midY, deck.muted);
     }
-    const auto setup = performanceMenu(4);
-    face(setup, ContextBar::Menu4);
-    glyph::draw(dl, glyph::Kind::Gear, setup.x + (setup.w - 40) / 2, midY - 20, 40, p.text1);
+    const auto shortcut = [&](int slot, ContextBar::Item item, glyph::Kind icon) {
+        const auto r = performanceMenu(slot);
+        face(r, item);
+        glyph::draw(dl, icon, r.x + (r.w - 40) / 2, midY - 20, 40, p.text1);
+    };
+    shortcut(kSyncSlot, ContextBar::SyncIo, glyph::Kind::Sync);
+    shortcut(kSetupSlot, ContextBar::Menu4, glyph::Kind::Gear);
 }
 } // namespace
+
+void ContextBar::drawMenuKey(DrawList& dl, const tk::Palette& p, RectF r, glyph::Kind icon, bool selected, bool pressed)
+{
+    if (p.noir)
+        return noirSymbol(dl, p, r, icon, selected, pressed);
+    draw::controlFace(dl, p, r, itemFill(p, selected, pressed), tk::radiusM, selected);
+    if (selected)
+        draw::focusRing(dl, p, r, tk::radiusM);
+    glyph::draw(dl, icon, r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, selected ? p.accent : p.text1);
+}
 
 void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 {
@@ -496,19 +503,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
                                                 glyph::Kind::Display, glyph::Kind::Gear};
         static_assert(std::size(icons) == L::menuCount);
         for (int i = 0; i < L::menuCount; ++i)
-        {
-            const auto r = L::menuButton(i);
-            const bool sel = m.menuSelected == i;
-            if (p.noir)
-            {
-                noirSymbol(dl, p, r, icons[i], sel, m.pressed == Menu0 + i);
-                continue;
-            }
-            draw::controlFace(dl, p, r, itemFill(p, sel, m.pressed == Menu0 + i), tk::radiusM, sel);
-            if (sel)
-                draw::focusRing(dl, p, r, tk::radiusM);
-            glyph::draw(dl, icons[i], r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
-        }
+            drawMenuKey(dl, p, L::menuButton(i), icons[i], m.menuSelected == i, m.pressed == Menu0 + i);
         break;
     }
     case ContextBarKind::TrackContext:
@@ -598,16 +593,16 @@ ContextBar::Item ContextBar::hit(float x, float y) const noexcept
     {
         if (in(slots.tempo, x, y))
             return x < kClockLeft * grid::px ? Bpm : SyncSource;
-        if (in(slots.scene, x, y))
-            return Crossfader;
         if (in(slots.position, x, y))
             return Headphones;
         if (model_.preset)
             return None;
-        for (int i = 0; i < L::menuCount; ++i)
+        for (int i = 0; i < base::kDecks; ++i)
             if (in(performanceMenu(i), x, y))
                 return static_cast<Item>(Menu0 + i);
-        return None;
+        if (in(performanceMenu(kSyncSlot), x, y))
+            return SyncIo;
+        return in(performanceMenu(kSetupSlot), x, y) ? Menu4 : None;
     }
     if (in(slots.tempo, x, y))
         return x < slots.tempo.x + slots.tempo.w / 2 ? Bpm : Quantize;

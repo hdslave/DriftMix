@@ -205,6 +205,13 @@ TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing
     const gui::popups::FxSelectView view{choices, {}, {}, {}};
     snapshot::ShellFixture fx;
     fx.views["fx.select"] = &view;
+    const auto shown = [&](std::string_view label) {
+        return std::ranges::count_if(fx.dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label;
+        });
+    };
+    fx.settle();
+    const auto behind = shown("EXT"); // HOME's input key stays beneath the popup.
     REQUIRE(fx.shell->open("fx.select"));
     fx.settle();
     fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++fx.now); // STOCK
@@ -217,14 +224,9 @@ TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing
     };
     const auto checkPage = [&](std::string_view count, std::string_view effect) {
         REQUIRE(fx.shell->popupDepth() == 1);
-        const auto shown = [&](std::string_view label) {
-            return std::ranges::count_if(fx.dl.commands(), [&](const auto& c) {
-                return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label;
-            });
-        };
         CHECK(shown(count) == 1);
         CHECK(shown(effect) == 1);
-        CHECK(shown("EXT") == 0);
+        CHECK(shown("EXT") == behind);
     };
     checkPage("1 / 3", "FIRST EFFECT");
     tap(626, 425); // previous on the first page
