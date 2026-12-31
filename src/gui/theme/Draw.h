@@ -60,6 +60,18 @@ inline bool flatFaces(const tk::Palette& p) noexcept
     return ! p.classic && ! p.outlined;
 }
 
+// Cloud Pop's solid keys can be brighter than the same hues used for small text
+// and plots. Keep transition opacity and the neutral inks supplied by mutedDeckPalette.
+inline std::uint32_t selectedKey(const tk::Palette& p) noexcept
+{
+    return p.cloudPop && p.accent != p.text1 ? (p.accent & 0xff000000u) | 0x0074b8u : p.accent;
+}
+
+inline std::uint32_t playKey(const tk::Palette& p) noexcept
+{
+    return p.cloudPop && p.play != p.text1 ? (p.play & 0xff000000u) | 0x008536u : p.play;
+}
+
 // Key geometry is shared with hit testing. A rounded edge stays inside those same bounds.
 void controlFace(DrawList&, const tk::Palette&, RectF, std::uint32_t fill, float radius, bool selected = false);
 

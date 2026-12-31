@@ -7,9 +7,12 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/render/GlesRenderer.h"
+#include "gui/screens/mixer/MutedDeck.h"
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/theme/CloudPop.h"
+#include "gui/widgets/Button.h"
+#include "gui/widgets/DeckTransport.h"
 #include "gui/widgets/EnvelopeEditor.h"
 #include "unit/gui/FakeGles.h"
 #include "unit/gui/RenderFixtures.h"
@@ -106,6 +109,44 @@ bool hasRoundedFace(const gui::DrawList& dl, gui::RectF r, float radius)
                        { return c.op == DrawCmd::Op::Fill && same(c.rect, r) && c.radius == radius; });
 }
 } // namespace
+
+TEST_CASE("snapshot.theme: Cloud Pop brightens selected keys and playback without recolouring muted decks",
+          "[snapshot][theme]")
+{
+    constexpr gui::RectF key {40, 100, 144, 80};
+    gui::FocusState focus {};
+    const gui::TextMeasure measure = &snapshot::measure;
+    gui::DrawList dl;
+    for (const float opacity : {1.0f, 0.5f})
+    {
+        CAPTURE(opacity);
+        const auto p = gui::theme::faded(gui::tokens::cloudPop, opacity);
+        const gui::UiContext ctx {p, measure, 0, focus};
+        const auto blue = gui::theme::withOpacity(0xff0074b8u, opacity);
+        const auto green = gui::theme::withOpacity(0xff008536u, opacity);
+        dl.clear();
+        gui::Button::draw(dl, ctx, key, {"SYNC", gui::ButtonStyle::Primary});
+        CHECK(hasFill(dl, key, blue));
+        REQUIRE(textCmd(dl, "SYNC"));
+        CHECK(textCmd(dl, "SYNC")->argb == p.onAccent);
+        dl.clear();
+        gui::deckTransport(dl, ctx, key, true, true);
+        CHECK(hasFill(dl, key, green));
+        CHECK(hasFillColour(dl, p.onAccent));
+        dl.clear();
+        gui::deckTransport(dl, ctx, key, true, false);
+        CHECK_FALSE(hasFill(dl, key, green));
+        CHECK(hasFillColour(dl, green));
+        const auto muted = gui::screens::mutedDeckPalette(p);
+        const gui::UiContext quiet {muted, measure, 0, focus};
+        dl.clear();
+        gui::Button::draw(dl, quiet, key, {"SYNC", gui::ButtonStyle::Primary});
+        CHECK(hasFill(dl, key, muted.accent));
+        dl.clear();
+        gui::deckTransport(dl, quiet, key, true, true);
+        CHECK(hasFill(dl, key, muted.play));
+    }
+}
 
 TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept", "[snapshot][theme]")
 {
@@ -270,7 +311,7 @@ TEST_CASE("snapshot.theme: the top four keys show each player's current transpor
     // Classic dims secondary text on HOME only. Other performance pages use the normal palette.
     const auto secondary = skin == Skin::Classic ? p.text3 : p.text2;
     const auto& first = fx.settle();
-    check(first, 1, 1, 0, p.play);
+    check(first, 1, 1, 0, skin == Skin::CloudPop ? 0xff008536u : p.play);
     check(first, 2, 0, 2, secondary);
     check(first, 3, 1, 0, p.warn);
     check(first, 4, 0, 0, 0);

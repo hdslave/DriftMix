@@ -94,7 +94,8 @@ bool in(const RectF& r, float x, float y) noexcept
 // press and focus. The geometry also supplies the hit areas below.
 void keyFace(DrawList& dl, const tk::Palette& p, RectF r, bool selected, bool pressed, bool source = false)
 {
-    const auto fill = source && selected ? p.accent : pressed ? p.surface3 : selected ? p.accentWeak : p.surface2;
+    const auto fill = source && selected ? draw::selectedKey(p)
+                                        : pressed ? p.surface3 : selected ? p.accentWeak : p.surface2;
     if (!p.cloudPop)
     {
         draw::controlFace(dl, p, r, fill, tk::radiusM, selected);

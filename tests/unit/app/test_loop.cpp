@@ -284,6 +284,36 @@ TEST_CASE("loop: strip reports from a draw can arrive before sleep without anoth
     CHECK(times == std::vector<std::int64_t> {when, when, when});
 }
 
+TEST_CASE("loop: a platter wake borrows only the active wait and preserves local priority", "[app][loop][ddj]")
+{
+    constexpr auto period = 1'000 * kMs / 60;
+    Platform platform;
+    app::Loop loop(platform, {}, nullptr);
+    int frames = 0, waits = 0, touches = 0;
+    std::int64_t accepted = 0;
+    const int scenario = GENERATE(0, 1, 2, 3);
+    loop.setFrameHook([&] {
+        if (++frames == 2)
+            loop.quit();
+        else
+            platform.time.advance(5 * kMs);
+    });
+    loop.setTouchHook([&](const hal::TouchEvent&) { ++touches; });
+    loop.setPlatterWait([&](std::int64_t timeout) {
+        CHECK(timeout == period - 5 * kMs);
+        ++waits;
+        if (scenario == 1)
+            platform.screen.events = {{hal::TouchEvent::Kind::Down, 20, 20, 0, 6 * kMs}};
+        platform.time.advance(scenario == 3 ? timeout : scenario == 2 ? timeout - 100'000 : 2 * kMs);
+        return scenario != 3;
+    }, [&] { accepted = platform.time.monotonicNs(); });
+    CHECK(loop.run().frames == 2);
+    CHECK(waits == 1);
+    CHECK(accepted == (scenario == 0 ? 7 * kMs : 0));
+    CHECK(touches == (scenario == 1 ? 1 : 0));
+    CHECK(platform.time.monotonicNs() == period);
+}
+
 TEST_CASE("loop: the extra pass only checks other queues with a waiting strip and spare time", "[app][loop][strip]")
 {
     constexpr auto period = 1'000 * kMs / 60;

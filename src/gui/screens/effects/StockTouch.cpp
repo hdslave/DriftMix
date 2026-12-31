@@ -2,6 +2,7 @@
 
 #include "gui/screens/effects/visuals/EffectLaws.h"
 #include "gui/screens/effects/visuals/VisualDraw.h"
+#include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/ParamColumn.h"
 #include <algorithm>
@@ -420,7 +421,7 @@ void StockTouch::drawSwitch(DrawList& dl, const UiContext& ctx, RectF r) const
     {
         const float x = r.x + half * static_cast<float>(i);
         if (view_ == i)
-            dl.fill({x + 3, r.y + 3, half - 6, r.h - 6}, p.accent, 7);
+            dl.fill({x + 3, r.y + 3, half - 6, r.h - 6}, draw::selectedKey(p), 7);
         dl.text(x + half / 2, CapMid{r.y + r.h / 2}, Align::Centre, TextStyleId::BodyStrong,
                 view_ == i ? p.onAccent : p.text2, views_[i].name);
     }

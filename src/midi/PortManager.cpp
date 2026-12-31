@@ -4,6 +4,7 @@
 
 #include "base/os/Poller.h"
 #include "base/os/Time.h"
+#include "base/os/WaitWord.h"
 #include "base/threads/Spawn.h"
 
 #include <string>
@@ -237,6 +238,18 @@ bool PortManager::feedback(int slot, std::span<const TapMessage> messages) noexc
     return true;
 }
 
+bool PortManager::waitSurfacePress(std::int64_t timeoutNs) noexcept
+{
+    if (timeoutNs > 0 && base::os::waitWhileEqual(surfacePress_, 0, timeoutNs) == base::os::WaitResult::TimedOut)
+        return false;
+    return surfacePress_.exchange(0, std::memory_order_acquire) != 0;
+}
+
+bool PortManager::peekTapped(int slot, TapMessage& out) noexcept
+{
+    return attached(slot) && slots_[static_cast<std::size_t>(slot)]->tap.peek(out);
+}
+
 std::size_t PortManager::takeTapped(int slot, std::span<TapMessage> out) noexcept
 {
     if (! attached(slot))
@@ -306,6 +319,7 @@ void PortManager::readerLoop(Slot& s) noexcept
     std::array<std::uint8_t, 512> buffer {};
     auto* motion = s.options.surface ? &hub_.motion(s.index) : nullptr;
     bool damaged = false;
+    bool press = false;
     bool mapped = false;
     std::uint64_t reported = 0;
     const auto reportDrops = [&]() noexcept {
@@ -355,6 +369,9 @@ void PortManager::readerLoop(Slot& s) noexcept
                     tm.serial = motion->append(tm.timeNs, tm.bytes);
                 ok = s.tap.push(tm);
                 mapped |= ok && s.options.surface;
+                if (motion && ok && tm.size == 3 && tm.bytes[1] == s.options.wakeNote &&
+                    (tm.bytes[0] & 0xf0) == 0x90 && base::deckIndex(channel) && tm.bytes[2] != 0)
+                    press = true;
             }
             else
                 ok = hub_.pushIn(s.index, e);
@@ -397,7 +414,12 @@ void PortManager::readerLoop(Slot& s) noexcept
                 if (damaged)
                     motion->interrupt();
                 else
+                {
                     motion->publish();
+                    if (press && surfacePress_.exchange(1, std::memory_order_release) == 0)
+                        base::os::wakeOne(surfacePress_);
+                }
+                press = false;
                 damaged = false;
             }
             // Wake an idle panel once per read, even for a burst of encoder messages.
