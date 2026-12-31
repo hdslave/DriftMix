@@ -39,5 +39,5 @@ def cover(c, version):
     tracked(c, 45, 562, "User Manual", "InterLight", 36, -.9, ICE)
     c.line(47, 85, 565, 85)
     tracked(c, 47, 55, "VERSION  "+version, "Mono", 10.25, .48, ICE)
-    tracked(c, 565, 55, "4 DECKS  /  4 PADS", "Mono", 10.25, .48, ICE, True)
+    tracked(c, 565, 55, "4 DECKS  /  16 PADS", "Mono", 10.25, .48, ICE, True)
     c.showPage()

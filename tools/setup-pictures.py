@@ -9,11 +9,13 @@ Both also write docs/manual/images.sha256 again. Needs Pillow.
 """
 import hashlib
 import pathlib
+import runpy
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+VERSION = runpy.run_path(str(ROOT / "tools/stick-package.py"))["identity"]()["VERSION"]
 IMAGES = ROOT / "docs/manual/images"
 W, H = 1600, 760
 INK, TEXT, MUTED, LINE, WASH, WHITE = "#101E32", "#1B2C40", "#486075", "#CCD6DF", "#F2F6F8", "#FFFFFF"
@@ -102,7 +104,7 @@ def with_bootloader():
     s = Sheet(780)
     s.box(60, 128, 600, 400, WHITE, MUTED)
     s.text(60, 62, "On the computer: the unpacked ZIP", 34, "SemiBold", INK)
-    s.text(60, 102, "driftmix-0.1.0-alpha-with-bootloader", 25, color=MUTED)
+    s.text(60, 102, f"driftmix-{VERSION}-with-bootloader", 25, color=MUTED)
     for i, (kind, name, note) in enumerate([("file", "autoexec.bin", "the bootloader"), ("file", "package.txt", "a list for it"),
                                             ("folder", "app", "DriftMix")]):
         s.entry(100, 176 + i * 104, kind, name, note, True, 536)
@@ -126,7 +128,7 @@ def without_bootloader():
     s.text(60, 62, "On the computer", 34, "SemiBold", INK)
     s.box(60, 208, 600, 150, NEW_WASH, NEW)
     s.zip(96, 256, NEW)
-    s.text(158, 272, "driftmix-0.1.0-alpha-", 29, "SemiBold", INK)
+    s.text(158, 272, f"driftmix-{VERSION}-", 29, "SemiBold", INK)
     s.text(158, 312, "without-bootloader.zip", 29, "SemiBold", INK)
     s.text(60, 412, "As it is. Do not unpack it.", 27)
     s.text(60, 450, "Did Safari unpack it? Use the folder it made.", 27)

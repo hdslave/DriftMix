@@ -17,6 +17,9 @@ def check(document):
     assert len(number) == len(pages)+toc_pages+1
     assert reader.metadata.subject == "DriftMix " + VERSION
     assert VERSION in reader.pages[0].extract_text()
+    assert "16 PADS" in reader.pages[0].extract_text()
+    for edition in ("with", "without"):
+        assert f"driftmix-{VERSION}-{edition}-bootloader.zip" in (HERE / "Manual.md").read_text()
     checksums = dict(line.split()[::-1] for line in (HERE/"images.sha256").read_text().splitlines())
     photos = set()
     links, external = 0, 0

@@ -1,7 +1,7 @@
 # DriftMix
 
 DriftMix is a four-deck DJ application for the TORAIZ SP-16. It branches from [DriftOS](https://github.com/hdslave/DriftOS/commit/3dd33a7ece871b69d619fc15d7bdf4464eb430f2).
-Reliable, uninterrupted four-deck playback is a primary design goal. This 0.1.0-alpha needs a physical SP-16 check before live use.
+Before playing live with DriftMix 0.1.1, check your songs, controller and audio outputs on your SP-16.
 
 [![DriftMix HOME with four decks in the themes DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP](.github/screenshots/home-themes.gif)](docs/manual/images/home.png)
 
@@ -28,19 +28,20 @@ The **bootloader** is the file `autoexec.bin`. It shows the menu in which you ch
 | Already has the new bootloader | `driftmix-<version>-without-bootloader.zip` | [Install without bootloader](#install-without-bootloader). **Do not format it** |
 
 **Which bootloader do I have?** The new one shows **Choose a program** at the top, and its last row is **Settings**. The stick then has
-the folders `apps` and `updates` too. If you are not sure, take the version with bootloader. It works on every stick.
+the folders `apps` and `updates` too. If you are not sure, take the version with bootloader. It includes the menu needed for future updates.
 
 The file that ends in `-docs.zip` has the manual, for the computer. **Source code** and `-source.tar.gz` are for developers.
 
 ### Prepare a new stick
 
 Skip this for a stick that is in use. **Formatting erases everything on the drive**, so check twice that you chose the right one. A
-drive of 32 GB or less is easiest, because some versions of Windows do not offer FAT32 for bigger ones.
+drive of 32 GB or less is easiest, because some versions of Windows do not offer FAT32 for bigger ones. The stick has to have
+[one partition](#check-that-the-stick-has-one-partition).
 
 - **Windows:** In File Explorer open **This PC**, right-click the stick and choose **Format**. Set **File system** to **FAT32** (not
   exFAT or NTFS), leave **Quick Format** on and press **Start**.
 - **Mac:** Open **Disk Utility** and choose **View › Show All Devices**. Select the stick's top line in the sidebar and click **Erase**.
-  Set **Scheme** to **Master Boot Record** and **Format** to **MS-DOS (FAT)**, then click **Erase**.
+  Set **Scheme** to **Master Boot Record**, not GUID Partition Map, and **Format** to **MS-DOS (FAT)**, then click **Erase**.
 - **Linux:** Open **Disks**, select the stick and choose **Format Partition** with the type **For use with Windows (FAT)**.
 
 ### Install with bootloader
@@ -81,7 +82,7 @@ This is also how you update DriftMix later, and how you add other programs.
 | --- | --- |
 | ![The bootloader's screen "Setting up DriftMix 0.1.0-alpha" with a full bar](.github/screenshots/launcher/driftmix-setup.png) | ![The menu "Choose a program" with DriftMix, DriftOS, EMBER16, the Pioneer DJ software and Settings](docs/manual/images/setup-menu.png) |
 
-*Pictures of the bootloader running on a PC. Your menu lists what is on your stick.*
+*These PC bootloader pictures show an earlier version. Check for 0.1.1 in DJ SETTINGS after installing this update.*
 
 - **What starts by itself:** With DriftMix alone on the stick, it starts after 8 seconds. With more programs the menu waits the first
   time. Later the one you used last starts after 8 seconds. Turn or press any control to stop the countdown, or change this in
@@ -128,11 +129,26 @@ USB stick/
 
 A folder that is not needed yet is not there. You only ever put things in `updates`, `Tracks` and `PIONEER DJ SAMPLER`.
 
+### Check that the stick has one partition
+
+A stick can have two partitions although your computer shows only one drive. The SP-16 can then open the wrong one, and the menu comes
+up at some starts and not at others. A Mac makes such a stick with **GUID Partition Map**: it adds a small, hidden partition. **Format**
+in Windows leaves that one where it is.
+
+| | One partition looks like this | If there are more |
+| --- | --- | --- |
+| **Windows** | Right-click the Start button and open **Disk Management**. The stick's row has one block | Use a program that formats the whole stick, such as the free [Rufus](https://rufus.ie): **Non bootable**, **MBR** and **FAT32** |
+| **Mac** | In **Disk Utility** choose **View › Show All Devices** and select the stick's top line. **Partition Map** says **Master Boot Record** | [Format it](#prepare-a-new-stick) |
+| **Linux** | `lsblk` shows one line under the stick | In **Disks** choose **Format Disk** with **MBR / DOS**, then add one partition of the type **FAT** |
+
+This erases the whole stick too. Copy everything off it first, and back onto it afterwards.
+
 ### If it does not start
 
 | What you see | What to do |
 | --- | --- |
 | The stock software stays on the screen | `autoexec.bin` must be at the top of the stick, with exactly that name, and the stick must be FAT32. Windows can show the name as `autoexec`. Take the stick out, wait for the stock home screen and insert it again |
+| The menu comes up at some starts, and at others the stock software stays | [Check that the stick has one partition](#check-that-the-stick-has-one-partition) |
 | Your old menu comes up | The old `autoexec.bin` is still there. Copy the one from the version with bootloader over it |
 | The menu has no DriftMix row | The bottom line says why. Copy the files again, or put the ZIP in `updates` |
 | The ZIP is still in `updates` | The menu says why: a damaged download, or no room. If it says nothing about the ZIP, the stick has an older menu. Use the version with bootloader |
