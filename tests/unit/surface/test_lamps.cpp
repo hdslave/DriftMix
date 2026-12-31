@@ -340,7 +340,7 @@ TEST_CASE("lamp frame: pads by track, mode keys one-hot, REC / PLAY, the step en
     f = r.frame();
     CHECK(f[Control::Step3].mode == LampMode::On);
     CHECK(f[Control::Step4].mode == LampMode::Off);
-    CHECK(f[Control::BarPosition1].mode == LampMode::On); // the shown bar, inside the length
+    CHECK(f[Control::Bar1].mode == LampMode::On); // 4 BARS: the shown bar, inside the length
     CHECK(f[Control::Bar2].mode == LampMode::Off);
 }
 
