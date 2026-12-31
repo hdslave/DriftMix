@@ -39,8 +39,9 @@ constexpr int kCueRight = kCueLeft + 90;
 constexpr int kDeckKeysLeft = kCueRight + kKeyGap;
 constexpr int kDeckPitch = (kSyncLeft - kDeckKeysLeft) / base::kDecks;
 static_assert(kDeckKeysLeft + base::kDecks * kDeckPitch == kSyncLeft);
-// Allow the tempo digits ten more pixels than the clock badge, plus a one-pixel divider.
-constexpr int kClockLeft = kTempoLeft + (kTempoRight - kTempoLeft + 1) / 2 + 5;
+// A single panel pixel separates equal BPM and CLOCK columns.
+constexpr int kClockLeft = (kTempoLeft + kTempoRight + 1) / 2;
+static_assert(kClockLeft - 1 - kTempoLeft == kTempoRight - kClockLeft);
 
 constexpr RectF performanceKey(int from, int to) noexcept
 {
@@ -343,32 +344,30 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     const auto caption = [&](RectF r, std::string_view text) {
         dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 - 19}, Align::Centre, TextStyleId::Caption, p.text2, text);
     };
-    const auto value = [&](RectF r, std::string_view text, std::uint32_t ink) {
-        dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 + 13}, Align::Centre,
+    const auto value = [&](RectF r, std::string_view text, std::uint32_t ink, float offset = 13) {
+        dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 + offset}, Align::Centre,
                 fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS, TextStyleId::Label}, text, r.w - 8),
                 ink, text);
     };
     const auto bpm = slots.tempo;
-    // Centre each caption/value pair above the bar lights. Leave one pixel for the divider.
-    const float textBottom = bpm.bottom() - 6 * grid::px;
-    auto left = grid::bounds(kTempoLeft, kClockLeft - 1, bpm.y, textBottom);
-    auto right = grid::bounds(kClockLeft, kTempoRight, bpm.y, textBottom);
     face(bpm, m.pressed == ContextBar::Bpm ? ContextBar::Bpm : ContextBar::SyncSource);
+    // Centre each caption and readout together. Leave equal room around the two rows and the bar lights.
+    const float textBottom = bpm.bottom() - 8 * grid::px;
+    const auto left = grid::bounds(kTempoLeft, kClockLeft - 1, bpm.y, textBottom);
+    const auto right = grid::bounds(kClockLeft, kTempoRight, bpm.y, textBottom);
     dl.fill({left.right(), left.y + 6 * grid::px, grid::px, left.h - 12 * grid::px}, p.border);
     caption(left, "BPM");
     caption(right, "CLOCK");
-    left.y -= 2 * grid::px;
-    right.y = left.y;
-    // The ink in INT sits two panel pixels left of its typographic centre.
-    if (! m.clockLost && m.clock == "INT")
-        right.x += 2 * grid::px;
-    value(left, m.bpm, p.text1);
-    value(right, m.clockLost ? "LOST" : m.clock, m.clockLost ? p.warn : p.accent);
+    constexpr float readout = 6 * grid::px;
+    const auto clock = m.clock == "ABLETON LINK" ? "ABLETON" : m.clock;
+    value(left, m.bpm, p.text1, readout);
+    value(right, m.clockLost ? "LOST" : clock, m.clockLost ? p.warn : p.accent, readout);
     // The clock banks identify physical lights, including in the monochrome theme.
+    const RectF lights{bpm.x, bpm.y, bpm.w, bpm.h - 2 * grid::px};
     if (p.noir)
-        BarCounter::build(dl, theme::faded(tk::classic, static_cast<float>(p.play >> 24) / 255), bpm, m.bars);
+        BarCounter::build(dl, theme::faded(tk::classic, static_cast<float>(p.play >> 24) / 255), lights, m.bars);
     else
-        BarCounter::build(dl, p, bpm, m.bars);
+        BarCounter::build(dl, p, lights, m.bars);
 
     const auto hp = slots.position;
     face(hp, ContextBar::Headphones);

@@ -3408,7 +3408,7 @@ TEST_CASE("DriftMix console restarts only the selected long title and follows th
     host->surface().frame(now, &feed);
     CHECK(shell.state().clockBar == 1);
     constexpr float px = gui::touch::kToCanvas;
-    constexpr gui::RectF performanceTempo{88 * px, 31 * px, 119 * px, 52 * px};
+    constexpr gui::RectF performanceLights{88 * px, 31 * px, 119 * px, 50 * px};
     // Exercise the untouched default first, then opt in to the second bank.
     REQUIRE(shell.values().get("seq.barMode", 0) == 0);
     REQUIRE(shell.state().maxBars == 4);
@@ -3446,7 +3446,7 @@ TEST_CASE("DriftMix console restarts only the selected long title and follows th
                 CHECK(state.mode == (active ? L::On : L::Dim));
                 CHECK(reduced[lamp].mode == (active ? L::On : L::Off));
                 CHECK(state.rgb == (i < 4 ? surface::lampcolour::green : surface::lampcolour::blue));
-                const auto rect = gui::BarCounter::cell(performanceTempo, bars, index);
+                const auto rect = gui::BarCounter::cell(performanceLights, bars, index);
                 for (const auto& c : dl.commands())
                 {
                     if (c.op != gui::DrawCmd::Op::Fill || c.rect.x != rect.x || c.rect.y != rect.y)
@@ -3619,8 +3619,8 @@ TEST_CASE("DriftMix console header uses the visible edges for its touch targets"
     model.performance = true;
     bar.set(model);
     const auto at = [&](int x) { return bar.hit(static_cast<float>(x) * gui::touch::kToCanvas, 88); };
-    CHECK(at(152) == Bar::Bpm);
-    CHECK(at(153) == Bar::SyncSource);
+    CHECK(at(147) == Bar::Bpm);
+    CHECK(at(148) == Bar::SyncSource);
     CHECK(at(206) == Bar::SyncSource);
     CHECK(at(210) == Bar::Headphones);
     CHECK(at(299) == Bar::Headphones);

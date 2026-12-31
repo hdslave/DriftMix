@@ -93,8 +93,8 @@ TEST_CASE("snapshot.bars: the performance header follows the deck clock in four 
                     {
                         if (c.op != DrawCmd::Op::Fill || cells >= bars)
                             continue;
-                        constexpr gui::RectF tempo {88 * kPixel, 31 * kPixel, 119 * kPixel, 52 * kPixel};
-                        const auto r = BarCounter::cell(tempo, bars, cells);
+                        constexpr gui::RectF lights {88 * kPixel, 31 * kPixel, 119 * kPixel, 50 * kPixel};
+                        const auto r = BarCounter::cell(lights, bars, cells);
                         if (c.rect.x != r.x || c.rect.y != r.y || c.rect.w != r.w || c.rect.h != r.h)
                             continue;
                         CHECK((c.argb == lit) == (cells == active));
