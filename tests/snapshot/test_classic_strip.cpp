@@ -68,14 +68,15 @@ TEST_CASE("snapshot.classic strip: every screen's tab joins the strip's divider,
             const auto& dl = fx.settle();
             const bool lifted = skin == Skin::Classic;
             const auto& p = lifted ? classic : gui::tokens::dark;
-            const float y = lifted ? tabY : L::stripY;
+            const bool console = spec.id == "home" || spec.id == "mixer";
+            const float y = console ? 409 * gui::touch::kToCanvas : lifted ? tabY : L::stripY;
+            const float height = console ? L::columnTop - y : L::tabH;
             // The song list uses the space alongside the shorter browser tab through its last row.
             const bool browse = spec.id == "track.browse" || spec.id == "plugin.browse";
             const bool waves = spec.id == "waves.two" || spec.id == "waves.four";
-            const bool deck = spec.id == "home" || spec.id == "mixer" || waves;
-            const float width = waves ? 190.0f : deck ? 104 * gui::touch::kToCanvas : browse ? 168.0f : L::tabTopW;
-            const float dividerY = browse ? L::columnTop : (deck || lifted) ? y + L::tabH : y;
-            const bool tab = hasFill(dl, {0, y, width, L::tabH}, p.surface2);
+            const float width = waves ? 190.0f : console ? 86 * gui::touch::kToCanvas : browse ? 168.0f : L::tabTopW;
+            const float dividerY = browse || console ? L::columnTop : (waves || lifted) ? y + height : y;
+            const bool tab = hasFill(dl, {0, y, width, height}, p.surface2);
             const bool divider = hasFill(dl, {0, dividerY - 0.5f, L::canvasW, 1},
                                          lifted ? p.surface2 : p.border);
             if (spec.id == "utility.touchCalibration")

@@ -138,8 +138,63 @@ TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and relea
             CHECK(fx.shell->current().id == "home");
             tap(fx, 16, 97);
             CHECK(fx.shell->current().id == "project");
+            tap(fx, 1098, 90); // the send shortcut stays beside Utility across performance pages
+            REQUIRE(fx.shell->current().id == "mixer.busFx");
+            CHECK(base::effectScope(fx.shell->state().rackSlot) == base::FxScope::Send);
         }
     }
+}
+
+TEST_CASE("snapshot.header: FX changes the visible master chain to the send chain without adding a BACK step", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    fx.settle();
+    const auto shows = [&](std::string_view text) {
+        const auto& frame = fx.settle();
+        for (const auto& c : frame.commands())
+            if (c.op == gui::DrawCmd::Op::Text && frame.textOf(c) == text)
+                return true;
+        return false;
+    };
+    tap(fx, 810, 600);
+    REQUIRE(shows("MASTER METER"));
+    tap(fx, 1098, 90);
+    CHECK(shows("D1 SEND A"));
+    CHECK_FALSE(shows("MASTER METER"));
+    tap(fx, 40, 90);
+    CHECK(fx.shell->current().id == "home");
+}
+
+TEST_CASE("snapshot.header: send FX from a track chain keeps one BACK step to TRACK MENU", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    REQUIRE(fx.shell->open("track.rack"));
+    fx.settle();
+    tap(fx, 1098, 90);
+    REQUIRE(fx.shell->current().id == "track.rack");
+    CHECK(base::effectScope(fx.shell->state().rackSlot) == base::FxScope::Send);
+    tap(fx, 1098, 90); // reopening the displayed send must not extend the history
+    tap(fx, 40, 90);
+    CHECK(fx.shell->current().id == "track.menu");
+}
+
+TEST_CASE("snapshot.header: FX leaves the line inserts and returns to the selected deck", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->selectTrack(2);
+    REQUIRE(fx.shell->open("mixer.line"));
+    fx.settle();
+    REQUIRE(fx.shell->open("line.rack"));
+    fx.settle();
+    REQUIRE(fx.shell->state().selectedTrack == 5);
+    tap(fx, 1098, 90);
+    REQUIRE(fx.shell->current().id == "mixer.busFx");
+    CHECK(fx.shell->state().selectedTrack == 2);
+    CHECK(base::effectScope(fx.shell->state().rackSlot) == base::FxScope::Send);
+    tap(fx, 40, 90);
+    CHECK(fx.shell->current().id == "mixer.line");
 }
 
 TEST_CASE("snapshot.header: the menu and preset touch regions follow their visible keys", "[snapshot][theme]")

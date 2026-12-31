@@ -8,7 +8,6 @@
 #include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/trackmenu/DeckView.h"
-#include "gui/screens/xfader/XfaderView.h"
 #include "gui/screens/motion/ClipEditor.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
@@ -729,8 +728,10 @@ void Shell::updateStripModel(double nowMs)
     m.borderBelowTab = compact;
     m.browse = ! popupStrip_ && (current().id == "track.browse" || current().id == "plugin.browse");
     const auto body = current().bodyComponent;
-    m.deckTabWidth = popupStrip_ ? 0 : body == "DeckConsole" ? L::performance::consoleTabWidth
-                                   : body == "Waves" ? L::performance::waveTabWidth : 0;
+    m.console = ! popupStrip_ && body == "DeckConsole";
+    const bool waves = ! popupStrip_ && body == "Waves";
+    m.deckTabWidth = m.console ? L::performance::consoleTabWidth : waves ? L::performance::waveTabWidth : 0;
+    m.actionsBesideTab = waves && ! (midiMap && midiMap->active());
     const bool mode2000 = values_ != nullptr && screens::amp2000::on(*this, state_.selectedTrack);
     bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
@@ -1034,9 +1035,6 @@ void Shell::updateFrameModels(double nowMs)
         cb.bars = {state_.maxBars, state_.maxBars * base::kStepsPerBar, -1, state_.clockBar, true};
         const auto* mixer = viewAs<screens::MixerView>("mixer");
         cb.cue = mixer ? mixer->cue : base::CueSelection {};
-        const auto* xf = viewAs<screens::XfaderView>(screens::kXfaderView);
-        cb.crossfade = xf && xf->enabled;
-        cb.crossfadePosition = xf ? xf->pos : 0.5f;
         const auto* players = viewAs<screens::DeckOverview>(screens::kDeckOverview);
         for (int i = 0; i < base::kDecks; ++i)
         {
@@ -1476,12 +1474,30 @@ void Shell::contextAction(ContextBar::Item item)
     case ContextBar::Quantize:
         open(kBpmQuantize);
         break;
-    case ContextBar::Crossfader:
+    case ContextBar::SendFx:
+    {
+        // A chain and its editor share the same slot. Reuse that chain so BACK leaves it in one step.
+        if (screens::showsRackSlot(current) && ! screens::lineRack(current))
+        {
+            const auto chain = screens::fromMixer(current) ? screens::chain::kMixer : screens::chain::kTrack;
+            const auto slot = screens::firstBusSlot(*this, base::FxScope::Send);
+            if (current != chain || state_.rackSlot != slot)
+            {
+                state_.rackSlot = slot;
+                nav_.backTo(chain);
+            }
+            break;
+        }
+        // The fifth input only has inserts. Leave its editor before selecting a deck send.
+        if (screens::lineRack(current))
+            nav_.backTo("mixer.line");
+        screens::openBusChain(*this, base::FxScope::Send);
+        break;
+    }
     case ContextBar::Headphones:
     case ContextBar::SyncSource:
     {
-        const std::string_view target = item == ContextBar::Crossfader ? "xfader" :
-                                        item == ContextBar::Headphones ? "mixer.cue" : "mixer.sync";
+        const std::string_view target = item == ContextBar::Headphones ? "mixer.cue" : "mixer.sync";
         if (target == current)
             closeCurrent();
         else
@@ -1589,9 +1605,11 @@ void Shell::drawMidiMap(DrawList& dl, const UiContext& ctx) const
     chip(kMapCancelX, kMapDoneX, "CANCEL", false);
     chip(kMapDoneX, L::canvasW, "SHIFT x3  DONE", true);
 
-    dl.fill(L::knobStrip, p.bg);
-    dl.text(L::pad, CapMid{L::stripY + L::tabH / 2}, Align::Left, TextStyleId::Caption, p.text2, strip_.model().tab);
-    dl.text(L::canvasW - L::pad, CapMid{L::stripY + L::tabH / 2}, Align::Right, TextStyleId::Caption,
+    const float top = std::max(L::stripY, strip_.bounds().y);
+    const CapMid mid{(top + L::columnTop) / 2};
+    dl.fill({0, top, L::canvasW, L::canvasH - top}, p.bg);
+    dl.text(L::pad, mid, Align::Left, TextStyleId::Caption, p.text2, strip_.model().tab);
+    dl.text(L::canvasW - L::pad, mid, Align::Right, TextStyleId::Caption,
             p.text2, "TAP A LINK TO REMOVE IT");
     for (int i = 0; i < base::kKnobs; ++i)
     {
@@ -1784,8 +1802,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     }
     // SP-16 CLASSIC lifts the tab above the strip: its top edge answers a tap too.
     const auto& strip = strip_.model();
-    const bool deckRow = strip.deckTabWidth > 0 && x >= strip.deckTabWidth && y < L::performance::actionBottom &&
-                         ! (midiMap && midiMap->active());
+    const bool deckRow = strip.actionsBesideTab && x >= strip.deckTabWidth && y < L::performance::actionBottom;
     if (deckRow && strip_.inDeckCorner(x, y, ctx.palette))
     {
         swallowingTouch_ = true;
@@ -1798,7 +1815,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         touchOwner_ = TouchOwner::Strip;
         return;
     }
-    if (! besideTab && y >= L::stripY)
+    if (! besideTab && y >= std::max(L::stripY, strip_.bounds().y))
     {
         touchOwner_ = TouchOwner::Strip;
         if (y < L::stripY + L::tabH && x < L::tabW && state_.stepHeld == 0 && stripOwner_ != nullptr &&

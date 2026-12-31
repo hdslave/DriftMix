@@ -16,9 +16,12 @@ inline constexpr int narrow = 53;
 inline constexpr int split = width - narrow;
 inline constexpr float px = touch::kToCanvas;
 
-// Align the top of the DECK tab with the right edge of SOURCE or HOME.
-inline constexpr int actionWidth = (width - 3) / 2;
-inline constexpr float consoleTabWidth = (left.front() + actionWidth) * px;
+// Both rows share the same horizontal gaps. The DECK tab lines up with SOURCE.
+inline constexpr int keyGap = 3;
+inline constexpr int sideWidth = 76;
+inline constexpr float consoleTabWidth = (left.front() + sideWidth) * px;
+inline constexpr float consoleActionBottom = 407 * px;
+inline constexpr float consoleTabY = consoleActionBottom + 2 * px;
 inline constexpr float waveActionWidth = 174;
 inline constexpr float waveTabWidth = 16 + waveActionWidth;
 inline constexpr float actionBottom = 412 * px;

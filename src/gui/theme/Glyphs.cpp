@@ -251,6 +251,24 @@ void draw(DrawList& dl, Kind kind, float x, float y, float size, std::uint32_t c
         p.l(6, 10, 18, 10);
         p.dot(14, 10, 2.6f);
         break;
+    case Kind::WavesFour:
+    case Kind::WavesTwo:
+    {
+        // Two taller or four shorter waveforms. Offset the peaks on alternating decks.
+        const bool pair = kind == Kind::WavesTwo;
+        const float pitch = pair ? 11.0f : 6.0f;
+        const float height = pair ? 9.0f : 4.5f;
+        for (int row = 0; row < (pair ? 2 : 4); ++row)
+        {
+            const float cy = 12 + (static_cast<float>(row) - (pair ? 0.5f : 1.5f)) * pitch;
+            const float peak = row % 2 ? 14.0f : 6.0f;
+            p.box(1, cy - 0.7f, 22, 1.4f, 0.7f);
+            p.box(peak - 2, cy - 0.32f * height, 6, 0.64f * height, 0.6f);
+            p.box(peak, cy - height / 2, 2, height, 0.6f);
+            p.box(22 - peak, cy - 0.35f * height, 2, 0.7f * height, 0.6f);
+        }
+        break;
+    }
     case Kind::Dice: // a die face: rounded square outline with five pips
         dl.stroke({x + 3 * k, y + 3 * k, 18 * k, 18 * k}, c, std::max(1.5f, 2.0f * k), 4 * k);
         p.dot(8, 8, 1.7f);

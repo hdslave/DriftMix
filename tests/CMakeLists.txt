@@ -157,7 +157,7 @@ app_unit_tests(app DEPS app::app app::zlib)
 # Cross-module target for the DJ workflow. CI runs all its cases.
 app_unit_tests(driftmix DEPS app::app app::zlib app::engine app::surface app::sync app::midi app::platform_shared)
 target_sources(tests_driftmix PRIVATE unit/app/test_decks.cpp unit/app/test_ddj_jog.cpp unit/app/test_fx_touch_surface.cpp
-    unit/domain/test_projects.cpp unit/domain/test_scene_ops.cpp unit/engine/test_track_live.cpp
+    unit/app/test_mixer_chains.cpp unit/domain/test_projects.cpp unit/domain/test_scene_ops.cpp unit/engine/test_track_live.cpp
     unit/services/test_interop_export.cpp unit/services/test_interop_golden.cpp
     unit/engine/test_driftmix.cpp unit/engine/test_deck_source.cpp unit/engine/test_drum_machine.cpp
     unit/engine/test_xyfx.cpp unit/app/test_master_meter_views.cpp unit/app/test_xyfx_taps.cpp

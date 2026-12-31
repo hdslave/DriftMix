@@ -26,16 +26,19 @@ struct HeaderLayout
 };
 
 namespace grid = layout::performance;
-constexpr int kKeyGap = 5;
-// Keep the tempo panel fixed and give all four deck keys and Utility equal touch areas.
+constexpr int kKeyGap = grid::keyGap;
 constexpr int kMenuWidth = 66, kMenuPitch = kMenuWidth + kKeyGap;
 constexpr int kHeaderRight = grid::left.back() + grid::width;
-constexpr int kDeckKeysLeft = kHeaderRight - kMenuWidth - base::kDecks * kMenuPitch;
+constexpr int kFxSlot = base::kDecks, kSetupSlot = kFxSlot + 1;
+constexpr int kFxLeft = kHeaderRight - kMenuWidth - kMenuPitch;
 constexpr int kTempoLeft = grid::left.front() + 75 + kKeyGap;
 constexpr int kTempoRight = kTempoLeft + 119;
-constexpr int kFaderLeft = kTempoRight + kKeyGap;
-constexpr int kCueLeft = kFaderLeft + 126 + kKeyGap;
-constexpr int kCueRight = kDeckKeysLeft - kKeyGap;
+constexpr int kCueLeft = kTempoRight + kKeyGap;
+constexpr int kCueRight = kCueLeft + 90;
+// Share the space between CUE and FX evenly across all four deck shortcuts.
+constexpr int kDeckKeysLeft = kCueRight + kKeyGap;
+constexpr int kDeckPitch = (kFxLeft - kDeckKeysLeft) / base::kDecks;
+static_assert(kDeckKeysLeft + base::kDecks * kDeckPitch == kFxLeft);
 // Allow the tempo digits ten more pixels than the clock badge, plus a one-pixel divider.
 constexpr int kClockLeft = kTempoLeft + (kTempoRight - kTempoLeft + 1) / 2 + 5;
 
@@ -46,16 +49,16 @@ constexpr RectF performanceKey(int from, int to) noexcept
 
 constexpr RectF performanceMenu(int i) noexcept
 {
-    const int x = kDeckKeysLeft + i * kMenuPitch;
-    return performanceKey(x, x + kMenuWidth);
+    const bool deck = i < kFxSlot;
+    const int x = deck ? kDeckKeysLeft + i * kDeckPitch : kFxLeft + (i - kFxSlot) * kMenuPitch;
+    return performanceKey(x, x + (deck ? kDeckPitch : kMenuPitch) - kKeyGap);
 }
 
 constexpr HeaderLayout headerLayout(const ContextBarModel& model) noexcept
 {
     if (model.performance)
         return {performanceKey(grid::left[0], kTempoLeft - kKeyGap),
-                performanceKey(kTempoLeft, kTempoRight),
-                performanceKey(kFaderLeft, kCueLeft - kKeyGap), performanceKey(kCueLeft, kCueRight)};
+                performanceKey(kTempoLeft, kTempoRight), {}, performanceKey(kCueLeft, kCueRight)};
     const auto project = model.alignToPads ? L::padSlotA : L::slotA;
     if (model.showSources)
     {
@@ -367,17 +370,6 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
     else
         BarCounter::build(dl, p, bpm, m.bars);
 
-    const auto f = slots.scene;
-    face(f, ContextBar::Crossfader);
-    caption(f, m.crossfade ? "XFADER" : "XFADER OFF");
-    const float y = midY + 12;
-    dl.text(f.x + 18, CapMid{y}, Align::Centre, TextStyleId::Label, p.accent, "A");
-    dl.text(f.right() - 18, CapMid{y}, Align::Centre, TextStyleId::Label, p.warn, "B");
-    dl.fill({f.x + 34, y - 2, f.w - 68, 4}, p.borderStrong, 2);
-    dl.fill({f.x + f.w / 2 - 1, y - 8, 2, 16}, p.text3);
-    if (m.crossfade)
-        dl.fill({f.x + 28 + (f.w - 68) * std::clamp(m.crossfadePosition, 0.0f, 1.0f), y - 14, 12, 28}, p.text1, 3);
-
     const auto hp = slots.position;
     face(hp, ContextBar::Headphones);
     const bool sending = m.cue.input == base::CueInput::LinkSend;
@@ -418,11 +410,24 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
         if (deck.loaded || deck.status.waiting)
             deck.status.draw(dl, p, r.right() - 22, midY, deck.muted);
     }
-    const auto setup = performanceMenu(4);
+    const auto fx = performanceMenu(kFxSlot);
+    face(fx, ContextBar::SendFx);
+    dl.text(fx.x + fx.w / 2, CapMid{midY}, Align::Centre, TextStyleId::Value, p.text1, "FX");
+    const auto setup = performanceMenu(kSetupSlot);
     face(setup, ContextBar::Menu4);
     glyph::draw(dl, glyph::Kind::Gear, setup.x + (setup.w - 40) / 2, midY - 20, 40, p.text1);
 }
 } // namespace
+
+void ContextBar::drawMenuKey(DrawList& dl, const tk::Palette& p, RectF r, glyph::Kind icon, bool selected, bool pressed)
+{
+    if (p.noir)
+        return noirSymbol(dl, p, r, icon, selected, pressed);
+    draw::controlFace(dl, p, r, itemFill(p, selected, pressed), tk::radiusM, selected);
+    if (selected)
+        draw::focusRing(dl, p, r, tk::radiusM);
+    glyph::draw(dl, icon, r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, selected ? p.accent : p.text1);
+}
 
 void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 {
@@ -496,19 +501,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
                                                 glyph::Kind::Display, glyph::Kind::Gear};
         static_assert(std::size(icons) == L::menuCount);
         for (int i = 0; i < L::menuCount; ++i)
-        {
-            const auto r = L::menuButton(i);
-            const bool sel = m.menuSelected == i;
-            if (p.noir)
-            {
-                noirSymbol(dl, p, r, icons[i], sel, m.pressed == Menu0 + i);
-                continue;
-            }
-            draw::controlFace(dl, p, r, itemFill(p, sel, m.pressed == Menu0 + i), tk::radiusM, sel);
-            if (sel)
-                draw::focusRing(dl, p, r, tk::radiusM);
-            glyph::draw(dl, icons[i], r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
-        }
+            drawMenuKey(dl, p, L::menuButton(i), icons[i], m.menuSelected == i, m.pressed == Menu0 + i);
         break;
     }
     case ContextBarKind::TrackContext:
@@ -598,16 +591,16 @@ ContextBar::Item ContextBar::hit(float x, float y) const noexcept
     {
         if (in(slots.tempo, x, y))
             return x < kClockLeft * grid::px ? Bpm : SyncSource;
-        if (in(slots.scene, x, y))
-            return Crossfader;
         if (in(slots.position, x, y))
             return Headphones;
         if (model_.preset)
             return None;
-        for (int i = 0; i < L::menuCount; ++i)
+        for (int i = 0; i < base::kDecks; ++i)
             if (in(performanceMenu(i), x, y))
                 return static_cast<Item>(Menu0 + i);
-        return None;
+        if (in(performanceMenu(kFxSlot), x, y))
+            return SendFx;
+        return in(performanceMenu(kSetupSlot), x, y) ? Menu4 : None;
     }
     if (in(slots.tempo, x, y))
         return x < slots.tempo.x + slots.tempo.w / 2 ? Bpm : Quantize;

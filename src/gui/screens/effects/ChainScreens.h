@@ -1,7 +1,6 @@
 // The device chain screens (screens/effects.md): one DEVICE CHAIN, the EffectPanel rack, opened from two places.
 //   track.rack   from TRACK MENU's DEVICE CHAIN card (and its devices); BACK returns to TRACK MENU.
-//   mixer.busFx  from MIXER's FX SETTING › TYPE rows (SEND, MASTER) and the DJS-1000's MASTER FX key; BACK returns to
-//                MIXER.
+//   mixer.busFx  from a deck's FX key, the header's send FX key or MASTER. BACK returns to the opening page.
 // Each has its own DEVICE PANEL (the expanded plug-in screen) and PLUGIN XY, so their BACK returns to the chain they
 // were opened from. All of them edit the device at UiState::rackSlot; the TRACK, SEND and MASTER keys on either chain
 // move it between the selected track's inserts, SEND 1–4 and MASTER 1–6.
@@ -58,19 +57,20 @@ constexpr std::string_view deviceXyOf(std::string_view id) noexcept
     return fromMixer(id) ? chain::kMixerXy : chain::kTrackXy;
 }
 
-// MIXER's way in: DEVICE CHAIN on the SEND or MASTER bus, at its first device (its first place when it has none).
-inline bool openBusChain(ScreenHost& host, base::FxScope bus)
+// Start on the first occupied device in signal order, or the first place in an empty chain.
+inline base::FxSlot firstBusSlot(ScreenHost& host, base::FxScope bus)
 {
     const auto* view = host.viewAs<FxSlotsView>("fx.slots");
     const auto slots = deviceChain(view, bus);
-    auto slot = slots.front();
-    for (const auto s : slots)
-        if (! fxIsNone(fxSlotOf(view, s).effect))
-        {
-            slot = s;
-            break;
-        }
-    host.state().rackSlot = slot;
+    for (const auto slot : slots)
+        if (! fxIsNone(fxSlotOf(view, slot).effect))
+            return slot;
+    return slots.front();
+}
+
+inline bool openBusChain(ScreenHost& host, base::FxScope bus)
+{
+    host.state().rackSlot = firstBusSlot(host, bus);
     return host.open(chain::kMixer);
 }
 } // namespace gui::screens

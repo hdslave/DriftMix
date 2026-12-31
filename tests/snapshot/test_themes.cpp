@@ -203,7 +203,7 @@ TEST_CASE("snapshot.theme: the top four keys show each player's current transpor
     const auto check = [](const gui::DrawList& dl, int key, int triangles, int bars, std::uint32_t colour) {
         CAPTURE(key);
         constexpr auto px = gui::touch::kToCanvas;
-        const float right = (506 + 71 * (key - 1)) * px;
+        const float right = (388 + 88 * (key - 1)) * px;
         int play = 0, pause = 0;
         for (const auto& c : dl.commands())
         {
@@ -686,7 +686,7 @@ TEST_CASE("snapshot.theme: Classic HOME joins the deck tab to the knob strip's t
     fx.shell->state().skin = Skin::Classic;
     const auto& dl = fx.settle();
     constexpr float px = gui::touch::kToCanvas;
-    constexpr gui::RectF tab{0, L::stripY - 5 * px, 104 * px, L::tabH};
+    constexpr gui::RectF tab{0, 409 * px, 86 * px, L::columnTop - 409 * px};
     constexpr gui::RectF originalBorder{0, L::stripY - 0.5f, L::canvasW, 1};
     CHECK(hasFill(dl, tab, gui::tokens::classic.surface2));
     CHECK(hasFill(dl, {0, tab.bottom() - 0.5f, L::canvasW, 1}, gui::tokens::classic.surface2));

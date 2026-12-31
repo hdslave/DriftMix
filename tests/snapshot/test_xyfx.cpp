@@ -1,4 +1,4 @@
-// XY FX (freesp16): the context bar's fifth menu button opens it (between MIXER and WAVES); the screen lists the
+// XY FX (freesp16): the crosshair on HOME opens the pad between MASTER and the wave key. Its screen lists the
 // effects of its view, the pad, the info column and the MASTER meter (the xy.* values are the app's: the fixture's
 // table reads them as 0, the first effect and knob 1 on both axes).
 #include "snapshot/Fixture.h"
@@ -52,10 +52,10 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     fx.views[std::string(gui::screens::kXyFxView)] = &view;
     REQUIRE(fx.shell->open("home"));
     fx.settle();
-    touch(fx, gui::touch::kDown, 880, 600);
-    touch(fx, gui::touch::kUp, 880, 600);
+    touch(fx, gui::touch::kDown, 950, 602);
+    touch(fx, gui::touch::kUp, 950, 602);
     fx.settle();
-    CHECK(fx.shell->current().id == "xyfx");
+    REQUIRE(fx.shell->current().id == "xyfx");
     const auto& dl = fx.settle();
     std::vector<std::string> texts;
     for (const auto& c : dl.commands())
