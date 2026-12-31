@@ -87,6 +87,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true  # boot/, the bootloader
       - name: Dependencies
         run: .github/scripts/install-ubuntu-deps.sh ninja-build
       - name: Build
