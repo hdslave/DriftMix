@@ -12,6 +12,7 @@
 #include "gui/screens/xfader/XfaderView.h"
 #include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
+#include "gui/theme/HeadphoneCue.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ContextBar.h"
 #include "gui/widgets/DeckIndicator.h"
@@ -402,15 +403,17 @@ public:
             timeline(dl, controls, d, slot - 1, ink);
             strip(dl, controls, t, x, selected, ink);
             channelEq(dl, controls, *host_, t, ink);
-            const auto key = [&](Key which, std::string_view text, bool on, std::uint32_t colour) {
+            const auto activeLabel = p.cloudPop ? p.onAccent : p.bg;
+            const auto cue = theme::activeCueKey(p, muted, activeLabel);
+            const auto key = [&](Key which, std::string_view text, bool on, std::uint32_t colour, std::uint32_t labelInk) {
                 const auto b = button(slot - 1, which);
                 draw::controlFace(dl, p, b, on ? colour : p.surface2, tokens::radiusS);
                 dl.text(b.x + b.w / 2, CapMid {b.y + b.h / 2}, Align::Centre, controlLabelStyle(ctx, text, b.w),
-                        on ? (p.cloudPop ? p.onAccent : p.bg) : p.text1, text);
+                        on ? labelInk : p.text1, text);
             };
-            key(Phones, "HP CUE", pfl, p.warn);
-            key(Filter, "FILTER", assigned && mixer->filterActive, p.accent);
-            key(Fx, "FX", false, p.accent);
+            key(Phones, "HP CUE", pfl, cue.face, cue.label);
+            key(Filter, "FILTER", assigned && mixer->filterActive, p.accent, activeLabel);
+            key(Fx, "FX", false, p.accent, activeLabel);
             if (d.plugin)
             {
                 FixedText<16> status; // lint-ok: text size

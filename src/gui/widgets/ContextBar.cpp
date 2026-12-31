@@ -5,6 +5,7 @@
 #include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/theme/HeadphoneCue.h"
 #include "gui/theme/Noir.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/TrackTile.h"
@@ -416,6 +417,7 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
 
     const auto hp = slots.position;
     face(hp, ContextBar::Headphones);
+    const auto cueInk = theme::cueIndicator(p);
     const bool sending = m.cue.input == base::CueInput::LinkSend;
     const bool receiving = m.cue.input == base::CueInput::Link;
     const bool split = m.cue.active() && m.cue.blend == base::CueSelection::kSplit;
@@ -425,13 +427,13 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
         value(hp, "MASTER", p.text2);
     else if (m.cue.pads == 0)
         value(hp, receiving ? "LINK" : m.cue.input == base::CueInput::Stereo ? "IN 1-2"
-                                      : m.cue.input == base::CueInput::In1 ? "IN 1" : "IN 2", p.warn);
+                                      : m.cue.input == base::CueInput::In1 ? "IN 1" : "IN 2", cueInk);
     else
         for (int i = 0; i < base::kDecks; ++i)
         {
             const float x = hp.x + hp.w * (static_cast<float>(m.deckOrder.slotOf(i + 1) - 1) + 0.5f) / base::kDecks;
             dl.text(x, CapMid{midY + 13}, Align::Centre, TextStyleId::ValueS,
-                    (m.cue.pads & (1 << i)) != 0 ? p.warn : p.text3, std::string_view("1234").substr(i, 1));
+                    (m.cue.pads & (1 << i)) != 0 ? cueInk : p.text3, std::string_view("1234").substr(i, 1));
         }
 
     if (m.preset)
