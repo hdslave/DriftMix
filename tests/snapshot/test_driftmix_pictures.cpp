@@ -1,7 +1,7 @@
 // The pictures of the README and the manual: DriftMix's own pages, drawn with four songs loaded (hidden: run it by its
 // tag, `tests_snapshot '[driftmix-pictures]'`). HOME is written in every theme as <artifacts>/driftmix-home-<theme>.ppm
-// for the README's opening image, the other pages in SP-16 CLASSIC as <artifacts>/driftmix-<page>.ppm. The songs are
-// made up. tools/driftmix-pictures.py turns the frames into the tracked files.
+// for the README's opening image. Capture the other pages in SP-16 CLASSIC for the manual and CLOUD POP for
+// comparison. The songs are made up. tools/driftmix-pictures.py turns the frames into the tracked files.
 #include "snapshot/Fixture.h"
 
 #include "gui/screens/browse/BrowseView.h"
@@ -318,7 +318,8 @@ TEST_CASE("snapshot.driftmix: the pictures of the README and the manual", "[.][d
 {
     using gui::theme::Skin;
     const std::pair<Skin, const char*> skins[] = {{Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
-                                                  {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::Noir, "noir"}};
+                                                  {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::Noir, "noir"},
+                                                  {Skin::CloudPop, "cloudpop"}};
     for (const auto& [skin, name] : skins)
     {
         Set set(skin);
@@ -335,6 +336,15 @@ TEST_CASE("snapshot.driftmix: the pictures of the README and the manual", "[.][d
         Set set(Skin::Classic);
         REQUIRE(set.shell->open(id));
         set.picture(name);
+        Set cloud(Skin::CloudPop);
+        REQUIRE(cloud.shell->open(id));
+        cloud.picture(std::string("cloud-") + name);
+    }
+    for (const auto& [id, name] : {std::pair{"utility.display", "display"}, std::pair{"track.sequence", "sequence"}})
+    {
+        Set cloud(Skin::CloudPop);
+        REQUIRE(cloud.shell->open(id));
+        cloud.picture(std::string("cloud-") + name);
     }
     Set looped(Skin::Classic);
     auto& deck = looped.decks[0];

@@ -73,22 +73,36 @@ enum class TextStyleId : std::uint8_t
     NoirValueL,
     NoirDisplay,
     DeckTitle, // Shared by all faces, after the original three groups.
+    CloudPopCaption,
+    CloudPopLabel,
+    CloudPopBody,
+    CloudPopBodyStrong,
+    CloudPopTitle,
+    CloudPopValueS,
+    CloudPopValue,
+    CloudPopValueL,
+    CloudPopDisplay,
     Count
 };
 
 inline constexpr auto kBaseTextStyles = static_cast<std::uint8_t>(TextStyleId::ClassicCaption);
 static_assert(static_cast<std::uint8_t>(TextStyleId::NoirCaption) == 2 * kBaseTextStyles);
 static_assert(static_cast<std::uint8_t>(TextStyleId::DeckTitle) == 3 * kBaseTextStyles);
+static_assert(static_cast<std::uint8_t>(TextStyleId::CloudPopCaption) == 3 * kBaseTextStyles + 1);
+static_assert(static_cast<std::uint8_t>(TextStyleId::Count) == 4 * kBaseTextStyles + 1);
 
 enum class TextFace : std::uint8_t
 {
     Base,
     Classic,
     Noir,
+    CloudPop,
 };
 
 constexpr TextFace textFace(const tokens::Palette& p) noexcept
 {
+    if (p.cloudPop)
+        return TextFace::CloudPop;
     return p.noir ? TextFace::Noir : (p.classic && ! p.driftos ? TextFace::Classic : TextFace::Base);
 }
 
@@ -96,6 +110,8 @@ constexpr TextFace textFace(const tokens::Palette& p) noexcept
 constexpr TextStyleId faceTextStyle(TextFace face, TextStyleId s) noexcept
 {
     const auto i = static_cast<std::uint8_t>(s);
+    if (face == TextFace::CloudPop && i < kBaseTextStyles)
+        return static_cast<TextStyleId>(i + static_cast<int>(TextStyleId::CloudPopCaption));
     return i < kBaseTextStyles ? static_cast<TextStyleId>(i + static_cast<int>(face) * kBaseTextStyles) : s;
 }
 
@@ -107,6 +123,8 @@ constexpr TextStyleId classicTextStyle(TextStyleId s) noexcept
 constexpr TextStyleId baseTextStyle(TextStyleId s) noexcept
 {
     const auto i = static_cast<std::uint8_t>(s);
+    if (s >= TextStyleId::CloudPopCaption)
+        return static_cast<TextStyleId>(i - static_cast<int>(TextStyleId::CloudPopCaption));
     return s == TextStyleId::DeckTitle ? s : static_cast<TextStyleId>(i % kBaseTextStyles);
 }
 

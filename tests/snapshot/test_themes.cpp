@@ -9,6 +9,7 @@
 #include "gui/render/GlesRenderer.h"
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/utility/SettingsList.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/widgets/EnvelopeEditor.h"
 #include "unit/gui/FakeGles.h"
 #include "unit/gui/RenderFixtures.h"
@@ -119,7 +120,7 @@ TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept
     }
     for (const auto& [saved, skin] :
          {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}, std::pair {2.0f, Skin::DriftOS},
-          std::pair {4.0f, Skin::Noir}})
+          std::pair {4.0f, Skin::Noir}, std::pair {5.0f, Skin::CloudPop}})
     {
         snapshot::ShellFixture fx(false);
         fx.values.set("ui.theme", 0, saved);
@@ -138,6 +139,41 @@ TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept
     snapshot::ShellFixture fx(false);
     REQUIRE(fx.shell->open("utility.display"));
     CHECK(textCmd(fx.settle(), "SP-16 CLASSIC") != nullptr);
+}
+
+TEST_CASE("snapshot.theme: CLOUD POP follows the selector and keeps the four-deck console", "[snapshot][theme]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx(false);
+    REQUIRE(fx.shell->open("utility.display"));
+    fx.settle();
+    push(fx);
+    send(fx, Kind::Turn, hal::Control::Selector, 2);
+    REQUIRE(fx.shell->state().skin == Skin::CloudPop);
+    push(fx);
+    CHECK(fx.values.get("ui.theme", 0) == 5);
+    CHECK(textCmd(fx.settle(), "CLOUD POP") != nullptr);
+    fx.shell->back();
+    REQUIRE(fx.shell->current().id == "home");
+    const auto& home = fx.settle();
+    const auto* sky = imageAt(home, L::canvas);
+    REQUIRE(sky != nullptr);
+    CHECK(sky->width == 800);
+    CHECK(sky->height == 480);
+    for (const auto* label : {"SEQ", "EXT", "BPM", "CLOCK", "DECK 1"})
+    {
+        CAPTURE(label);
+        const auto* c = textCmd(home, label);
+        REQUIRE(c != nullptr);
+        CHECK(c->style >= gui::TextStyleId::CloudPopCaption);
+    }
+    CHECK(imageAt(fx.settle(), L::canvas) == sky);
+    // Both ways to enter the same console omit the editor sheet.
+    CHECK(imageAt(home, gui::theme::cloud::sheet) == nullptr);
+    REQUIRE(fx.shell->open("mixer"));
+    CHECK(imageAt(fx.settle(), gui::theme::cloud::sheet) == nullptr);
+    REQUIRE(fx.shell->open("utility.display"));
+    CHECK(imageAt(fx.settle(), gui::theme::cloud::sheet) != nullptr);
 }
 
 TEST_CASE("snapshot.theme: NOIR follows the selector and reverses only the selected setting tile", "[snapshot][theme]")
@@ -191,7 +227,7 @@ TEST_CASE("snapshot.theme: the top four keys show each player's current transpor
     gui::screens::DeckOverview decks;
     snapshot::ShellFixture fx;
     fx.views[std::string(gui::screens::kDeckOverview)] = &decks;
-    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir);
+    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir, Skin::CloudPop);
     fx.shell->state().skin = skin;
     const auto& p = gui::theme::palette(skin);
     using State = gui::screens::DeckView::State;
@@ -262,7 +298,7 @@ TEST_CASE("snapshot.theme: mute greys just the affected channel and releases the
     gui::screens::DeckOverview decks;
     snapshot::ShellFixture fx;
     fx.views[std::string(gui::screens::kDeckOverview)] = &decks;
-    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir, Skin::CloudPop);
     fx.shell->selectTrack(1);
     base::SongInfo song;
     song.title = "Sunrise";
@@ -625,7 +661,7 @@ TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at 
 TEST_CASE("snapshot.theme: HOME and TRACK SETTING use one balanced row of four decks in each theme",
           "[snapshot][theme]")
 {
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir, Skin::CloudPop})
     {
         CAPTURE(static_cast<int>(skin));
         snapshot::ShellFixture fx;
@@ -633,7 +669,20 @@ TEST_CASE("snapshot.theme: HOME and TRACK SETTING use one balanced row of four d
         const auto& p = gui::theme::palette(skin);
         const auto& home = fx.settle();
         for (int t = 1; t <= base::kDecks; ++t)
-            CHECK(hasFill(home, deckCard(t), p.surface1));
+        {
+            const auto card = deckCard(t);
+            if (p.cloudPop) // All four glass panels share one image. Each still has its own LOAD key.
+            {
+                const auto cmds = home.commands();
+                CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const auto& key) {
+                    return key.op == DrawCmd::Op::Text && home.textOf(key) == "LOAD" &&
+                           key.rect.x > card.x && key.rect.x < card.right() &&
+                           key.rect.y > card.y && key.rect.y < card.y + 72;
+                }));
+            }
+            else
+                CHECK(hasFill(home, card, p.surface1));
+        }
         REQUIRE(fx.shell->open("trackSetting"));
         const auto& dl = fx.settle();
         const auto body = L::bodyRects(gui::BodyTemplate::ContentMeter).content;
@@ -643,6 +692,7 @@ TEST_CASE("snapshot.theme: HOME and TRACK SETTING use one balanced row of four d
             const auto r = settingTile(t);
             const auto& summary = fx.shell->state().tracks[t - 1];
             const auto fill = p.noir && t == 1 ? p.text1 :
+                              p.cloudPop ? gui::theme::withOpacity(p.surface1, 0.46f) :
                               p.driftos && ! summary.hasContent ? gui::theme::withOpacity(p.surface1, 0.76f) :
                               p.surface2;
             CHECK(hasFill(dl, r, fill));
@@ -682,13 +732,31 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws TRACK SETTING with saturated trac
     CHECK(pixel(171, 278) == ring);
 }
 
+TEST_CASE("snapshot.theme: only CLOUD POP centres the HOME deck label under the plug key", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    const auto skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir, Skin::CloudPop);
+    fx.shell->state().skin = skin;
+    constexpr float px = gui::touch::kToCanvas;
+    for (int deck = 1; deck <= base::kDecks; ++deck)
+    {
+        CAPTURE(deck);
+        fx.shell->selectTrack(deck);
+        const auto* label = textCmd(fx.settle(), "DECK " + std::to_string(deck));
+        REQUIRE(label != nullptr);
+        CHECK(label->align == (skin == Skin::CloudPop ? gui::Align::Centre : gui::Align::Left));
+        const float x = skin == Skin::CloudPop ? 53.5f * px : skin == Skin::Noir ? L::padSlotA.x : gui::tokens::space[4];
+        CHECK(label->rect.x == Catch::Approx(x));
+    }
+}
+
 TEST_CASE("snapshot.theme: Classic HOME joins the deck tab to the knob strip's top edge", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
     fx.shell->state().skin = Skin::Classic;
     const auto& dl = fx.settle();
     constexpr float px = gui::touch::kToCanvas;
-    constexpr gui::RectF tab{0, 409 * px, 97 * px, L::columnTop - 409 * px};
+    constexpr gui::RectF tab{0, 410 * px, 107 * px, L::columnTop - 410 * px};
     constexpr gui::RectF originalBorder{0, L::stripY - 0.5f, L::canvasW, 1};
     CHECK(hasFill(dl, tab, gui::tokens::classic.surface2));
     CHECK(hasFill(dl, {0, tab.bottom() - 0.5f, L::canvasW, 1}, gui::tokens::classic.surface2));

@@ -4,11 +4,13 @@
 
 #include "gui/core/Layout.h"
 #include "gui/screens/lfo/LfoView.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/widgets/BarCounter.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -27,6 +29,14 @@ bool hasText(const gui::DrawList& dl, std::string_view text)
 {
     return std::any_of(dl.commands().begin(), dl.commands().end(),
                        [&](const DrawCmd& c) { return c.op == DrawCmd::Op::Text && dl.textOf(c) == text; });
+}
+const DrawCmd* bubblesIn(const gui::DrawList& dl, int height = 39)
+{
+    for (const auto& c : dl.commands())
+        if (c.op == DrawCmd::Op::Image && c.rect.y >= L::ctlY && c.rect.bottom() <= L::ctlY + L::ctlH &&
+            c.image->width == 66 && c.image->height == height)
+            return &c;
+    return nullptr;
 }
 bool onPixels(float v)
 {
@@ -175,6 +185,133 @@ TEST_CASE("snapshot.bars: every header's caption and bars stand two pixels above
                                          std::abs(c.rect.bottom() - bottom) < 0.01f;
                               }));
         }
+}
+
+TEST_CASE("snapshot.bars: Bubble Pop marks four beats and sixteen steps without free-running",
+          "[snapshot][theme][bar-counter]")
+{
+    snapshot::ShellFixture fx;
+    auto& st = fx.shell->state();
+    st.skin = Skin::CloudPop;
+    REQUIRE(fx.shell->open("trackSetting"));
+    setBars(st, 80, 3, 1);
+    std::array<std::uint32_t, 60 * 20> start {}, previous {};
+    std::uint64_t serial = 0;
+    const auto extractBeat = [](const gui::Image& face) {
+        std::array<std::uint32_t, 60 * 20> pixels {};
+        for (int y = 0; y < 20; ++y)
+            std::copy_n(face.pixels + y * face.stride + (face.width - 60) / 2, 60, pixels.data() + y * 60);
+        return pixels;
+    };
+    for (int i = 0; i < base::kStepsPerBar; ++i)
+    {
+        st.position.format("002:%02d:%02d", 1 + i / 4, 1 + i % 4);
+        const auto* icon = bubblesIn(fx.settle());
+        REQUIRE(icon != nullptr);
+        REQUIRE(icon->image->persistent);
+        const auto& face = *icon->image;
+        const auto frame = extractBeat(face);
+        if (i == 0)
+            start = frame;
+        else
+        {
+            CHECK(frame != previous);
+            CHECK(face.serial == serial + 1);
+            REQUIRE(face.dirty.size() == 1);
+            CHECK(face.dirty.front().h == 20);
+        }
+        previous = frame;
+        serial = face.serial;
+        // The number cuts through the centre. Check the whole bubble, not a
+        // single pixel that can move between the numeral, glass and highlight.
+        for (int beat = 0; beat < 4; ++beat)
+        {
+            int lime = 0;
+            for (int y = 0; y < 20; ++y)
+                for (int x = beat * 15; x < (beat + 1) * 15; ++x)
+                {
+                    const auto pixel = frame[y * 60 + x];
+                    if ((pixel >> 24) > 192 && ((pixel >> 8) & 255u) > (pixel & 255u) + 45)
+                        ++lime;
+                }
+            CHECK((lime > 60) == (beat == i / 4));
+        }
+    }
+    st.playing = false;
+    fx.now += 1000;
+    REQUIRE(bubblesIn(fx.settle()) != nullptr);
+    CHECK(extractBeat(*bubblesIn(fx.dl)->image) == previous);
+    st.position.set("-01:04:04");
+    REQUIRE(bubblesIn(fx.settle()) != nullptr);
+    CHECK(extractBeat(*bubblesIn(fx.dl)->image) == previous);
+    st.position.set("003:01:01");
+    REQUIRE(bubblesIn(fx.settle()) != nullptr);
+    CHECK(extractBeat(*bubblesIn(fx.dl)->image) == start);
+    const auto* full = bubblesIn(fx.dl)->image;
+    fx.shell->home();
+    REQUIRE(bubblesIn(fx.settle()) == nullptr);
+    const auto* console = bubblesIn(fx.dl, 6);
+    REQUIRE(console != nullptr);
+    CHECK(console->image->pixels == full->pixels + (full->height - 6) * full->stride);
+    CHECK(extractBeat(*full) == start);
+    REQUIRE(fx.shell->open("trackSetting"));
+    REQUIRE(bubblesIn(fx.settle()) != nullptr);
+    CHECK(extractBeat(*bubblesIn(fx.dl)->image) == start);
+}
+
+TEST_CASE("snapshot.bars: Cloud Pop draws round glass bars in one reusable row", "[snapshot][theme][bar-counter]")
+{
+    const auto& p = gui::theme::palette(Skin::CloudPop);
+    const auto slot = gui::theme::cloud::barStrip(L::menuPosition);
+    for (const int count : {base::kStockBarsPerPattern, base::kBarsPerPattern})
+    {
+        gui::DrawList dl;
+        gui::BarCounterModel m {count, count * base::kStepsPerBar, 0, 0, true};
+        const auto draw = [&] {
+            dl.clear();
+            BarCounter::build(dl, p, L::menuPosition, m, "001:01:01");
+            REQUIRE(dl.commands().size() == 2);
+            const auto& row = dl.commands().front();
+            REQUIRE(row.op == DrawCmd::Op::Image);
+            REQUIRE(row.image->persistent);
+            CHECK(row.rect.bottom() + kPixel == Catch::Approx(dl.commands().back().rect.y));
+            return row.image;
+        };
+        const auto* image = draw();
+        const auto serial = image->serial;
+        const float origin = dl.commands().front().rect.x;
+        constexpr int size = 6;
+        REQUIRE(image->height >= size);
+        const auto* beads = image->pixels + (image->height - size) * image->stride;
+        for (int bar = 0; bar < count; ++bar)
+        {
+            const auto cell = BarCounter::cell(slot, count, bar);
+            const int left = static_cast<int>(std::lround((cell.x - origin + cell.w / 2) / kPixel)) - size / 2;
+            REQUIRE(left >= 0);
+            REQUIRE(left + size <= image->width);
+            const auto at = [&](int x, int y) { return beads[y * image->stride + left + x]; };
+            CHECK(at(0, 0) == 0);
+            CHECK(at(size - 1, size - 1) == 0);
+            CHECK((at(1, 0) >> 24) > 0);
+            CHECK((at(1, 0) >> 24) < 255);
+            CHECK(at(1, 1) == 0xffffffffu);
+            CHECK(at(2, 2) != at(2, size - 2));
+        }
+        ++m.shown;
+        image = draw();
+        CHECK(image->serial == serial);
+        ++m.play;
+        image = draw();
+        CHECK(image->serial > serial);
+        REQUIRE(image->dirty.size() == 1);
+        CHECK(image->dirty.front().h == size);
+        m.steps = base::kStepsPerBar + 1;
+        image = draw();
+        const int next = static_cast<int>(std::lround((BarCounter::cell(slot, count, 1).x - origin) / kPixel));
+        const auto* line = beads + image->stride * (size / 2);
+        CHECK(line[next] != line[next + 1]);
+        CHECK(line[next + 1] != 0);
+    }
 }
 
 TEST_CASE("snapshot.bars: the cells stand apart on whole pixels inside every header layout", "[snapshot][bar-counter]")

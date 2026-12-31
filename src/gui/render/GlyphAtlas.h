@@ -3,6 +3,7 @@
 // happens at run time: the atlases are built offline (resources/atlas/README.md) and layout is a table lookup per code
 // point.
 //
+// Format 8 adds the Cloud Pop styles after the shared deck title.
 // Format 7 appends a shared deck title. Older atlases use their regular title for it.
 // Format 6 adds NOIR after the base and Classic styles. Missing faces fall back to the base style.
 // Format 5 adds per-style kerning after the glyph tables. Formats 3 and 4 remain readable without kerning.

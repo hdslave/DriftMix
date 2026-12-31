@@ -41,6 +41,7 @@
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/utility/SongDataView.h"
 #include "gui/screens/utility/UtilityView.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
 #include "gui/widgets/Button.h"
@@ -849,7 +850,22 @@ public:
         // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The name and the
         // values are set in Value in every theme; SP-16 CLASSIC's title band is in the accent wash (others: surface-2).
         const auto titleFill = p.classic && ! p.driftos ? p.accentWeak : p.surface2;
-        dl.fill({kX, 152, kTitleW, 64}, titleFill, p.classic ? 1 : tk::radiusM);
+        const int end = pageEnd(first_);
+        if (p.cloudPop)
+        {
+            theme::cloud::Panels panels;
+            panels.add(theme::cloud::utilityTitle, 16);
+            float top = kListY;
+            for (int i = first_; i < end; ++i)
+            {
+                const float height = heightOf(i);
+                panels.add(theme::cloud::listFace({kX, top, kW, height}), 14);
+                top += height;
+            }
+            panels.draw(dl, p.onAccent);
+        }
+        else
+            dl.fill({kX, 152, kTitleW, 64}, titleFill, p.classic ? 1 : tk::radiusM);
         dl.text(kX + 24, CapMid{184}, Align::Left, TextStyleId::Value, p.text1, title_);
         if (editing_)
             note_.set("Tap value to save");
@@ -867,13 +883,14 @@ public:
         }
         float y = kListY;
         int shown = 0;
-        for (int i = first_, end = pageEnd(first_); i < end; ++i)
+        for (int i = first_; i < end; ++i)
         {
             const auto& row = displayRow(i);
             const bool head = row.kind == SettingsRow::Kind::Header;
             const float h = head ? kHeaderH : kRowH;
             const RectF r {kX, y, kW, h};
             ListRowModel m;
+            m.glassBacking = p.cloudPop;
             m.label = row.label;
             m.header = head;
             m.zebra = zebra_[static_cast<std::size_t>(i)]; // per section, so a row keeps its fill while scrolling

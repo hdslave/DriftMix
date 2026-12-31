@@ -10,6 +10,7 @@
 #include "gui/screens/mixer/MutedDeck.h"
 #include "gui/screens/trackmenu/DeckView.h"
 #include "gui/screens/xfader/XfaderView.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ContextBar.h"
@@ -86,11 +87,34 @@ constexpr auto kActionRects = [] {
     int x = grid::left.front();
     for (std::size_t i = 0; i < keys.size(); ++i)
     {
-        keys[i] = grid::bounds(x, x + widths[i], kActionTop, kActionBottom);
+        const float bottom = i == Source || i == MidiSeq ? grid::deckKeyEndRow * grid::px : kActionBottom;
+        keys[i] = grid::bounds(x, x + widths[i], kActionTop, bottom);
         x += widths[i] + grid::keyGap;
     }
     return keys;
 }();
+
+// The same native pixel starts both the ink and the touch target on each row of the cut.
+constexpr int seqEdge(int row)
+{
+    return grid::seqLeft + std::max(0, row + 1 - (grid::deckKeyEndRow - grid::seqCorner));
+}
+
+void cutSeqCorner(DrawList& dl, const tokens::Palette& p)
+{
+    constexpr float px = grid::px;
+    if (p.cloudPop) // the round glass already clears the corner
+        return;
+    const DrawList::Together corner(dl);
+    for (int row = grid::deckKeyEndRow - grid::seqCorner; row < grid::deckKeyEndRow; ++row)
+    {
+        const float edge = static_cast<float>(seqEdge(row)) * px;
+        const float y = static_cast<float>(row) * px;
+        dl.fill({grid::seqLeft * px, y, edge - grid::seqLeft * px, px}, p.bg);
+        if (! p.noir)
+            dl.fill({edge, y, px, px}, p.border);
+    }
+}
 
 constexpr float marker(float volume) { return kBottom - (kBottom - kTop) * volume / 127.0f; }
 
@@ -130,7 +154,8 @@ void timeline(DrawList& dl, const UiContext& ctx, const DeckView& song, int colu
     const auto wave = waveBounds(column);
     // One background for the waveform and EQ, tucked under the rounded fader edge.
     constexpr float join = kGap + 4;
-    dl.fill({wave.x - join, wave.y, wave.w + join, kCueTop - wave.y}, p.bg);
+    dl.fill({wave.x - join, wave.y, wave.w + join, kCueTop - wave.y},
+            p.cloudPop ? theme::withOpacity(p.surface1, 0.54f) : p.bg);
     dl.fill({wave.x, wave.bottom(), wave.w, kGap}, p.surface1);
     if (! song.ready())
     {
@@ -287,6 +312,15 @@ public:
         painted_ = ctx.nowMs;
         if (! host_)
             return;
+        if (ctx.palette.cloudPop)
+        {
+            theme::cloud::Panels panels;
+            for (int i = 1; i <= base::kDecks; ++i)
+                panels.add(card(i), theme::cloudPadRadius);
+            for (const auto& key : kActionRects)
+                panels.add(key, draw::cloudRadius(key, tokens::radiusS));
+            panels.draw(dl, ctx.palette.onAccent);
+        }
         const auto* decks = host_->viewAs<DeckOverview>(kDeckOverview);
         const DeckView empty;
         const auto quiet = mutedDeckPalette(ctx.palette);
@@ -307,7 +341,8 @@ public:
             const float x = r.x;
             const auto ink = muted ? p.text1 : theme::trackColour(p, padColour(*host_, t), false);
             const bool selected = host_->state().selectedTrack == t;
-            dl.fill(r, p.surface1, 4);
+            if (! p.cloudPop)
+                dl.fill(r, p.surface1, 4);
             const auto load = button(slot - 1, Load);
             const bool art = d.song && d.song->cover.pixels;
             if (art)
@@ -356,8 +391,8 @@ public:
             const auto title = d.song && ! d.song->info.title.empty() ? std::string_view(d.song->info.title)
                                                                       : d.name.empty() ? emptyName : d.name;
             const float room = right - left;
-            const bool longName = ctx.measure && ctx.measure(TextStyleId::DeckTitle, title) > room;
-            const auto style = longName ? TextStyleId::Title : TextStyleId::DeckTitle;
+            const bool compactTitle = p.cloudPop || (ctx.measure && ctx.measure(TextStyleId::DeckTitle, title) > room);
+            const auto style = compactTitle ? TextStyleId::Title : TextStyleId::DeckTitle;
             // When scrolling is off, shorten the middle of the name so the identifying suffix stays visible.
             if (selected || ! ctx.scrollNames)
                 TrackTile::drawName(dl, ctx, left, r.y + 50, room, style, p.text1, title);
@@ -371,7 +406,7 @@ public:
                 const auto b = button(slot - 1, which);
                 draw::controlFace(dl, p, b, on ? colour : p.surface2, tokens::radiusS);
                 dl.text(b.x + b.w / 2, CapMid {b.y + b.h / 2}, Align::Centre, controlLabelStyle(ctx, text, b.w),
-                        on ? p.bg : p.text1, text);
+                        on ? (p.cloudPop ? p.onAccent : p.bg) : p.text1, text);
             };
             key(Phones, "HP CUE", pfl, p.warn);
             key(Filter, "FILTER", assigned && mixer->filterActive, p.accent);
@@ -402,12 +437,16 @@ public:
             const auto fx = button(slot - 1, Fx);
             const auto filter = button(slot - 1, Filter);
             constexpr float px = grid::px;
-            dl.fill({fx.x, kFxTop - px, filter.right() - fx.x, 2 * px}, p.border);
-            dl.fill({filter.x - px, kCueTop, 2 * px, kEnd - kCueTop}, p.border);
+            if (! p.cloudPop)
+            {
+                dl.fill({fx.x, kFxTop - px, filter.right() - fx.x, 2 * px}, p.border);
+                dl.fill({filter.x - px, kCueTop, 2 * px, kEnd - kCueTop}, p.border);
+            }
             if (assigned && ! mixer->filterActive)
                 dl.stroke(grid::inset(filter), p.accent, 2 * px);
             if (selected)
-                dl.stroke(grid::inset(r), muted ? ctx.palette.text1 : ink, 2 * px, 4);
+                dl.stroke(grid::inset(r), muted ? ctx.palette.text1 : ink, 2 * px,
+                          p.cloudPop ? theme::cloudPadRadius - px : 4);
         }
         using Icon = glyph::Kind;
         const auto icon = [&](Action action, Icon symbol) {
@@ -428,6 +467,7 @@ public:
         };
         icon(Source, Icon::Plug);
         shortcut(MidiSeq, "SEQ");
+        cutSeqCorner(dl, ctx.palette);
         shortcut(Input, "EXT", line != 0);
         if (line == base::LineInput::kThru)
             levels(Input, host_->feeds().track(line));
@@ -464,7 +504,11 @@ public:
         fader_ = 0;
         for (std::size_t i = 0; i < kActionRects.size(); ++i)
             if (contains(kActionRects[i], x, y))
+            {
+                if (i == MidiSeq && e.x < seqEdge(e.y))
+                    return true;
                 return activate(static_cast<Action>(i));
+            }
         for (int t = 1; t <= base::kDecks; ++t)
         {
             const int slot = host_->state().deckOrder.slotOf(t);
@@ -568,7 +612,7 @@ private:
         const auto& p = ctx.palette;
         const float volume = trackParam(*host_, "track.volume", t);
         const float cap = marker(volume);
-        dl.fill(stripBounds(x), p.bg, 4);
+        dl.fill(stripBounds(x), p.cloudPop ? theme::withOpacity(p.surface1, 0.48f) : p.bg, 4);
         dl.fill({x + 33, kTop, 6, kBottom - kTop}, p.surface3, 3);
         for (int i = 0; i <= 12; ++i)
         {
@@ -595,7 +639,8 @@ private:
         dl.fill({x + 6, cap - 15, 60, 30}, face, 4);
         FixedText<12> value;
         value.format("%d", static_cast<int>(volume));
-        dl.text(x + 36, CapMid {cap}, Align::Centre, TextStyleId::Label, p.bg, value.view());
+        const auto number = p.cloudPop && selected && ink != p.text1 ? p.text1 : p.bg;
+        dl.text(x + 36, CapMid {cap}, Align::Centre, TextStyleId::Label, number, value.view());
     }
     ScreenHost* host_;
     mutable double painted_ = -1e9;

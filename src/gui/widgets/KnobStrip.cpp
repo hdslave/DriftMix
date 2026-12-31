@@ -5,9 +5,11 @@
 #include "gui/core/Layout.h"
 #include "gui/core/PerformanceLayout.h"
 #include "gui/core/Timing.h"
+#include "gui/theme/CloudPop.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Noir.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -38,7 +40,7 @@ RectF KnobStrip::bounds() const noexcept
 bool KnobStrip::inDeckCorner(float x, float y, const tokens::Palette& p) const noexcept
 {
     const float top = bounds().y;
-    if (p.noir || p.driftos || y < top || y >= L::performance::actionBottom || ! model_.actionsBesideTab)
+    if (p.noir || p.driftos || p.cloudPop || y < top || y >= L::performance::actionBottom || ! model_.actionsBesideTab)
         return false;
     const int row = static_cast<int>(std::round((y - top) / px));
     return x < buttonEdge(model_.deckTabWidth, row);
@@ -48,6 +50,10 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
     const float tabY = bounds().y;
+    const bool labelOnly = p.cloudPop && std::none_of(model_.columns.begin(), model_.columns.end(),
+                                                     [](const auto& c) { return c.spec != nullptr; });
+    if (labelOnly && model_.stepHeld <= 0 && model_.tab.empty())
+        return;
     // On HOME the tab ends above the knob captions in every theme.
     const float tabBottom = model_.console ? L::columnTop : tabY + L::tabH;
     const float tabHeight = tabBottom - tabY;
@@ -57,14 +63,16 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
     const RectF strip{0, stripTop, L::canvasW, L::canvasH - stripTop};
     if (p.driftos) // one continuous wash behind all six readouts
         theme::drawKnobWash(dl, strip);
+    else if (p.cloudPop)
+        theme::cloud::drawStrip(dl, p.onAccent, labelOnly, deck || model_.browse);
     else
         dl.fill(strip, p.noir || (p.classic && ! p.outlined) ? p.bg : p.surface1);
-    if (! p.noir)
+    if (! p.noir && ! p.cloudPop)
         draw::hline(dl, 0, L::canvasW, model_.borderBelowTab && ! model_.browse ? tabBottom : stripTop,
                     model_.borderBelowTab ? p.surface2 : p.border);
 
     const bool step = model_.stepHeld > 0;
-    const bool plain = p.driftos || p.noir;
+    const bool plain = p.driftos || p.noir || p.cloudPop;
     if (! plain)
     {
         const auto fill = step ? p.mod : p.surface2;
@@ -97,13 +105,34 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         const int n = std::snprintf(tab, sizeof tab, "STEP %d", model_.stepHeld);
         label = std::string_view(tab, static_cast<std::size_t>(n > 0 ? n : 0));
     }
-    // On plain strips the label sits directly on the surface.
+    if (labelOnly)
+    {
+        constexpr auto face = theme::cloud::stripLabel;
+        constexpr float width = face.w - face.h;
+        const auto style = fitStyle(ctx.measure, {TextStyleId::Title, TextStyleId::BodyStrong, TextStyleId::Caption},
+                                    label, width);
+        dl.text(face.x + face.w / 2, CapMid{face.y + face.h / 2}, Align::Centre, style,
+                step ? p.mod : p.text1, label, noir::tracking(ctx, style, label, width));
+        return;
+    }
+    // Only Cloud Pop centres the console's DECK label under the plug key.
+    const bool underPlug = p.cloudPop && model_.console && ! step && label.starts_with("DECK ");
+    constexpr float plugCentre = (L::performance::left.front() + L::performance::sideWidth / 2.0f) * px;
     const float room = tabWidth - 2 * tk::space[4];
     const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, label, room);
-    const float x0 = p.noir ? L::padSlotA.x : tk::space[4];
-    const float mid = tabY + (p.noir ? 6.4f : tabHeight / 2);
+    const float x0 = underPlug ? plugCentre : p.noir ? L::padSlotA.x : tk::space[4];
+    const float mid = tabY + (p.noir && ! model_.console ? 6.4f : tabHeight / 2);
     const float tracking = noir::tracking(ctx, style, label, room);
-    dl.text(x0, CapMid{mid}, Align::Left, style, plain ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1),
+    if (p.cloudPop && ! label.empty())
+    {
+        // The deck name crosses the bright edge of the glass on the performance pages.
+        const float width = ctx.measure ? std::min(room, ctx.measure(style, label)) : room;
+        const float left = underPlug ? x0 - width / 2 : x0;
+        dl.fill({left - 5 * px, tabY, width + 10 * px, tabHeight},
+                theme::withOpacity(p.surface1, 0.88f), tabHeight / 2);
+    }
+    dl.text(x0, CapMid{mid}, underPlug ? Align::Centre : Align::Left, style,
+            plain ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1),
             label, tracking);
     if (p.noir)
     {
@@ -124,6 +153,12 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
         if (! model_.columns[n - 1].spec || ! model_.columns[n].spec)
             continue;
         const float x = L::columnX(n);
+        if (p.cloudPop)
+        {
+            dl.fill({x - 0.8f, L::columnTop + 5, 1.6f, L::columnH - 25},
+                    theme::withOpacity(group ? p.borderStrong : p.border, group ? 0.72f : 0.32f), 0.8f);
+            continue;
+        }
         draw::vline(dl, x, L::separatorY0, L::separatorY1 - 12, p.bg);
         draw::vline(dl, x + 1.6f, L::separatorY0, L::separatorY1 - 12, group ? p.borderStrong : p.border);
     }

@@ -16,12 +16,18 @@ inline constexpr int narrow = 53;
 inline constexpr int split = width - narrow;
 inline constexpr float px = touch::kToCanvas;
 
-// Both rows share the same horizontal gaps. The DECK tab lines up with SOURCE.
+// Both rows share the same horizontal gaps.
 inline constexpr int keyGap = 3;
 inline constexpr int sideWidth = 87;
-inline constexpr float consoleTabWidth = (left.front() + sideWidth) * px;
-inline constexpr float consoleActionBottom = 407 * px;
-inline constexpr float consoleTabY = consoleActionBottom + 2 * px;
+inline constexpr int consoleEndRow = 410;
+inline constexpr float consoleActionBottom = consoleEndRow * px;
+// SOURCE and SEQ stop two rows early to leave a gap above the taller DECK tab.
+inline constexpr int deckKeyEndRow = consoleEndRow - 2;
+inline constexpr float consoleTabY = consoleActionBottom;
+// The first row of the DECK slope adds one pixel. Line it up with the foot of the SEQ bevel.
+inline constexpr int seqLeft = left.front() + sideWidth + keyGap;
+inline constexpr int seqCorner = 8;
+inline constexpr float consoleTabWidth = (seqLeft + seqCorner - 1) * px;
 inline constexpr float waveActionWidth = 174;
 inline constexpr float waveTabWidth = 16 + waveActionWidth;
 inline constexpr float actionBottom = 412 * px;
