@@ -34,8 +34,10 @@ DriftMix ships on its own, in two ZIPs with the same program. One brings the boo
 older start menu. The other does not, for the `updates` folder of a stick that has it. Neither has a plug-in, firmware, or a
 folder that can hold a user's files, and `tools/driftmix-app.py` refuses anything else.
 
-The bootloader is DriftOS's: `boot/` and `boot/autoexec.bin` are copied from DriftOS's `main` together and never changed here.
-`tools/stick-package.py --check-launcher` checks that the two belong together.
+The bootloader is a project of its own, [sp16-bootloader](https://github.com/hdslave/sp16-bootloader), and `boot/` is a submodule with it, as in DriftOS. Get it with
+`git submodule update --init`. Change it there, never here, and pin one of its releases, for example with
+`git -C boot fetch --tags && git -C boot checkout v4`. `tools/stick-package.py --check-launcher` checks that its `autoexec.bin`
+belongs to its source.
 
 1. Set the version in `CMakeLists.txt`. Build the [manual](docs/manual/README.md) again, because its cover and its first
    steps show the version, with `-alpha` or `-experimental` if the release has it. Compare the README's
