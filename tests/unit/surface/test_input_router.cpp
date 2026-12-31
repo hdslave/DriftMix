@@ -1969,6 +1969,7 @@ TEST_CASE("LENGTH fills new bars with the active pattern on every track")
     CAPTURE(sourceBars, targetBars);
 
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     auto project = model::newProject();
     auto& pat = project->scenes[0].patterns[0];
     pat.length = sourceLength;
@@ -2023,6 +2024,7 @@ TEST_CASE("LENGTH fills new bars with the active pattern on every track")
 TEST_CASE("BAR and SHIFT + BAR set length, pin a page, and return to Follow")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     r.press(Control::Shift);
     r.tap(Control::Bar1); // bar 5 is outside the initial length
     CHECK(r.shell.barSelection().following());
@@ -2070,6 +2072,7 @@ TEST_CASE("BAR MODE 4 BARS: BAR keys reach bars 1-4, LENGTH stops at 64 and the 
           "[bar-mode]")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     REQUIRE(r.perf.setPatternLength(0, 0, 128)); // made in 8 BARS
     r.perf.setBarMode(model::BarMode::Four);
     CHECK(r.perf.patternLength(0, 0) == 64); // plays the first four bars
@@ -2242,6 +2245,7 @@ TEST_CASE("SLICE pads that a held step takes sound and stay out of the recording
 TEST_CASE("SHIFT + step copies once and replaces each destination with the cell and its locks", "[step-copy]")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     auto project = model::newProject();
     auto& pat = project->scenes[0].patterns[0];
     pat.length = 128;
@@ -3243,4 +3247,145 @@ TEST_CASE("DriftMix inactive pads cannot select, trigger or light", "[driftmix]"
         CHECK(lamps[hal::pad(t)].mode == surface::LampMode::Off);
     r.tap(Control::Pad4);
     CHECK(r.shell.selected == 3);
+}
+
+TEST_CASE("DriftMix SLICE plays the selected channel from all sixteen pads", "[driftmix][slice]")
+{
+    Rig r;
+    r.shell.selected = 2;
+    r.router.frame(r.now);
+    surface::LampFrame lamps;
+    surface::LampFeed feed;
+    const auto lit = [&](Control pad) {
+        r.router.lamps(lamps, feed, r.now);
+        return lamps[pad].mode != surface::LampMode::Off;
+    };
+    r.tap(Control::PadModeSlice);
+    REQUIRE(r.router.pads().mode() == PadMode::Slice);
+    std::vector<int> slices;
+    for (int t = 1; t <= base::kPads; ++t)
+    {
+        CAPTURE(t);
+        CHECK_FALSE(lit(hal::pad(t))); // nothing on it: dark
+        feed.sliceColours[static_cast<std::size_t>(t - 1)] = 7;
+        CHECK(lit(hal::pad(t)));
+        r.tap(hal::pad(t));
+        CHECK(r.playedTracks() == std::vector<int> {2});
+        slices.push_back(t - 1);
+        CHECK(r.shell.slices == slices);
+    }
+    CHECK(r.shell.selected == 2);
+
+    // MUTE or TRACK held, and SLICE off again: the pads are channels, and only four of those exist.
+    for (const auto key : {Control::PadModeMute, Control::PadModeTrack})
+    {
+        CAPTURE(static_cast<int>(key));
+        r.silent(true);
+        if (r.router.pads().mode() != PadMode::Slice) // MUTE let go without a gesture is the mode key
+            r.tap(Control::PadModeSlice);
+        REQUIRE(r.router.pads().mode() == PadMode::Slice);
+        r.press(key);
+        r.tap(Control::Pad9);
+        CHECK_FALSE(lit(Control::Pad9));
+        r.release(key);
+        CHECK(r.playedTracks().empty());
+    }
+    if (r.router.pads().mode() == PadMode::Slice)
+        r.tap(Control::PadModeSlice);
+    REQUIRE(r.router.pads().mode() != PadMode::Slice);
+    r.tap(Control::Pad9);
+    CHECK_FALSE(lit(Control::Pad9));
+    CHECK(r.playedTracks().empty());
+    CHECK(r.shell.slices == slices);
+    CHECK(r.shell.selected == 2);
+}
+
+TEST_CASE("DriftMix SCALE marks the pad of the song's own key, with and without SHIFT", "[driftmix][deck]")
+{
+    Rig r;
+    scaleTrack(r, 2, model::TrackType::Deck);
+    r.tap(Control::PadModeScale);
+    REQUIRE(r.router.pads().selectedIsDeck());
+    const auto marked = [&] {
+        surface::LampFrame lamps;
+        r.router.lamps(lamps, {}, r.now + 10000);
+        std::vector<int> pads;
+        for (int t = 1; t <= base::kPads; ++t)
+        {
+            CHECK(lamps[hal::pad(t)].mode != surface::LampMode::Off);
+            if (lamps[hal::pad(t)].mode == surface::LampMode::On)
+                pads.push_back(t);
+        }
+        return pads;
+    };
+    CHECK(marked() == std::vector<int> {5}); // -4 ... +11
+    r.press(Control::Shift);
+    CHECK(marked() == std::vector<int> {5}); // +4 ... -11
+    r.release(Control::Shift);
+    CHECK(marked() == std::vector<int> {5});
+}
+
+TEST_CASE("DriftMix SCALE plays the selected channel from all sixteen pads", "[driftmix]")
+{
+    Rig r;
+    scaleTrack(r, 2, model::TrackType::Plugin);
+    surface::LampFrame lamps;
+    const auto lit = [&](Control pad) {
+        r.router.lamps(lamps, {}, r.now);
+        return lamps[pad].mode != surface::LampMode::Off;
+    };
+    r.tap(Control::PadModeScale);
+    for (int t = 1; t <= base::kPads; ++t)
+    {
+        CAPTURE(t);
+        CHECK(lit(hal::pad(t)));
+        r.tap(hal::pad(t));
+        CHECK(r.playedTracks() == std::vector<int> {2});
+    }
+    CHECK(r.shell.selected == 2);
+
+    // A pad held while the mode changes still ends its note.
+    r.press(Control::Pad9);
+    CHECK(r.playedTracks().size() == 1);
+    r.tap(Control::PadModeScale);
+    REQUIRE(r.router.pads().mode() == PadMode::Play);
+    CHECK_FALSE(lit(Control::Pad9));
+    r.release(Control::Pad9);
+    runBlocks(*r.engine, 1);
+    int ended = 0;
+    for (const auto& n : r.engine->router().blockEvents())
+        ended += n.kind == engine::notes::NoteKind::Off && n.pad == 8 && n.track == 2;
+    CHECK(ended == 1);
+
+    // Held keys turn the pads into channels again, and only four of those exist.
+    for (const bool silent : {false, true})
+        for (const auto key : {Control::PadModeMute, Control::PadModeTrack})
+        {
+            CAPTURE(silent, static_cast<int>(key));
+            r.silent(silent);
+            if (r.router.pads().mode() != PadMode::Scale)
+                r.tap(Control::PadModeScale);
+            REQUIRE(lit(Control::Pad9));
+            r.press(key);
+            r.tap(Control::Pad9);
+            CHECK_FALSE(lit(Control::Pad9));
+            r.release(key);
+            CHECK(r.playedTracks().empty());
+            CHECK(r.shell.selected == 2);
+            for (int t = 0; t < base::kTracks; ++t)
+                CHECK_FALSE(r.track(t).mute);
+        }
+
+    // A screen that takes or shares the pads knows them as channels: it gets no others.
+    if (r.router.pads().mode() != PadMode::Scale)
+        r.tap(Control::PadModeScale);
+    (void) r.playedTracks();
+    const auto forwarded = r.shell.forwarded.size();
+    r.shell.capture = surface::kCapturePads;
+    r.tap(Control::Pad9);
+    CHECK(r.playedTracks().empty());
+    r.shell.capture = surface::kSharePads;
+    r.tap(Control::Pad9);
+    CHECK(r.playedTracks() == std::vector<int> {2});
+    CHECK(r.shell.forwarded.size() == forwarded);
 }

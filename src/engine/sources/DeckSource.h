@@ -67,7 +67,7 @@ class DeckSource final : public InstrumentSource
 {
 public:
     static constexpr double kMaxTempo = 50.0; // percent, both ways
-    static constexpr int kMaxKey = 12;        // semitones, both ways
+    static constexpr int kMaxKey = base::kPads - 1; // semitones, both ways; SCALE's pads reach 11 of them
     static constexpr double kMaxRate = 192000.0;
     static constexpr int kFadeFrames = 256;        // 5.8 ms
     static constexpr double kStartSeconds = 0.25;  // decoded ahead before it (re)starts
@@ -150,7 +150,7 @@ public:
     void allNotesOff(int frame) noexcept override; // the scene or the track's type changed: a fade, then a pause
     bool render(const BlockContext&, float* l, float* r) noexcept override;
     bool sounding() const noexcept override;
-    bool deckPlaying(double* startPpq) const noexcept override;
+    bool deckPlaying(DeckClock* clock, bool includeFree) const noexcept override;
     bool deckPadHeld() const noexcept override;
     void drop(const BlockContext&) noexcept override;
     const void* library() const noexcept override { return this; } // two decks may be split over the audio cores
@@ -381,6 +381,7 @@ private:
     Fixed glide_ = 0;      // change of speed per output frame around that mean
     // Loop and slip are transports on the same file. The inaudible playhead needs no samples.
     base::DeckLoop<Fixed> loop_;
+    Fixed wrapped_ = 0; // file frames crossed by loop joins in the last block
     double loopBeats_ = 0; // zero for manual marks, otherwise the requested duration even after grid refinement
     Slip diversion_ = Slip::Off;
     int errorFrames_ = 0;

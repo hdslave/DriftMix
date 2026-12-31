@@ -2006,18 +2006,19 @@ TEST_CASE("Link Pads: overlapping plug-in notes release by their original pitch 
     REQUIRE(router.pushLive(pad));
     f.r.blocks(1);
     auto other = pad;
-    other.pad = 4; // pad 5 is outside DriftMix's four active pads
+    other.pad = 4; // pad 5 has no channel of its own: it plays in SCALE alone
+    router.setPadMode(engine::notes::PadMode::Play);
     REQUIRE(router.pushLive(other));
     f.r.blocks(1);
     REQUIRE(rec.of(NoteKind::On).size() == 1);
     CHECK(rec.of(NoteKind::Off).empty());
-    other.pad = 3; // pad 4 plays G in D major
+    router.setPadMode(engine::notes::PadMode::Scale); // there it is A in D major
     REQUIRE(router.pushLive(other));
     f.r.blocks(1);
     auto on = rec.of(NoteKind::On);
     REQUIRE(on.size() == 2);
     CHECK(on[0].e.semitones + 60 == 66 + transpose);
-    CHECK(on[1].e.semitones + 60 == 67 + transpose);
+    CHECK(on[1].e.semitones + 60 == 69 + transpose);
     bank.arp[a::Scale] = a::MinorPenta;
     bank.arpRoot = 0; // F minor pentatonic, third degree B-flat
     ribbon.setBank(0, bank);

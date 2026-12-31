@@ -1,9 +1,7 @@
-// MIXER's FX SETTING › TYPE rows open the SEND and MASTER device chains: the same DEVICE CHAIN screen as TRACK MENU's,
-// on the chain the row names, with every place of it reachable (SEND 1–4, MASTER 1–6). BACK returns to MIXER.
+// HOME's MASTER key opens the device chain. Its SEND keys switch buses in place.
 #include "app/GuiHost.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
-#include "gui/core/Touch.h"
 #include "gui/render/OffscreenRenderer.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/mixer/MixerView.h"
@@ -13,7 +11,6 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -22,9 +19,6 @@ namespace
 {
 using base::FxSlot;
 using model::EffectType;
-
-// The middles of the SEND and MASTER wells of FX SETTING › TYPE (FX MODE BOTH; MixerScreen.cpp drawStockRail).
-constexpr float kSendX = 390, kMasterX = 710, kActionY = 600;
 
 struct Bench
 {
@@ -48,13 +42,17 @@ struct Bench
         dl.clear();
         shell().frame(dl, now);
     }
-    void tap(float x, float y)
+    void tap(int px, int py)
     {
-        const int px = static_cast<int>(std::lround(x / gui::touch::kToCanvas));
-        const int py = static_cast<int>(std::lround(y / gui::touch::kToCanvas));
         host.touch({hal::TouchEvent::Kind::Down, px, py}, ++now);
         host.touch({hal::TouchEvent::Kind::Up, px, py}, ++now);
         draw();
+    }
+    void tapBus(FxSlot slot)
+    {
+        tap(557, 378); // MASTER
+        if (base::isFxSend(slot))
+            tap(159, 109); // SEND A
     }
     bool drew(std::string_view text) const
     {
@@ -83,11 +81,11 @@ struct Bench
 };
 } // namespace
 
-TEST_CASE("MIXER's SEND row opens the SEND device chain, with every send place", "[app][mixer-chain]")
+TEST_CASE("Switching MASTER to SEND A shows every send place", "[app][mixer-chain]")
 {
     Bench b;
     b.openMixer();
-    b.tap(kSendX, kActionY);
+    b.tapBus(FxSlot::Send);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     CHECK(b.shell().current().title == "DEVICE CHAIN");
     CHECK(base::effectScope(b.shell().state().rackSlot) == base::FxScope::Send);
@@ -99,11 +97,11 @@ TEST_CASE("MIXER's SEND row opens the SEND device chain, with every send place",
     CHECK(b.shell().current().id == "home");
 }
 
-TEST_CASE("MIXER's MASTER row opens the MASTER device chain", "[app][mixer-chain]")
+TEST_CASE("The MASTER key opens the MASTER device chain", "[app][mixer-chain]")
 {
     Bench b;
     b.openMixer();
-    b.tap(kMasterX, kActionY);
+    b.tapBus(FxSlot::Master);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     CHECK(base::effectScope(b.shell().state().rackSlot) == base::FxScope::Master);
     CHECK(b.drew(b.nameOf(FxSlot::Master)));
@@ -115,7 +113,7 @@ TEST_CASE("a later send device opens from MIXER's chain and its effect list edit
 {
     Bench b;
     b.openMixer();
-    b.tap(kSendX, kActionY);
+    b.tapBus(FxSlot::Send);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     b.shell().state().rackSlot = FxSlot::Send2; // as a tap on the device does (test_device_rack covers the taps)
     REQUIRE(b.shell().open("fx.select"));
@@ -128,7 +126,7 @@ TEST_CASE("a device chain opened from MIXER keeps its place after a pop back fro
 {
     Bench b;
     b.openMixer();
-    b.tap(kMasterX, kActionY);
+    b.tapBus(FxSlot::Master);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     b.shell().state().rackSlot = FxSlot::Master3;
     REQUIRE(b.shell().open("fx.select"));
@@ -139,7 +137,7 @@ TEST_CASE("a device chain opened from MIXER keeps its place after a pop back fro
     CHECK(b.shell().state().rackSlot == FxSlot::Master3);
 }
 
-TEST_CASE("MIXER's TYPE rows name a bus chain whose first place is empty", "[app][mixer-chain]")
+TEST_CASE("The mixer names a bus chain whose first place is empty", "[app][mixer-chain]")
 {
     Bench b;
     REQUIRE(domain::selectFxType(b.bus, static_cast<int>(FxSlot::Send), 0, 0, EffectType::Off));
@@ -150,10 +148,10 @@ TEST_CASE("MIXER's TYPE rows name a bus chain whose first place is empty", "[app
     CHECK(v->masterFx != "NONE");
 }
 
-TEST_CASE("MIXER's TYPE rows name and open the device that runs first after a move", "[app][mixer-chain][bus-order]")
+TEST_CASE("The mixer names and opens the device that runs first after a move", "[app][mixer-chain][bus-order]")
 {
-    const auto [first, second, actionX] = GENERATE(table<FxSlot, FxSlot, float>(
-        {{FxSlot::Send, FxSlot::Send2, kSendX}, {FxSlot::Master, FxSlot::Master3, kMasterX}}));
+    const auto [first, second] = GENERATE(table<FxSlot, FxSlot>(
+        {{FxSlot::Send, FxSlot::Send2}, {FxSlot::Master, FxSlot::Master3}}));
     CAPTURE(static_cast<int>(first));
     Bench b;
     b.openMixer();
@@ -166,7 +164,7 @@ TEST_CASE("MIXER's TYPE rows name and open the device that runs first after a mo
     REQUIRE(b.host.router().command({"fx.moveDevice", static_cast<int>(first), 1}));
     b.draw();
     CHECK(row() == b.nameOf(second));
-    b.tap(actionX, kActionY);
+    b.tapBus(first);
     REQUIRE(b.shell().current().id == "mixer.busFx");
     CHECK(b.shell().state().rackSlot == second);
     REQUIRE(b.shell().open("fx.select"));
@@ -201,14 +199,14 @@ TEST_CASE("MIXER's SEND and MASTER chains in every skin", "[.][mixer-chain-galle
     const std::pair<Skin, std::string> skins[] = {
         {Skin::Classic, "classic"}, {Skin::Dark, "dark"}, {Skin::DriftOS, "driftos"}, {Skin::Light, "light"}};
     for (const auto& [skin, name] : skins)
-        for (const auto& [x, bus] : {std::pair{kSendX, std::string("send")}, std::pair{kMasterX, std::string("master")}})
+        for (const auto slot : {FxSlot::Send, FxSlot::Master})
         {
             Bench b;
             b.setSkin(skin);
             b.openMixer();
-            b.tap(x, kActionY);
+            b.tapBus(slot);
             b.draw();
             b.draw();
-            save(b.dl, "mixer-chain-" + bus + "-" + name);
+            save(b.dl, (base::isFxSend(slot) ? "mixer-chain-send-" : "mixer-chain-master-") + name);
         }
 }

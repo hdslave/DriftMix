@@ -76,7 +76,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     const bool scalePlayback = mode == LampPadMode::Scale && feed.scaleScene == scene && feed.scaleTrack == selected;
     for (int pad = 0; pad < base::kPads; ++pad)
     {
-        if (! base::deckIndex(pad))
+        if (! pads_.live(pad))
         {
             f[hal::pad(pad + 1)] = {};
             continue;
@@ -98,7 +98,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         p.soloed = look.soloed;
         p.anySolo = anySolo;
         if (mode == LampPadMode::Scale && look.deck)
-            p.root = pad == 0; // original key
+            p.root = pad == base::kOwnKeyPad; // the song's own key
         else if (mode == LampPadMode::Scale)
             p.root = feed.linkedScene == scene && feed.linkedTrack == selected
                          ? (feed.linkedRootPads >> pad & 1u) != 0

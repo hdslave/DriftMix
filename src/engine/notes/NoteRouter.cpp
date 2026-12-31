@@ -176,8 +176,10 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
 
 bool NoteRouter::pushLive(const LiveNote& t) noexcept
 {
-    if (t.pad >= base::kDecks)
-        return true; // also gate the audio thread's direct pad path
+    // Pads 5-16 have no channel. They play in SLICE and SCALE, where every pad is the selected one's; a lift always counts.
+    if (t.pad >= base::kDecks && t.velocity > 0 && ! t.pressure && pads_.mode != PadMode::Slice &&
+        pads_.mode != PadMode::Scale)
+        return true; // also gates the audio thread's direct pad path
     if (numEvents_ >= kMaxLiveEvents)
         return false; // not dropped: the engine keeps it queued for the next block
     NoteEvent e {};
@@ -226,12 +228,12 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
         // Selection never starts a note or toggles a player, including the direct panel path.
         if (suppressPadPresses_ || pads_.mode == PadMode::Track)
             return true;
-        // Four absolute pitch offsets. Pad 1 always restores the original key.
+        // Sixteen absolute pitch offsets around the song's own key.
         if (pads_.mode == PadMode::Scale && settings_[scene_][pads_.selected].type == TrackType::Deck)
         {
             e.track = pads_.selected;
             e.deck = DeckPad::Key;
-            e.semitones = clampSemis(pads_.shift ? -pad : pad);
+            e.semitones = clampSemis(base::padKey(pad, pads_.shift));
             return push(e);
         }
         if (pads_.shift && pads_.mode != PadMode::Mute) // SHIFT + pad: pause that track (A p.89)

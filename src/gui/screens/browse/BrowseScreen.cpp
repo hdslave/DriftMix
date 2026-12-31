@@ -170,8 +170,7 @@ public:
     {
         if (host_ == nullptr)
             return;
-        const_cast<BrowseBody*>(this)->sync();
-        const auto* v = view();
+        const auto* v = const_cast<BrowseBody*>(this)->sync();
         static_assert(ListTable::kRowY0 + ListTable::kRowH * ListTable::kVisible == L::columnTop);
         ListTableModel m;
         m.title = v != nullptr && ! v->title.empty() ? v->title : std::string_view("FOLDER");
@@ -272,7 +271,7 @@ public:
     {
         if (host_ == nullptr)
             return false;
-        sync();
+        const auto* v = sync();
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             if (host_->state().shift)
@@ -294,7 +293,6 @@ public:
         const float x = touch::x(e), y = touch::y(e);
         if (e.value == touch::kDown && contains(kLinkSeek, x, y) && previewRow_ >= 0 && selectionVisible())
         {
-            const auto* v = view();
             if (! forPlugin_ && v && v->linkSend && v->loading < 0)
             {
                 touch_.cancel();
@@ -307,7 +305,7 @@ public:
                 return true;
             }
         }
-        if (e.value == touch::kDown && view() && contains(ListTable::kSort, x, y))
+        if (e.value == touch::kDown && v && contains(ListTable::kSort, x, y))
         {
             touch_.cancel();
             ListRequest request;
@@ -322,15 +320,17 @@ public:
             host_->showList(std::move(request));
             return true;
         }
-        const bool moving = touch_.moving();
-        if (touch_.handle(e, ctx.nowMs, host_->state().reduceMotion, rowCount(), first_, [this](int row) {
-                if (row == focus_)
+        const int count = v ? static_cast<int>(v->rows.size()) : 0;
+        const bool stopOnDrag = ! touch_.moving() && v && (v->previewing || v->paused);
+        if (touch_.handle(e, ctx.nowMs, host_->state().reduceMotion, count, first_, [this](int row, bool sameRow) {
+                // Allow a tap to stray across a divider when selecting, but never load across one.
+                if (row != focus_)
+                    setFocus(row, false);
+                else if (sameRow)
                     activate(row);
-                else
-                    setFocus(row);
             }))
         {
-            if (! moving && touch_.moving() && view() && (view()->previewing || view()->paused))
+            if (stopOnDrag && touch_.moving())
                 host_->command({"browse.preview", -1});
             return true;
         }
@@ -676,31 +676,37 @@ private:
     }
     bool filterText() const { return setting(kFilterType) >= 0.5f; }
 
-    // The domain's focus requests (entry, ASSIGNED SAMPLE) and a list that changed under the focus.
-    void sync()
+    // Each view() refreshes song data. Reuse it for this event unless we change focus.
+    const BrowseView* sync()
     {
         const auto* v = view();
         if (v == nullptr)
-            return;
+            return nullptr;
+        int requested = -1;
         if (v->focusSerial != focusSerial_)
         {
             touch_.cancel();
             focusSerial_ = v->focusSerial;
-            if (v->focusRow >= 0)
-                setFocus(v->focusRow);
+            requested = v->focusRow;
         }
-        if (focus_ >= rowCount())
-            setFocus(rowCount() - 1);
+        const int count = static_cast<int>(v->rows.size());
+        if (requested < 0 && focus_ >= count)
+            requested = count - 1;
+        if (requested < 0)
+            return v;
+        setFocus(requested);
+        return view();
     }
 
-    void setFocus(int i)
+    void setFocus(int i, bool scroll = true)
     {
         const int n = rowCount();
         if (n == 0)
             return;
         touch_.cancel();
         focus_ = std::clamp(i, 0, n - 1);
-        first_ = ListTable::scrollFor(focus_, first_, n);
+        if (scroll) // Keep a tapped edge row in place for the second tap.
+            first_ = ListTable::scrollFor(focus_, first_, n);
         host_->command({"browse.focus", focus_, 0, 0}); // the free space of its location (LIB-004)
         // Keep the seek marker across reordering, but never start audio on a focus event.
         previewRow_ = loadable(focus_) ? focus_ : -1;

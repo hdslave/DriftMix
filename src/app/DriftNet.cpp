@@ -1,5 +1,6 @@
 #include "app/DriftNet.h"
 
+#include "base/Compiler.h"
 #include "base/Log.h"
 #include "base/os/Time.h"
 #include "base/simd/Packed24.h"
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 
 namespace app::driftnet
@@ -45,7 +47,10 @@ std::optional<base::os::Ipv4> destination(std::string_view text) noexcept
 
 namespace
 {
-void header(Packet& pkt, unsigned type, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc, bool first) noexcept
+// Keep the fixed-size stores inline for both the native and legacy
+// encoders. An out-of-line call spills header fields on 32-bit ARM.
+APP_ALWAYS_INLINE void header(Packet& pkt, unsigned type, std::uint16_t seq, std::uint32_t timestamp,
+                              std::uint32_t ssrc, bool first) noexcept
 {
     std::size_t pos = 0;
     const auto put = [&](std::uint32_t value, int bytes)
@@ -186,21 +191,55 @@ void encodeVban(VbanTick& packets, std::array<base::os::Outgoing, kVbanStreams>&
     }
 }
 
-void repairPacket(RepairPacket& out, const std::array<Packet, kFlows>& tick, bool buses) noexcept
+const Packet& DeckPackets::encodeFlow(const Slices& audio, unsigned flow, std::uint16_t seq,
+                                      std::uint32_t timestamp, std::uint32_t ssrc, bool first) noexcept
 {
-    // Native send order puts the lower track packet second to last with or without buses.
-    constexpr std::size_t kHeader = 12;
-    static_assert(kFlows == 5 && std::tuple_size_v<RepairPacket> - kRepairHeader == std::tuple_size_v<Packet> - kHeader);
-    constexpr auto tracks = sendOrder(false, true), all = sendOrder(true, true);
-    static_assert(tracks.count == 4 && all.count == 5);
-    static_assert(tracks.flow[tracks.count - 2] == 0 && all.flow[all.count - 2] == 0);
-    const auto count = buses ? all.count : tracks.count;
-    std::memcpy(out.data(), tick[count - 2].data(), kHeader);
+    static_assert(base::kDecks * 2 == kChannels && firstChannel(0) == 0 && firstChannel(kBusFlow) == 32);
+    auto& packet = packets_[flow];
+    header(packet, payloadType(Layout::Native), seq, timestamp, ssrc, first);
+    if (flow == 0 || flow == kBusFlow)
+        encodeSlices<false>(packet.data() + 12, audio, flow);
+    return packet;
+}
+
+namespace
+{
+constexpr std::size_t kHeader = 12;
+static_assert(kFlows == 5 && std::tuple_size_v<RepairPacket> - kRepairHeader == std::tuple_size_v<Packet> - kHeader);
+
+void repairHeader(RepairPacket& out, const Packet& lower, bool buses) noexcept
+{
+    std::memcpy(out.data(), lower.data(), kHeader);
     out[1] = (out[1] & std::byte {0x80}) | static_cast<std::byte>(kRepairPayloadType);
     out[8] ^= static_cast<std::byte>(kRepairSsrcTag >> 24);
     constexpr unsigned kAll = (1u << kFlows) - 1;
     out[12] = static_cast<std::byte>(buses ? kAll : kAll & ~(1u << kBusFlow));
     out[13] = out[14] = out[15] = std::byte {};
+}
+} // namespace
+
+void DeckPackets::repair(RepairPacket& out, bool buses) const noexcept
+{
+    // All advertised flows remain covered. Only decks and buses can
+    // contribute nonzero bytes to the XOR.
+    const auto& decks = packets_[0];
+    repairHeader(out, decks, buses);
+    if (! buses)
+    {
+        std::memcpy(out.data() + kRepairHeader, decks.data() + kHeader, decks.size() - kHeader);
+        return;
+    }
+    for (std::size_t i = kHeader; i < decks.size(); ++i)
+        out[kRepairHeader + i - kHeader] = decks[i] ^ packets_[kBusFlow][i];
+}
+
+void repairPacket(RepairPacket& out, const std::array<Packet, kFlows>& tick, bool buses) noexcept
+{
+    // Native send order puts the lower track packet second to last with or without buses.
+    constexpr auto tracks = sendOrder(false, true), all = sendOrder(true, true);
+    static_assert(tracks.count == 4 && all.count == 5);
+    static_assert(tracks.flow[tracks.count - 2] == 0 && all.flow[all.count - 2] == 0);
+    repairHeader(out, tick[(buses ? all.count : tracks.count) - 2], buses);
 
     // A single pass over the payloads. Keep the XOR in registers and write
     // each byte once, directly into the packet handed to the socket.
@@ -531,6 +570,7 @@ template <bool Vban>
 void Sender::runNative() noexcept
 {
     static_assert(kVbanStreams == kFlows + 1 && kVbanStreams <= base::os::UdpSocket::kMaxBatch);
+    std::conditional_t<Vban, VbanTick, DeckPackets> packets;
     std::uint32_t vbanFrame = 0;
     const auto order = sendOrder(buses_, true);
     auto ssrc = static_cast<std::uint32_t>(base::os::monotonicNs()) ^ (socket_.localPort() * 65537u);
@@ -574,7 +614,6 @@ void Sender::runNative() noexcept
         {
             if constexpr (Vban)
             {
-                VbanTick packets;
                 std::array<base::os::Outgoing, kVbanStreams> batch;
                 encodeVban(packets, batch, audio, vbanFrame++);
                 handBack();
@@ -582,21 +621,19 @@ void Sender::runNative() noexcept
             }
             else
             {
-                std::array<Packet, kFlows> packets;
                 RepairPacket repair;
                 std::array<base::os::Outgoing, kFlows + 1> batch;
                 for (unsigned i = 0; i < order.count; ++i)
                 {
                     const auto f = order.flow[i];
-                    encode(packets[i], audio, f, seq, timestamp, ssrc ^ kSsrcTag[f], first);
-                    batch[i] = {static_cast<std::uint16_t>(kPort + 2 * f),
-                                std::span<const std::byte>(packets[i]).first(packetBytes(f, true))};
+                    const auto& packet = packets.encodeFlow(audio, f, seq, timestamp, ssrc ^ kSsrcTag[f], first);
+                    batch[i] = {static_cast<std::uint16_t>(kPort + 2 * f), packet};
                 }
                 handBack(); // before the network: the engine may need the slot
                 const bool covered = repair_.load(std::memory_order_relaxed);
                 if (covered)
                 {
-                    repairPacket(repair, packets, buses_);
+                    packets.repair(repair, buses_);
                     batch[order.count] = {static_cast<std::uint16_t>(kPort + 2 * kRepairFlow), repair};
                 }
                 send(std::span(batch).first(order.count + (covered ? 1 : 0)));

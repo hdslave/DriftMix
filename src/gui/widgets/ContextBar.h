@@ -12,6 +12,7 @@
 #include "base/Limits.h"
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
+#include "gui/theme/Glyphs.h"
 #include "gui/widgets/BarCounter.h"
 #include "gui/widgets/DeckIndicator.h"
 #include "gui/widgets/NoirNumber.h"
@@ -57,8 +58,7 @@ struct ContextBarModel
     bool evenMenuKeys = false; // NOIR gives the four menu readouts equal width, including their touch regions.
     bool animateNumbers = false;
     // The performance header uses the same physical slots on the overview and each player.
-    bool performance = false, crossfade = false, clockLost = false;
-    float crossfadePosition = 0.5f;
+    bool performance = false, clockLost = false;
     std::string_view clock {};
     base::CueSelection cue {};
     struct Player
@@ -82,7 +82,7 @@ public:
         Scene,
         Pattern,
         Position,
-        Crossfader,
+        SyncIo,
         Headphones,
         SyncSource,
         PressureKey,
@@ -106,6 +106,8 @@ public:
     static RectF presetNextRect() noexcept;
     static RectF presetKeyRect() noexcept;
     static RectF presetKeyHit() noexcept;
+    static void drawMenuKey(DrawList&, const tokens::Palette&, RectF, glyph::Kind, bool selected = false,
+                            bool pressed = false);
     void set(const ContextBarModel& m) noexcept { model_ = m; }
     const ContextBarModel& model() const noexcept { return model_; }
     RectF bounds() const noexcept override;

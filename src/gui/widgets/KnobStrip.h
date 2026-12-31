@@ -22,7 +22,9 @@ struct KnobStripModel
     int stepHeld = 0;           // > 0: tab "STEP n" on mod (UID-166)
     std::uint8_t groupMask = 0; // bit n set = separator before column n (1…5), e.g. MIXER 1–3 | 4–6 = bit 3
     bool browse = false;
-    float deckTabWidth = 0; // nonzero when the action row shares the space beside the tab
+    float deckTabWidth = 0; // aligned with the first action on HOME or Waves
+    bool console = false; // HOME has a short tab below the full row of actions
+    bool actionsBesideTab = false; // only the wave screen extends its keys alongside the tab
     bool borderBelowTab = false; // SP-16 CLASSIC lifts the tab onto the strip's top border
     std::array<ParamColumnModel, base::kKnobs> columns{};
 };

@@ -12,12 +12,15 @@
 #include "gui/screens/xfader/XfaderView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/ContextBar.h"
 #include "gui/widgets/DeckIndicator.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <string_view>
 
 namespace gui::screens
 {
@@ -31,7 +34,7 @@ constexpr int kControls = 59;
 constexpr int kButtonSplit = (kControls + grid::width) / 2;
 constexpr float kBody = kDeckTop + kHeader;
 constexpr float kWaveBase = kBody + 47, kWaveHeight = 40;
-// Size the EQ in panel pixels. Keep both button rows 63 pixels tall and the gap below them seven.
+// Size the EQ and both 63-pixel button rows in panel pixels.
 constexpr int kEqRow = 194, kEqHeight = 28, kKeyHeight = 63;
 constexpr int kCueRow = kEqRow + kEqHeight;
 constexpr int kEndRow = kCueRow + 2 * kKeyHeight;
@@ -39,7 +42,8 @@ constexpr float kEqTop = kEqRow * grid::px;
 constexpr float kCueTop = kCueRow * grid::px;
 constexpr float kFxTop = (kCueRow + kKeyHeight) * grid::px;
 constexpr float kEnd = kEndRow * grid::px;
-constexpr float kActionTop = (kEndRow + 7) * grid::px;
+constexpr float kActionTop = (kEndRow + 2) * grid::px;
+constexpr float kActionBottom = grid::consoleActionBottom;
 static_assert(kDeckTop > layout::bodyY && kEnd < kActionTop);
 constexpr float kTop = kBody + 16, kBottom = kEnd - 17;
 constexpr RectF card(int t)
@@ -68,11 +72,43 @@ constexpr RectF button(int column, Key key)
 static_assert(button(0, Filter).x == button(0, Phones).x + button(0, Phones).w);
 static_assert(button(0, Fx).y == button(0, Filter).y + button(0, Filter).h);
 static_assert(button(0, Sync).x == button(0, Fx).x + button(0, Fx).w);
-constexpr int kInputKey = 3, kWavesKey = 6;
-constexpr std::string_view kActions[] = {"SOURCE", "MIDI SEQ", "FX", "IN 1-2", "MASTER", "MASTER XY",
-                                         "4 WAVES", "SYNC I/O"};
-static_assert(std::size(kActions) == 2 * base::kDecks);
+enum Action { Source, MidiSeq, Input, Fader, Master, Xy, Waves, ActionCount };
+
+// Pack the row from both edges. The fader takes everything between EXT and MASTER.
+constexpr auto kActionRects = [] {
+    constexpr int side = grid::sideWidth;
+    constexpr int master = 105;
+    constexpr int span = grid::left.back() + grid::width - grid::left.front();
+    constexpr int fader = span - master - 5 * side - (ActionCount - 1) * grid::keyGap;
+    constexpr int widths[] = {side, side, side, fader, master, side, side};
+    static_assert(std::size(widths) == ActionCount && fader >= master);
+    std::array<RectF, ActionCount> keys{};
+    int x = grid::left.front();
+    for (std::size_t i = 0; i < keys.size(); ++i)
+    {
+        keys[i] = grid::bounds(x, x + widths[i], kActionTop, kActionBottom);
+        x += widths[i] + grid::keyGap;
+    }
+    return keys;
+}();
+
 constexpr float marker(float volume) { return kBottom - (kBottom - kTop) * volume / 127.0f; }
+
+void crossfaderKey(DrawList& dl, const tokens::Palette& p, RectF r, const XfaderView* xf)
+{
+    const bool enabled = xf && xf->enabled;
+    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    draw::controlFace(dl, p, r, p.surface2, tokens::radiusS);
+    dl.text(cx, CapMid{cy - 17}, Align::Centre, TextStyleId::Caption, p.text2, enabled ? "XFADER" : "XFADER OFF");
+    const float y = cy + 13;
+    dl.text(r.x + 18, CapMid{y}, Align::Centre, TextStyleId::Label, p.accent, "A");
+    dl.text(r.right() - 18, CapMid{y}, Align::Centre, TextStyleId::Label, p.warn, "B");
+    const float left = r.x + 34, travel = r.w - 68;
+    dl.fill({left, y - 2, travel, 4}, p.borderStrong, 2);
+    dl.fill({cx - 1, y - 8, 2, 16}, p.text3);
+    if (enabled)
+        dl.fill({left + travel * std::clamp(xf->pos, 0.0f, 1.0f) - 6, y - 14, 12, 28}, p.text1, 3);
+}
 
 void meter(DrawList& dl, const UiContext& ctx, const EngineFeeds::Level& level, RectF r)
 {
@@ -242,7 +278,7 @@ public:
     RectF bounds() const noexcept override
     {
         constexpr auto area = layout::bodyRects(BodyTemplate::Full).content;
-        return {area.x, kDeckTop, area.w, grid::actionBottom - kDeckTop};
+        return {area.x, kDeckTop, area.w, kActionBottom - kDeckTop};
     }
     bool dirty(double now) const override { return now < painted_ || now - painted_ >= 40; }
 
@@ -256,7 +292,6 @@ public:
         const auto quiet = mutedDeckPalette(ctx.palette);
         const UiContext mutedControls {quiet, ctx.measure, ctx.nowMs, ctx.focus};
         const bool external = trackFlag(*host_, "routing.assign", 1);
-        const auto phones = cue();
         const auto* mixer = host_->viewAs<MixerView>("mixer");
         const int line = mixer ? mixer->line.route : 0;
         const auto* xf = host_->viewAs<XfaderView>(kXfaderView);
@@ -295,7 +330,7 @@ public:
                     DeckIndicator {d.playing, d.waiting, d.cueing}.draw(dl, p, left + 46, r.y + 18);
             }
             const auto bit = 1u << (t - 1);
-            const bool pfl = (phones.pads & bit) != 0;
+            const bool pfl = mixer && (mixer->cue.pads & bit) != 0;
             const bool assigned = mixer && (mixer->filterDecks & bit);
             const bool side = ! muted && ! external && xf && xf->enabled;
             if (side)
@@ -341,7 +376,18 @@ public:
             key(Phones, "HP CUE", pfl, p.warn);
             key(Filter, "FILTER", assigned && mixer->filterActive, p.accent);
             key(Fx, "FX", false, p.accent);
-            if (d.plugin || d.sample)
+            if (d.plugin)
+            {
+                FixedText<16> status; // lint-ok: text size
+                if (d.syncDeck > 0)
+                    status.format("DECK %d", d.syncDeck);
+                else if (d.sync)
+                    status.set("ARMED");
+                Button::draw(dl, controls, button(slot - 1, Sync),
+                             {.label = "SYNC", .style = d.sync ? ButtonStyle::Primary : ButtonStyle::Plain,
+                              .line2 = status.view()});
+            }
+            else if (d.sample)
                 Button::draw(dl, controls, button(slot - 1, Sync), {"SEQ", ButtonStyle::Plain});
             else if (d.line)
                 Button::draw(dl, controls, button(slot - 1, Sync), {"LIVE", ButtonStyle::Primary});
@@ -363,18 +409,33 @@ public:
             if (selected)
                 dl.stroke(grid::inset(r), muted ? ctx.palette.text1 : ink, 2 * px, 4);
         }
-        for (int i = 0; i < static_cast<int>(std::size(kActions)); ++i)
-        {
-            const bool input = i == kInputKey;
-            const bool fifth = input && line == base::LineInput::kThru;
-            const auto text = fifth ? "5 THRU" : i == kWavesKey && openPair() ? "2 WAVES" : kActions[i];
-            const bool lit = input && line != 0;
-            const auto key = action(i);
-            Button::draw(dl, ctx, key, {text, lit ? ButtonStyle::Primary : ButtonStyle::Plain});
-            if (fifth || i == 4)
-                meter(dl, ctx, fifth ? host_->feeds().track(line) : host_->feeds().master(),
-                      {key.x + 7, key.bottom() - 22, key.w - 14, 19});
-        }
+        using Icon = glyph::Kind;
+        const auto icon = [&](Action action, Icon symbol) {
+            ContextBar::drawMenuKey(dl, ctx.palette, kActionRects[action], symbol);
+        };
+        const auto levels = [&](Action action, const EngineFeeds::Level& level) {
+            const auto key = kActionRects[action];
+            meter(dl, ctx, level, {key.x + 7, key.bottom() - 22, key.w - 14, 19});
+        };
+        // Both short labels fit at the deck number size in every theme.
+        const auto shortcut = [&](Action action, std::string_view label, bool active = false) {
+            const auto r = kActionRects[action];
+            const auto& p = ctx.palette;
+            const auto fill = active ? (p.driftos ? p.surface3 : p.accent) : p.surface2;
+            draw::controlFace(dl, p, r, fill, tokens::radiusS);
+            dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2}, Align::Centre, TextStyleId::Value,
+                    active && ! p.driftos ? p.onAccent : p.text1, label);
+        };
+        icon(Source, Icon::Plug);
+        shortcut(MidiSeq, "SEQ");
+        shortcut(Input, "EXT", line != 0);
+        if (line == base::LineInput::kThru)
+            levels(Input, host_->feeds().track(line));
+        crossfaderKey(dl, ctx.palette, kActionRects[Fader], xf);
+        Button::draw(dl, ctx, kActionRects[Master], {"MASTER", ButtonStyle::Plain});
+        levels(Master, host_->feeds().master());
+        icon(Xy, Icon::XyPad);
+        icon(Waves, openPair() ? Icon::WavesTwo : Icon::WavesFour);
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -401,9 +462,9 @@ public:
             return true;
         }
         fader_ = 0;
-        for (int i = 0; i < static_cast<int>(std::size(kActions)); ++i)
-            if (contains(action(i), x, y))
-                return activate(i);
+        for (std::size_t i = 0; i < kActionRects.size(); ++i)
+            if (contains(kActionRects[i], x, y))
+                return activate(static_cast<Action>(i));
         for (int t = 1; t <= base::kDecks; ++t)
         {
             const int slot = host_->state().deckOrder.slotOf(t);
@@ -420,13 +481,15 @@ public:
             const bool header = y < r.y + kHeader && ! hit(Load);
             if (instrument && (waveform || header))
                 return host_->open("track.menu");
-            if (instrument && hit(Sync))
+            if (source && source->plugin && hit(Sync))
+                return host_->state().selectedTrack == t && host_->command({kPluginSyncKey, source->sync ? 0 : 1});
+            if (source && source->sample && hit(Sync))
                 return host_->open("track.sequence");
             if (line && hit(Sync))
                 return host_->open("mixer.line");
             if (hit(Phones))
             {
-                const auto hp = cue();
+                const auto hp = mixer ? mixer->cue : base::CueSelection{};
                 host_->command({"mixer.setCue", hp.pads ^ (1 << (t - 1)), static_cast<int>(hp.input)});
             }
             else if (hit(Filter) && mixer)
@@ -481,36 +544,22 @@ public:
     }
 
 private:
-    RectF action(int i) const
-    {
-        const int left = i % 2 ? grid::width - grid::actionWidth : 0;
-        const bool compact = i == 0 || (host_->midiMap && host_->midiMap->active());
-        return grid::rect(i / 2, left, left + grid::actionWidth, kActionTop,
-                          compact ? layout::contentBottom : grid::actionBottom);
-    }
-
-    base::CueSelection cue() const
-    {
-        const auto* view = host_->viewAs<MixerView>("mixer");
-        return view ? view->cue : base::CueSelection{};
-    }
     bool openPair() const
     {
         const auto& ui = host_->state();
         return ui.twoWaves != ui.shift; // SHIFT opens the other layout directly.
     }
-    bool activate(int i)
+    bool activate(Action i)
     {
         switch (i)
         {
-        case 0: return host_->open("track.type");
-        case 1: return host_->open("track.sequence");
-        case 2: return openBusChain(*host_, base::FxScope::Send);
-        case kInputKey: return host_->open("mixer.line");
-        case 4: return openBusChain(*host_, base::FxScope::Master);
-        case 5: return host_->open("xyfx");
-        case kWavesKey: return host_->open(openPair() ? "waves.two" : "waves.four");
-        case 7: return host_->open("mixer.sync");
+        case Source: return host_->open("track.type");
+        case MidiSeq: return host_->open("track.sequence");
+        case Input: return host_->open("mixer.line");
+        case Fader: return host_->open("xfader");
+        case Master: return openBusChain(*host_, base::FxScope::Master);
+        case Xy: return host_->open("xyfx");
+        case Waves: return host_->open(openPair() ? "waves.two" : "waves.four");
         default: return false;
         }
     }

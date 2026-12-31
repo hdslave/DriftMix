@@ -35,7 +35,7 @@ PROGRAM = f"app/{NAME}"
 LICENSES = "app/LICENSES.txt"
 LIST = "package.txt"
 BOOT_IMAGE = "autoexec.bin"
-LAUNCHER = subprocess.run(["sh", str(ROOT / "boot/build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
+LAUNCHER = subprocess.run(["sh", str(packager.boot_folder() / "build.sh"), "id"], capture_output=True, text=True, check=True).stdout.strip()
 
 
 def app_elf(version=VERSION, app_id=APP_ID, machine=40, flags=0x05000200, elf_type=2, capability=b"FRM1"):
@@ -152,6 +152,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(both[False][PROGRAM], app_elf())
         self.assertIn(b"prefix=DRIFTMIX_", both[False]["app/app.ini"].splitlines())
         self.assertIn(b"exe=driftmix", both[False]["app/app.ini"].splitlines())
+        self.assertIn(b"animation=vhs", both[False]["app/app.ini"].splitlines())
         docs = self.zip_files(DOCS_NAME)
         self.assertCountEqual(docs, ["INSTALL.txt", "LICENSES.txt", f"{DISPLAY} User Manual.pdf"])
         for name in EDITIONS.values():
@@ -238,6 +239,14 @@ class PackageTest(unittest.TestCase):
                         self.assertEqual(after.get(BOOT_IMAGE), before.get(BOOT_IMAGE))
                     self.assertEqual([path for path in after if path.startswith(("updates/", "app/")) or path == LIST], [])
                     self.assert_kept(before, after, {BOOT_IMAGE, *installed, f"apps/{NAME}/{LIST}"})
+
+                    # The launcher keeps VHS on screen until DriftMix presents its first frame.
+                    choice = self.root / "choice"
+                    subprocess.run([str(launcher), "choose", "--stick", str(stick), "--choice", str(choice), NAME],
+                                   env=dict(self.env, BM_SESSION=str(self.root)), check=True, capture_output=True)
+                    selected = choice.read_text().splitlines()
+                    self.assertIn("BM_ANIMATION='vhs'", selected)
+                    self.assertIn("BM_FRAME_RECEIPT='1'", selected)
 
     def test_repository_bundle_matches_documented_releases(self):
         pins = packager.read_pins(ROOT / "tools/bundled-plugins.tsv")

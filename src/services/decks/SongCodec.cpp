@@ -86,10 +86,12 @@ private:
     drflac* stream_ = nullptr;
 };
 
-bool openMp3(drmp3& stream, StreamCursor& cursor) noexcept
+bool openMp3(drmp3& stream, StreamCursor& cursor, Mp3Listener::Range range = Mp3Listener::Range::Song) noexcept
 {
+    // dr_mp3 checks for trailing tags via seek + tell. An excerpt only needs
+    // forward decoding and has already been probed by the browser.
     return drmp3_init(&stream, StreamCursor::read, StreamCursor::seek<drmp3_seek_origin, DRMP3_SEEK_CUR, DRMP3_SEEK_END>,
-                      StreamCursor::tell<drmp3_int64>, nullptr, &cursor,
+                      range == Mp3Listener::Range::Song ? StreamCursor::tell<drmp3_int64> : nullptr, nullptr, &cursor,
                       StreamCursor::allocations<drmp3_allocation_callbacks, StreamCursor::kMp3Block>()) != 0;
 }
 
@@ -255,7 +257,8 @@ struct Mp3Listener::State
     // Of the window's 16 taps the middle eight: the others are below a hundredth of the largest.
     static constexpr int kFirstTap = 4, kTaps = 8, kPast = kFirstTap + kTaps - 1;
 
-    State(lib::ByteSource& source, std::int64_t start) : cursor {source, start}, ready(openMp3(stream, cursor))
+    State(lib::ByteSource& source, std::int64_t start, Range range)
+        : cursor {source, start}, ready(openMp3(stream, cursor, range))
     {
         if (! ready)
             return;
@@ -568,11 +571,11 @@ Mp3Listener::Mp3Listener(std::unique_ptr<State> state) noexcept : state_(std::mo
 Mp3Listener::~Mp3Listener() = default;
 bool Mp3Listener::broken() const noexcept { return state_->cursor.broken; }
 
-std::unique_ptr<Mp3Listener> Mp3Listener::open(lib::ByteSource& source, const lib::AudioFileInfo& info)
+std::unique_ptr<Mp3Listener> Mp3Listener::open(lib::ByteSource& source, const lib::AudioFileInfo& info, Range range)
 {
     if (info.container != lib::AudioContainer::Mp3 || info.sampleRate < 44100.0)
         return nullptr;
-    auto state = std::make_unique<State>(source, info.dataOffset);
+    auto state = std::make_unique<State>(source, info.dataOffset, range);
     if (! state->ready || state->cursor.broken || ! state->layer3() ||
         static_cast<int>(state->stream.channels) != info.channels || state->stream.sampleRate != info.sampleRate)
         return nullptr;

@@ -8,7 +8,7 @@ namespace base
 {
 inline constexpr int kScenes = 16;            // BM: 16 scenes per project
 inline constexpr int kTracks = 16;            // Serialized scene and DriftNet channel layout.
-inline constexpr int kDecks = 4;              // Only these addresses have song players or pad control.
+inline constexpr int kDecks = 4;              // Only these addresses have song players, and pads of their own.
 inline constexpr int kLineTrack = kDecks; // zero-based fifth strip, stereo input only
 inline constexpr int kLineDevices = 3;
 inline constexpr unsigned kDeckMask = (1u << kDecks) - 1u;
@@ -29,6 +29,10 @@ inline constexpr int kEffectTelemetry = 8; // four dynamic gain changes and four
 inline constexpr int kLegacyInsertsPerTrack = 3; // fixed front-panel MIDI CC aliases
 inline constexpr int kInsertsPerTrack = 6;       // stable device addresses inside a track rack
 inline constexpr int kPads = 16;
+// SCALE on a song: each pad is a key, a semitone apart. The song's own key is always pad 5, so there is room on both
+// sides of it to tune by hand. The pads after it go up, and with SHIFT down.
+inline constexpr int kOwnKeyPad = 4;
+constexpr int padKey(int pad, bool shift) noexcept { return shift ? kOwnKeyPad - pad : pad - kOwnKeyPad; }
 inline constexpr int kMidiChannels = 16;
 inline constexpr int kMidiNotesPerStep = 8;   // NOTE + NOTE2..8
 inline constexpr int kArrangerRows = 999;     // A: arranger rows

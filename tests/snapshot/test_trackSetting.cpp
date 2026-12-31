@@ -14,8 +14,7 @@ TEST_CASE("snapshot.trackSetting: TRACK SETTING matches the reference frame", "[
 TEST_CASE("snapshot.trackSetting: the first menu key returns home or picks deck one on performance pages",
           "[snapshot][theme]")
 {
-    const auto tapFirst = [](snapshot::ShellFixture& fx) {
-        const auto b = gui::layout::menuButton(0);
+    const auto tapFirst = [](snapshot::ShellFixture& fx, gui::RectF b) {
         hal::ControlEvent e;
         e.kind = hal::ControlEvent::Kind::Touch;
         e.control = hal::Control::Screen;
@@ -35,7 +34,7 @@ TEST_CASE("snapshot.trackSetting: the first menu key returns home or picks deck 
         fx.shell->selectTrack(base::kDecks);
         REQUIRE(fx.shell->open(page));
         fx.settle();
-        tapFirst(fx);
+        tapFirst(fx, gui::layout::menuButton(0));
         CHECK(fx.shell->current().id == "home");
         CHECK(fx.shell->state().selectedTrack == base::kDecks);
     }
@@ -46,7 +45,8 @@ TEST_CASE("snapshot.trackSetting: the first menu key returns home or picks deck 
         fx.shell->selectTrack(base::kDecks);
         REQUIRE(fx.shell->open(page));
         fx.settle();
-        tapFirst(fx);
+        constexpr float px = gui::touch::kToCanvas;
+        tapFirst(fx, {303 * px, 31 * px, 85 * px, 52 * px});
         CHECK(fx.shell->current().id == "track.browse"); // deck 1 is empty
         CHECK(fx.shell->state().selectedTrack == 1);
     }

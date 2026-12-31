@@ -18,7 +18,7 @@ namespace gui
 {
 struct BarCounterModel
 {
-    int bars = base::kBarsPerPattern; // cells: the most bars a pattern may play (BAR MODE)
+    int bars = base::kStockBarsPerPattern; // cells: the most bars a pattern may play (BAR MODE)
     int steps = base::kStepsPerBar;   // the steps the pattern plays
     int shown = 0;                    // the bar in view (0-based)
     int play = -1;                    // the bar being heard (0-based), -1 = stopped

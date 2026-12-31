@@ -3800,6 +3800,7 @@ TEST_CASE("Freeze respects BAR MODE while keeping the original length and hidden
     const gui::UiCommand toggle{"plugin.freeze", 0, kSynth, 0};
     domain::scenes::Clipboard clipboard;
     REQUIRE(clipboard.copyPattern(rig.bus.project(), 0, 0));
+    settings.set("seq.barMode", 0, 1);
     CHECK_FALSE(router.command(toggle)); // the eight-bar mode includes the probabilistic step
     settings.set("seq.barMode", 0, 0);
     REQUIRE(router.command(toggle));

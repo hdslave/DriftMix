@@ -130,7 +130,7 @@ Two songs, one crossfade. Use headphones and keep the master low until you know 
 4. Tap **SYNC** on both decks. Their BPM readouts now agree and the beats line up.
 5. Start deck 3 on beat one of a bar. You hear it in the headphones only. Compare the four lights above both waveforms.
 6. Raise deck 3's fader. Tap **HP CUE** again to take it out of the headphones.
-7. Move **XFADER** from **A** towards **B**. Decks 1 and 2 are on side A, decks 3 and 4 on side B.
+7. Tap **XFADER** at the bottom of HOME and move the fader from **A** towards **B**. Decks 1 and 2 are on side A, decks 3 and 4 on side B.
 8. Turn deck 1 down and press **STOP** while it is selected. It returns to its cue point.
 
 > If the beats line up but the bars do not, set beat one by hand. See [[grid]].
@@ -168,7 +168,7 @@ While the deck plays, **CUE** stops it and returns to the cue point.
 
 Tap **HOT CUES** in the player. The loop keys change into sixteen slots. Tap an empty slot to store the position and a filled one to jump there. Hold **SHIFT** and tap a slot to clear it. **LOOPS** brings the loop keys back.
 
-In **SLICE** pad mode, pads 1 to 4 store and recall hot cues 1 to 4 of the selected deck.
+In **SLICE** pad mode, the sixteen pads store and recall the sixteen hot cues of the selected deck.
 
 > Cues land on the nearest beat while **QUANTIZE** is on. Turn it off to place one freely.
 
@@ -220,7 +220,7 @@ Knob 5 on HOME changes the selected deck's tempo. The player has **TEMPO** on kn
 | To do this | Do this |
 | **Change tempo, keep the pitch** | Turn **TEMPO** |
 | **Change the pitch, keep the tempo** | Turn **KEY**, one semitone a step |
-| **Change key from the pads** | In **SCALE** mode, pads 1 to 4 set 0, +1, +2 and +3. With **SHIFT**, 0, −1, −2 and −3 |
+| **Change key from the pads** | In **SCALE** mode, pads 1 to 16 set −4 to +11. With **SHIFT**, +4 to −11 |
 | **Send a deck's tempo to the set** | With **INTERNAL** clock, hold **SHIFT** and tap **BPM** in the header |
 
 While **SYNC** is on, the tempo comes from the source and the word **SYNC** stands under the knob.
@@ -229,7 +229,7 @@ While **SYNC** is on, the tempo comes from the source and the word **SYNC** stan
 
 ## Stacked waves {waves}
 
-The wave key on HOME shows decks under one centre line. Beats that line up on the screen line up in the room.
+Tap the stacked waveforms beside the XY crosshair on HOME to see the decks under one centre line. The icon shows how many waves will open. Beats that line up on the screen line up in the room.
 
 ![Four waves. The long ticks mark beat one of each bar.](images/waves-four.png)
 
@@ -243,14 +243,14 @@ The wave key on HOME shows decks under one centre line. Beats that line up on th
 
 ## The pads {pads}
 
-Pads 1 to 4 belong to decks 1 to 4. Pads 5 to 16 stay dark. Choose what they do with the keys beside them.
+Pads 1 to 4 belong to decks 1 to 4. In **SLICE** and **SCALE** all sixteen pads play the selected deck. In the other modes pads 5 to 16 stay dark. Choose the mode with the keys beside them.
 
-| Mode | Pads 1 to 4 | With SHIFT |
+| Mode | Pads | With SHIFT |
 | **PLAY** | Play or pause the deck | Pause the deck |
 | **TRACK** | Select the deck, and nothing else | The same |
 | **MUTE** | Mute or unmute the deck | Mute the other three. Again to unmute all |
-| **SLICE** | Store or recall hot cues 1 to 4 | Clear the cue |
-| **SCALE** | Key 0, +1, +2 or +3 | Key 0, −1, −2 or −3 |
+| **SLICE** | Store or recall hot cues 1 to 16 | Clear the cue |
+| **SCALE** | Key −4 to +11, one semitone a pad. Pad 5 is the song's own key | Key +4 to −11, pad 5 is the same |
 
 Hold **MUTE** and tap pads for a quick mute. The earlier mode returns when you let go. Hold **TRACK** and tap a pad to select a deck from any mode.
 
@@ -294,7 +294,7 @@ Listen to a deck before the room does. **HP CUE** on a strip sends that deck to 
 
 ## Crossfader {xfader}
 
-The crossfader blends side **A** with side **B**. New sets put decks 1 and 2 on A, decks 3 and 4 on B. Tap a deck to move it to the other side.
+On HOME, tap **XFADER** between **EXT** and **MASTER** to blend side **A** with side **B**. New sets put decks 1 and 2 on A, decks 3 and 4 on B. Tap a deck to move it to the other side.
 
 ![The crossfader page with AUTO, both high-pass filters and the three curves.](images/xfader.png)
 
@@ -313,7 +313,7 @@ There are three places for effects. Every effect has six knobs, and the built-in
 
 | Place | How to open it | Slots |
 | **A deck's inserts** | Tap **FX** on its strip | Three for a deck |
-| **Sends A and B** | Tap **FX** at the bottom of HOME, then **SEND A** or **SEND B** | Four each |
+| **Sends A and B** | Tap **FX** on a deck or **MASTER**, then **SEND A** or **SEND B** | Four each |
 | **Master** | Tap **MASTER** | Four |
 
 Turn a deck's **Send A** and **Send B** up with **SHIFT** and knobs 2 and 3. Send A can be taken before or after the fader. Send B always follows the fader. Both follow the crossfader.
@@ -326,9 +326,9 @@ Drag the graph sideways for one control and up or down for the other. Arrows abo
 
 ## Master XY and deck XY {xy}
 
-An XY pad plays an effect with one finger. Each player has a small one for its own deck. **MASTER XY** on HOME opens the large one for the mix.
+An XY pad plays an effect with one finger. Each player has a small one for its own deck. **MASTER XY** controls the mix.
 
-1. Tap **MASTER XY** and pick an effect.
+1. On HOME, tap the square crosshair beside **MASTER** and pick an effect.
 2. Under **TRACKS**, choose what it works on: the full mix, one side of the crossfader or any of the four decks.
 3. Slide a finger over the pad. The effect ends when you let go.
 4. Tap **HOLD** to keep it on, or **MARBLE** to throw the point and let it roll.
@@ -376,7 +376,7 @@ Send returns and master effects are not in the four separate pairs.
 
 ## Line input {line}
 
-A turntable preamp, a phone or another player can use IN 1-2. Open **IN 1-2** on HOME and start with the levels down.
+A turntable preamp, a phone or another player can use IN 1-2. Start with the levels down. Tap **EXT** on HOME to open **IN 1-2**.
 
 ![IN 1-2 can replace one deck or become a fifth strip.](images/line.png)
 
@@ -481,7 +481,7 @@ An MP3 may be read through once when you load it, to find its positions. It play
 
 ## Tempo source {sync}
 
-One tempo leads and every deck with **SYNC** on follows it. Choose the source in **SYNC I/O**.
+One tempo leads and every deck with **SYNC** on follows it. Tap the circular arrows beside the settings gear to choose the source in **SYNC I/O**.
 
 ![SYNC I/O with the internal clock as the source.](images/sync.png)
 
@@ -564,19 +564,23 @@ DriftMix can follow MIDI clock and send its own. Each part has its own switch in
 
 ## The MIDI sequencer {seq}
 
-**MIDI SEQ** on HOME opens sixteen steps for the selected deck. They can key an effect or play external equipment. They never restart the song.
+**SEQ** on HOME opens **MIDI SEQ** with sixteen steps for the selected deck. They can key an effect or play external equipment. They never restart the song.
 
-1. Select a deck and tap **MIDI SEQ**.
+1. Select a deck and tap **SEQ**.
 2. Set steps with the sixteen step keys.
 3. For external equipment, switch on **NOTE / CC** in SYNC I/O and **STEP OUT** in the sequencer. Set note, velocity and length.
 
 The sequencer starts with the first synced deck, at that song's bar and beat. It stops when the last deck stops. **SHIFT + PLAY** and **SHIFT + STOP** work it by hand.
 
+### Count four or eight bars
+
+DriftMix starts in **4 BARS**. The four blue markers under **BPM / CLOCK** and the blue BAR keys count bars 1–4, then repeat.
+
+Choose **8 BARS** in **DJ SETTINGS > DECKS > MIDI SEQUENCER > BAR MODE**. DriftMix remembers your choice. Switching back to four keeps the steps in bars 5–8.
+
 ### Pump one deck from another
 
 Put steps on deck 1. Load **Ducker** in deck 2's chain and choose deck 1 as its source. Leave **STEP OUT** off.
-
-The strip under **BPM / CLOCK** counts bars. **BAR MODE** in **DJ SETTINGS > DECKS** switches it between 4 and 8 bars.
 
 ## DriftNet {driftnet}
 
@@ -650,11 +654,15 @@ They are in **DJ SETTINGS > PADS & STRIP**. Lift your finger after you change de
 A channel does not have to be a deck. It can play a sample or a plug-in instrument in its place.
 
 1. Hold **TRACK** and tap a pad to select the channel. Pause its deck.
-2. Tap **SOURCE** on HOME and choose **SAMPLE** or **PLUGIN**.
+2. Tap the plug icon at the bottom left of HOME and choose **SAMPLE** or **PLUGIN**.
 3. Tap **LOAD** for a sample or **PICK** for a plug-in.
-4. Tap **EDIT SAMPLE** or **EDIT PLUGIN** in the wave area for its sound, and **SEQ** for its steps.
+4. Tap **EDIT SAMPLE** or **EDIT PLUGIN** for its sound. Tap **SEQ** on the bottom panel for its steps.
 
-**DECK** brings the player back with the song it had. Changing the source clears the channel's recorded knob movements. Undo brings them back.
+With **INTERNAL** selected, play a song with its **SYNC** off. Tap **SYNC** beside **FX** on each plug-in strip you want to join. **SYNC ARMED** waits for a beat grid. **SYNC DECK 2** means the pattern follows deck 2 at its playing speed. Use **MIDI SEQ** or the plug-in's own pattern mode.
+
+A synced song runs the whole sequencer as usual. Opening a set clears the plug-in switches.
+
+**DECK** recalls the song. A source change clears the channel's knob movements. Undo restores them.
 
 Plug-ins are shared by every program on the stick, in the folder `Plugins`. DriftMix has none of its own.
 

@@ -24,6 +24,7 @@ constexpr std::string_view kFirstLine = "driftos-song 2"; // another analysis is
 constexpr std::string_view kAnyVersion = "driftos-song ";
 constexpr std::string_view kWave = "DWV1";
 constexpr std::size_t kMostText = 64 * 1024;
+constexpr std::string_view kKeyVersion = "key-version 5";
 
 std::string slurp(const fs::path& file, std::size_t most)
 {
@@ -97,6 +98,7 @@ std::optional<SongData> SongStore::read(std::string_view song) const
     if (! first.starts_with(kAnyVersion))
         return std::nullopt;
     SongData d;
+    bool currentKey = false;
     while (! rest.empty())
     {
         const auto all = line();
@@ -122,6 +124,8 @@ std::optional<SongData> SongStore::read(std::string_view song) const
                  two[1] >= 0 && two[1] <= 24)
             d.music = {static_cast<std::uint16_t>(two[0]), static_cast<std::uint8_t>(two[1]),
                        two[0] != 0, two[1] != 0, true};
+        else if (all == kKeyVersion)
+            currentKey = true;
         else if (key == "column" && numbers(value, one))
             d.framesPerColumn = one[0];
         else if (key == "beat-one" && numbers(value, one))
@@ -130,6 +134,13 @@ std::optional<SongData> SongStore::read(std::string_view song) const
             d.cue = one[0];
         else if (key == "hotcue" && numbers(value, two) && two[0] >= 0 && two[0] < base::kPads)
             d.hotCues[static_cast<std::size_t>(two[0])] = two[1];
+    }
+    // A new key detector can retry old guesses (and old blanks) independently
+    // of the waveform, grid, tempo and cues. A cue save must not promote one.
+    if (! currentKey)
+    {
+        d.music.key = 0;
+        d.music.estimatedKey = d.music.checked = false;
     }
     const auto inSong = [&d](std::int64_t frame) { return frame >= 0 && frame <= d.frames; };
     if (d.frames <= 0 || ! std::isfinite(d.sampleRate) || d.sampleRate <= 0 || d.sampleRate > SongReader::kMaxRate)
@@ -256,6 +267,8 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
     std::string text = std::string(kFirstLine) + "\nname " + oneLine(data.name) + "\npath " + oneLine(data.path) +
                        "\n" + numbers;
     if (data.music.checked)
+        text.append(kKeyVersion).push_back('\n');
+    if (data.music.checked || data.music.tempo)
         text += "music " + std::to_string(data.music.tempo) + " " + std::to_string(data.music.key) + "\n";
     if (data.beatOne >= 0)
         text += "beat-one " + std::to_string(data.beatOne) + "\n";

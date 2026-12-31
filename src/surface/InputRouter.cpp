@@ -223,7 +223,7 @@ void InputRouter::followScreen()
 
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
 {
-    if (hal::isPad(e.control) && hal::indexOf(e.control) > base::kDecks)
+    if (hal::isPad(e.control) && ! padReaches(e))
         return;
     nowMs_ = nowMs;
     steps_.syncBars();
@@ -236,6 +236,27 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
         route(e, nowMs);
     followScreen();  // the event opened or closed a screen
     updateSilence(); // PATTERN went down / up, a popup opened that takes the pads
+}
+
+// A pad above 4 has no channel: a press counts in SLICE and SCALE, and never for a screen that takes the pads as channels.
+// What follows a press goes the same way as it did, whatever the mode is by then.
+bool InputRouter::padReaches(const hal::ControlEvent& e) noexcept
+{
+    const int pad = hal::indexOf(e.control) - 1;
+    if (base::deckIndex(pad))
+        return true;
+    const auto bit = static_cast<std::uint16_t>(1u << pad);
+    auto& down = upperPads_[e.source];
+    if (e.kind == Kind::Press)
+    {
+        const bool plays = pads_.live(pad) && ! (shell_.captures() & kCapturePads);
+        down = static_cast<std::uint16_t>(plays ? down | bit : down & ~bit);
+        return plays;
+    }
+    const bool reaches = (down & bit) != 0;
+    if (e.kind == Kind::Release)
+        down = static_cast<std::uint16_t>(down & ~bit);
+    return reaches;
 }
 
 void InputRouter::latchShift(hal::ControlEvent e, double nowMs)
@@ -336,11 +357,13 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
                 shell_.forward(e, nowMs);
             return;
         }
+        const bool channel = base::deckIndex(hal::indexOf(c) - 1); // no screen has a use for the other pads
         if ((cap & kCapturePads) && ! press)
         {
             if (release) // End a note started before this editor opened.
                 perf_.padRelease(hal::indexOf(c) - 1);
-            shell_.forward(e, nowMs);
+            if (channel)
+                shell_.forward(e, nowMs);
             return;
         }
         if (press || release)
@@ -351,6 +374,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         else if (e.kind == Kind::Pressure)
             perf_.padPressure(hal::indexOf(c) - 1, e.value);
         const bool trackPads = pads_.mode() == domain::PadMode::Play || pads_.mode() == domain::PadMode::Track;
+        if (! channel)
+            return;
         if ((cap & kSharePads) != 0 || ((cap & kShareTrackPads) != 0 && trackPads))
             shell_.forward(e, nowMs);
         return;

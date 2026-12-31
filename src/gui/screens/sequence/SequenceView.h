@@ -22,7 +22,7 @@ struct SequenceControls
 {
     std::uint64_t projectGeneration = 0;
     int length = kStepsPerBar;          // pattern length in steps (4–128)
-    int maxBars = base::kBarsPerPattern; // BAR MODE: 4 in 4 BARS (SHIFT shows no BAR5–BAR8, LENGTH stops at 64)
+    int maxBars = base::kStockBarsPerPattern; // BAR MODE: 4 in 4 BARS (SHIFT shows no BAR5–BAR8, LENGTH stops at 64)
     // POLYMETER: the selected track's loop (first step 0-based, steps), RATE (0 1/32 … 5 1/4, 2 = 1/16) and the
     // pattern's RESET (0 FREE, 1 PATTERN, 2–6 = 1, 2, 4, 8, 16 BARS). playStep follows the track's own loop.
     int loopStart = 0, loopLength = kStepsPerBar, rate = 2, reset = 0;

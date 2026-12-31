@@ -369,6 +369,7 @@ struct FrameState
                     ctx.samples->preview().stop();
                 ctx.engine->engine().setCueSelection({});
                 ctx.engine->engine().setLineInput({});
+                ctx.engine->engine().setPluginSync(0);
             }
             openedGeneration = ctx.bus->generation();
             requestedScene = requestedPattern = -1; // a switch still on its way was the last project's

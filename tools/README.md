@@ -14,7 +14,7 @@ run everything from the repository root.
 | `driftmix-app.py` | DriftMix's release files: the program ZIP for a stick's `updates` folder, the ZIP with the manual, and the checksums ([Run on the SP-16](../README.md#run-on-the-sp-16)) |
 | `driftmix-pictures.py` | the README's theme slideshow and the manual's pictures, from the frames of `tests_snapshot '[driftmix-pictures]'` |
 | [`driftos-setup/`](driftos-setup/README.md) | source of the desktop installer that shipped up to 0.0.7; no longer built or released |
-| `stick-package.py`, `bundled-plugins.tsv`, `shipped-plugins.tsv`, `retired-plugins.tsv` | package the unit executable, the [launcher](../boot/README.md) and the pinned CLAP releases and write checksums through `scripts/stick-package.sh` |
+| `stick-package.py`, `bundled-plugins.tsv`, `shipped-plugins.tsv`, `retired-plugins.tsv` | package the unit executable, the [launcher](https://github.com/hdslave/sp16-bootloader) and the pinned CLAP releases and write checksums through `scripts/stick-package.sh` |
 
 ## The DriftOS stick package
 
@@ -61,8 +61,9 @@ and the earlier versions it may replace, as `old` lines. These come from two lis
   the released versions. A package may still hold a file under its old name, but never beside its replacement. The scanner
   ranks the old names last (`kRetiredFiles` in `src/plugin/scan/Scanner.cpp`).
 
-The packager puts `boot/autoexec.bin` at the root of the ZIP. It refuses one that is missing, that differs from the
+The packager puts `boot/autoexec.bin` at the root of the ZIP. `boot/` is a submodule, which
+`git submodule update --init` fetches. The packager refuses one that is missing, that differs from the
 checksum in `boot/autoexec.txt`, or that was made from another state of `boot/`
-([how to make it](../boot/README.md#build-autoexecbin)). `LAUNCHER_FROM` names another folder with both files.
+([how to make it](https://github.com/hdslave/sp16-bootloader#build-autoexecbin)). `LAUNCHER_FROM` names another folder with both files.
 `--without-launcher` makes `driftos-<version>-without-launcher.zip` for tests: CI does that for a branch, never for a
 tag. It only updates a stick that has the launcher already, and `--check-zip` refuses it as a release.

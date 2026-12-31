@@ -340,7 +340,7 @@ TEST_CASE("lamp frame: pads by track, mode keys one-hot, REC / PLAY, the step en
     f = r.frame();
     CHECK(f[Control::Step3].mode == LampMode::On);
     CHECK(f[Control::Step4].mode == LampMode::Off);
-    CHECK(f[Control::BarPosition1].mode == LampMode::On); // the shown bar, inside the length
+    CHECK(f[Control::Bar1].mode == LampMode::On); // 4 BARS: the shown bar, inside the length
     CHECK(f[Control::Bar2].mode == LampMode::Off);
 }
 
@@ -408,6 +408,7 @@ TEST_CASE("lamp frame: PATTERN mode shows the current, pending and recorded patt
 TEST_CASE("lamp frame: eight bar lamps show the edit page, playing bar and LENGTH")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     REQUIRE(r.perf.setPatternLength(0, 0, 96));
     const auto frame = [&](int step, double phase) {
         r.router.setPlayStep(step);
@@ -441,6 +442,7 @@ TEST_CASE("lamp frame: eight bar lamps show the edit page, playing bar and LENGT
 TEST_CASE("lamp frame: BAR MODE 4 BARS lights the stock bar lamps", "[bar-mode]")
 {
     Rig r;
+    r.perf.setBarMode(model::BarMode::Eight);
     REQUIRE(r.perf.setPatternLength(0, 0, 128)); // made in 8 BARS: four bars are played
     r.perf.setBarMode(model::BarMode::Four);
     const auto frame = [&](int step, double phase) {
@@ -496,7 +498,7 @@ TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layo
     r.router.lamps(f, feed, 100.0);
     CHECK(f[Control::Pad3].mode == LampMode::Flash);
     CHECK(resolve(f[Control::Pad3], 100.0).rgb == lampcolour::white);
-    CHECK(f[Control::Pad9].mode == LampMode::Off); // the next root lies outside the active pads
+    CHECK(f[Control::Pad9].mode == LampMode::On); // the next root, among the pads that only SCALE lights
     CHECK(f[Control::Pad1].mode == LampMode::Dim);
 
     feed.scaleTrack = 1;

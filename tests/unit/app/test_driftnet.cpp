@@ -1711,6 +1711,44 @@ TEST_CASE("A DriftNet repair packet rebuilds any one lost packet of its tick", "
     }
 }
 
+TEST_CASE("DriftMix reuses only silent native payloads and preserves the full repair mask", "[driftnet]")
+{
+    engine::TrackTap::Block a {}, b {};
+    for (int c = 0; c < kTotal; ++c)
+    {
+        a.samples[c].fill(static_cast<float>(c + 1) / 64.0f);
+        b.samples[c].fill(-a.samples[c][0]);
+    }
+    // Poisoned reserved rows must stay silent, even across a two-block tick.
+    const Slices slices {{{&a, 48, 16}, {&b, 0, 32}}};
+    constexpr auto live = (std::uint64_t {0xff} << engine::TrackTap::kBusBase) | 0xff;
+    for (bool buses : {false, true})
+    {
+        DeckPackets packets;
+        const auto order = sendOrder(buses, true);
+        for (unsigned n = 0; n < 16; ++n)
+        {
+            a.present = (n & 1) ? live : 0;
+            b.present = (n & 2) ? live : 0;
+            const auto seq = static_cast<std::uint16_t>(0xfff9u + n);
+            const auto ts = 0xffffff00u + n * kFrames;
+            const bool first = n == 0 || n == 9;
+            std::array<Packet, kFlows> reference;
+            for (unsigned i = 0; i < order.count; ++i)
+            {
+                const auto f = order.flow[i];
+                const auto id = (0x12345678u + (n >= 9)) ^ kSsrcTag[f];
+                encode(reference[i], slices, f, seq, ts, id, first);
+                CHECK(packets.encodeFlow(slices, f, seq, ts, id, first) == reference[i]);
+            }
+            RepairPacket actual, expected;
+            packets.repair(actual, buses);
+            repairPacket(expected, reference, buses);
+            CHECK(actual == expected);
+        }
+    }
+}
+
 TEST_CASE("DriftNet sends repair packets only when asked, one behind every native tick", "[driftnet]")
 {
     using namespace base::os;

@@ -73,6 +73,40 @@ TEST_CASE("snapshot.header: the original four themes keep the same readout size 
         }
 }
 
+TEST_CASE("snapshot.header: BPM and CLOCK stay centred in equal columns for each source", "[snapshot][theme]")
+{
+    using gui::theme::Skin;
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir);
+    state.bpm.format("128.0");
+    constexpr auto px = gui::touch::kToCanvas;
+    for (const std::string_view badge : {"INT", "MIDI", "LINK", "AUDIO", "ABLETON LINK", "LOST"})
+    {
+        CAPTURE(badge);
+        state.syncBadge = badge == "INT" ? "" : badge;
+        state.syncLost = badge == "LOST";
+        const auto& dl = fx.settle();
+        const auto check = [&](std::string_view label, float x) {
+            CAPTURE(label);
+            for (const auto& c : dl.commands())
+                if (c.op == gui::DrawCmd::Op::Text && c.rect.y > performanceTop && c.rect.y < 74 * px &&
+                    c.rect.x > 88 * px && c.rect.x < 207 * px && dl.textOf(c) == label)
+                {
+                    CHECK(c.align == gui::Align::Centre);
+                    CHECK(c.rect.x == Catch::Approx(x * px));
+                    CHECK(snapshot::measure(c.style, label) <= 59 * px);
+                    return;
+                }
+            FAIL("Missing header text");
+        };
+        check("BPM", 117.5f);
+        check("128.0", 117.5f);
+        check("CLOCK", 177.5f);
+        check(badge == "ABLETON LINK" ? "ABLETON" : badge, 177.5f);
+    }
+}
+
 TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snapshot]")
 {
     using gui::theme::Skin;
@@ -138,8 +172,27 @@ TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and relea
             CHECK(fx.shell->current().id == "home");
             tap(fx, 16, 97);
             CHECK(fx.shell->current().id == "project");
+            tap(fx, 1098, 90); // SYNC I/O stays beside Utility across performance pages
+            REQUIRE(fx.shell->current().id == "mixer.sync");
+            tap(fx, 1098, 90);
+            CHECK(fx.shell->current().id == "project");
         }
     }
+}
+
+TEST_CASE("snapshot.header: SYNC I/O returns to the same device chain and slot", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    fx.settle();
+    tap(fx, 890, 600);
+    REQUIRE(fx.shell->current().id == "mixer.busFx");
+    const auto slot = fx.shell->state().rackSlot;
+    REQUIRE(base::effectScope(slot) == base::FxScope::Master);
+    tap(fx, 1098, 90);
+    REQUIRE(fx.shell->current().id == "mixer.sync");
+    tap(fx, 40, 90);
+    CHECK(fx.shell->current().id == "mixer.busFx");
+    CHECK(fx.shell->state().rackSlot == slot);
 }
 
 TEST_CASE("snapshot.header: the menu and preset touch regions follow their visible keys", "[snapshot][theme]")

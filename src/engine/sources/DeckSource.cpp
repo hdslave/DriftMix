@@ -107,7 +107,7 @@ DeckSource::DeckSource(std::shared_ptr<dsp::SongWindow> window, std::int64_t fra
     shifter_.reset(static_cast<dsp::stretch::GrainStretcher*>(shifter.release()));
     shifter_->setSpread(true);
     shifter_->prepare(base::kEngineRate, kBlockFrames, 2);
-    reach_ = shifter_->geometry().window * 3 + 8 * kBlockFrames; // (at the highest key; and a block's)
+    reach_ = shifter_->geometry().window * 7 / 2 + 8 * kBlockFrames; // (at the highest key; and a block's)
     for (auto& in : shiftIn_)
         in.resize(static_cast<std::size_t>(shifter_->maxInputFrames())); // rt-ok: as above
     pad_->build(::fx::EffectRegistry::builtin());
@@ -390,7 +390,9 @@ void DeckSource::followLoop() noexcept
 {
     const auto length = loop_.out - loop_.in;
     const auto past = pos_ - loop_.out;
-    relocate(loop_.in + (past < length ? past : past % length));
+    const auto target = loop_.in + (past < length ? past : past % length);
+    wrapped_ += pos_ - target;
+    relocate(target);
 }
 
 void DeckSource::loopCommand(base::LoopAction action, int eighths) noexcept
@@ -1175,18 +1177,37 @@ bool DeckSource::deckPadHeld() const noexcept
     return pad_->held() && pad_->engaged();
 }
 
-bool DeckSource::deckPlaying(double* startPpq) const noexcept
+bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
 {
     if (! playing_ || cueing_)
         return false;
-    if (startPpq && synced_ && locked() && ! waiting_ && ! hand_.on && jump_ == kNoCue)
+    if (! clock || (! synced_ && ! includeFree) || ! grid_.known())
+        return true;
+    const bool sync = locked();
+    clock->synced = synced_ && sync;
+    // A free song uses the same conversion for its rate, position and loop distance.
+    const double perFrame = synced_ ? 0.0 : 1.0 / grid_.beat;
+    if (! synced_)
     {
-        // Count from the marked downbeat, including the tempo octave chosen by SYNC.
+        const double bpm = (60.0 * base::kEngineRate * perFrame) * kernels::fromFixed(run_);
+        if (! std::isfinite(bpm) || bpm <= 0)
+            return true;
+        clock->bpm = bpm;
+    }
+    // A seek or a hand on the deck temporarily hides its position. The current leader
+    // can keep time, but a new follower must wait for a playable position.
+    if (waiting_ || hand_.on || jump_ != kNoCue || synced_ != sync)
+        return true;
+    const double position = kernels::fromFixed(pos_);
+    const double quarters = synced_ ? grid_.beatsAt(position) / beats_ : (position - grid_.downbeat) * perFrame;
+    if (std::isfinite(quarters))
+    {
         // An intro before beat one belongs to the preceding phrase, never a negative locate.
-        const double quarters = grid_.beatsAt(kernels::fromFixed(pos_)) / beats_;
         constexpr double phrase = dsp::BeatGrid::kBar * base::kBarsPerPattern;
-        if (std::isfinite(quarters))
-            *startPpq = quarters < 0 ? quarters - phrase * std::floor(quarters / phrase) : quarters;
+        clock->ppq = quarters < 0 ? quarters - phrase * std::floor(quarters / phrase) : quarters;
+        clock->songBeat = quarters;
+        if (wrapped_ && ! synced_)
+            clock->wrapped = kernels::fromFixed(wrapped_) * perFrame;
     }
     return true;
 }
@@ -1772,7 +1793,8 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
         shifted_ = key_ != 0 ? 1.0f : 0.0f;
         // Start on the next block with the sequencer, at the actual cue. Do this only after
         // prebuffering, before either the free clock or the resampler can move the playhead.
-        if (ctx.deckClockArmed && playing_ && ! cueing_ && synced_ && index < frames_)
+        if (ctx.deckClockArmed && playing_ && ! cueing_ && index < frames_ &&
+            (synced_ || (ctx.pluginClockArmed && grid_.known())))
             return false;
         // Leave auto-loop alignment for steer() once the buffer is ready and the deck is audible.
         if (! beatLoop() && std::exchange(align_, align_ && ! playing_) && playing_ && ! loop_.active &&
@@ -1887,6 +1909,7 @@ bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
 {
     if (errorFrames_ > 0 && (errorFrames_ -= ctx.frames) <= 0)
         loop_.error = base::LoopError::None;
+    wrapped_ = 0;
     takeCommands(ctx);
     const auto from = here();
     const int frames = std::min(ctx.frames, kBlockFrames);

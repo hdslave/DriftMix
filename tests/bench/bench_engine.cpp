@@ -557,10 +557,10 @@ namespace
 constexpr int kDeckBits = 18; // lint-ok: ring size
 constexpr std::int64_t kDeckFrames = (std::int64_t {1} << kDeckBits) * 3 / 4;
 
-engine::sources::DeckSource* playingDeck(double rate, double tempo)
+engine::sources::DeckSource* playingDeck(double rate, double tempo, std::shared_ptr<const dsp::SongGrid> grid = {})
 {
     const auto window = std::make_shared<dsp::SongWindow>(kDeckBits);
-    auto* deck = new engine::sources::DeckSource(window, kDeckFrames, rate);
+    auto* deck = new engine::sources::DeckSource(window, kDeckFrames, rate, std::move(grid));
     std::int64_t frame = 0;
     std::uint32_t serial = 0;
     if (window->asked(frame, serial))
@@ -616,6 +616,31 @@ BENCH(deck_block_four_tempos, 48000)
     });
     for (auto* deck : decks)
         deck->release();
+}
+
+// One free song, a short beat loop and a plug-in following at 126 BPM. Includes the whole block.
+BENCH(driftmix_plugin_sync, 48000)
+{
+    ProbeInstrument instrument;
+    auto grid = std::make_shared<dsp::SongGrid>();
+    grid->publish({21000.0, 0.0});
+    auto* deck = playingDeck(44100, 0, grid);
+    deck->loop(base::LoopAction::Auto, 8);
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->sources().setType(0, engine::notes::TrackType::Deck);
+    e->sources().setType(1, engine::notes::TrackType::Plugin);
+    e->setInstrument(0, 0, deck);
+    e->setInstrument(0, 1, &instrument);
+    e->setPluginSync(2);
+    Io io;
+    e->process(io.io);
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(e->transport().ppq());
+    });
+    e->setInstrument(0, 0, nullptr);
+    deck->release();
 }
 
 // Jog reports in batches, then a reversal, with a second deck changing key.

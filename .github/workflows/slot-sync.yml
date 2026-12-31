@@ -1,0 +1,85 @@
+name: Effect slot sync
+
+on:
+  # The required check must report a result even for a docs-only PR.
+  pull_request:
+  merge_group:
+  # The two PRs land separately. Catch a missing second merge even if neither repo changes again.
+  schedule:
+    - cron: '37 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Compare DriftOS and DriftMix effect slots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      APP: ${{ github.event.repository.name }}
+      PEER: ${{ github.event.repository.name == 'DriftOS' && 'DriftMix' || 'DriftOS' }}
+      SHARED: |
+        src/fx
+        src/base
+        src/dsp
+        tests/unit/fx
+        tests/bench
+        tools/lint
+        .github/workflows
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ${{ env.APP }}
+          ref: ${{ github.sha }}
+          # The PR merge commit and its parents include the exact base used for this run.
+          fetch-depth: 2
+          sparse-checkout: ${{ env.SHARED }}
+          persist-credentials: false
+      - name: Check whether the proposed merge changes effect slots
+        id: scope
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          cd "$APP"
+          python3 -B - <<'PY'
+          import os
+          from tools.lint.check_slot_sync import slot_changes
+
+          if not slot_changes(".", os.environ["BASE"]):
+              print("No effect slot changes in this pull request.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("unrelated=true", file=output)
+          PY
+      - name: Select the companion branch for paired pull requests
+        id: peer
+        if: steps.scope.outputs.unrelated != 'true'
+        env:
+          TOPIC: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref || '' }}
+        run: |
+          ref=refs/heads/main
+          if [[ -n "$TOPIC" ]]; then
+            match=$(git ls-remote --refs "https://github.com/hdslave/$PEER.git" "refs/heads/$TOPIC")
+            if [[ -n "$match" ]]; then
+              ref="refs/heads/$TOPIC"
+            fi
+          fi
+          echo "Comparing $APP with $PEER $ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: steps.scope.outputs.unrelated != 'true'
+        with:
+          repository: hdslave/${{ env.PEER }}
+          ref: ${{ steps.peer.outputs.ref }}
+          path: ${{ env.PEER }}
+          sparse-checkout: ${{ env.SHARED }}
+          persist-credentials: false
+      - name: Test the checker and compare the two checkouts
+        if: steps.scope.outputs.unrelated != 'true'
+        run: |
+          git -C DriftOS log -1 --format='DriftOS %H'
+          git -C DriftMix log -1 --format='DriftMix %H'
+          python3 -B "$APP/tools/lint/test_slot_sync.py"
+          python3 -B "$APP/tools/lint/check_slot_sync.py" DriftOS DriftMix

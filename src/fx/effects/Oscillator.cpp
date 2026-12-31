@@ -5,6 +5,7 @@
 // and glibc expf differ by 1 ulp in rare arguments, research oscillator.md "Math library").
 #include "fx/effects/Oscillator.h"
 
+#include "base/Compiler.h"
 #include "base/simd/StereoPair.h"
 #include "dsp/Numerics.h"
 #include "fx/effects/OscillatorRandomTable.h"
@@ -469,7 +470,7 @@ void ModOscillator::runSine(float* l, float* r, int n) noexcept // 0x1021c0
     c_ = c;
 }
 
-void ModOscillator::runTriangle(float* l, float* r, int n) noexcept // 0x101e14 / 0x10252c
+template <bool scaled> void ModOscillator::runTriangle(float* l, float* r, int n) noexcept // 0x101e14 / 0x10252c
 {
     APP_FX_NOFUSE
     const float P = P_, q = P * 0.25f, k = static_cast<float>(slope_), offR = q * ph_, half = P * 0.5f;
@@ -486,7 +487,7 @@ void ModOscillator::runTriangle(float* l, float* r, int n) noexcept // 0x101e14 
     // initial fraction exactly. Otherwise keep the rounded single-frame steps.
     int i = 0;
     const float end = c + static_cast<float>(n);
-    if (pos && c >= 0.0f && end < P && end < 16777216.0f && end - static_cast<float>(n) == c)
+    if (pos && c >= 0.0f)
     {
         using base::simd::F32x4;
         const auto period = F32x4::splat(P), turn = F32x4::splat(half);
@@ -497,26 +498,54 @@ void ModOscillator::runTriangle(float* l, float* r, int n) noexcept // 0x101e14 
             const auto v = t * k;
             return select(greaterThan(bitsOf(t), bitsOf(turn)), three - v, v - one);
         };
-        auto left = F32x4::splat(c) + F32x4::set(1.0f, 2.0f, 3.0f, 4.0f);
-        for (; i < (n & ~3); i += 4)
-        {
+        auto scale = [&](F32x4 v) noexcept {
+            if constexpr (scaled)
+                return addProduct(F32x4::splat(off_), F32x4::splat(amp_), v);
+            return v;
+        };
+        auto render = [&](F32x4 left) noexcept {
             const auto right = left + F32x4::splat(offR);
-            fold(left).store(l + i);
-            fold(select(greaterEqual(bitsOf(right), bitsOf(period)), right - period, right)).store(r + i);
-            left = left + F32x4::splat(4.0f);
+            scale(fold(left)).store(l + i);
+            scale(fold(select(greaterEqual(bitsOf(right), bitsOf(period)), right - period, right))).store(r + i);
+        };
+        if (end < P && end < 16777216.0f && end - static_cast<float>(n) == c)
+        {
+            auto left = F32x4::splat(c) + F32x4::set(1.0f, 2.0f, 3.0f, 4.0f);
+            for (; i < (n & ~3); i += 4)
+            {
+                render(left);
+                left = left + F32x4::splat(4.0f);
+            }
+            c += static_cast<float>(i);
         }
-        c += static_cast<float>(i);
+        else
+        {
+            // Wraps and precision boundaries need sequential increments.
+            // Both channels can still fold and scale four samples together.
+            auto step = [&]() noexcept {
+                c = c + 1.0f;
+                if (c >= P)
+                    c = c - P;
+                return c;
+            };
+            for (; i < (n & ~3); i += 4)
+            {
+                const float a = step(), b = step(), d = step(), e = step();
+                render(F32x4::set(a, b, d, e));
+            }
+        }
     }
     for (; i < n; ++i)
     {
         c = c + 1.0f;
         if (c >= P)
             c = c - P;
-        l[i] = tri(c);
+        const auto scale = [&](float v) { return scaled ? off_ + amp_ * v : v; };
+        l[i] = scale(tri(c));
         float cr = c + offR;
         if (cr >= P)
             cr = cr - P;
-        r[i] = tri(cr);
+        r[i] = scale(tri(cr));
     }
     const double ck = static_cast<double>(c) * static_cast<double>(k);
     d40_ = pos ? ck : -ck;
@@ -760,6 +789,15 @@ void ModOscillator::processDelay(float* l, float* r, int n, DelayGlide& glide) n
         return;
     }
 
+    runDelayGlide(l, r, n, glide);
+}
+
+// Keep the extra ramp state out of the settled oscillator's call frame.
+APP_NOINLINE void ModOscillator::runDelayGlide(float* l, float* r, int n, DelayGlide& glide) noexcept
+{
+    APP_FX_NOFUSE
+    auto& d = glide.depth;
+    auto& p = glide.phase;
     // Generate the sine and its quadrature once. Interpolating between phase vectors keeps
     // the right tap inside the delay range even on a 180 degree edit.
     runSine<true>(l, r, n);
@@ -769,26 +807,53 @@ void ModOscillator::processDelay(float* l, float* r, int n, DelayGlide& glide) n
     const float da = (amp_ - d.x) * di, dOff = (off_ - d.y) * di;
     const float dc = (ph_ - p.x) * pi, ds = (ph2_ - p.y) * pi;
     float y0 = sm_[0], y1 = sm_[1];
-    for (int i = 0; i < n; ++i)
-    {
-        const float x = p.x * l[i] - r[i] * p.y;
-        y0 = a_ * (d.y + d.x * l[i]) + b_ * y0;
-        y1 = a_ * (d.y + d.x * x) + b_ * y1;
+    // The two ramps can finish on different frames. Only those endpoints
+    // snap to their targets. Keep uninterrupted ramps in registers and
+    // advance each by one rounded addition per frame.
+    float amp = d.x, off = d.y, cosine = p.x, sine = p.y;
+    const auto sample = [&](int i) {
+        const float x = cosine * l[i] - r[i] * sine;
+        y0 = a_ * (off + amp * l[i]) + b_ * y0;
+        y1 = a_ * (off + amp * x) + b_ * y1;
         l[i] = y0;
         r[i] = y1;
-        if (d.remaining > 0)
+    };
+    if (n > 0 && d.remaining > n && p.remaining > n)
+    {
+        for (int i = 0; i < n; ++i)
         {
-            --d.remaining;
-            d.x = d.remaining ? d.x + da : amp_;
-            d.y = d.remaining ? d.y + dOff : off_;
+            sample(i);
+            amp += da;
+            off += dOff;
+            cosine += dc;
+            sine += ds;
         }
-        if (p.remaining > 0)
+        d.remaining -= n;
+        p.remaining -= n;
+    }
+    else
+    {
+        for (int i = 0; i < n; ++i)
         {
-            --p.remaining;
-            p.x = p.remaining ? p.x + dc : ph_;
-            p.y = p.remaining ? p.y + ds : ph2_;
+            sample(i);
+            if (d.remaining > 0)
+            {
+                --d.remaining;
+                amp = d.remaining ? amp + da : amp_;
+                off = d.remaining ? off + dOff : off_;
+            }
+            if (p.remaining > 0)
+            {
+                --p.remaining;
+                cosine = p.remaining ? cosine + dc : ph_;
+                sine = p.remaining ? sine + ds : ph2_;
+            }
         }
     }
+    d.x = amp;
+    d.y = off;
+    p.x = cosine;
+    p.y = sine;
     sm_[0] = y0;
     sm_[1] = y1;
 }
@@ -822,7 +887,16 @@ void ModOscillator::process(float* l, float* r, int n) noexcept // 0x101bdc
             runSine<false>(l, r, n);
             break;
         case kTriangle:
-            runTriangle(l, r, n);
+            // Phaser exposes the whole LFO block. Apply its gain and offset
+            // at the first store, keeping the raw path for the smoother.
+            if (smoothOff_)
+            {
+                runTriangle<true>(l, r, n);
+                countFrames(n);
+                sm_[0] = sm_[1] = 0.0f;
+                return;
+            }
+            runTriangle<false>(l, r, n);
             break;
         case kSaw:
             runSaw(l, r, n);

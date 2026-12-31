@@ -27,6 +27,7 @@ inline constexpr std::string_view kDeckKey = "deck.key";         // a = semitone
 inline constexpr std::string_view kDeckGrab = "deck.grab";       // a finger on the song: a = 1 down, 0 let go
 inline constexpr std::string_view kDeckDrag = "deck.drag"; // … moved it by a / kDeckDragSpan seconds since it came down
 inline constexpr int kDeckDragSpan = 10'000;
+inline constexpr std::string_view kPluginSyncKey = "plugin.songSync"; // follow a playing song at its own speed
 inline constexpr std::string_view kDeckSyncKey = "deck.sync", kDeckQuantizeKey = "deck.quantize"; // values, on or off
 inline constexpr std::string_view kDeckNudgeKey = "deck.nudge"; // JOG: 0 = a finger on the song scratches, 1 = nudges
 // The value of the deck's STRIP button: 0 = the touch strip is the ribbon, 1 = SEARCH, 2 = as a finger on the song.
@@ -58,6 +59,7 @@ struct DeckView
     bool held = false;                     // a hand is on it
     bool padActive = false;                // its XY pad's effect plays
     bool sync = false, quantize = false;
+    int syncDeck = 0; // plug-in SYNC source, 1–4 or 0 while armed
     bool nudge = false; // kDeckNudgeKey's
     int strip = 0; // kDeckStripKey's
     int key = 0;   // semitones

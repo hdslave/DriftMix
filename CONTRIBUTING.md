@@ -28,14 +28,38 @@ Bug reports, ideas and pull requests for DriftMix are welcome. Open an issue in 
   the MPC2000XL firmware's envelope timing ([docs/2000-mode.md](docs/2000-mode.md), [THIRD_PARTY.md](THIRD_PARTY.md)).
   It covers that envelope only.
 
+## Keeping effect slots in sync
+
+Push shared effect changes to the **same branch name** in both DriftOS and DriftMix before opening the two PRs.
+[Effect slot sync](.github/workflows/slot-sync.yml) compares the proposed merge with the matching branch in the
+other repository. Without a companion branch, or for a PR from a fork, it compares against the other app's
+`main`. If the companion arrived later, rerun the check.
+
+Both apps require this check before merging into `main`. Pull requests that leave slot code, helpers,
+tests and the check itself untouched pass without fetching the other app. Merge both PRs together.
+The daily run compares both `main` branches to catch a missed merge. A manual run compares the
+selected revision with the other app's `main`.
+
+To check local edits, supply the two checkout paths in this order from either repository.
+
+```sh
+python3 tools/lint/check_slot_sync.py /path/to/DriftOS /path/to/DriftMix
+```
+
+The check covers built-in effects, their controls and registry, shared DSP kernels, referenced DSP and base
+helpers, slot dimensions, effect tests, benchmarks and the check itself. Ducker selects 16 tracks in DriftOS
+and four decks in DriftMix. Its audio processing stays shared. Keep mixer routing in each app's own engine.
+
 ## Releasing
 
 DriftMix ships on its own, in two ZIPs with the same program. One brings the bootloader, for a new stick and for one with an
 older start menu. The other does not, for the `updates` folder of a stick that has it. Neither has a plug-in, firmware, or a
 folder that can hold a user's files, and `tools/driftmix-app.py` refuses anything else.
 
-The bootloader is DriftOS's: `boot/` and `boot/autoexec.bin` are copied from DriftOS's `main` together and never changed here.
-`tools/stick-package.py --check-launcher` checks that the two belong together.
+The bootloader is a project of its own, [sp16-bootloader](https://github.com/hdslave/sp16-bootloader), and `boot/` is a submodule with it, as in DriftOS. Get it with
+`git submodule update --init`. Change it there, never here, and pin one of its releases, for example with
+`git -C boot fetch --tags && git -C boot checkout v4`. `tools/stick-package.py --check-launcher` checks that its `autoexec.bin`
+belongs to its source.
 
 1. Set the version in `CMakeLists.txt`. Build the [manual](docs/manual/README.md) again, because its cover and its first
    steps show the version, with `-alpha` or `-experimental` if the release has it. Compare the README's

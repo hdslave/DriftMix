@@ -126,12 +126,6 @@ TEST_CASE("track area: BAR MODE 4 BARS shows a long pattern's first four bars an
     a.edit().scenes[0].patterns[0].length = base::kStepsPerPattern; // made in 8 BARS
     const auto* v = a.view<gui::screens::SequenceView>("sequence");
     REQUIRE(v != nullptr);
-    CHECK(v->length == base::kStepsPerPattern); // 8 BARS by default
-    CHECK(v->maxBars == base::kBarsPerPattern);
-
-    settings.set("seq.barMode", 0, 0); // 4 BARS
-    v = a.view<gui::screens::SequenceView>("sequence");
-    REQUIRE(v != nullptr);
     CHECK(v->length == 64);
     CHECK(v->maxBars == 4);
     CHECK(v->loopLength == 64);
@@ -144,6 +138,7 @@ TEST_CASE("track area: BAR MODE 4 BARS shows a long pattern's first four bars an
     v = a.view<gui::screens::SequenceView>("sequence");
     REQUIRE(v != nullptr);
     CHECK(v->length == base::kStepsPerPattern);
+    CHECK(v->maxBars == base::kBarsPerPattern);
     CHECK(a.cmd("seq.loop", 0, 0, 64));
     CHECK(a.bus.project().scenes[0].patterns[0].loops.length[0] == 64);
 }
@@ -302,6 +297,9 @@ TEST_CASE("track area: SEQUENCE randomizes only targeted slice locks in the disp
     app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
 
     Area a(&samples);
+    app::SettingsValues settings;
+    settings.set("seq.barMode", 0, 1); // 8 BARS: SHIFT shows an upper bank
+    a.ctx.settings = &settings;
     auto& scene = a.edit().scenes[0];
     scene.tracks[0].slices.gridCount = 2;
     const model::StepCell full {model::Trig::Full, 92, -5, 3};
@@ -331,6 +329,7 @@ TEST_CASE("track area: SEQUENCE randomizes only targeted slice locks in the disp
     gui::Shell shell({.screens = &screens, .bodies = &bodies, .values = &a.router.values(),
                       .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
                       .views = [&](std::string_view key) { return a.router.view(key); }});
+    shell.state().maxBars = base::kBarsPerPattern;
     REQUIRE(shell.open("track.sequence"));
     double now = 1000;
     gui::DrawList draw;

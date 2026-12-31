@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true  # boot/, the bootloader
       - name: Layer rules (tools/lint/check-deps.py)
         run: python3 tools/lint/check-deps.py
       - name: OS headers, OS macros, literal counts (tools/lint/lint-specifics.py)
@@ -65,11 +67,11 @@ jobs:
           ./tests_model '[model]'
           ./tests_params '[params]'
           ./tests_fx '[channeleq],[dynamiceq],[contract],[automation],[ring],[wet-mix]'
-      - name: Deck headers, themes and strip alignment
+      - name: Song browser, deck headers, themes and strip alignment
         run: |
           ulimit -s 65536
           cd build/driftmix-check/tests
-          ./tests_snapshot '[strip],[classic-strip],[theme],snapshot.deck:*,snapshot.header:*,snapshot.trackSetting:*,snapshot.text:*'
+          ./tests_snapshot '[browse],[strip],[classic-strip],[theme],snapshot.deck:*,snapshot.header:*,snapshot.trackSetting:*,snapshot.text:*'
       - name: Decks, streaming, routing and synchronisation
         run: |
           ulimit -s 65536
@@ -85,6 +87,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true  # boot/, the bootloader
       - name: Dependencies
         run: .github/scripts/install-ubuntu-deps.sh ninja-build
       - name: Build
@@ -104,6 +108,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true  # boot/, the bootloader
       - name: The tag names the version in CMakeLists.txt
         if: github.ref_type == 'tag'
         run: |
@@ -133,6 +139,7 @@ jobs:
           stage=$(mktemp -d)
           trap 'rm -rf "$stage"' EXIT
           git archive --prefix="$stem/" HEAD | tar -xf - -C "$stage"
+          git -C boot archive --prefix="$stem/boot/" HEAD | tar -xf - -C "$stage"  # a submodule, which git archive leaves out
           printf '%s\n' "$source_url" > "$stage/$stem/SOURCE-URL.txt"
           mkdir -p "$stage/$stem/third_party/deck"
           tar -cf - --exclude=.git -C build/unit-armel/_deps/deck-src . | tar -xf - -C "$stage/$stem/third_party/deck"
@@ -164,6 +171,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: true  # boot/, the bootloader
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
