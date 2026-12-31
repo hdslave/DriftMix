@@ -434,7 +434,8 @@ void drawPillBar(DrawList& dl, const UiContext& ctx, RectF r, std::span<const st
         return;
     draw::controlFace(dl, p, r, p.surface2, tk::radiusS, false);
     const float segW = r.w / static_cast<float>(n);
-    const std::uint32_t fillSel = shut ? p.surface3 : activeInk != 0 ? activeInk : p.accent;
+    const auto selectedInk = activeInk && activeInk != p.accent ? activeInk : draw::selectedKey(p);
+    const auto fillSel = shut ? p.surface3 : selectedInk;
     for (int i = 0; i < n; ++i)
     {
         const RectF cell{r.x + segW * static_cast<float>(i), r.y, segW, r.h};
@@ -1426,7 +1427,7 @@ private:
             const RectF cell{kTabBar.x + kTabW * static_cast<float>(i), kTabBar.y, kTabW, kTabBar.h};
             const bool chosen = i == tab_;
             if (chosen)
-                dl.fill({cell.x + 3, cell.y + 3, cell.w - 6, cell.h - 6}, p.accent, tk::radiusXs);
+                dl.fill({cell.x + 3, cell.y + 3, cell.w - 6, cell.h - 6}, draw::selectedKey(p), tk::radiusXs);
             else if (i > 0 && i - 1 != tab_)
                 draw::vline(dl, cell.x, cell.y + 8, cell.bottom() - 8, p.border);
             const bool shut = held && i != Tracks && i != Jam;

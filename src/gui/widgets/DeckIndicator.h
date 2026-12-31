@@ -2,7 +2,7 @@
 #pragma once
 
 #include "gui/core/PerformanceLayout.h"
-#include "gui/theme/Theme.h"
+#include "gui/theme/Draw.h"
 
 #include <cmath>
 
@@ -24,7 +24,7 @@ struct DeckIndicator
         // Snap the 12 columns to the panel. Fractional heights smooth the slopes
         // without blending neighbouring columns into one another.
         constexpr float px = layout::performance::px;
-        const auto ink = muted ? p.text2 : (waiting || cueing ? p.warn : p.play);
+        const auto ink = muted ? p.text2 : (waiting || cueing ? p.warn : draw::playKey(p));
         const float left = std::round(x / px) - 6;
         const float middle = std::floor(cy / px) + 0.5f;
         const DrawList::Together triangle(dl);
