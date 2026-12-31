@@ -2804,6 +2804,34 @@ TEST_CASE("DriftMix keeps a sustained bass root below a loud upper fifth at diff
     }
 }
 
+TEST_CASE("DriftMix keeps the minor tonic under a loud fourth in a partial intro", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-fourth") / "Samples";
+    constexpr int rate = 44100;
+    for (int root : {0, 5, 9})
+        for (int offset : {0, 5489})
+        {
+            CAPTURE(root, offset);
+            const auto file = dir / (std::to_string(root) + "-" + std::to_string(offset) + ".wav");
+            const double hz = 440 * std::exp2((root - 9) / 12.0);
+            // The fourth is louder than any of the triad notes. Leave
+            // a gap so the second checkpoint hears only a partial phrase.
+            writeSignal(file, 100 * rate, [=](int i) {
+                if (i >= 10 * rate)
+                    return 0.0;
+                const double a = (i % (2 * rate) + offset) * 6.283185307179586 * hz / rate;
+                const auto pitch = [a](int n) { return std::sin(a * std::exp2(n / 12.0)); };
+                return 4100 * (pitch(0) + 0.74 * pitch(3) + 1.7 * pitch(5) + 0.88 * pitch(7));
+            });
+            tagTone(file, 1, false);
+            const auto tags = services::library::SongIndex().read(file, true);
+            CHECK(tags.estimatedKey);
+            CHECK(tags.key == base::SongTags::camelot(root, true));
+            CHECK(tags.tempo == 12400);
+            CHECK_FALSE(tags.estimatedTempo);
+        }
+}
+
 TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", "[driftmix][music]")
 {
     const auto samples = folder("dj-index") / "Samples";

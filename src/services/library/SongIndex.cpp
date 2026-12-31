@@ -737,6 +737,15 @@ public:
                 pitchShare(recurring_, (repeated.root + 7) % 12) > 0.15)
                 return repeated.candidate;
         }
+        // With a noisy opening the fifth may only be audible above
+        // the bass. Require the same tonic in the mix and the bass.
+        if (bassWindows_ < 4)
+            return 0;
+        const auto root = loudest(bass_);
+        if (scale.fit < 0.60 && full.fit >= 0.75 && clearWindows_ * 4 < analysed_ &&
+            highWindows_ >= kMinChordWindows && pitchShare(bass_, root) > 0.25 &&
+            pitchShare(chroma_, root) > 0.10 && supportsPair(high_, (root + 3) % 12, 0.20, (root + 7) % 12, 1.0 / 12))
+            return base::SongTags::camelot(static_cast<int>(root), true);
         if (bassWindows_ < kMinChordWindows)
             return 0;
         const bool major = bassWindows_ * 2 >= analysed_ && full.key && ! (full.key & 1);
@@ -753,8 +762,6 @@ public:
         }
         // A bass fifth and a recurrent minor third above the root
         // can settle a full-band match dominated by overtones.
-        const auto root = static_cast<std::size_t>(
-            std::max_element(bass_.begin(), bass_.end()) - bass_.begin());
         if (supportsPair(bass_, root, 0.25, (root + 7) % 12, 0.15))
         {
             const auto thirdAndFifth = [root](const Chroma& band) {
@@ -774,6 +781,55 @@ public:
         return 0;
     }
 
+    static std::size_t loudest(const Chroma& band)
+    {
+        return static_cast<std::size_t>(std::max_element(band.begin(), band.end()) - band.begin());
+    }
+
+    // In a sparse treble, the loudest low pitch may be the fifth.
+    // Check the remaining chord tones outside its register and require
+    // support for the root before changing the key.
+    std::uint8_t bassFifth() const
+    {
+        const auto sub = loudest(lowerBass_);
+        const auto major = (sub + 5) % 12;
+        if (pitchShare(lowerBass_, sub) > 1.0 / 6 && pitchShare(voices_, sub) > 0.125 &&
+            pitchShare(lowMids_, (major + 4) % 12) > 0.20 && pitchShare(upperBass_, major) > 1.0 / 12)
+            return base::SongTags::camelot(static_cast<int>(major), false);
+
+        const auto lead = loudest(chroma_);
+        const auto minor = (lead + 5) % 12;
+        if (pitchShare(chroma_, lead) > 0.20 && pitchShare(upperBass_, (minor + 3) % 12) > 1.0 / 12 &&
+            supportsPair(voices_, minor, 0.075, (minor + 10) % 12, 1.0 / 12))
+            return base::SongTags::camelot(static_cast<int>(minor), true);
+        return 0;
+    }
+
+    // A few sharp peaks are enough to distinguish a thin pitched
+    // passage from a single voice. Find the minor triad with both
+    // fourth and fifth present, even when the fourth is the loudest.
+    std::uint8_t minorWithFourth() const
+    {
+        if (clearWindows_ < 3 || windows_ * 6 > analysed_ * 5 ||
+            bassWindows_ * 5 >= analysed_ || highWindows_ * 2 < analysed_)
+            return 0;
+        const double total = std::accumulate(chroma_.begin(), chroma_.end(), 0.0);
+        std::uint8_t answer = 0;
+        for (std::size_t root = 0; root < chroma_.size(); ++root)
+        {
+            if (chroma_[root] <= total / 8 || chroma_[(root + 5) % 12] <= total / 8 ||
+                chroma_[(root + 7) % 12] <= total / 8)
+                continue;
+            const double third = chroma_[(root + 3) % 12];
+            if (third <= total / 12 || third <= 1.5 * chroma_[(root + 4) % 12])
+                continue;
+            if (answer)
+                return 0; // Two plausible roots. Keep the normal comparison.
+            answer = base::SongTags::camelot(static_cast<int>(root), true);
+        }
+        return answer;
+    }
+
     // Test independent parts of the spectrum before extending a weak
     // opening. Require about three seconds with both bass octaves.
     std::uint8_t openingTonic(const Match& scale, const Bands& bands) const
@@ -781,6 +837,12 @@ public:
         if (windows_ < kMinChordWindows || pairedWindows_ < kMinChordWindows)
             return 0;
         const auto& full = bands.full;
+        if (scale.fit < 0.65 && bands.upper.fit < 0.65 && highWindows_ * 2 < analysed_ &&
+            voiceWindows_ * 2 >= analysed_ && midWindows_ >= kMinChordWindows)
+        {
+            if (auto tonic = bassFifth())
+                return tonic;
+        }
         if (auto key = scaleTonic(scale, bands))
             return key;
         if (auto bass = bassTonic(scale, full))
@@ -841,6 +903,40 @@ public:
         const auto& [full, upper] = bands;
         if (pairedWindows_ < kMinChordWindows)
             return 0;
+        // When the scale is incomplete, a chord shared between the
+        // bass and sustained voices can still resolve a close call.
+        if (! scale.candidate && upper.fit < 0.65 && bassWindows_ >= 4 && windows_ * 10 >= 9 * analysed_)
+        {
+            const auto supported = [this](const Match& chord) {
+                const auto root = chord.root;
+                return chord.candidate && ! (chord.candidate & 1) &&
+                       supportsPair(bass_, root, 0.10, (root + 7) % 12, 0.15) &&
+                       supportsPair(voices_, root, 1.0 / 12, (root + 4) % 12, 0.125);
+            };
+            if (supported(full))
+                return full.candidate;
+            if (upper.candidate != full.candidate && supported(upper))
+                return upper.candidate;
+        }
+        if (scale.fit < 0.60 && highWindows_ * 2 >= analysed_)
+        {
+            if (bassWindows_ * 4 >= analysed_ && pitchShare(high_, loudest(high_)) > 0.18)
+            {
+                const auto high = match(high_);
+                if ((high.candidate & 1) && supportsPair(high_, high.root, 0.18, (high.root + 7) % 12, 0.18))
+                    return high.candidate;
+            }
+            // A quieter root below a prominent minor third can
+            // disappear in the combined spectrum.
+            if (bassWindows_ * 5 < analysed_ && midWindows_ >= kMinChordWindows)
+            {
+                const auto root = loudest(lowMids_);
+                const auto third = (root + 3) % 12;
+                if (pitchShare(lowMids_, root) > 0.30 && pitchShare(high_, third) > 0.20 &&
+                    pitchShare(chroma_, root) > 0.10 && chroma_[third] > 2 * chroma_[(root + 4) % 12])
+                    return base::SongTags::camelot(static_cast<int>(root), true);
+            }
+        }
         // When upper notes are intermittent, require the low mids to
         // confirm the same chord before breaking a tie in the mix.
         if (windows_ >= kMinChordWindows && upperWindows_ < 5 && midWindows_ >= 3 &&
@@ -899,6 +995,15 @@ public:
         }
         if (auto tonic = supportingTonic(bands, scale))
             return tonic;
+        // The minor third and seventh together in the bass can settle
+        // a tie with the relative major even if the chord changes.
+        if (scale.fit >= 0.75 && scale.margin < 0.05 && bassWindows_ >= 3 && bassWindows_ * 3 <= analysed_)
+        {
+            const auto minor = (scale.root + ((scale.candidate & 1) ? 0 : 9)) % 12;
+            const auto seventh = (minor + 10) % 12;
+            if (pitchShare(chroma_, seventh) > 0.15 && supportsPair(bass_, seventh, 0.25, (minor + 3) % 12, 0.15))
+                return base::SongTags::camelot(static_cast<int>(minor), true);
+        }
         const bool minorSeventh = (full.candidate & 1) && full.fit >= 0.75 && scale.fit >= 0.80 &&
                                   scale.margin < 0.05 && bassWindows_ * 3 <= analysed_ &&
                                   pitchShare(chroma_, (full.root + 10) % 12) > 0.10;
@@ -1392,8 +1497,7 @@ private:
         if (bassWindows_ * 5 < analysed_ && ! (full.candidate & 1) && midWindows_ >= kMinChordWindows &&
             midWindows_ * 3 < 2 * analysed_ && full.fit >= 0.65)
         {
-            const auto lead = static_cast<std::size_t>(
-                std::max_element(chroma_.begin(), chroma_.end()) - chroma_.begin());
+            const auto lead = loudest(chroma_);
             const auto third = (lead + 3) % 12;
             const double fifth = pitchShare(chroma_, (lead + 7) % 12);
             if (pitchShare(chroma_, lead) >= 0.16 && fifth >= 0.07 && chroma_[third] > chroma_[(lead + 4) % 12] &&
@@ -2198,7 +2302,14 @@ struct SongIndex::Analysis
             // All long songs can use these pitch bands, including
             // sequential readers that cannot change sections.
             if (! sparse)
+            {
+                if (auto tonic = key->minorWithFourth())
+                {
+                    finishKey(tonic);
+                    return;
+                }
                 vote = key->openingVote();
+            }
             if (vote.support == detail::OpeningVote::Decisive)
             {
                 finishKey(vote.key);
