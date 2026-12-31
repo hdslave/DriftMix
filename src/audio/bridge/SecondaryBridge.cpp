@@ -14,6 +14,8 @@ namespace audio::bridge
 namespace
 {
 constexpr double kJitterSeconds = 0.003;
+constexpr int kRepeatHistory = 1024;
+constexpr int kMaxExtension = 882; // no more than 20 ms per incident at 44.1 kHz
 // Reserve for an unseeded loop at the edge of its range. The playback converter also needs
 // its own lookahead. Long capture packets need extra room as their phase walks across a period.
 constexpr double kAcquireSeconds = 0.0009;
@@ -82,6 +84,75 @@ int fitting(const dsp::Asrc& a, int n, int avail, double step) noexcept
     while (m < n && a.framesNeeded(m + 1, step) <= avail) // the estimate ignores the phase: it can be short
         ++m;
     return m;
+}
+
+// Only extend a repeating waveform. A matching end point alone could
+// replay a transient, so check one whole cycle on all four channels.
+int repeatedFrames(const MirroredRing& ring, std::uint64_t base, int packet, int reach, int limit,
+                   std::uint64_t& silentMask) noexcept
+{
+    // A previous extension may still occupy part of the retained window.
+    const int history = static_cast<int>(std::min<std::uint64_t>(base - ring.released(), kRepeatHistory));
+    if (packet < MirroredRing::kHistory || history < 2 * packet)
+        return 0;
+    const float* samples[4];
+    int reference = 0;
+    float peak = 0.0f;
+    std::uint64_t quiet = 0;
+    for (int c = 0; c < 4; ++c)
+    {
+        samples[c] = ring.at(c, base - history) + history;
+        float level = 0.0f;
+        for (int i = 1; i <= reach; ++i)
+            level = std::max(level, std::abs(samples[c][-i]));
+        if (level == 0.0f)
+            quiet |= 1u << c;
+        if (level > peak)
+        {
+            peak = level;
+            reference = c;
+        }
+    }
+
+    // Prefer the shortest match that can fill this transfer. The three
+    // probes reject bad seams before the full multichannel check.
+    const float* ref = samples[reference];
+    const float tolerance = 0.02f * peak;
+    for (int lag = packet; lag <= std::min(limit, history / 2); ++lag)
+    {
+        const float* earlier = ref - lag;
+        if (std::abs(ref[-1] - earlier[-1]) > tolerance || std::abs(ref[-9] - earlier[-9]) > tolerance ||
+            std::abs(ref[-23] - earlier[-23]) > tolerance)
+            continue;
+        // Limit the USB worker to one full comparison per shortage.
+        for (int c = 0; c < 4; ++c)
+        {
+            const float* channel = samples[c];
+            if ((quiet >> c) & 1u)
+            {
+                // Mute just this transfer. The following read, including its
+                // filter history, must land past any earlier attack.
+                for (int i = reach + 1; i <= lag - packet + reach; ++i)
+                    if (channel[-i] != 0.0f)
+                        return 0;
+                continue;
+            }
+            float power = 0.0f, error = 0.0f;
+            for (int i = 1; i <= lag; ++i)
+            {
+                const float v = channel[-i];
+                const float d = v - channel[-i - lag];
+                power += v * v;
+                error += d * d;
+            }
+            const float edge = channel[-1] - channel[-1 - lag];
+            if (!(error <= 0.0004f * power && edge * edge * lag <= 0.0004f * power))
+                return 0;
+        }
+        silentMask = quiet;
+        return lag;
+    }
+    return 0;
 }
 
 // Gains for a dry ring: 1 (the current gain) until the fade, a fade to 0 over the last ≤ fade frames of `made`, then 0.
@@ -160,8 +231,16 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
     const auto room = [](double frames) { return static_cast<int>(std::ceil(2.0 * frames)); };
     capRing_.allocate(config_.deviceInputs,
                       std::max(config_.ringFrames * scale, room(config_.masterPeriod * nominal_ + held)));
+    // The DDJ can hold one unsubmitted transfer until the next feedback.
+    // Retain recent audio separately from writable space for true starvation.
+    const bool ddj = config_.fixedPlaybackHz == 500 && ! hasCapture_ && config_.deviceOutputs == 4 &&
+                     config_.deviceRate == 44100.0 && config_.masterRate == 44100.0 && config_.devicePeriod == 96;
+    retained_ = ddj ? kRepeatHistory : 0;
+    extended_ = 0;
+    lastExtension_ = 0;
+    extendedFrames_.store(0, std::memory_order_relaxed);
     playRing_.allocate(config_.deviceOutputs,
-                       std::max(config_.ringFrames, room(config_.masterPeriod + held / nominal_)));
+                       retained_ + std::max(config_.ringFrames, room(config_.masterPeriod + held / nominal_)));
     capRoutes_ = std::min(kMaxDeviceChannels, 2 * std::max(1, config_.deviceInputs));
     capBuf_.assign(static_cast<std::size_t>(capRoutes_) * kMaxPeriod, 0.0f);
     gains_.assign(kMaxPeriod, 0.0f);
@@ -211,10 +290,14 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
         control_.reset(config_.masterPeriod, config_.masterRate, config_.seeded, seed, tuning);
     playStep_ = 1.0 / nominal_;
     stepFrames_ = 0;
+    // At 44.1 kHz the two common feedback counts alternate continually.
+    alpha88_ = 1.0 - std::exp(-88.0 / (config_.deviceRate * kStepSeconds));
+    alpha89_ = 1.0 - std::exp(-89.0 / (config_.deviceRate * kStepSeconds));
     // Keep the actual filter reach in addition to the shortfall while an unseeded loop acquires.
     const double jitter = kJitterSeconds * config_.masterRate;
     const double period = config_.devicePeriod / nominal_;
-    playReserve_ = std::min(kAcquireSeconds * config_.masterRate + tableOut_.lookahead(), jitter);
+    const double acquire = std::max(kAcquireSeconds, config_.playbackAcquireSeconds);
+    playReserve_ = std::min(acquire * config_.masterRate + tableOut_.lookahead(), jitter);
     // Very long periods can span two scheduling windows. Allow for phase and filter reach
     // independently so a late single packet cannot starve the converter.
     if (period >= 2.0 * jitter)
@@ -227,6 +310,9 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
     playFillEst_.reset();
     playClock_.reset();
     devFrames_ = 0;
+    masterStart_ = 0.0;
+    deviceStart_ = 0;
+    playbackPpm_.store(kUnknownPpm, std::memory_order_relaxed);
     masterClock_.reset();
     masterFrames_ = 0;
     masterWakeNs_ = 0;
@@ -288,6 +374,7 @@ BridgeStats SecondaryBridge::stats() const noexcept
 {
     BridgeStats s = stats_.load();
     s.state = state();
+    s.extendedFrames = extendedFrames_.load(std::memory_order_relaxed);
     s.playDrops = playDrops_.load(std::memory_order_relaxed);
     s.overflows = overflows_.load(std::memory_order_relaxed);
     s.playFill = playFillPub_.load(std::memory_order_relaxed);
@@ -353,6 +440,66 @@ void SecondaryBridge::deviceCapture(const hal::AudioIO& io) noexcept
     capLastWakeNs_ = io.wakeNs;
 }
 
+void SecondaryBridge::observePlaybackClock(std::uint64_t period, double masterFrames) noexcept
+{
+    // Measure the middle 800 ms of the existing one-second learning interval.
+    // Count frames in USB time so a late worker wake cannot change the rate.
+    const int hz = config_.fixedPlaybackHz;
+    const auto first = static_cast<std::uint64_t>(hz / 10);
+    const auto last = static_cast<std::uint64_t>(9 * hz / 10);
+    if (period + 1 == first)
+    {
+        masterStart_ = masterFrames;
+        deviceStart_ = devFrames_;
+    }
+    if (period + 1 != last || ! deviceStart_)
+        return;
+    const double seconds = base::unsignedToDouble(last - first) / hz;
+    const double expected = seconds * config_.deviceRate;
+    const double actual = base::unsignedToDouble(devFrames_ - deviceStart_);
+    const double ppm = (actual - expected) * 1e6 / expected;
+    // The USB timebase may itself differ from the master. Cross-check against
+    // the projected writer position, allowing 0.1 ms of phase error in 800 ms.
+    // Allow some packet rounding at the device range limit, then clamp to it.
+    const double elapsed = (masterFrames - masterStart_) / config_.masterRate;
+    if (std::fabs(elapsed - seconds) < 0.0001 && std::fabs(ppm) < kDeviceRangePpm + 100.0)
+    {
+        const double seed = std::clamp(ppm, -kDeviceRangePpm, kDeviceRangePpm);
+        playbackPpm_.store(static_cast<int>(std::lround(seed)), std::memory_order_relaxed);
+    }
+}
+
+bool SecondaryBridge::deferPlayback(int frames) const noexcept
+{
+    // Only the USB worker reads the cursor. No wait, and no extra transfer
+    // in the steady path. Leave room for fractional phase and filter reach.
+    return retained_ && playPrimed_ &&
+           playRing_.written() - playBase_ < static_cast<unsigned>(frames + tableOut_.lookahead() + 1) &&
+           ! stopRequested_.load(std::memory_order_relaxed) && ! lost();
+}
+
+int SecondaryBridge::extendPlayback(std::uint64_t w, int n, double step, std::uint64_t& silentMask) noexcept
+{
+    if (stopRequested_.load(std::memory_order_acquire) || lost() || state() != BridgeState::Running ||
+        playEnv_.ramping())
+        return 0;
+    // A prolonged stall or recurring failure must still fade out and re-prime.
+    if (w - lastExtension_ >= 44100)
+        extended_ = 0;
+    const int packet = asrcOut_.advance(n, step);
+    if (packet <= 0 || packet > kMaxExtension - extended_)
+        return 0;
+    const int lag = repeatedFrames(playRing_, playBase_, packet, std::max(8, asrcOut_.history()),
+                                   kMaxExtension - extended_, silentMask);
+    if (! lag)
+        return 0;
+    lastExtension_ = w;
+    extended_ += lag;
+    extendedFrames_.fetch_add(static_cast<unsigned>(lag), std::memory_order_relaxed);
+    playBase_ -= static_cast<unsigned>(lag);
+    return lag;
+}
+
 void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
 {
     const int n = std::min(io.frames, kMaxPeriod);
@@ -411,6 +558,8 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
     devCuts_ = playFillEst_.cuts();
     if (! playPrimed_)
     {
+        if (config_.fixedPlaybackHz > 0 && ! hasCapture_ && w && ! skipped && ! devCuts_ && ! devSettleNs_)
+            observePlaybackClock(io.periodIndex, base::unsignedToDouble(w) + estDev);
         if (! playArmed_.load(std::memory_order_acquire) || devSettleNs_ != 0)
         {
             // Keep enough real history to prime even if the last commit is ahead of the reader's
@@ -445,16 +594,20 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
         cut = false; // primed on the corrected estimate
     }
     const double trim = hasCapture_ ? trim_.update(avail - asrcOut_.frac() + estDev) : 0.0;
-    if (! hasCapture_) // the master steers by the fill this device plays on (controlFromPlayback)
-        playEstBits_.store(std::bit_cast<std::uint64_t>(avail - asrcOut_.frac() + estDev), std::memory_order_relaxed);
     if (n != stepFrames_)
     {
         stepFrames_ = n;
-        stepAlpha_ = 1.0 - std::exp(-n / (config_.deviceRate * kStepSeconds));
+        stepAlpha_ = n == 88 ? alpha88_ : n == 89 ? alpha89_ : 1.0 - std::exp(-n / (config_.deviceRate * kStepSeconds));
     }
     playStep_ += stepAlpha_ * ((1.0 + trim) / loadRatio(ratioBits_) - playStep_);
     const double step = playStep_;
-    const std::uint64_t mask = playMask_.load(std::memory_order_acquire);
+    const int need = asrcOut_.framesNeeded(n, step);
+    std::uint64_t silentMask = 0;
+    if (avail < need && retained_ && ! lostTime && ! skipped)
+        avail += extendPlayback(w, n, step, silentMask);
+    if (! hasCapture_) // the master steers by the fill this device plays on (controlFromPlayback)
+        playEstBits_.store(std::bit_cast<std::uint64_t>(avail - asrcOut_.frac() + estDev), std::memory_order_relaxed);
+    const std::uint64_t mask = playMask_.load(std::memory_order_acquire) & ~silentMask;
     const float* in[kMaxDeviceChannels];
     float* out[kMaxDeviceChannels];
     for (int c = 0; c < channels; ++c)
@@ -463,12 +616,21 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
         in[c] = on ? playRing_.at(c, playBase_) : nullptr;
         out[c] = on ? io.outputs[static_cast<std::size_t>(c)] : nullptr;
     }
-    // As on the capture side: dry once this period and a 64-sample fade no longer fit, so the fade is made of signal.
-    const int reach = fitting(asrcOut_, n + kFadeOutDrop, avail, step);
-    const bool dry = reach < n || lostTime || cut;
-    const int made = dry ? std::min(n, reach) : n;
+    // Only search for a partial period when the complete conversion cannot fit.
+    const int made = need <= avail ? n : fitting(asrcOut_, n, avail, step);
+    // A change in the master's timestamp estimate doesn't invalidate the
+    // contiguous samples already in the DDJ ring. Steer from the corrected fill.
+    const bool dry = made < n || lostTime || (cut && (! retained_ || skipped));
     playBase_ += static_cast<std::uint64_t>(asrcOut_.process(in, out, channels, made, step));
-    playRing_.release(playBase_ - static_cast<std::uint64_t>(asrcOut_.history()));
+    const auto oldest = playBase_ - static_cast<std::uint64_t>(asrcOut_.history());
+    if (retained_)
+    {
+        // Never reclaim frames the writer is already free to overwrite.
+        if (oldest > playRing_.released() + kRepeatHistory)
+            playRing_.release(oldest - kRepeatHistory);
+    }
+    else
+        playRing_.release(oldest);
     silent.done();
     for (int c = 0; c < outs; ++c)
         silent.rest(c, c < channels && out[c] != nullptr, made);
@@ -612,13 +774,28 @@ void SecondaryBridge::updatePlayTarget() noexcept
     // packets slip by a device period under load. Freeze the target before priming.
     const double jitter = kJitterSeconds * config_.masterRate;
     const double phase = config_.deviceRate > 48000.0 ? jitter : 0.5 * jitter;
-    const double extra = devGroupedPub_.load(std::memory_order_relaxed) ? phase : 0.0;
+    const bool grouped = devGroupedPub_.load(std::memory_order_relaxed);
+    const double extra = grouped ? phase : 0.0;
     const double burst = config_.devicePeriod / nominal_ + std::max(playReserve_, extra);
     if (! hasCapture_)
         control_.observeBurst(burst);
     if (control_.learned())
     {
         playTarget_ = std::ceil(hasCapture_ ? config_.masterPeriod + burst + jitter : control_.target());
+        const int ppm = playbackPpm_.load(std::memory_order_relaxed);
+        // A grouped wake can hide a shortfall even when the clocks agree.
+        // Keep the full target and the normal acquisition in that case.
+        if (! grouped && ppm != kUnknownPpm)
+        {
+            // A clean, calibrated DDJ can finish a late render using an
+            // outstanding USB interval. Keep all jitter and filter lookahead.
+            const double reserve = (retained_ ? 0.0 : std::ceil(kAcquireSeconds * config_.masterRate)) +
+                                   tableOut_.lookahead();
+            playTarget_ = std::ceil(config_.masterPeriod + config_.devicePeriod / nominal_ + jitter + reserve);
+            control_.seedPlayback(ppm);
+            ratio_ = nominal_ * (1.0 + ppm * 1e-6);
+            storeRatio(ratioBits_, ratio_);
+        }
         playArmed_.store(true, std::memory_order_release);
     }
 }
