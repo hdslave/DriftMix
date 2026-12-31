@@ -29,16 +29,16 @@ namespace grid = layout::performance;
 constexpr int kKeyGap = grid::keyGap;
 constexpr int kMenuWidth = 66, kMenuPitch = kMenuWidth + kKeyGap;
 constexpr int kHeaderRight = grid::left.back() + grid::width;
-constexpr int kFxSlot = base::kDecks, kSetupSlot = kFxSlot + 1;
-constexpr int kFxLeft = kHeaderRight - kMenuWidth - kMenuPitch;
+constexpr int kSyncSlot = base::kDecks, kSetupSlot = kSyncSlot + 1;
+constexpr int kSyncLeft = kHeaderRight - kMenuWidth - kMenuPitch;
 constexpr int kTempoLeft = grid::left.front() + 75 + kKeyGap;
 constexpr int kTempoRight = kTempoLeft + 119;
 constexpr int kCueLeft = kTempoRight + kKeyGap;
 constexpr int kCueRight = kCueLeft + 90;
-// Share the space between CUE and FX evenly across all four deck shortcuts.
+// Share the space between CUE and SYNC evenly across all four deck shortcuts.
 constexpr int kDeckKeysLeft = kCueRight + kKeyGap;
-constexpr int kDeckPitch = (kFxLeft - kDeckKeysLeft) / base::kDecks;
-static_assert(kDeckKeysLeft + base::kDecks * kDeckPitch == kFxLeft);
+constexpr int kDeckPitch = (kSyncLeft - kDeckKeysLeft) / base::kDecks;
+static_assert(kDeckKeysLeft + base::kDecks * kDeckPitch == kSyncLeft);
 // Allow the tempo digits ten more pixels than the clock badge, plus a one-pixel divider.
 constexpr int kClockLeft = kTempoLeft + (kTempoRight - kTempoLeft + 1) / 2 + 5;
 
@@ -49,8 +49,8 @@ constexpr RectF performanceKey(int from, int to) noexcept
 
 constexpr RectF performanceMenu(int i) noexcept
 {
-    const bool deck = i < kFxSlot;
-    const int x = deck ? kDeckKeysLeft + i * kDeckPitch : kFxLeft + (i - kFxSlot) * kMenuPitch;
+    const bool deck = i < kSyncSlot;
+    const int x = deck ? kDeckKeysLeft + i * kDeckPitch : kSyncLeft + (i - kSyncSlot) * kMenuPitch;
     return performanceKey(x, x + (deck ? kDeckPitch : kMenuPitch) - kKeyGap);
 }
 
@@ -404,18 +404,21 @@ void performanceBar(DrawList& dl, const UiContext& ctx, const ContextBarModel& m
         face(r, ContextBar::Menu0 + slot);
         if (m.track == i + 1)
             dl.stroke(grid::inset(r), deck.muted ? p.text2 : ink, 2 * grid::px, tk::radiusM);
-        dl.fill({r.x + 10, r.y + 12, 7, r.h - 24}, ink, 3);
+        // Match the stripe and transport margins on the native panel.
+        constexpr float inset = 12 * grid::px;
+        dl.fill({r.x + inset, r.y + 12, 4 * grid::px, r.h - 24}, ink, 3);
         dl.text(r.x + r.w / 2, CapMid{midY}, Align::Centre, TextStyleId::Value,
                 deck.loaded && ! deck.muted ? p.text1 : p.text3, std::string_view("1234").substr(i, 1));
         if (deck.loaded || deck.status.waiting)
-            deck.status.draw(dl, p, r.right() - 22, midY, deck.muted);
+            deck.status.draw(dl, p, r.right() - inset - 6 * grid::px, midY, deck.muted);
     }
-    const auto fx = performanceMenu(kFxSlot);
-    face(fx, ContextBar::SendFx);
-    dl.text(fx.x + fx.w / 2, CapMid{midY}, Align::Centre, TextStyleId::Value, p.text1, "FX");
-    const auto setup = performanceMenu(kSetupSlot);
-    face(setup, ContextBar::Menu4);
-    glyph::draw(dl, glyph::Kind::Gear, setup.x + (setup.w - 40) / 2, midY - 20, 40, p.text1);
+    const auto shortcut = [&](int slot, ContextBar::Item item, glyph::Kind icon) {
+        const auto r = performanceMenu(slot);
+        face(r, item);
+        glyph::draw(dl, icon, r.x + (r.w - 40) / 2, midY - 20, 40, p.text1);
+    };
+    shortcut(kSyncSlot, ContextBar::SyncIo, glyph::Kind::Sync);
+    shortcut(kSetupSlot, ContextBar::Menu4, glyph::Kind::Gear);
 }
 } // namespace
 
@@ -598,8 +601,8 @@ ContextBar::Item ContextBar::hit(float x, float y) const noexcept
         for (int i = 0; i < base::kDecks; ++i)
             if (in(performanceMenu(i), x, y))
                 return static_cast<Item>(Menu0 + i);
-        if (in(performanceMenu(kFxSlot), x, y))
-            return SendFx;
+        if (in(performanceMenu(kSyncSlot), x, y))
+            return SyncIo;
         return in(performanceMenu(kSetupSlot), x, y) ? Menu4 : None;
     }
     if (in(slots.tempo, x, y))

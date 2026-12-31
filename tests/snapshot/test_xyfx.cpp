@@ -52,8 +52,8 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     fx.views[std::string(gui::screens::kXyFxView)] = &view;
     REQUIRE(fx.shell->open("home"));
     fx.settle();
-    touch(fx, gui::touch::kDown, 950, 602);
-    touch(fx, gui::touch::kUp, 950, 602);
+    touch(fx, gui::touch::kDown, 1050, 602);
+    touch(fx, gui::touch::kUp, 1050, 602);
     fx.settle();
     REQUIRE(fx.shell->current().id == "xyfx");
     const auto& dl = fx.settle();

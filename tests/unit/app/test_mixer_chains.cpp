@@ -1,4 +1,4 @@
-// The header FX key and HOME's MASTER key open different buses in the same DEVICE CHAIN screen.
+// HOME's MASTER key opens the device chain. Its SEND keys switch buses in place.
 #include "app/GuiHost.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
@@ -42,15 +42,17 @@ struct Bench
         dl.clear();
         shell().frame(dl, now);
     }
-    void tapBus(FxSlot slot)
+    void tap(int px, int py)
     {
-        // Native panel pixels at the centres of the header FX and bottom MASTER keys.
-        const bool send = base::isFxSend(slot);
-        const int px = send ? 688 : 506;
-        const int py = send ? 57 : 378;
         host.touch({hal::TouchEvent::Kind::Down, px, py}, ++now);
         host.touch({hal::TouchEvent::Kind::Up, px, py}, ++now);
         draw();
+    }
+    void tapBus(FxSlot slot)
+    {
+        tap(557, 378); // MASTER
+        if (base::isFxSend(slot))
+            tap(159, 109); // SEND A
     }
     bool drew(std::string_view text) const
     {
@@ -79,7 +81,7 @@ struct Bench
 };
 } // namespace
 
-TEST_CASE("The header FX key opens the SEND device chain, with every send place", "[app][mixer-chain]")
+TEST_CASE("Switching MASTER to SEND A shows every send place", "[app][mixer-chain]")
 {
     Bench b;
     b.openMixer();

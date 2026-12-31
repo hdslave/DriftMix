@@ -22,7 +22,7 @@ TEST_CASE("snapshot.home: HOME matches the DriftMix performance console", "[snap
     CHECK(d.same());
 }
 
-TEST_CASE("snapshot.home: SEQ and EXT match the header FX key even with the input meter", "[snapshot][theme]")
+TEST_CASE("snapshot.home: SEQ and EXT use the deck number size even with the input meter", "[snapshot][theme]")
 {
     using gui::theme::Skin;
     gui::screens::MixerView mixer;
@@ -34,12 +34,12 @@ TEST_CASE("snapshot.home: SEQ and EXT match the header FX key even with the inpu
         CAPTURE(route);
         mixer.line.route = static_cast<std::uint8_t>(route);
         const auto& frame = fx.settle();
-        for (const std::string_view label : {"FX", "SEQ", "EXT"})
+        for (const std::string_view label : {"1", "SEQ", "EXT"})
         {
             CAPTURE(label);
             const auto key = std::ranges::find_if(frame.commands(), [&](const auto& c) {
                 return c.op == gui::DrawCmd::Op::Text && frame.textOf(c) == label &&
-                       (label != "FX" || c.rect.y < gui::layout::bodyY);
+                       (label != "1" || (c.rect.y < gui::layout::bodyY && c.rect.x > 480));
             });
             REQUIRE(key != frame.commands().end());
             CHECK(gui::baseTextStyle(key->style) == gui::TextStyleId::Value);
@@ -58,7 +58,7 @@ TEST_CASE("snapshot.home: the XFADER key follows the mix and hides the handle wh
         const auto& frame = fx.settle();
         for (const auto& c : frame.commands())
             if (c.op == gui::DrawCmd::Op::Fill && c.rect.w == 12 && c.rect.h == 28 &&
-                c.rect.y > 560 && c.rect.bottom() < 645 && c.rect.x > 395 && c.rect.right() < 730)
+                c.rect.y > 560 && c.rect.bottom() < 645 && c.rect.x > 448 && c.rect.right() < 804)
                 return c.rect.x + c.rect.w / 2;
         return -1.0f;
     };
@@ -80,7 +80,7 @@ TEST_CASE("snapshot.home: wave icon shows the target layout including SHIFT", "[
         const auto& frame = fx.settle();
         // Count the baselines across the wave icon, excluding the key face and individual peaks.
         return std::ranges::count_if(frame.commands(), [](const auto& c) {
-            return c.op == gui::DrawCmd::Op::Fill && c.rect.x > 1016 && c.rect.right() < 1138 &&
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x > 1124 && c.rect.right() < 1264 &&
                    c.rect.y > 560 && c.rect.bottom() < 645 && c.rect.w > 25 && c.rect.w < 40;
         });
     };

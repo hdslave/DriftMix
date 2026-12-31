@@ -207,7 +207,7 @@ TEST_CASE("snapshot.theme: the top four keys show each player's current transpor
         int play = 0, pause = 0;
         for (const auto& c : dl.commands())
         {
-            if (c.rect.x < right - 24 * px || c.rect.x >= right || c.rect.y < 43 * px || c.rect.y > 69 * px)
+            if (c.rect.x < right - 25 * px || c.rect.x >= right || c.rect.y < 43 * px || c.rect.y > 69 * px)
                 continue;
             if (c.op == DrawCmd::Op::Fills)
             {
@@ -215,12 +215,14 @@ TEST_CASE("snapshot.theme: the top four keys show each player's current transpor
                 REQUIRE(columns.size() == 12);
                 CHECK(std::ranges::all_of(columns, [&](const auto& col) { return col.argb == colour; }));
                 CHECK(c.rect.w == Catch::Approx(12 * px));
+                CHECK(c.rect.right() == Catch::Approx(right - 12 * px));
                 ++play;
             }
             else if (c.op == DrawCmd::Op::Fill)
             {
                 CHECK(c.rect.w == 6);
                 CHECK(c.rect.h == 22);
+                CHECK(c.rect.x == Catch::Approx(right - 18 * px + (pause ? 3 : -9)));
                 CHECK(c.argb == colour);
                 ++pause;
             }
@@ -686,7 +688,7 @@ TEST_CASE("snapshot.theme: Classic HOME joins the deck tab to the knob strip's t
     fx.shell->state().skin = Skin::Classic;
     const auto& dl = fx.settle();
     constexpr float px = gui::touch::kToCanvas;
-    constexpr gui::RectF tab{0, 409 * px, 86 * px, L::columnTop - 409 * px};
+    constexpr gui::RectF tab{0, 409 * px, 97 * px, L::columnTop - 409 * px};
     constexpr gui::RectF originalBorder{0, L::stripY - 0.5f, L::canvasW, 1};
     CHECK(hasFill(dl, tab, gui::tokens::classic.surface2));
     CHECK(hasFill(dl, {0, tab.bottom() - 0.5f, L::canvasW, 1}, gui::tokens::classic.surface2));

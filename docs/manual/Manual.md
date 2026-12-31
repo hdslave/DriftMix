@@ -313,7 +313,7 @@ There are three places for effects. Every effect has six knobs, and the built-in
 
 | Place | How to open it | Slots |
 | **A deck's inserts** | Tap **FX** on its strip | Three for a deck |
-| **Sends A and B** | Tap **FX** beside the settings gear, then **SEND A** or **SEND B** | Four each |
+| **Sends A and B** | Tap **FX** on a deck or **MASTER**, then **SEND A** or **SEND B** | Four each |
 | **Master** | Tap **MASTER** | Four |
 
 Turn a deck's **Send A** and **Send B** up with **SHIFT** and knobs 2 and 3. Send A can be taken before or after the fader. Send B always follows the fader. Both follow the crossfader.
@@ -481,7 +481,7 @@ An MP3 may be read through once when you load it, to find its positions. It play
 
 ## Tempo source {sync}
 
-One tempo leads and every deck with **SYNC** on follows it. Tap the circular arrows at the bottom right of HOME to choose the source in **SYNC I/O**.
+One tempo leads and every deck with **SYNC** on follows it. Tap the circular arrows beside the settings gear to choose the source in **SYNC I/O**.
 
 ![SYNC I/O with the internal clock as the source.](images/sync.png)
 

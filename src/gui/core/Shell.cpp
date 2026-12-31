@@ -1474,26 +1474,7 @@ void Shell::contextAction(ContextBar::Item item)
     case ContextBar::Quantize:
         open(kBpmQuantize);
         break;
-    case ContextBar::SendFx:
-    {
-        // A chain and its editor share the same slot. Reuse that chain so BACK leaves it in one step.
-        if (screens::showsRackSlot(current) && ! screens::lineRack(current))
-        {
-            const auto chain = screens::fromMixer(current) ? screens::chain::kMixer : screens::chain::kTrack;
-            const auto slot = screens::firstBusSlot(*this, base::FxScope::Send);
-            if (current != chain || state_.rackSlot != slot)
-            {
-                state_.rackSlot = slot;
-                nav_.backTo(chain);
-            }
-            break;
-        }
-        // The fifth input only has inserts. Leave its editor before selecting a deck send.
-        if (screens::lineRack(current))
-            nav_.backTo("mixer.line");
-        screens::openBusChain(*this, base::FxScope::Send);
-        break;
-    }
+    case ContextBar::SyncIo:
     case ContextBar::Headphones:
     case ContextBar::SyncSource:
     {

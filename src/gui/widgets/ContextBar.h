@@ -82,7 +82,7 @@ public:
         Scene,
         Pattern,
         Position,
-        SendFx,
+        SyncIo,
         Headphones,
         SyncSource,
         PressureKey,

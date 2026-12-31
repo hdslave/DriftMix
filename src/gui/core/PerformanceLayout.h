@@ -18,7 +18,7 @@ inline constexpr float px = touch::kToCanvas;
 
 // Both rows share the same horizontal gaps. The DECK tab lines up with SOURCE.
 inline constexpr int keyGap = 3;
-inline constexpr int sideWidth = 76;
+inline constexpr int sideWidth = 87;
 inline constexpr float consoleTabWidth = (left.front() + sideWidth) * px;
 inline constexpr float consoleActionBottom = 407 * px;
 inline constexpr float consoleTabY = consoleActionBottom + 2 * px;

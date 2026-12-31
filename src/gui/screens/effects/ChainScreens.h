@@ -1,6 +1,6 @@
 // The device chain screens (screens/effects.md): one DEVICE CHAIN, the EffectPanel rack, opened from two places.
 //   track.rack   from TRACK MENU's DEVICE CHAIN card (and its devices); BACK returns to TRACK MENU.
-//   mixer.busFx  from a deck's FX key, the header's send FX key or MASTER. BACK returns to the opening page.
+//   mixer.busFx  from a deck's FX key or MASTER. BACK returns to the opening page.
 // Each has its own DEVICE PANEL (the expanded plug-in screen) and PLUGIN XY, so their BACK returns to the chain they
 // were opened from. All of them edit the device at UiState::rackSlot; the TRACK, SEND and MASTER keys on either chain
 // move it between the selected track's inserts, SEND 1–4 and MASTER 1–6.

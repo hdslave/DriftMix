@@ -72,15 +72,15 @@ constexpr RectF button(int column, Key key)
 static_assert(button(0, Filter).x == button(0, Phones).x + button(0, Phones).w);
 static_assert(button(0, Fx).y == button(0, Filter).y + button(0, Filter).h);
 static_assert(button(0, Sync).x == button(0, Fx).x + button(0, Fx).w);
-enum Action { Source, MidiSeq, Input, Fader, Master, Xy, Waves, SyncIo, ActionCount };
+enum Action { Source, MidiSeq, Input, Fader, Master, Xy, Waves, ActionCount };
 
 // Pack the row from both edges. The fader takes everything between EXT and MASTER.
 constexpr auto kActionRects = [] {
     constexpr int side = grid::sideWidth;
-    constexpr int master = 94;
+    constexpr int master = 105;
     constexpr int span = grid::left.back() + grid::width - grid::left.front();
-    constexpr int fader = span - master - 6 * side - (ActionCount - 1) * grid::keyGap;
-    constexpr int widths[] = {side, side, side, fader, master, side, side, side};
+    constexpr int fader = span - master - 5 * side - (ActionCount - 1) * grid::keyGap;
+    constexpr int widths[] = {side, side, side, fader, master, side, side};
     static_assert(std::size(widths) == ActionCount && fader >= master);
     std::array<RectF, ActionCount> keys{};
     int x = grid::left.front();
@@ -417,7 +417,7 @@ public:
             const auto key = kActionRects[action];
             meter(dl, ctx, level, {key.x + 7, key.bottom() - 22, key.w - 14, 19});
         };
-        // Both short labels fit at the header FX size in every theme.
+        // Both short labels fit at the deck number size in every theme.
         const auto shortcut = [&](Action action, std::string_view label, bool active = false) {
             const auto r = kActionRects[action];
             const auto& p = ctx.palette;
@@ -436,7 +436,6 @@ public:
         levels(Master, host_->feeds().master());
         icon(Xy, Icon::XyPad);
         icon(Waves, openPair() ? Icon::WavesTwo : Icon::WavesFour);
-        icon(SyncIo, Icon::Sync);
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -561,7 +560,6 @@ private:
         case Master: return openBusChain(*host_, base::FxScope::Master);
         case Xy: return host_->open("xyfx");
         case Waves: return host_->open(openPair() ? "waves.two" : "waves.four");
-        case SyncIo: return host_->open("mixer.sync");
         default: return false;
         }
     }

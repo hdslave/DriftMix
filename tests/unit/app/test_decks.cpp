@@ -152,12 +152,12 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
     headerKey(210, 299); // HP / LINK CUE
     for (int i = 0; i < 4; ++i)
         headerKey(303 + 88 * i, 387 + 88 * i);
-    headerKey(655, 720); // FX
+    headerKey(655, 720); // SYNC I/O
     headerKey(724, 789); // Utility
-    // All eight HOME actions share top and bottom edges. Both rows use three-pixel gaps.
+    // All seven HOME actions share top and bottom edges. Both rows use three-pixel gaps.
     const auto background = screen.pixel(0, 374);
     int first = 10;
-    for (int width : {76, 76, 76, 209, 94, 76, 76, 76})
+    for (int width : {87, 87, 87, 222, 105, 87, 87})
     {
         CAPTURE(first, width);
         CHECK(screen.pixel(first - 3, 374) == background);
@@ -179,7 +179,7 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
     for (int row = 0; row < 11; ++row)
     {
         CAPTURE(row);
-        const int edge = 87 + row, y = 409 + row;
+        const int edge = 98 + row, y = 409 + row;
         // Row 419 crosses the divider. Compare to the same scanline outside the tab.
         const auto outside = screen.pixel(200, y);
         CHECK(screen.pixel(edge - 1, y) != outside);
@@ -3628,11 +3628,11 @@ TEST_CASE("DriftMix console header uses the visible edges for its touch targets"
         for (int i = 0; i < 3; ++i)
             CHECK(at(gap + i) == Bar::None);
     int x = 303;
-    for (const auto key : {Bar::Menu0, Bar::Menu1, Bar::Menu2, Bar::Menu3, Bar::SendFx, Bar::Menu4})
+    for (const auto key : {Bar::Menu0, Bar::Menu1, Bar::Menu2, Bar::Menu3, Bar::SyncIo, Bar::Menu4})
     {
         CHECK(at(x - 1) == Bar::None);
         CHECK(at(x) == key);
-        const int width = key == Bar::SendFx || key == Bar::Menu4 ? 66 : 85;
+        const int width = key == Bar::SyncIo || key == Bar::Menu4 ? 66 : 85;
         CHECK(at(x + width - 1) == key);
         CHECK(at(x + width) == Bar::None);
         x += width + 3;
@@ -3700,8 +3700,8 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
             sides += text;
             CHECK(std::ranges::any_of(dl.commands(), [&](const auto& legend) {
                 return legend.op == gui::DrawCmd::Op::Text && legend.rect.y >= 350 * gui::touch::kToCanvas &&
-                       legend.rect.y < 407 * gui::touch::kToCanvas && legend.rect.x >= 247 * gui::touch::kToCanvas &&
-                       legend.rect.x < 456 * gui::touch::kToCanvas && dl.textOf(legend) == text && legend.argb == cmd.argb;
+                       legend.rect.y < 407 * gui::touch::kToCanvas && legend.rect.x >= 280 * gui::touch::kToCanvas &&
+                       legend.rect.x < 502 * gui::touch::kToCanvas && dl.textOf(legend) == text && legend.argb == cmd.argb;
             }));
         }
         CHECK(sides == expected);
@@ -3720,7 +3720,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     REQUIRE(shell.current().id == "home");
     tapRow(119 * gui::touch::kToCanvas, 411); // below SEQ
     REQUIRE(shell.current().id == "home");
-    for (int gap : {86, 165, 244, 456, 553, 632, 711})
+    for (int gap : {97, 187, 277, 502, 610, 700})
         for (int pixel : {gap, gap + 1, gap + 2})
         {
             CAPTURE(pixel);
@@ -3728,12 +3728,12 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
             REQUIRE(shell.current().id == "home");
             REQUIRE_FALSE(shell.popupOpen());
         }
-    tapRow(89 * gui::touch::kToCanvas, 406); // bottom left of SEQ
+    tapRow(100 * gui::touch::kToCanvas, 406); // bottom left of SEQ
     REQUIRE(shell.current().id == "track.sequence");
     REQUIRE(shell.open("home"));
     draw();
     CHECK_FALSE(drew("SYNC I/O"));
-    tapRow(714 * gui::touch::kToCanvas, 406); // bottom left of the sync icon
+    tapRow(655 * gui::touch::kToCanvas, 82); // bottom left of the header sync key
     REQUIRE(shell.current().id == "mixer.sync");
     REQUIRE(shell.open("home"));
     draw();
@@ -3768,9 +3768,9 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     REQUIRE(shell.open("home"));
     shell.selectTrack(1);
     draw();
-    tapRow(456 * gui::touch::kToCanvas, 350); // gap before MASTER
+    tapRow(502 * gui::touch::kToCanvas, 350); // gap before MASTER
     REQUIRE(shell.current().id == "home");
-    tapRow(455 * gui::touch::kToCanvas, 350); // expanded right edge of XFADER
+    tapRow(501 * gui::touch::kToCanvas, 350); // expanded right edge of XFADER
     REQUIRE(shell.current().id == "xfader");
     CHECK(drew("4 BEATS"));
     tapRow(460, 31);
@@ -4039,9 +4039,9 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     shell.values().set("xy.output", 0, 1);
     shell.values().set("xy.tracks", 0, 3);
     shell.values().set("xy.bypass", 0, 1);
-    tapRow(950, 407); // clear margin above the tab
+    tapRow(1050, 407); // clear margin above the tab
     REQUIRE(shell.current().id == "home");
-    tapRow(950, 406);
+    tapRow(1050, 406);
     REQUIRE(shell.current().id == "xyfx");
     CHECK(shell.values().get("xy.output", 0) == 1);
     CHECK(shell.values().get("xy.tracks", 0) == 3);
@@ -4051,7 +4051,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK_FALSE(drew("SCENE"));
     REQUIRE(shell.open("mixer"));
     draw();
-    tapRow(950, 374);
+    tapRow(1050, 374);
     REQUIRE(shell.current().id == "xyfx");
     CHECK(shell.values().get("xy.output", 0) == 1);
     CHECK(shell.values().get("xy.tracks", 0) == 3);
@@ -4091,7 +4091,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     CHECK(rig.engine.engine().cueSelection().blend == base::CueSelection::kSplit);
     REQUIRE(shell.open("home"));
     draw();
-    tap(810, 600);
+    tap(890, 600);
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Master);
     tap(1120, 240);
@@ -4102,16 +4102,14 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     draw();
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Master);
-    REQUIRE(shell.open("home"));
-    draw();
-    tap(1098, 90); // send FX, beside Utility
+    tap(255, 175); // SEND A inside the master device chain
     REQUIRE(shell.current().id == "mixer.busFx");
     CHECK(base::effectScope(shell.state().rackSlot) == base::FxScope::Send);
     CHECK(drew("CLOCK"));
     CHECK_FALSE(drew("SCENE"));
     REQUIRE(shell.open("home"));
     draw();
-    tap(1190, 600);
+    tap(1098, 90); // circular arrows beside Utility
     REQUIRE(shell.current().id == "mixer.sync");
     tap(640, 250);
     CHECK(settings.get("midi.syncSource", 0) == 2);
@@ -4482,7 +4480,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     };
     REQUIRE(shell.open("home"));
     draw();
-    tap(635 * gui::touch::kToCanvas, 600); // left edge of the wave key
+    tap(703 * gui::touch::kToCanvas, 600); // left edge of the wave key
     REQUIRE(shell.current().id == "waves.four");
     for (int i = 0; i < 4; ++i)
         tap(1090, 195 + 102.0f * static_cast<float>(i)); // SYNC
@@ -4588,12 +4586,12 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     draw();
     REQUIRE(shell.current().id == "home");
     shell.state().shift = true;
-    tap(1077, 600); // SHIFT opens the other layout with the same key
+    tap(1195, 600); // SHIFT opens the other layout with the same key
     shell.state().shift = false;
     REQUIRE(shell.current().id == "waves.two");
     tap(90, 600);
     REQUIRE(shell.current().id == "home");
-    tap(1077, 406 * gui::touch::kToCanvas); // remember the layout and pair across HOME
+    tap(1195, 406 * gui::touch::kToCanvas); // remember the layout and pair across HOME
     REQUIRE(shell.current().id == "waves.two");
     CHECK(shell.state().wavePair == 1);
     tap(980, 295);
