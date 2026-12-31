@@ -168,6 +168,10 @@ While the deck plays, **CUE** stops it and returns to the cue point.
 
 Tap **HOT CUES** in the player. The loop keys change into sixteen slots. Tap an empty slot to store the position and a filled one to jump there. Hold **SHIFT** and tap a slot to clear it. **LOOPS** brings the loop keys back.
 
+DriftMix offers **1** at the first audible downbeat and **2** when the full beat enters after an intro. Check them in headphones. If the beat starts immediately or the change is unclear, **2** can stay empty.
+
+Your cues take priority. Clearing a default keeps it empty. Saved projects keep their own cues.
+
 In **SLICE** pad mode, the sixteen pads store and recall the sixteen hot cues of the selected deck.
 
 > Cues land on the nearest beat while **QUANTIZE** is on. Turn it off to place one freely.
@@ -423,7 +427,7 @@ Playing decks come first when the stick is busy. Preview gives up after about th
 
 ## Analyse songs {analyse}
 
-The analysis finds the waveform, the beat grid, the BPM and the key. A deck starts it when you load a song. Do it before a set and everything is there at once.
+Analysis finds the waveform, beat grid, BPM and key. It can also set hot cues **1** and **2**. Load a song to start, or prepare it before a set in BROWSE.
 
 1. In BROWSE, highlight a song and tap **ANALYZE**. The key fills from left to right.
 2. Keep working. You can scroll, sort, mix or load meanwhile. The song's row shows **ANALYZING**.
@@ -459,7 +463,7 @@ Turn knob 4, **HARMONIC FILTER**, to a key. Only songs whose key fits stay in th
 
 ## Files that work {files}
 
-DriftMix plays WAV, AIFF, FLAC and MP3 files in stereo. Use 44.1 kHz files for the least work.
+DriftMix plays WAV, AIFF, FLAC and MP3. It also reads unprotected mono and stereo M4A (AAC or ALAC), raw AAC (ADTS), WMA and Ogg (Vorbis or Opus). Use 44.1 kHz files for the least work.
 
 | Folder on the stick | Shown in BROWSE as |
 | `Tracks` at the top of the stick, for your songs | **TRACKS** |
@@ -473,7 +477,7 @@ BPM and key tags in the file are used first. Notes, Camelot and Open Key are all
 
 Each deck keeps a window of the song in memory and reads ahead from the stick. Cue points keep their first moment ready. A long jump to a new place can need a short read, so listen for it in headphones before you rely on it.
 
-An MP3 may be read through once when you load it, to find its positions. It plays meanwhile.
+MP3 and raw AAC can need an indexing pass on load.
 
 > A damaged file leaves the deck's old song in place. Damage later in a song can stop that deck.
 
