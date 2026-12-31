@@ -140,6 +140,8 @@ void PortManager::detach(int slot) noexcept
     s->stopping.store(true, std::memory_order_release);
     s->stop.signal();
     s->reader.join();
+    hub_.motion(slot).interrupt();
+    hub_.motion(slot).enable(false);
     s->writerThread.join();
     s.reset();
     updateMask();
@@ -302,6 +304,8 @@ void PortManager::readerLoop(Slot& s) noexcept
     poller.add(s.port->inputHandle(), base::os::kReadable, 1);
     std::array<base::os::PollReady, 2> ready {};
     std::array<std::uint8_t, 512> buffer {};
+    auto* motion = s.options.surface ? &hub_.motion(s.index) : nullptr;
+    bool damaged = false;
     bool mapped = false;
     std::uint64_t reported = 0;
     const auto reportDrops = [&]() noexcept {
@@ -309,6 +313,7 @@ void PortManager::readerLoop(Slot& s) noexcept
             return;
         reported = s.parser.dropped();
         s.parseDropped.store(reported, std::memory_order_relaxed);
+        damaged = true;
         mapped |= s.options.surface;
     };
     const auto sink = [&](const Message& m) noexcept
@@ -346,13 +351,18 @@ void PortManager::readerLoop(Slot& s) noexcept
                 // queue's release store makes the next control visible.
                 if (s.options.surface)
                     reportDrops();
+                if (motion)
+                    tm.serial = motion->append(tm.timeNs, tm.bytes);
                 ok = s.tap.push(tm);
                 mapped |= ok && s.options.surface;
             }
             else
                 ok = hub_.pushIn(s.index, e);
             if (! ok)
+            {
+                damaged = true;
                 s.inDropped.fetch_add(1, std::memory_order_relaxed);
+            }
         }
         if (! s.options.surface)
             forward(s, m);
@@ -370,6 +380,8 @@ void PortManager::readerLoop(Slot& s) noexcept
             const int got = s.port->read(buffer, t);
             if (got < 0)
             {
+                if (motion)
+                    motion->interrupt();
                 s.lost.store(true);
                 if (s.options.surface && ccWake_)
                     ccWake_->signal();
@@ -380,6 +392,14 @@ void PortManager::readerLoop(Slot& s) noexcept
             s.bytesIn.fetch_add(static_cast<std::uint64_t>(got), std::memory_order_relaxed);
             s.parser.feed({buffer.data(), static_cast<std::size_t>(got)}, t != 0 ? t : base::os::monotonicNs(), sink);
             reportDrops(); // also wake on damage with no subsequent message
+            if (motion && (mapped || damaged))
+            {
+                if (damaged)
+                    motion->interrupt();
+                else
+                    motion->publish();
+                damaged = false;
+            }
             // Wake an idle panel once per read, even for a burst of encoder messages.
             if (mapped && ccWake_)
                 ccWake_->signal();

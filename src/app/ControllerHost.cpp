@@ -274,6 +274,9 @@ bool ControllerHost::startLearn(const std::string& port)
     const bool connected = std::any_of(in.begin(), in.end(), [&](const auto& p) { return p.second == port; });
     if (! connected || ! isController(port))
         return false; // only a connected controller port's input is tapped
+    for (const auto& [slot, name] : in)
+        if (name == port)
+            midi_->ports().motion(slot).enable(false);
     learn_ = Learn::Waiting;
     learnPort_ = port;
     midi_->setLearningPort(port);
@@ -379,11 +382,20 @@ void ControllerHost::frame(const Sink& sink)
             configure(name, it->second);
         auto& m = it->second;
         Ddj1000* ddj = nullptr;
+        const engine::midi_rt::SurfaceMotion* motion = nullptr;
         if (isDeckPort(slot))
         {
             if (! ddj_)
                 ddj_ = std::make_unique<Ddj1000>(engine_, name);
             ddj = ddj_.get();
+            // Only the unmodified DDJ mapping can accept the next wheel
+            // count without first checking learned controls on the UI.
+            const auto savedPort = saved_.find(name);
+            const bool direct = learnPort_ != name && (savedPort == saved_.end() || savedPort->second.learned.empty());
+            auto& history = midi_->ports().motion(slot);
+            history.enable(direct);
+            if (direct)
+                motion = &history;
         }
         const auto dispatch = [&](const midi::TapMessage& msg) {
             controllers::Learned l;
@@ -394,7 +406,7 @@ void ControllerHost::frame(const Sink& sink)
                 return;
             }
             if (! m.map(msg, static_cast<std::uint8_t>(hal::kSourceMidi + slot), events) && ddj)
-                ddj->receive(*decks_, msg);
+                ddj->receive(*decks_, msg, motion);
         };
         if (ddj)
         {

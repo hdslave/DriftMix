@@ -1,5 +1,7 @@
 #include "audio/DeviceManager.h"
 
+#include "hal/DdjAudio.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -165,6 +167,14 @@ void DeviceManager::tryOpen(Entry& e, std::int64_t now)
     {
         cfg.seeded = true;
         cfg.seedPpm = s->second;
+    }
+    if (e.info.id == hal::kDdj1000AudioId)
+    {
+        // The DDJ reports the actual frame count for each fixed 2 ms USB interval.
+        // One deferred transfer covers the final part of acquisition. Allow
+        // one second of additional error from a slow saved clock.
+        cfg.fixedPlaybackHz = hal::kDdj1000PeriodsPerSecond;
+        cfg.playbackAcquireSeconds = 0.0009 + std::clamp(-cfg.seedPpm, 0.0, 200.0) * 1e-6;
     }
     e.bridge = std::make_unique<bridge::SecondaryBridge>();
     e.bridge->prepare(cfg);

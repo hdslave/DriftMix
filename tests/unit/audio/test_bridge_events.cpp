@@ -7,6 +7,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace bridgesim;
@@ -681,4 +682,111 @@ TEST_CASE("bridge: sustained late wakes cannot wind up the clock after lock", "[
     CHECK(r.end.state == BridgeState::Running);
     CHECK(r.end.drops + r.end.playDrops + r.end.overflows == 0);
     CHECK(r.rmsRateErrorPpm < 40.0);
+}
+
+TEST_CASE("DDJ playback: extend a sustained cycle through a gap without repeating a tap",
+          "[audio][bridge][ddj-recovery]")
+{
+    using namespace audio::bridge;
+    enum class Pause { None, Short, DuringAttack, Long };
+    const auto pause = GENERATE(Pause::None, Pause::Short, Pause::DuringAttack, Pause::Long);
+    const int gapMs = pause == Pause::None ? 0 : pause == Pause::Long ? 80 : 15;
+    const int attackFrame = pause == Pause::DuringAttack ? 88182 : 88080;
+    BridgeConfig cfg;
+    cfg.devicePeriod = 96;
+    cfg.deviceOutputs = 4;
+    cfg.masterPeriod = 64;
+    cfg.fixedPlaybackHz = 500;
+    cfg.playbackAcquireSeconds = 0.0009;
+    SecondaryBridge bridge;
+    bridge.prepare(cfg);
+    BridgeRoute route;
+    for (int c = 0; c < 4; ++c)
+        route.setOutput(c, c);
+    bridge.setRoute(route);
+
+    // Quadrature channels expose a fade or a phase jump. A single transient
+    // beside a muted channel must never come back when the tone is extended.
+    std::array<float, 64> left {}, right {}, tap {}, mute {};
+    const float* mix[] = {left.data(), right.data(), tap.data(), mute.data()};
+    std::array<std::array<float, 96>, 4> out {};
+    float* wires[] = {out[0].data(), out[1].data(), out[2].data(), out[3].data()};
+    int frame = 0, attacks = 0, held = 0;
+    float last = 0.0f, peakStep = 0.0f;
+    bool loud = false, continuous = true, valid = true;
+    hal::AudioIO pending {};
+    const auto play = [&](const hal::AudioIO& io) {
+        bridge.process(io);
+        if (io.periodIndex < 700)
+            return;
+        for (int i = 0; i < io.frames; ++i)
+        {
+            const float a = out[0][i], b = out[1][i];
+            valid &= std::isfinite(a + b + out[2][i]) && out[3][i] == 0.0f;
+            continuous &= std::abs(a * a + b * b - 0.25f) < 0.002f;
+            const bool hit = std::abs(out[2][i]) > 0.3f;
+            if (hit && ! loud)
+                ++attacks;
+            loud = hit;
+            if (io.periodIndex > 700)
+                peakStep = std::max(peakStep, std::abs(a - last));
+            last = a;
+        }
+    };
+    for (int p = 0; p < 1550; ++p)
+    {
+        const auto wake = (p + 1) * 2'000'000LL;
+        for (;;)
+        {
+            const auto due = (frame + 64) * 1'000'000'000LL / 44100 +
+                             (frame >= 88200 ? gapMs * 1'000'000LL : 0LL);
+            if (due > wake)
+                break;
+            for (int i = 0; i < 64; ++i)
+            {
+                const double phase = 2.0 * kPi * ((frame + i) % 147) / 147.0;
+                left[i] = static_cast<float>(0.5 * std::sin(phase));
+                right[i] = static_cast<float>(0.5 * std::cos(phase));
+                tap[i] = frame + i == attackFrame ? 0.85f : 0.0f;
+            }
+            bridge.beginPeriod(64, static_cast<std::uint64_t>(frame / 64), due);
+            bridge.endPeriod(mix, 4, 64);
+            frame += 64;
+        }
+        if (pending.frames)
+        {
+            play(pending);
+            pending = {};
+        }
+        const int n = (p + 1) * 44100 / 500 - p * 44100 / 500;
+        const hal::AudioIO io {{}, wires, n, static_cast<std::uint64_t>(p), wake};
+        if (bridge.deferPlayback(n))
+        {
+            ++held;
+            pending = io;
+        }
+        else
+            play(io);
+    }
+    const auto st = bridge.stats();
+    CHECK(valid);
+    CHECK(attacks == 1);
+    CHECK(st.overflows == 0);
+    CHECK(st.extendedFrames <= 882);
+    if (pause == Pause::Long || pause == Pause::DuringAttack)
+    {
+        // Never manufacture a second attack to hide missing source material.
+        if (pause == Pause::DuringAttack)
+            CHECK(st.extendedFrames == 0);
+        CHECK(st.playDrops > 0);
+        CHECK_FALSE(continuous);
+    }
+    else
+    {
+        CHECK(continuous);
+        CHECK(peakStep < 0.024f);
+        CHECK(st.playDrops == 0);
+        CHECK((held > 0) == (gapMs > 0));
+        CHECK((st.extendedFrames > 0) == (gapMs > 0));
+    }
 }

@@ -3,6 +3,7 @@
 #include "base/Log.h"
 #include "base/os/Time.h"
 #include "base/rt/RealtimeContract.h"
+#include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
 #include "platform/shared/audio/PcmFormat.h"
 #include "platform/shared/audio/PlanarBuffers.h"
@@ -23,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <new>
 
 namespace platform::imx6::io
@@ -30,16 +32,21 @@ namespace platform::imx6::io
 namespace
 {
 constexpr unsigned kIn = 0x82, kOut = 0x01;
-constexpr int kPackets = 16; // high speed, interval 2: 16 x 250 us = 4 ms
+// High-speed interval 2 gives one packet per 250 us. Smaller transfers
+// reduce the bridge's period without shortening the worker's 8 ms runway.
+constexpr int kPackets = 8;
+constexpr int kDepth = 5;
+static_assert(hal::kDdj1000PeriodsPerSecond * kPackets == 4000);
+static_assert((kDepth - 1) * kPackets == 32);
 constexpr int kMaxFrames = 12 * kPackets;
-constexpr int kDepth = 3;
 constexpr int kInBytes = 12 * 3, kOutBytes = 6 * 3;
 constexpr int kMaxPacket = 1024; // endpoint descriptor
 // usbfs clears and copies the full IN buffer on each completion, including packet padding.
-// Allow 80 bytes beyond the largest valid 432-byte packet and stay within two 4 KiB pages.
+// Allow 80 bytes beyond the largest valid 432-byte packet in a 4 KiB transfer.
 constexpr int kReadPacket = 512;
 static_assert(12 * kInBytes <= kReadPacket && kReadPacket <= kMaxPacket);
-constexpr int kWindow = 125; // half a second at four milliseconds per transfer
+constexpr int kWindow = 2000 / kPackets; // half a second
+constexpr int kWarmup = 128 / kPackets; // allow the clock 32 ms to start
 constexpr int kNominalFrames = 22050;
 constexpr int kTolerance = 32; // bridge tracking range plus packet-boundary jitter
 constexpr int kTimeoutMs = 40;
@@ -169,6 +176,67 @@ struct Transfer
         urb->buffer_length += static_cast<int>(length);
     }
 };
+
+// Four audible channels and a silent pair, all packed little-endian.
+// No valid or replacement packet splits a frame. The unused pair in
+// each zero-initialized transfer therefore stays silent across reuses.
+void pack(const hal::AudioIO& io, std::uint8_t* dst) noexcept
+{
+    int i = 0;
+#if APP_SIMD_NEON
+    using namespace base::simd;
+    // Zip master and cue separately, then strip each word's high byte.
+    // The last four indices are out of range and write silence.
+#if APP_SIMD_NEON_64
+    const uint8x16_t layout = {0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 16, 16, 16};
+#else
+    const uint8x8_t first = {0, 1, 2, 4, 5, 6, 8, 9};
+    const uint8x8_t last = {10, 12, 13, 14, 16, 16, 16, 16};
+#endif
+    for (; i + 4 <= io.frames; i += 4)
+    {
+        const auto words = [&](int c) {
+            const auto x = F32x4::load(io.outputs[c] + i);
+            // Use one absolute value for both the finite check and clipping.
+            // Restore the sign after rounding the magnitude, ties away from zero.
+            const auto magnitude = abs(x);
+            const auto finite = lessThan(magnitude, F32x4::splat(std::numeric_limits<float>::infinity()));
+            const auto bounded = select(finite, min(magnitude, F32x4::splat(1.0f)), F32x4::zero());
+            const auto rounded = bounded * 8388607.0f + F32x4::splat(0.5f);
+            return vcvtq_s32_f32(vbslq_f32(vdupq_n_u32(0x80000000u), x.v, rounded.v));
+        };
+        const auto master = vzipq_s32(words(0), words(1));
+        const auto cue = vzipq_s32(words(2), words(3));
+        const auto frame = [&](int32x2_t m, int32x2_t c) {
+#if APP_SIMD_NEON_64
+            vst1q_u8(dst, vqtbl1q_u8(vreinterpretq_u8_s32(vcombine_s32(m, c)), layout));
+#else
+            const uint8x8x2_t row = {{vreinterpret_u8_s32(m), vreinterpret_u8_s32(c)}};
+            vst1_u8(dst, vtbl2_u8(row, first));
+            vst1_u8(dst + 8, vtbl2_u8(row, last));
+#endif
+            dst += kOutBytes;
+        };
+        for (int j = 0; j < 2; ++j)
+        {
+            frame(vget_low_s32(master.val[j]), vget_low_s32(cue.val[j]));
+            frame(vget_high_s32(master.val[j]), vget_high_s32(cue.val[j]));
+        }
+    }
+#endif
+    for (; i < io.frames; ++i)
+    {
+        for (auto* channel : io.outputs)
+        {
+            const float sample = channel[i];
+            const auto s = static_cast<std::uint32_t>(shared::toS24(std::isfinite(sample) ? sample : 0.0f));
+            *dst++ = static_cast<std::uint8_t>(s);
+            *dst++ = static_cast<std::uint8_t>(s >> 8);
+            *dst++ = static_cast<std::uint8_t>(s >> 16);
+        }
+        dst += 6;
+    }
+}
 
 class DdjDevice final : public hal::AudioDevice
 {
@@ -315,7 +383,7 @@ private:
         // samples never enter the mixer. Preserve the individual packet lengths.
         Transfer* output = nullptr;
         for (int i = kDepth; i < static_cast<int>(transfers_.size()); ++i)
-            if (! transfers_[i].pending)
+            if (! transfers_[i].pending && &transfers_[i] != held_)
             {
                 output = &transfers_[i];
                 break;
@@ -332,9 +400,9 @@ private:
             if (bytes > packet.length)
                 return fail("oversize feedback", static_cast<int>(bytes));
             received += static_cast<int>(bytes);
-            if (! packet.status && bytes == 0 && framesSent_ == 0)
+            if (! packet.status && bytes == 0 && framesSent_ == 0 && ! held_)
             {
-                if (warmup_ >= 8)
+                if (warmup_ >= kWarmup)
                     return fail("feedback clock did not start", warmup_);
                 empty = true;
                 continue;
@@ -370,25 +438,34 @@ private:
             return false;
         if (empty)
             return silence(*output, kDepth + warmup_++);
+        const auto wake = base::os::monotonicNs();
+        // Refill the input endpoint first. A short master ring can use one
+        // of the four queued intervals to finish a render. Always submit the
+        // older transfer first, even if it is still short. No sleep or retry.
+        if (held_)
+        {
+            if (! render(*held_, heldFrames_, heldWake_, callback))
+                return false;
+            held_ = nullptr;
+        }
+        if (callback.deferPlayback(frames))
+        {
+            held_ = output;
+            heldFrames_ = frames;
+            heldWake_ = wake;
+            return true;
+        }
+        return render(*output, frames, wake, callback);
+    }
+
+    bool render(Transfer& output, int frames, std::int64_t wake, hal::AudioCallback& callback) noexcept
+    {
         const auto period = periods_.load(std::memory_order_relaxed);
-        auto io = buffers_.io(period, base::os::monotonicNs());
+        auto io = buffers_.io(period, wake);
         io.frames = frames;
         callback.process(io);
-        auto* dst = static_cast<std::uint8_t*>(output->urb->buffer);
-        for (int i = 0; i < frames; ++i)
-        {
-            for (auto* channel : io.outputs)
-            {
-                const float sample = channel[i];
-                const auto s = static_cast<std::uint32_t>(shared::toS24(std::isfinite(sample) ? sample : 0.0f));
-                *dst++ = static_cast<std::uint8_t>(s);
-                *dst++ = static_cast<std::uint8_t>(s >> 8);
-                *dst++ = static_cast<std::uint8_t>(s >> 16);
-            }
-            for (int j = 0; j < 6; ++j)
-                *dst++ = 0; // unused third stereo pair
-        }
-        if (! submit(*output))
+        pack(io, static_cast<std::uint8_t*>(output.urb->buffer));
+        if (! submit(output))
             return false;
         framesSent_ += static_cast<unsigned>(frames);
         periods_.store(period + 1, std::memory_order_relaxed);
@@ -409,11 +486,17 @@ private:
         return true;
     }
 
-    bool reap(hal::AudioCallback& callback) noexcept
+    bool reap(hal::AudioCallback& callback, bool& received) noexcept
     {
         void* done = nullptr;
         if (usb_(fd_, USBDEVFS_REAPURBNDELAY, &done) < 0)
-            return (errno == EAGAIN || errno == EINTR) ? retry() : fail("reap", errno);
+        {
+            if (errno != EAGAIN && errno != EINTR)
+                return fail("reap", errno);
+            // Only poll readiness followed by no progress counts as a stall.
+            return received || retry();
+        }
+        received = true;
         stalledSince_ = 0;
         for (auto& t : transfers_)
         {
@@ -465,7 +548,13 @@ private:
                     fail(r == 0 ? "timeout" : "poll", r < 0 ? errno : pollFd.revents);
                     break;
                 }
-                if (! reap(callback))
+                // The feedback and output endpoints usually complete together.
+                // Try the second completion without a second poll. A lone
+                // completion still returns to the blocking wait immediately.
+                bool received = false;
+                if (! reap(callback, received))
+                    break;
+                if (received && ! quit_.load() && ! reap(callback, received))
                     break;
             }
         }
@@ -493,6 +582,9 @@ private:
     int windowFrames_ = 0, windowPeriods_ = 0;
     std::int64_t stalledSince_ = 0;
     std::uint64_t framesSent_ = 0;
+    Transfer* held_ = nullptr; // worker only, packet lengths set but not submitted
+    int heldFrames_ = 0;
+    std::int64_t heldWake_ = 0;
     shared::PlanarBuffers buffers_;
     std::array<Transfer, 3 * kDepth> transfers_ {};
     std::array<std::array<std::uint8_t, kPackets * kReadPacket>, kDepth> reads_ {};

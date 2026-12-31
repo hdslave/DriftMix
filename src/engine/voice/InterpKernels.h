@@ -116,6 +116,10 @@ void sinc16Stereo(const float* left, const float* right, Fixed pos, Fixed step, 
 void sinc16Glide(const float* const* src, double rate, Fixed pos, Fixed step, Fixed bend, float* const* dst,
                  int frames) noexcept;
 
+// Positive frame count, all taps readable. Finer filter spacing for deck tempo, keys and hand motion.
+void sinc16Deck(const float* left, const float* right, double rate, Fixed pos, Fixed step, Fixed bend,
+                float* l, float* r, int frames) noexcept;
+
 // Half as many frames in place, what they cannot hold filtered out (a half-band low-pass): x[k] is then what lay at
 // 2k + kHalveDelay. Gives their number; up to kHalveSpare floats after the last one are read and written.
 constexpr int kHalveDelay = 7;

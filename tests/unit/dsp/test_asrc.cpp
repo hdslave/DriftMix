@@ -421,3 +421,40 @@ TEST_CASE("asrc: the polyphase paths give the bits of the documented lane order 
                 CHECK(out[static_cast<std::size_t>(c)][0] == -9.0f);
         }
 }
+
+TEST_CASE("asrc: four outputs match two stereo pairs through packet size and rate changes", "[dsp][asrc]")
+{
+    const base::os::ScopedDenormalsOff ftz;
+    std::array<std::array<float, 160>, 4> input {};
+    std::array<std::array<float, 96>, 4> joined {}, split {};
+    const float* src[4];
+    float* group[4];
+    float* pair[4];
+    std::mt19937 rng(1234);
+    for (int c = 0; c < 4; ++c)
+    {
+        for (float& sample : input[c])
+            sample = static_cast<float>(static_cast<std::int32_t>(rng())) * 0x1p-31f;
+        src[c] = input[c].data() + 32;
+        group[c] = joined[c].data();
+        pair[c] = split[c].data();
+    }
+    for (const auto q : {dsp::AsrcQuality::LowCpu, dsp::AsrcQuality::Standard, dsp::AsrcQuality::High})
+    {
+        dsp::AsrcTable table;
+        table.build(q);
+        dsp::Asrc all, master, cue;
+        for (auto* converter : {&all, &master, &cue})
+            converter->prepare(table, 1.0);
+        for (int i = 0; i < 40; ++i)
+        {
+            const int n = i % 5 == 4 ? 89 : 88;
+            const double ratio = i % 3 == 0 ? 0.999 : 1.0003;
+            const int used = all.process(src, group, 4, n, ratio);
+            REQUIRE(master.process(src, pair, 2, n, ratio) == used);
+            REQUIRE(cue.process(src + 2, pair + 2, 2, n, ratio) == used);
+            for (int c = 0; c < 4; ++c)
+                CHECK(std::memcmp(group[c], pair[c], static_cast<std::size_t>(n) * sizeof(float)) == 0);
+        }
+    }
+}
