@@ -653,6 +653,43 @@ TEST_CASE("app: a deck says which stick it needs while its song is open", "[app]
     CHECK(r.wait([&] { return ! r.decks->openFrom(r.lib); }));
 }
 
+TEST_CASE("app: short touchscreen taps leave the playing deck at the same sample", "[app][deck][touch]")
+{
+    Rig rig("deck-taps");
+    rig.project({{0, "two"}});
+    REQUIRE(rig.ready(0));
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = host->shell();
+    REQUIRE(shell.open(gui::screens::kDeckScreen));
+    gui::DrawList dl;
+    double now = 1000;
+    shell.frame(dl, now);
+    rig.decks->setPlaying(0, 0, true);
+    REQUIRE(rig.wait([&] { return rig.status(0).playing && ! rig.status(0).waiting; }));
+    rig.run(12);
+    const auto start = rig.status(0).position;
+    for (int tap = 0; tap < 48; ++tap)
+    {
+        CAPTURE(tap);
+        const int x = 150 + tap * 10;
+        const int drift = (tap % 2 ? -1 : 1) * (1 + tap % 15);
+        using Kind = hal::TouchEvent::Kind;
+        for (auto phase : {Kind::Down, Kind::Move, Kind::Up})
+        {
+            now += 17;
+            host->touch({phase, phase == Kind::Down ? x : x + drift, 170}, now);
+            dl.clear();
+            shell.frame(dl, now);
+            CHECK(rig.run(3) > 0.0f);
+            CHECK_FALSE(rig.status(0).held);
+        }
+        REQUIRE(rig.status(0).position == start + (tap + 1) * 9 * 256);
+    }
+}
+
 TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and jumps", "[app][deck][track-menu]")
 {
     Rig rig("decks-screen");
@@ -755,13 +792,17 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     REQUIRE(rig.wait([&] { return ! rig.status(0).waiting; }));
     draw();
     finger(hal::TouchEvent::Kind::Down, 700, 270);
+    rig.run(60);
+    CHECK_FALSE(rig.status(0).held); // it may be a tap
     draw();
-    CHECK(rig.status(0).held);
+    rig.run(60);
+    CHECK(rig.status(0).held); // it stayed
+    draw();
     CHECK(drew("SCRATCH"));
-    finger(hal::TouchEvent::Kind::Move, 700 - 96, 270); // 60 pixels, half a second
+    finger(hal::TouchEvent::Kind::Move, 700 - 12 - 96, 270); // it sets off, then 60 pixels, half a second
     rig.run(200);
     CHECK(rig.status(0).position == Catch::Approx(22080).margin(400));
-    finger(hal::TouchEvent::Kind::Up, 700 - 96, 270);
+    finger(hal::TouchEvent::Kind::Up, 700 - 12 - 96, 270);
     rig.run(60);
     draw();
     CHECK_FALSE(rig.status(0).held);
