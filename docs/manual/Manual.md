@@ -149,8 +149,8 @@ Tap a waveform on HOME, or a loaded number at the top, to open the large player.
 ![The player with deck 1 playing. The large wave moves under the centre line and the small one shows the whole song.](images/player.png)
 
 | Control | What it does |
-| **Large wave** | Drag to scratch, or to nudge the song a little. The **JOG** key shows which |
-| **Small wave** | Touch a place in the song. The deck jumps when you let go |
+| **Large wave** | Drag or hold for 0.16 seconds to scratch or nudge, as shown by **JOG**. A quick tap leaves playback alone |
+| **Small wave** | Tap to jump to the first point you touched. Slide to choose another point before lifting |
 | **−4 BEATS** and **+4 BEATS** | Jump one bar. With **SHIFT** held, 16 beats |
 | **RESTART** | Play again from the start |
 | **SYNC** | Follow the tempo source and its beat |
