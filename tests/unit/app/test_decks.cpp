@@ -1803,14 +1803,18 @@ TEST_CASE("DriftMix performance pads address only the four players", "[driftmix]
     CHECK(rig.status(1).key == 3);
     down(C::Shift);
     tap(C::Pad3);
+    CHECK(rig.status(1).key == 2);
+    tap(C::Pad5);
+    CHECK(rig.status(1).key == 0); // the song's own, as without SHIFT
+    tap(C::Pad16);
     up(C::Shift);
-    CHECK(rig.status(1).key == -2);
+    CHECK(rig.status(1).key == -11);
     tap(C::Pad16);
     CHECK(rig.status(1).key == 11);
     down(C::Shift);
     tap(C::Pad13);
     up(C::Shift);
-    CHECK(rig.status(1).key == -12);
+    CHECK(rig.status(1).key == -8);
     CHECK(rig.status(1).playing);
     CHECK(rig.status(2).key == 0);
     const auto capture = [&](std::string_view id, const char* path) {

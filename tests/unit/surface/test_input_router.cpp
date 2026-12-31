@@ -3320,7 +3320,7 @@ TEST_CASE("DriftMix SCALE marks the pad of the song's own key, with and without 
     };
     CHECK(marked() == std::vector<int> {5}); // -4 ... +11
     r.press(Control::Shift);
-    CHECK(marked() == std::vector<int> {1}); // 0 ... -15
+    CHECK(marked() == std::vector<int> {5}); // +4 ... -11
     r.release(Control::Shift);
     CHECK(marked() == std::vector<int> {5});
 }

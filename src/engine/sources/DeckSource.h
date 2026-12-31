@@ -65,7 +65,7 @@ class DeckSource final : public InstrumentSource
 {
 public:
     static constexpr double kMaxTempo = 50.0; // percent, both ways
-    static constexpr int kMaxKey = base::kPads - 1; // semitones, both ways: as far as SCALE's pads go down with SHIFT
+    static constexpr int kMaxKey = base::kPads - 1; // semitones, both ways; SCALE's pads reach 11 of them
     static constexpr double kMaxRate = 192000.0;
     static constexpr int kFadeFrames = 256;        // 5.8 ms
     static constexpr double kStartSeconds = 0.25;  // decoded ahead before it (re)starts

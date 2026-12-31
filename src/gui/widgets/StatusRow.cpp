@@ -193,7 +193,7 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
                                        : armed               ? "MUTES ARMED"
                                        : view == View::HotCues ? "HOT CUES 1-16"
                                        : view == View::PitchUp ? "KEY  -4 TO +11"
-                                       : view == View::PitchDown ? "KEY  0 TO -15"
+                                       : view == View::PitchDown ? "KEY  +4 TO -11"
                                        : view == View::Latch ? "MUTE LATCH"
                                                              : "MUTE";
         const auto detail = view == View::Mute ? model_.muteMode : std::string_view{};

@@ -220,7 +220,7 @@ Knob 5 on HOME changes the selected deck's tempo. The player has **TEMPO** on kn
 | To do this | Do this |
 | **Change tempo, keep the pitch** | Turn **TEMPO** |
 | **Change the pitch, keep the tempo** | Turn **KEY**, one semitone a step |
-| **Change key from the pads** | In **SCALE** mode, pads 1 to 16 set −4 to +11. With **SHIFT**, 0 to −15 |
+| **Change key from the pads** | In **SCALE** mode, pads 1 to 16 set −4 to +11. With **SHIFT**, +4 to −11 |
 | **Send a deck's tempo to the set** | With **INTERNAL** clock, hold **SHIFT** and tap **BPM** in the header |
 
 While **SYNC** is on, the tempo comes from the source and the word **SYNC** stands under the knob.
@@ -250,7 +250,7 @@ Pads 1 to 4 belong to decks 1 to 4. In **SLICE** and **SCALE** all sixteen pads 
 | **TRACK** | Select the deck, and nothing else | The same |
 | **MUTE** | Mute or unmute the deck | Mute the other three. Again to unmute all |
 | **SLICE** | Store or recall hot cues 1 to 16 | Clear the cue |
-| **SCALE** | Key −4 to +11, one semitone a pad. Pad 5 is the song's own key | Key 0 to −15 from pad 1 |
+| **SCALE** | Key −4 to +11, one semitone a pad. Pad 5 is the song's own key | Key +4 to −11, pad 5 is the same |
 
 Hold **MUTE** and tap pads for a quick mute. The earlier mode returns when you let go. Hold **TRACK** and tap a pad to select a deck from any mode.
 

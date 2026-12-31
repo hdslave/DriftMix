@@ -1128,8 +1128,8 @@ TEST_CASE("deck: SLICE and SCALE pads reach the selected DECK track through the 
         rig.pad(2, 100);
         rig.run(4);
         CHECK(a.deck->state().key != three);
-        // Each of the sixteen pads is a key of its own: -4 to +11 around the song's, which is pad 5. With SHIFT they go
-        // down from it.
+        // Each of the sixteen pads is a key of its own: -4 to +11 around the song's, which is pad 5, and with SHIFT +4 to
+        // -11.
         for (const bool shift : {false, true})
         {
             router.setShift(shift);
@@ -1139,7 +1139,7 @@ TEST_CASE("deck: SLICE and SCALE pads reach the selected DECK track through the 
                 rig.pad(pad, 100);
                 rig.pad(pad, 0);
                 rig.run(4);
-                CHECK(a.deck->state().key == (shift ? -pad : pad - 4));
+                CHECK(a.deck->state().key == (shift ? 4 - pad : pad - 4));
             }
         }
         router.setShift(false);
@@ -1149,7 +1149,7 @@ TEST_CASE("deck: SLICE and SCALE pads reach the selected DECK track through the 
         rig.pad(8, 100);
         rig.pad(8, 0);
         rig.run(4);
-        CHECK(a.deck->state().key == -15);
+        CHECK(a.deck->state().key == -11);
         CHECK(a.deck->state().playing);
         CHECK_FALSE(a.deck->nextMark(mark));
 
