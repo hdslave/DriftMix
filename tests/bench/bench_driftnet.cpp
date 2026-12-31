@@ -19,10 +19,12 @@ int main(int argc, char** argv)
             a.samples[c][i] = static_cast<float>(c * 128 + i - 2048) * 0x1p-12f;
             b.samples[c][i] = -a.samples[c][i];
         }
+    a.present = b.present = (std::uint64_t {0xff} << engine::TrackTap::kBusBase) | 0xff;
     const Slices input {{{&a, base::kBlockFrames - 16, 16}, {&b, 0, kFrames - 16}}};
     constexpr auto order = sendOrder(true, true);
     for (const bool vban : {false, true})
     {
+        DeckPackets decks;
         unsigned check = 0;
         const auto start = std::chrono::steady_clock::now();
         for (int i = 0; i < ticks; ++i)
@@ -37,15 +39,14 @@ int main(int argc, char** argv)
             }
             else
             {
-                std::array<Packet, kFlows> packets;
                 for (unsigned j = 0; j < order.count; ++j)
                 {
                     const auto f = order.flow[j];
-                    encode(packets[j], input, f, static_cast<std::uint16_t>(i),
-                           static_cast<std::uint32_t>(i) * kFrames, 1 ^ kSsrcTag[f], i == 0);
+                    decks.encodeFlow(input, f, static_cast<std::uint16_t>(i),
+                                     static_cast<std::uint32_t>(i) * kFrames, 1 ^ kSsrcTag[f], i == 0);
                 }
                 RepairPacket parity;
-                repairPacket(parity, packets, true);
+                decks.repair(parity, true);
                 check += std::to_integer<unsigned>(parity[i % parity.size()]);
             }
         }
