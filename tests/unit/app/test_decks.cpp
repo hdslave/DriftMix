@@ -2772,6 +2772,38 @@ TEST_CASE("DriftMix checks the chord below a loud fifth in a short scan", "[drif
     }
 }
 
+TEST_CASE("DriftMix keeps a sustained bass root below a loud upper fifth at different starts", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-upper-fifth") / "Samples";
+    constexpr int rate = 44100;
+    for (const bool minor : {false, true})
+    {
+        for (const int offset : {0, 5489})
+        {
+            CAPTURE(minor, offset);
+            const auto file = dir / ((minor ? "minor-" : "major-") + std::to_string(offset) + ".wav");
+            // G and D remain in the bass while the high D is louder than
+            // the third. A and C make a competing interpretation plausible.
+            const double hz = 110 * std::exp2(-2.0 / 12);
+            writeSignal(file, 100 * rate, [=](int i) {
+                if (i >= 24 * rate)
+                    return 0.0;
+                const double a = (i % (2 * rate) + offset) * 6.283185307179586 * hz / rate;
+                const auto pitch = [a](int n) { return std::sin(a * std::exp2(n / 12.0)); };
+                const double bass = pitch(0) + 0.8 * pitch(7) + 0.30 * pitch(-12);
+                const double treble = 0.9 * pitch(minor ? 27 : 28) + 1.6 * pitch(31);
+                return 3300 * (bass + treble + (0.45 * pitch(26) + 0.35 * pitch(29)));
+            });
+            tagTone(file, 1, false);
+            const auto tags = services::library::SongIndex().read(file, true);
+            CHECK(tags.estimatedKey);
+            CHECK(tags.key == base::SongTags::camelot(7, minor));
+            CHECK(tags.tempo == 12400);
+            CHECK_FALSE(tags.estimatedTempo);
+        }
+    }
+}
+
 TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", "[driftmix][music]")
 {
     const auto samples = folder("dj-index") / "Samples";
