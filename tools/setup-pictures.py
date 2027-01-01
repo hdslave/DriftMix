@@ -83,20 +83,21 @@ def choose():
     rows = [("Nothing yet", "A new or empty stick, FAT32"),
             ("DriftOS 0.0.7 or earlier", "Its start menu does not know the folder updates"),
             ("EMBER16, or another start menu", "The new bootloader starts these programs too"),
-            ("The new bootloader", "Its menu says “Choose a program” and has a row “Settings”")]
+            ("DriftMix 0.1.0-alpha", "Its bootloader is older. The ZIP in the folder updates works too"),
+            ("DriftMix 0.1.1 or DriftOS 0.0.8, or later", "They brought the new bootloader")]
     for i, (name, note) in enumerate(rows):
-        y = 110 + i * 142
-        s.box(60, y, 800, 118)
-        s.text(96, y + 53, name, 33, "SemiBold", INK)
-        s.text(96, y + 93, note, 24, color=MUTED)
-        s.arrow(880, y + 59, 980, NEW if i < 3 else OLD)
-    s.box(1000, 110, 540, 402, NEW_WASH, NEW)
-    s.text(1270, 292, "with bootloader", 44, "SemiBold", NEW, "ms")
-    s.text(1270, 344, "Unpack it, then drag", 28, anchor="ms")
-    s.text(1270, 382, "its three items onto the stick", 28, anchor="ms")
-    s.box(1000, 536, 540, 118, OLD_WASH, OLD)
-    s.text(1270, 588, "without bootloader", 38, "SemiBold", OLD, "ms")
-    s.text(1270, 630, "Put the ZIP in the folder updates", 27, anchor="ms")
+        y = 100 + i * 116
+        s.box(60, y, 800, 100)
+        s.text(96, y + 45, name, 31, "SemiBold", INK)
+        s.text(96, y + 80, note, 23, color=MUTED)
+        s.arrow(880, y + 50, 980, NEW if i < 4 else OLD)
+    s.box(1000, 100, 540, 448, NEW_WASH, NEW)
+    s.text(1270, 304, "with bootloader", 44, "SemiBold", NEW, "ms")
+    s.text(1270, 356, "Unpack it, then drag", 28, anchor="ms")
+    s.text(1270, 394, "its three items onto the stick", 28, anchor="ms")
+    s.box(1000, 564, 540, 100, OLD_WASH, OLD)
+    s.text(1270, 608, "without bootloader", 36, "SemiBold", OLD, "ms")
+    s.text(1270, 644, "Put the ZIP in the folder updates", 26, anchor="ms")
     s.save("choose")
 
 
