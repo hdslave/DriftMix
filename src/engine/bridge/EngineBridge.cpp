@@ -408,6 +408,8 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                 return true;
             },
             [&](const TransportCmd& c) noexcept {
+                if (c.pluginDeck >= 0 && e.pluginTransport(c))
+                    return true;
                 // Following a MIDI clock with IN START/STOP: only the clock's Start / Continue start the transport (the
                 // domain shows PLAY armed, plan §9.3); STOP still stops it.
                 if (e.midi().clockStarts() && (c.kind == TransportCmd::Play || c.kind == TransportCmd::Continue))

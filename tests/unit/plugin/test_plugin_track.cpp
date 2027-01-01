@@ -171,6 +171,57 @@ TEST_CASE("plugin track: an instrument playing its own pattern inherits the last
     node->release();
 }
 
+TEST_CASE("plugin track: stopping one internal pattern leaves the other CLAP sequencer running",
+          "[plugin][engine][plugin-handoff]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    std::array<PluginInstrument*, 2> nodes {};
+    for (int t : {0, 1})
+    {
+        auto made = Instance::create(reg, plugintest::behaviourFixture(), "test.synth.sequencer", Role::Instrument);
+        REQUIRE(made);
+        REQUIRE(made.value()->activate(44100.0));
+        auto* node = new PluginInstrument(std::move(made.value()));
+        nodes[static_cast<std::size_t>(t)] = node;
+        rig.e->router().setTrackParam(0, t, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+        REQUIRE(node->installInto(*rig.bridge, 0, t));
+    }
+    auto& fx = plugintest::introspect(nodes[0]->instance());
+    fx.reset();
+    const bool bypass = GENERATE(false, true);
+    nodes[1]->setBypass(bypass);
+    rig.e->transport().setTempo(126);
+    REQUIRE(rig.bridge->transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 12; ++i)
+        rig.block();
+    const double before = rig.e->transport().ppq();
+    REQUIRE(rig.bridge->post(engine::TransportCmd {engine::TransportCmd::Stop, 1.0, 0}));
+    for (int i = 0; i < 12; ++i)
+        rig.block();
+    CHECK(rig.e->transport().playing() == ! bypass);
+    if (! bypass)
+    {
+        CHECK(rig.e->transport().ppq() == Catch::Approx(before + 12 * engine::kBlockFrames / 21000.0));
+        CHECK(fx.sequenceStart.load() == 0.0);
+        CHECK(rig.block() > 0.0f);
+        const auto resume = rig.e->transport().ppq();
+        REQUIRE(rig.bridge->post(engine::TransportCmd {engine::TransportCmd::Pause, 1.0, 0}));
+        rig.block();
+        CHECK(fx.sequenceStart.load() == Catch::Approx(resume));
+    }
+    CHECK(fx.wrongThread == 0);
+    REQUIRE(rig.bridge->transport(engine::TransportCmd::Stop, 1.0));
+    rig.block();
+    for (auto* node : nodes)
+    {
+        CHECK(node->instance().hostThreadViolations() == 0);
+        while (! node->instance().detach())
+            rig.block();
+        node->release();
+    }
+}
+
 TEST_CASE("plugin track: a plug-in dropped asleep wakes with the transport when it is heard again",
           "[plugin][engine][mute]")
 {

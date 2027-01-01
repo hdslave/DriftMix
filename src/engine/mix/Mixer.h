@@ -278,7 +278,10 @@ public:
     // gate for sequenced attacks and plug-in transport, leaving live notes and releases alone.
     void setInactiveSteps(std::uint16_t mask) noexcept { inactiveSteps_ = mask; }
     bool stepsMuted(int t) const noexcept { return t >= 0 && t < kTracks && ((stepsMutedMask() >> t) & 1u) != 0; }
-    std::uint16_t stepsMutedMask() const noexcept { return stepMuted_ | inactiveSteps_; }
+    std::uint16_t stepsMutedMask() const noexcept { return stepMuted_ | inactiveSteps_ | stoppedPlugins_; }
+    // Local transport is independent of the saved mutes and the plug-in SYNC switches.
+    std::uint16_t stoppedPlugins() const noexcept { return stoppedPlugins_; }
+    void setStoppedPlugins(std::uint16_t mask) noexcept { stoppedPlugins_ = mask; }
     std::uint16_t audibleMask() const noexcept { return audible_; } // MIX-003 rule result (tests, UI)
     // bit t = track t's block in BlockBuffers::track holds its post-fader, post-pan signal this block
     // (the assign feed of the output router; a silent or fully muted track is not set). Valid after processTracks.
@@ -380,7 +383,7 @@ private:
     bool masterVolumePerScene_ = false;
     std::array<std::optional<int>, kScenes> sceneMasterVolume_ {};
     std::uint16_t stepAllowed_ = 0xffffu; // pattern and solo gates before strip and step mutes
-    std::uint16_t inactiveSteps_ = 0;
+    std::uint16_t inactiveSteps_ = 0, stoppedPlugins_ = 0;
     std::uint16_t stepMuted_ = 0; // STOP STEPS tracks that mute / solo would silence: their steps are skipped
     GainRamp lineLevel_;
     GainRamp returnRamp_, returnBRamp_, masterRamp_, trimRamp_, returnRoute_;
