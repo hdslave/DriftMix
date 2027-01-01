@@ -103,16 +103,25 @@ TEST_CASE("ring: one writer and one reader thread see every frame in order", "[a
             for (int i = 0; i < n; ++i)
                 chunk[i] = static_cast<float>(sent + i);
             r.write(0, chunk, n);
-            r.commit(n, 0);
+            // A skip advances the timestamp without making more audio readable.
+            if (sent % 3 == 0)
+                r.skip(11, static_cast<std::int64_t>(r.produced()) + 11);
+            r.commit(n, static_cast<std::int64_t>(r.produced()) + n);
             sent += n;
         }
     });
     {
         base::rt::ScopedRealtimeThread rt;
-        std::uint64_t base = 0;
+        std::uint64_t base = 0, lastSkipped = 0;
         while (base < kTotal)
         {
-            const auto w = r.written();
+            const auto ready = r.written();
+            std::int64_t stamp = 0;
+            std::uint64_t skipped = 0;
+            const auto w = r.snapshot(stamp, &skipped);
+            if (ready < base || w < ready || skipped < lastSkipped || stamp != static_cast<std::int64_t>(w + skipped))
+                bad = true;
+            lastSkipped = skipped;
             const float* p = r.at(0, base);
             for (std::uint64_t i = 0; i < w - base; ++i)
                 if (p[i] != static_cast<float>(base + i))
@@ -157,8 +166,11 @@ TEST_CASE("ring: skipped frames are counted with their stamp", "[audio][ring]")
     CHECK(ring.snapshot(stamp, &skipped) == 16);
     CHECK(stamp == 5000000);
     CHECK(skipped == 32);
+    CHECK(ring.produced() == 48);
     ring.reset();
     CHECK(ring.snapshot(stamp, &skipped) == 0);
+    CHECK(stamp == 0);
+    CHECK(ring.produced() == 0);
     CHECK(skipped == 0);
 }
 

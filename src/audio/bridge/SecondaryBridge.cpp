@@ -337,7 +337,6 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
     measureBursts_.store(true, std::memory_order_relaxed);
     heldBoundBits_.store(kNoBound, std::memory_order_relaxed);
     runGapBits_.store(kNoBound, std::memory_order_relaxed);
-    devSkipped_ = 0;
     capLastWakeNs_ = capRunNs_ = 0;
     devLastWakeNs_ = devSettleNs_ = masterSettleNs_ = 0;
     devRun_ = 0;
@@ -410,7 +409,6 @@ void SecondaryBridge::deviceCapture(const hal::AudioIO& io) noexcept
     if (capRing_.writable() < io.frames) // the master fell behind (or stopped): it re-primes
     {
         capRing_.skip(io.frames, io.wakeNs);
-        devSkipped_ += static_cast<std::uint64_t>(io.frames);
         overflowed_.store(true, std::memory_order_release);
         // Counted while the master reads the ring: once it has stopped (quiet, lost, idle) the ring only fills up, one
         // "overflow" a device period until the device closes (3431 in the 10 s a simulated device ran on).
@@ -421,7 +419,7 @@ void SecondaryBridge::deviceCapture(const hal::AudioIO& io) noexcept
     // How long this commit held its frames back, for the burst the master learns (FillEstimator::heldBack): what was
     // produced before it, less its stamp in frames. Kept as the lowest since the master last took it.
     const bool learning = measureBursts_.load(std::memory_order_relaxed);
-    const double bound = learning ? base::unsignedToDouble(capRing_.written() + devSkipped_) -
+    const double bound = learning ? base::unsignedToDouble(capRing_.produced()) -
                                         config_.deviceRate * 1e-9 * base::toDouble(io.wakeNs)
                                   : 0.0;
     for (int c = 0; c < channels; ++c)

@@ -36,9 +36,13 @@ struct Source final : hal::AudioCallback
 {
     int channels = 0, frames = 0;
     bool hold = false, orderOk = true;
+    const bool* masterReady = nullptr;
     std::uint64_t next = 0;
     std::int64_t last = 0;
-    bool deferPlayback(int) const noexcept override { return hold && next >= 98 && next < 103; }
+    bool deferPlayback(int) const noexcept override
+    {
+        return hold && next >= 98 && next < 103 && (! masterReady || ! *masterReady);
+    }
     std::atomic<bool> ended {false};
     void prepare(const hal::AudioFormat& f) override { channels = f.outputChannels; }
     void process(const hal::AudioIO& b) noexcept override
@@ -65,7 +69,7 @@ struct Bus
     {
         None, Busy, Rate, Submit, Short, Packet, Silent, Warmup, ShortOut, TotalOut, TotalIn,
         WrongRate, Stale, Interrupted, Split, Reordered, LossAfterStart, Alt, Stop,
-        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold
+        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold, Refill
     } fault = None;
     int retries = 0, readBytes = 0, maxWrite = 0, checkedFrames = 0;
     std::atomic<bool> primed {false};
@@ -73,6 +77,8 @@ struct Bus
     int claims = 0, alt = 0, sets = 0, releases = 0, cancelled = 0, sent = 0, packets = 0, completions = 0;
     std::array<usbdevfs_urb*, 16> queue {};
     int count = 0, feedback = 0, maxAhead = 0;
+    int refills = 0;
+    bool masterReady = false;
     static inline Bus* bus = nullptr;
     base::threads::ThreadMap map = base::threads::desktopThreadMap();
 
@@ -198,12 +204,14 @@ struct Bus
             if (u->endpoint == 0x82)
             {
                 readBytes += u->buffer_length;
+                masterReady = false;
+                const bool trackFeedback = fault == Hold || fault == Refill;
                 for (int p = 0; p < 8; ++p)
                 {
                     ok &= u->iso_frame_desc[p].length >= 432 && u->iso_frame_desc[p].length <= 1024;
-                    u->iso_frame_desc[p].actual_length = framesAt((fault == Hold ? feedback : packets) + p) * 36;
+                    u->iso_frame_desc[p].actual_length = framesAt((trackFeedback ? feedback : packets) + p) * 36;
                 }
-                if (fault == Hold)
+                if (trackFeedback)
                 {
                     maxAhead = std::max(maxAhead, feedback - packets);
                     feedback += 8;
@@ -229,6 +237,11 @@ struct Bus
             }
             else
             {
+                if (fault == Refill && feedback > packets)
+                {
+                    masterReady = true;
+                    ++refills;
+                }
                 for (int p = 0; p < 8; ++p)
                     u->iso_frame_desc[p].actual_length = u->iso_frame_desc[p].length;
                 if (fault == ShortOut || (fault == OneShortOut && completions == 8))
@@ -298,6 +311,7 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     Bus b;
     SECTION("one second then unplug") {}
     SECTION("short master holds at most one transfer across packet size changes") { b.fault = Bus::Hold; }
+    SECTION("master catches up on OUT before the next feedback") { b.fault = Bus::Refill; }
     SECTION("OUT burst before IN feedback") { b.fault = Bus::Reordered; }
     SECTION("only one completion ready per poll") { b.fault = Bus::Split; }
     SECTION("transient interruptions") { b.fault = Bus::Interrupted; }
@@ -310,7 +324,8 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     SECTION("two faults with clean feedback in between") { b.fault = Bus::Separated; }
     SECTION("queue failure") { b.fault = Bus::Submit; }
     Source audio;
-    audio.hold = b.fault == Bus::Hold;
+    audio.hold = b.fault == Bus::Hold || b.fault == Bus::Refill;
+    audio.masterReady = &b.masterReady;
     auto d = b.open();
     REQUIRE(d);
     auto& device = *d.value();
@@ -329,8 +344,13 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     CHECK(b.ok);
     CHECK(audio.channels == 4);
     CHECK(audio.orderOk);
-    if (audio.hold)
+    if (b.fault == Bus::Hold)
         CHECK(b.maxAhead == 8);
+    if (b.fault == Bus::Refill)
+    {
+        CHECK(b.refills == 5);
+        CHECK(b.maxAhead == 0);
+    }
     const bool played = b.fault != Bus::Silent && b.fault != Bus::Submit;
     if (played)
     {

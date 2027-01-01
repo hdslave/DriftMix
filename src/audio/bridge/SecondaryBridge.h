@@ -276,7 +276,6 @@ private:
     // (a double's bits; +∞ = none). Released after the commit, so the master's snapshot taken after it includes it.
     std::atomic<bool> measureBursts_ {true}; // master stops the device measurements after learning
     std::atomic<std::uint64_t> heldBoundBits_ {0};
-    std::uint64_t devSkipped_ = 0;       // device thread: capture frames skipped (as the ring counts them)
     // device thread → master: the least a device produced between the starts of two runs of commits since the master
     // last took it (frames at the nominal rate; a double's bits, +∞ = none).
     std::atomic<std::uint64_t> runGapBits_ {0};

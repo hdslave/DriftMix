@@ -235,6 +235,7 @@ endfunction()
 
 app_harness_bench(bench_fx DEPS app::engine app::fx app::dsp app::base)
 app_harness_bench(bench_engine DEPS app::engine app::fx app::dsp app::base)
+app_harness_bench(bench_audio DEPS app::audio)
 if(TARGET app_platform_imx6_io)
     app_harness_bench(bench_sp16_codec DEPS app::platform_imx6_io)
 endif()

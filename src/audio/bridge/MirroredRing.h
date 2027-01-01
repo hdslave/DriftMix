@@ -4,7 +4,7 @@
 //  - Capacity a power of two (2048 frames by default) per channel; every frame is stored twice (at i and i + capacity),
 //    so any window of up to `capacity` frames starting anywhere is contiguous (at() keeps kHistory frames before the
 //    position inside it): a converter's filter reads straight from the ring, no wrap test in the inner loop.
-//  - Positions are 64-bit frame counters. The writer publishes `written` (release) after its samples; the reader
+//  - Positions are 64-bit frame counters. The writer publishes a complete position after its samples. The reader
 //    publishes `released` = the oldest frame it may still read (its base minus the converter's history), which is what
 //    bounds the writer's room.
 //  - Each commit records the writer's monotonic stamp and the largest commit seen (the URB burst the drift controller's
@@ -13,6 +13,7 @@
 // Storage is allocated on the message thread before either side runs; read/write calls never allocate or block.
 #pragma once
 
+#include "base/rt/TripleBuffer.h"
 #include "base/simd/F32x4.h"
 
 #include <algorithm>
@@ -44,13 +45,11 @@ public:
     void reset() noexcept
     {
         std::fill(data_.begin(), data_.end(), 0.0f);
-        written_.store(0, std::memory_order_relaxed);
+        writer_ = {};
+        publish();
         released_.store(0, std::memory_order_relaxed);
-        stampNs_.store(0, std::memory_order_relaxed);
-        seq_.store(0, std::memory_order_relaxed);
         maxCommit_.store(0, std::memory_order_relaxed);
         commits_.store(0, std::memory_order_relaxed);
-        skipped_.store(0, std::memory_order_relaxed);
         run_ = 0;
     }
 
@@ -58,17 +57,19 @@ public:
     int capacity() const noexcept { return capacity_; }
 
     // ---- writer ----
+    // Includes periods skipped for lack of space. Only the writer reads its private cursor.
+    std::uint64_t produced() const noexcept { return writer_.written + writer_.skipped; }
     // Frames the writer may add now.
     int writable() const noexcept
     {
-        const auto used = written_.load(std::memory_order_relaxed) - released_.load(std::memory_order_acquire);
+        const auto used = writer_.written - released_.load(std::memory_order_acquire);
         return capacity_ - static_cast<int>(used);
     }
     // Writes n frames of channel c at the write position (not visible until commit). n ≤ writable().
     void write(int c, const float* src, int n) noexcept
     {
         float* plane = planeOf(c);
-        const auto at = static_cast<int>(written_.load(std::memory_order_relaxed) & mask_);
+        const auto at = static_cast<int>(writer_.written & mask_);
         const int first = std::min(n, capacity_ - at);
         std::memcpy(plane + at, src, sizeof(float) * static_cast<std::size_t>(first));
         std::memcpy(plane + at + capacity_, src, sizeof(float) * static_cast<std::size_t>(first));
@@ -82,7 +83,7 @@ public:
     void writeRamp(int c, const float* src, int n, float g0, float g1) noexcept
     {
         float* plane = planeOf(c);
-        auto at = static_cast<int>(written_.load(std::memory_order_relaxed) & mask_);
+        auto at = static_cast<int>(writer_.written & mask_);
         const float d = n > 0 ? (g1 - g0) / static_cast<float>(n) : 0.0f;
         float g = g0;
         for (int i = 0; i < n; ++i)
@@ -99,7 +100,7 @@ public:
     void writeScaled(int c, const float* src, const float* gains, float scale, int n) noexcept
     {
         float* plane = planeOf(c);
-        const auto at = static_cast<int>(written_.load(std::memory_order_relaxed) & mask_);
+        const auto at = static_cast<int>(writer_.written & mask_);
         const int first = std::min(n, capacity_ - at);
         writeScaledRun(plane + at, src, gains, scale, first);
         writeScaledRun(plane, src + first, gains != nullptr ? gains + first : nullptr, scale, n - first);
@@ -108,17 +109,13 @@ public:
     void commit(int n, std::int64_t stampNs, std::int64_t gapNs = kBurstGapNs) noexcept
     {
         // Commits less than gapNs apart belong to one burst (a late device thread reading several periods at once).
-        const std::int64_t last = stampNs_.load(std::memory_order_relaxed);
+        const std::int64_t last = writer_.stampNs;
         run_ = stampNs - last < gapNs && commits_.load(std::memory_order_relaxed) > 0
                    ? std::min(capacity_, run_ + n)
                    : n;
-        // written and its stamp change together: odd sequence = a commit in progress (snapshot() retries).
-        seq_.store(seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
-        stampNs_.store(stampNs, std::memory_order_relaxed);
-        written_.store(written_.load(std::memory_order_relaxed) + static_cast<std::uint64_t>(n),
-                       std::memory_order_release);
-        seq_.store(seq_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        writer_.written += static_cast<std::uint64_t>(n);
+        writer_.stampNs = stampNs;
+        publish();
         if (run_ > maxCommit_.load(std::memory_order_relaxed))
             maxCommit_.store(run_, std::memory_order_relaxed);
         commits_.fetch_add(1, std::memory_order_relaxed);
@@ -128,33 +125,20 @@ public:
     // the writer's position (FillEstimator) can tell frames it never got from frames not yet produced.
     void skip(int n, std::int64_t stampNs) noexcept
     {
-        seq_.store(seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
-        stampNs_.store(stampNs, std::memory_order_relaxed);
-        skipped_.store(skipped_.load(std::memory_order_relaxed) + static_cast<std::uint64_t>(n),
-                       std::memory_order_relaxed);
-        seq_.store(seq_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        writer_.skipped += static_cast<std::uint64_t>(n);
+        writer_.stampNs = stampNs;
+        publish();
     }
 
-    // ---- reader ----
-    std::uint64_t written() const noexcept { return written_.load(std::memory_order_acquire); }
-    // written(), the stamp of the last commit (or skip) and the frames skipped so far, consistent with each other.
+    // ---- single reader only, including the optional check before conversion ----
+    std::uint64_t written() const noexcept { return published_.read().written; }
     std::uint64_t snapshot(std::int64_t& stampNs, std::uint64_t* skipped = nullptr) const noexcept
     {
-        for (;;)
-        {
-            const auto a = seq_.load(std::memory_order_acquire);
-            const auto w = written_.load(std::memory_order_acquire);
-            stampNs = stampNs_.load(std::memory_order_relaxed);
-            const auto k = skipped_.load(std::memory_order_relaxed);
-            std::atomic_thread_fence(std::memory_order_acquire);
-            if ((a & 1u) == 0 && seq_.load(std::memory_order_relaxed) == a)
-            {
-                if (skipped != nullptr)
-                    *skipped = k;
-                return w;
-            }
-        }
+        const auto& p = published_.read();
+        stampNs = p.stampNs;
+        if (skipped != nullptr)
+            *skipped = p.skipped;
+        return p.written;
     }
     // Pointer to frame `pos` of channel c. Frames [pos − kHistory, pos + capacity − kHistory) are contiguous around
     // it (a converter's filter reaches up to kHistory frames back).
@@ -176,6 +160,21 @@ public:
     std::uint64_t commits() const noexcept { return commits_.load(std::memory_order_relaxed); }
 
 private:
+    // The reader can keep using the last complete position if the writer is
+    // preempted mid-commit. Only the metadata rotates, never the audio planes.
+    struct Position
+    {
+        std::uint64_t written = 0, skipped = 0;
+        std::int64_t stampNs = 0;
+    };
+
+    void publish() noexcept
+    {
+        published_.write() = writer_;
+        published_.publish();
+        stampNs_.store(writer_.stampNs, std::memory_order_relaxed);
+    }
+
     // dst[i] and its mirror dst[i + capacity] = src[i] × (gains[i] × scale), i < n (one contiguous run of a plane),
     // four at a time: the same products as one at a time (on ARMv7 with FZ set, as on every DSP thread; see storeSum),
     // NaN payloads aside (ARMv7 NEON returns the default NaN, VFP the input's; a NaN stays a NaN).
@@ -219,15 +218,14 @@ private:
     int channels_ = 0, capacity_ = 0;
     std::uint64_t mask_ = 0;
     std::vector<float> data_;
-    alignas(64) std::atomic<std::uint64_t> written_ {0};
+    alignas(64) base::rt::TripleBuffer<Position> published_;
     alignas(64) std::atomic<std::uint64_t> released_ {0};
-    std::atomic<std::uint32_t> seq_ {0};
+    alignas(64) Position writer_;
     std::atomic<std::int64_t> stampNs_ {0};
     static constexpr std::int64_t kBurstGapNs = 1000000;
     int run_ = 0; // writer: frames of the current burst
     std::atomic<int> maxCommit_ {0};
     std::atomic<std::uint64_t> commits_ {0};
-    std::atomic<std::uint64_t> skipped_ {0};
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 };
 } // namespace audio::bridge

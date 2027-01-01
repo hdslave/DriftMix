@@ -442,12 +442,8 @@ private:
         // Refill the input endpoint first. A short master ring can use one
         // of the four queued intervals to finish a render. Always submit the
         // older transfer first, even if it is still short. No sleep or retry.
-        if (held_)
-        {
-            if (! render(*held_, heldFrames_, heldWake_, callback))
-                return false;
-            held_ = nullptr;
-        }
+        if (held_ && ! submitHeld(callback))
+            return false;
         if (callback.deferPlayback(frames))
         {
             held_ = output;
@@ -456,6 +452,13 @@ private:
             return true;
         }
         return render(*output, frames, wake, callback);
+    }
+
+    bool submitHeld(hal::AudioCallback& callback) noexcept
+    {
+        auto& output = *held_;
+        held_ = nullptr;
+        return render(output, heldFrames_, heldWake_, callback);
     }
 
     bool render(Transfer& output, int frames, std::int64_t wake, hal::AudioCallback& callback) noexcept
@@ -523,7 +526,14 @@ private:
             }
             if (! errors && t.urb->actual_length != t.urb->buffer_length)
                 errors = 1;
-            return packetsOk(false, std::max(errors, t.urb->error_count));
+            if (! packetsOk(false, std::max(errors, t.urb->error_count)))
+                return false;
+            // An OUT completion can arrive after the master caught up but
+            // before the next IN. Refill now if ready, using the original
+            // feedback and timestamp. Only the next IN can force a short read.
+            if (held_ && ! callback.deferPlayback(heldFrames_))
+                return submitHeld(callback);
+            return true;
         }
         return fail("unknown completion", 0);
     }
