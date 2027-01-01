@@ -428,6 +428,11 @@ Choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → SYNC START** for a synced 
 
 The setting affects the next start. It leaves a queued start and songs already playing alone. Check **SET 1** on each song if the downbeats disagree.
 
+On a plug-in deck, a compatible instrument page can read and edit the pattern's steps. Open **Foundry** and tap a drum.
+The step keys show that drum in its own colour, with the playing step in white. Tap a step key to add or remove
+that drum. The other drums on that step keep playing. **BAR** changes the bar on view. Close Foundry for the whole
+kit. Older plug-ins keep the whole-track view.
+
 To play a plug-in along with a song at its own speed, choose **INTERNAL** and leave the song’s **SYNC** off. Tap **SYNC** beside **FX** on the plug-in strip on HOME or MIXER, or on the plug-in row in either wave view. **SYNC ARMED** waits for a playing song with a beat grid. **SYNC DECK 2**, for example, means deck 2 is leading. You can join mid-song. The plug-in receives the song’s tempo and beat position. Use its own pattern mode if it has one, or enter steps in **MIDI SEQ**.
 
 Arm each plug-in strip you want to hear. The first eligible song leads until it pauses or stops. If several are already playing, the lowest deck number leads. The count continues through loops. Turning off the last plug-in’s **SYNC** leaves the song playing and restores the project tempo. These switches reset when you open a set. A song with **SYNC** on takes priority and runs the whole sequencer as usual. Manual transport and external clocks also keep control.

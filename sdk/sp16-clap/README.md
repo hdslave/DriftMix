@@ -10,6 +10,7 @@ what a plug-in needs beyond the CLAP headers (`third_party/clap/include`):
 | `include/sixteen/track-input.h` | Optional `org.sixteen.track-input/1` for plug-ins that listen to other tracks |
 | `include/sixteen/transpose.h` | Optional `org.sixteen.transpose/1` for instruments whose keys pick a chord, a step or a sound, or that play a sequence of their own |
 | `include/sixteen/sample-menu.h` | Optional `org.sixteen.sample-menu/1`: the host's BROWSE page, choosing a file for the plug-in |
+| `include/sixteen/steps.h` | Optional `org.sixteen.steps/1`: the notes on the track's own steps, for the page of a groovebox or an arpeggiator |
 | `include/sixteen/screen-v1.h` | `org.sixteen.screen/1`, PR #16's version, frozen: for plug-ins built for it (new plug-ins use `/2`) |
 | `CMakeLists.txt` | `sp16_clap_plugin(<target> <sources>)`: a `.clap` module with the flags below, and the example |
 | `clap-entry.map` | version script: `clap_entry` is the only exported symbol |
@@ -93,8 +94,27 @@ What the host does with a plug-in:
   plug-in does not read greyed out. Each file the player loads goes to `load` as an absolute path. BROWSE stays open for
   another until the player leaves, which returns to the plug-in's page and calls `closed`. `open` answers false while
   the page is closed or a menu is already open, so keep a way to choose files without it.
+- **The track's steps.** While its page is open, a plug-in reads and writes what the track's steps play through
+  `SIXTEEN_EXT_STEPS_HOST`: each step's notes with their velocities, starts and lengths, its chance and its repeats. They
+  are the steps of the SEQUENCE page and the piano roll, in the pattern on screen, and they play with the plug-in closed,
+  in any scene and in every export. `info` says how long the pattern is, which bar the step keys show and which step
+  plays; `sixteen_plugin_steps_t::changed` says when to ask again. What a plug-in writes is the player's to undo, and
+  writes of one drag undo together when they share an `edit` number. A drag ends when another pattern comes on screen:
+  the rest of it answers false. A step keeps what a plug-in does not write (its
+  parameter locks, a finer start or length); a step written without notes is cleared, and one written back unchanged, a
+  muted one too, stays as it is. Without the extension, or with the
+  page closed, the functions answer false: draw a page that does without them.
+- **Notes played by hand.** A CLAP note event from the pads, a keyboard or NOTE REPEAT has `CLAP_EVENT_IS_LIVE`; one that a
+  step plays does not.
 - **State without `state`.** A plug-in without the `state` extension but with `params.flush` keeps its settings: the
   host stores its writable parameters as PR #16 did (`params-v1:` and a JSON array of `[id, value]`) and gives them
   back by `flush` before activating it.
 - **ABI on the unit.** 32-bit ARM, soft-float calling convention, nothing newer than glibc 2.13, libstdc++ and
   libgcc linked statically, only `clap_entry` exported. `check-plugin.sh --unit` checks all of it.
+
+### Follow one drum on the panel
+
+An instrument page can expose [`org.sixteen.step-focus/1`](include/sixteen/step-focus.h) independently of
+`org.sixteen.steps/1`. Return the selected part's pad colour, preferred input key and the set of keys that play it.
+While the page is open, the panel shows that part and a step tap toggles it. Return false for the usual whole-track
+view. The host accounts for PITCH and TRANSPOSE when it matches notes.

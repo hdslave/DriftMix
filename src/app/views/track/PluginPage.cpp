@@ -14,6 +14,7 @@
 #include "app/PluginPresets.h"
 #include "app/SampleHost.h"
 #include "app/views/track/PluginParam.h"
+#include "app/views/track/PluginSteps.h"
 #include "app/views/track/SlinkReader.h"
 #include "app/views/track/TrackShared.h"
 
@@ -24,6 +25,7 @@
 #include "model/Project.h"
 #include "plugin/clap/PluginScreen.h"
 #include "plugin/clap/RemoteControls.h"
+#include "surface/ShellPort.h"
 
 #include <algorithm>
 #include <array>
@@ -53,6 +55,7 @@ struct Page
     plugin::adapters::PluginInstrument* node = nullptr; // retained while followed
     std::unique_ptr<plugin::clap::RemoteControls> controls;
     std::unique_ptr<plugin::clap::PluginScreen> screen;
+    PluginSteps steps {sh, [this] { return node != nullptr && liveNode() == node; }};
     bool shown = false; // the PLUGIN page is on screen (plugin.screen)
     std::uint32_t nowMs = 0, restarts = 0, paramsSeen = 0;
     int pageSeen = -1, pagesSeen = -1;
@@ -105,10 +108,32 @@ struct Page
             sh.endPick();
     }
 
+    surface::StepFocus lamps;
+    const surface::StepFocus* stepFocus()
+    {
+        if (! shown || ! screen || ! screen->isOpen() || ! node || liveNode() != node)
+            return nullptr;
+        auto& inst = node->instance();
+        sixteen_step_focus_t part {};
+        if (! inst.steps().focus(part))
+            return nullptr;
+        const auto lights = steps.lights(part, inst.takesTranspose());
+        lamps = {static_cast<int>(part.colour), lights.hits, lights.selection};
+        return &lamps;
+    }
+
+    void offerSteps()
+    {
+        if (shown)
+            steps.opened();
+        node->instance().steps().offer(shown ? &steps : nullptr);
+    }
+
     void drop()
     {
         if (node == nullptr)
             return;
+        node->instance().steps().offer(nullptr);
         node->instance().sampleMenu().offer(false);
         node->instance().sampleMenu().close(); // (the router may outlive `sh`: a pick is ended in follow())
         screen.reset();   // closes the canvas while the instance is whole
@@ -138,6 +163,7 @@ struct Page
         screen = std::make_unique<plugin::clap::PluginScreen>(inst);
         restarts = inst.restarts();
         inst.sampleMenu().offer(shown); // first: opening its page may ask
+        offerSteps();
         if (shown)
             screen->open();
         ++changes;
@@ -156,6 +182,7 @@ struct Page
             textsValid = false;
         }
         openSampleMenu();
+        node->instance().steps().frame(); // before it draws them
         controls->idle(nowMs); // gestures that paused end; the plug-in's page changes
         if (! screen->isOpen() || sh.screenBlank()) // (blanked: what it asks for renders when the screen wakes)
             return;
@@ -362,7 +389,10 @@ struct Page
         {
             shown = c.a != 0;
             if (node != nullptr)
+            {
                 node->instance().sampleMenu().offer(shown);
+                offerSteps();
+            }
             if (screen != nullptr && shown && ! screen->isOpen())
                 screen->open();
             else if (screen != nullptr && ! shown)
@@ -376,6 +406,13 @@ struct Page
             return false; // nothing runs on the selected track
         if (c.id.starts_with("plugin.home."))
             return homeCommand(c);
+        if (c.id == "plugin.toggleStep")
+        {
+            sixteen_step_focus_t part {};
+            auto& inst = node->instance();
+            return shown && screen && screen->isOpen() && node == liveNode() && inst.steps().focus(part) &&
+                   steps.toggle(part, inst.takesTranspose(), c.a, c.b);
+        }
         if (c.id == "plugin.reset")
             return controls->reset(c.a, c.c != 0, true);
         if (c.id == "plugin.turn")
@@ -443,11 +480,12 @@ void registerPluginPage(UiRouter& r, Shared& sh)
                      exportSlink(sh);
                      return true;
                  });
+    r.addView("plugin.stepFocus", [part] { return static_cast<const void*>(part->stepFocus()); });
     r.addView("plugin.page", [part] { return static_cast<const void*>(part->fill()); });
     r.addFrame([part](double nowMs) { part->frame(nowMs); });
     for (const char* id :
-         {"plugin.screen", "plugin.turn", "plugin.reset", "plugin.page", "plugin.touch", "plugin.selector", "plugin.push",
-          "plugin.home.turn", "plugin.home.pin", "plugin.home.reset"})
+         {"plugin.screen", "plugin.toggleStep", "plugin.turn", "plugin.reset", "plugin.page", "plugin.touch",
+          "plugin.selector", "plugin.push", "plugin.home.turn", "plugin.home.pin", "plugin.home.reset"})
         r.addCommand(id, [part](const gui::UiCommand& c) { return part->command(c); });
 }
 } // namespace app::track

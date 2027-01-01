@@ -1011,7 +1011,12 @@ TEST_CASE("MIDI FX out: a MIDI IN key on a PLUGIN track plays its ARP while held
 // ---- a PLUGIN track's notes: NOTE … NOTE4, VELOCITY and LENGTH per step, as a MIDI track's ----
 namespace
 {
-// Every On of `r` has an Off of its own noteId at the same pitch, `frames` later (0 = any time after it).
+bool ofStep(const engine::notes::NoteEvent& e)
+{
+    return e.source == engine::notes::NoteSource::Sequencer || e.source == engine::notes::NoteSource::Retrigger;
+}
+// Every On of `r` has an Off of its own noteId at the same pitch, `frames` later (0 = any time after it), a step's
+// like a step's and one played by hand like that.
 bool endedOnKey(const Recorder& r, std::int64_t frames = 0)
 {
     const auto offs = r.of(NoteKind::Off);
@@ -1020,6 +1025,7 @@ bool endedOnKey(const Recorder& r, std::int64_t frames = 0)
         const auto same = [&](const auto& o) { return o.e.noteId == on.e.noteId; };
         const auto off = std::find_if(offs.begin(), offs.end(), same);
         if (off == offs.end() || off->e.semitones != on.e.semitones || off->frame < on.frame ||
+            ofStep(off->e) != ofStep(on.e) ||
             (frames > 0 && std::llabs(off->frame - on.frame - frames) > 2))
             return false;
     }

@@ -7,13 +7,16 @@
 // PARAM_VALUE (process, flush) and, on the main thread, by the screen, which tells the host nothing (as PR #16's
 // plug-ins could): a touch down / move sets Cutoff = x / 779 and Meter = y / 284; a selector push steps Mode; a
 // selector turn steps the tab: 0 "FILTER" (knobs Cutoff … Pan), 1 "FX" (Delay, two empty knobs, an unknown id),
-// 2 none (knobs() returns false: the host's own pages). Both take files from the host's sample menu (askMenu).
+// 2 none (knobs() returns false: the host's own pages). Both take files from the host's sample menu (askMenu) and hear
+// of the track's steps (stepChanges, hostSteps).
 #include "Screen1Introspect.h"
 
 #include <clap/clap.h>
 #include <sixteen/sample-menu.h>
 #include <sixteen/screen-v1.h>
 #include <sixteen/screen.h>
+#include <sixteen/step-focus.h>
+#include <sixteen/steps.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -238,6 +241,32 @@ void menuClosed(const clap_plugin_t*, std::uint32_t target)
 const sixteen_plugin_sample_menu_t kSampleMenu{sizeof(sixteen_plugin_sample_menu_t), SIXTEEN_SAMPLE_MENU_VERSION,
                                                menuLoad, menuClosed};
 
+// A drum page whose selected key also has an alias in the next bank.
+const sixteen_plugin_step_focus_t kFocus {
+    sizeof(sixteen_plugin_step_focus_t), SIXTEEN_STEP_FOCUS_VERSION,
+    [](const clap_plugin_t*, sixteen_step_focus_t* out) {
+        if (gInfo.focusKey < 0 || out->struct_size < sizeof(*out))
+            return false;
+        out->colour = static_cast<std::uint32_t>(gInfo.focusColour);
+        out->key = static_cast<std::uint32_t>(gInfo.focusKey);
+        for (auto k : {out->key, out->key + static_cast<std::uint32_t>(gInfo.aliasOffset)})
+            if (k < 128)
+                out->keys[k / 64] |= std::uint64_t{1} << (k % 64);
+        return true;
+    }};
+
+// ---- org.sixteen.steps/1 ----
+const void* hostSteps(const void** host)
+{
+    *host = gHost;
+    return gHost->get_extension(gHost, SIXTEEN_EXT_STEPS_HOST);
+}
+const sixteen_plugin_steps_t kSteps{sizeof(sixteen_plugin_steps_t), SIXTEEN_STEPS_VERSION,
+                                    [](const clap_plugin_t*) { ++gInfo.stepChanges; },
+                                    [](const clap_plugin_t*, std::int32_t played, std::int32_t held) {
+                                        return played < 36 && held >= 36; // a drum leaves the synth's notes
+                                    }};
+
 // ---- ports ----
 std::uint32_t audioCount(const clap_plugin_t*, bool input)
 {
@@ -267,6 +296,10 @@ const void* getExtension(const clap_plugin_t* p, const char* id)
         return gInfo.small2 ? &kSmallScreen2 : &kScreen2;
     if (std::strcmp(id, SIXTEEN_EXT_SAMPLE_MENU) == 0)
         return &kSampleMenu;
+    if (std::strcmp(id, SIXTEEN_EXT_STEP_FOCUS) == 0)
+        return &kFocus;
+    if (std::strcmp(id, SIXTEEN_EXT_STEPS) == 0)
+        return &kSteps;
     if (std::strcmp(id, SCREEN1_EXT_INTROSPECT) == 0)
         return &gInfo;
     return nullptr; // no clap.state: the host keeps the parameters (params-v1)
@@ -281,6 +314,7 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
             pl->both = &d == &kDesc[1];
             gHost = host;
             gInfo.askMenu = askMenu;
+            gInfo.hostSteps = hostSteps;
             auto* p = new clap_plugin_t();
             p->desc = &d;
             p->plugin_data = pl;
