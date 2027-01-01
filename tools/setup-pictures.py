@@ -93,8 +93,8 @@ def choose():
         s.arrow(880, y + 50, 980, NEW if i < 4 else OLD)
     s.box(1000, 100, 540, 448, NEW_WASH, NEW)
     s.text(1270, 304, "with bootloader", 44, "SemiBold", NEW, "ms")
-    s.text(1270, 356, "Unpack it, then drag", 28, anchor="ms")
-    s.text(1270, 394, "its three items onto the stick", 28, anchor="ms")
+    s.text(1270, 356, "New stick: copy all four items", 28, anchor="ms")
+    s.text(1270, 394, "In use: see the steps below", 28, anchor="ms")
     s.box(1000, 564, 540, 100, OLD_WASH, OLD)
     s.text(1270, 608, "without bootloader", 36, "SemiBold", OLD, "ms")
     s.text(1270, 644, "Put the ZIP in the folder updates", 26, anchor="ms")
@@ -107,17 +107,16 @@ def with_bootloader():
     s.text(60, 62, "On the computer: the unpacked ZIP", 34, "SemiBold", INK)
     s.text(60, 102, f"driftmix-{VERSION}-with-bootloader", 25, color=MUTED)
     for i, (kind, name, note) in enumerate([("file", "autoexec.bin", "the bootloader"), ("file", "package.txt", "a list for it"),
-                                            ("folder", "app", "DriftMix")]):
-        s.entry(100, 176 + i * 104, kind, name, note, True, 536)
-    s.text(60, 584, "Select all three and drag them over.", 27)
-    s.text(60, 622, "Not the folder around them.", 27)
+                                            ("folder", "app", "DriftMix"), ("folder", "plugins", "three instruments")]):
+        s.entry(100, 150 + i * 94, kind, name, note, True, 536)
+    s.text(60, 584, "Empty stick: copy all four items.", 27)
+    s.text(60, 622, "On a used stick, follow the guide.", 27)
     s.text(60, 690, "Windows can show “autoexec”.", 25, color=MUTED)
     s.text(60, 726, "Do not rename anything.", 25, color=MUTED)
     s.arrow(690, 328, 830)
-    s.stick(860, 20, 680, 740, "The top of the stick")
+    s.stick(860, 20, 680, 740, "The top of an empty stick")
     for i, row in enumerate([("file", "autoexec.bin", "", True), ("file", "package.txt", "", True), ("folder", "app", "", True),
-                             ("folder", "Tracks", "you make it: your songs"), ("folder", "Plugins", "stays, if it is there"),
-                             ("folder", "PIONEER DJ SAMPLER", "stays, if it is there")]):
+                             ("folder", "plugins", "", True), ("folder", "Tracks", "you make it: your songs")]):
         s.entry(906, 158 + i * 78, row[0], row[1], row[2], len(row) > 3, 606)
     s.text(1200, 692, "The first start puts app into apps/driftmix", 24, color=MUTED, anchor="ms")
     s.text(1200, 726, "and takes package.txt away.", 24, color=MUTED, anchor="ms")

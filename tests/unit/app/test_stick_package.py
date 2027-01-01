@@ -139,6 +139,7 @@ class PackageTest(unittest.TestCase):
                                 for name in (*EDITIONS.values(), DOCS_NAME)})
         program = [f"app/{name}" for name in ("driftmix", "app.ini", "MIDI/presets.tsv", "Chords/MIDI.tsv", "LICENSES.txt",
                                               "THIRD_PARTY.md")]
+        program.append("plugins/Test.clap")
         both = {bootloader: self.zip_files(name) for bootloader, name in EDITIONS.items()}
         self.assertCountEqual(both[False], [LIST, *program])
         self.assertCountEqual(both[True], [LIST, BOOT_IMAGE, *program])
@@ -149,12 +150,17 @@ class PackageTest(unittest.TestCase):
             with zipfile.ZipFile(self.output / name) as archive:
                 self.assertTrue(archive.getinfo(PROGRAM).external_attr >> 16 & 0o111)
             self.assertEqual(b"\nlauncher=driftos " in both[bootloader][LIST], bootloader)
+        self.assertEqual(both[False]["plugins/Test.clap"], self.clap)
         self.assertEqual(both[False][PROGRAM], app_elf())
         self.assertIn(b"prefix=DRIFTMIX_", both[False]["app/app.ini"].splitlines())
         self.assertIn(b"exe=driftmix", both[False]["app/app.ini"].splitlines())
         self.assertIn(b"animation=vhs", both[False]["app/app.ini"].splitlines())
         docs = self.zip_files(DOCS_NAME)
-        self.assertCountEqual(docs, ["INSTALL.txt", "LICENSES.txt", f"{DISPLAY} User Manual.pdf"])
+        self.assertCountEqual(docs, ["INSTALL.txt", "LICENSES.txt", f"{DISPLAY} User Manual.pdf", "PLUGINS.txt",
+                                     "plug-ins/Test/README.md", "plug-ins/Test/licenses/LICENSE-hdslave-plugin.txt"])
+        self.assertIn(b"come with DriftMix", docs["PLUGINS.txt"])
+        self.assertIn(hashlib.sha256(self.clap).hexdigest().encode(), docs["PLUGINS.txt"])
+        self.assertIn(b"Test: LICENSE-hdslave-plugin.txt", docs["LICENSES.txt"])
         self.assertEqual(docs["LICENSES.txt"], both[False]["app/LICENSES.txt"])
         self.assertIn((ROOT / "third_party/ffmpeg/COPYING.LGPLv2.1").read_bytes().strip(), docs["LICENSES.txt"])
         for term in (b"one partition", b"M4A", b"ALAC", b"ADTS", b"WMA", b"Vorbis", b"Opus"):
@@ -171,7 +177,14 @@ class PackageTest(unittest.TestCase):
         for bootloader, name in EDITIONS.items():
             files = both[bootloader]
             self.assertEqual(release("--check", str(self.output / name)).returncode, 0)
-            changes = {"a changed program": {PROGRAM: app_elf() + b"x"}, "a folder with settings": {"data/x": b"x"},
+            replaced = self.clap + b"changed"
+            forged = files[LIST].replace(f"{hashlib.sha256(self.clap).hexdigest()} {len(self.clap)}".encode(),
+                                         f"{hashlib.sha256(replaced).hexdigest()} {len(replaced)}".encode())
+            changes = {"missing plug-in": {"plugins/Test.clap": None},
+                       "unlisted plug-in": {"plugins/More.clap": self.clap},
+                       "new plug-in with matching list": {"plugins/Test.clap": replaced, LIST: forged},
+                       "wrong history": {LIST: files[LIST].replace(b"\nend", b"\nold " + b"0" * 64 + b" plugins/Test.clap\nend")},
+                       "a changed program": {PROGRAM: app_elf() + b"x"}, "a folder with settings": {"data/x": b"x"},
                        "a folder of every program": {"apps/driftmix/driftmix": app_elf()}, "no list": {LIST: None},
                        "another version": {LIST: files[LIST].replace(VERSION.encode(), b"9.9.9")},
                        "another bootloader": {BOOT_IMAGE: b"x"}, "the other edition": both[not bootloader] |
@@ -200,7 +213,7 @@ class PackageTest(unittest.TestCase):
             plain = re.sub(r"[`*]|\s+", lambda found: " " if found[0].isspace() else "", text)
             with self.subTest(text=name):
                 for step in ("with-bootloader.zip", "without-bootloader.zip", "FAT32", "MS-DOS (FAT)", "Master Boot Record",
-                             "autoexec.bin, package.txt and app", "folder updates", "Do not unpack it", "EMBER16", "0.0.7",
+                             "app and plugins", "never replace", "folder updates", "Do not unpack it", "EMBER16", "0.0.7",
                              "Do not format a stick that is in use", "Keep the old autoexec.bin", "folder named Tracks",
                              "SHIFT + BACK", "rear POWER", "data/bootmenu/log.txt", "after 8 seconds"):
                     self.assertIn(step.casefold(), plain.casefold())
@@ -223,10 +236,15 @@ class PackageTest(unittest.TestCase):
                 installed = {f"apps/{path}".replace("/app/", f"/{NAME}/"): body for path, body in files.items()
                              if path.startswith("app/")}
                 before = self.tree(stick)
+                installed["Plugins/Test.clap"] = before.get("Plugins/Test.clap", self.clap)
                 for update in (False, True):
                     if update:
                         (stick / "apps" / NAME / NAME).write_bytes(b"an older version")
-                    if unpacked:
+                    if unpacked and (stick / "Plugins").exists():
+                        # Unpack in updates on a used stick. Dragging plugins onto Plugins could erase user files.
+                        with zipfile.ZipFile(self.output / name) as archive:
+                            archive.extractall(stick / "updates" / name.removesuffix(".zip"))
+                    elif unpacked:
                         with zipfile.ZipFile(self.output / name) as archive:
                             archive.extractall(stick)
                     else:
@@ -251,6 +269,13 @@ class PackageTest(unittest.TestCase):
                     selected = choice.read_text().splitlines()
                     self.assertIn("BM_ANIMATION='vhs'", selected)
                     self.assertIn("BM_FRAME_RECEIPT='1'", selected)
+
+    def test_driftmix_instruments_are_pinned_and_replaceable(self):
+        pins = packager.plugin_pins()
+        self.assertEqual([pin["plugin"] for pin in pins], ["Anvil", "Foundry", "Slink"])
+        history = packager.read_table(ROOT / "tools/shipped-plugins.tsv", packager.SHIPPED_COLUMNS)
+        for pin in pins:
+            self.assertIn([pin["plugin"], pin["version"], pin["clap_sha256"]], history)
 
     def test_repository_bundle_matches_documented_releases(self):
         pins = packager.read_pins(ROOT / "tools/bundled-plugins.tsv")

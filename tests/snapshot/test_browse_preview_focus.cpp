@@ -124,6 +124,76 @@ struct BrowseRig
 };
 } // namespace
 
+TEST_CASE("browse: only an overflowing selected title or filename scrolls", "[browse][scroll]")
+{
+    BrowseRig rig;
+    static constexpr auto first = "Nightfall - Across the water and back again (long club mix) 01.wav";
+    static constexpr auto second = "Nightfall - Across the water and back again (long club mix) 02.wav";
+    rig.list({first, second, "Short.wav"}, 1);
+    base::SongTags tags;
+    for (auto& row : rig.rows)
+    {
+        row.music = &tags;
+        row.alias = row.name;
+    }
+    const bool tagged = GENERATE(false, true);
+    if (tagged)
+    {
+        auto card = std::make_shared<gui::SongCard>(base::SongInfo{});
+        card->info.title = "A very long track title that needs more room than the selected row has";
+        card->info.artist = "An artist who also has a very long name but should stay still";
+        rig.view.song = [card](int i, bool) { return i == 1 ? card : nullptr; };
+    }
+    REQUIRE(rig.shell->open("track.browse"));
+    const auto draw = [&](int ms) {
+        rig.now += ms;
+        rig.dl.clear();
+        rig.shell->frame(rig.dl, rig.now);
+    };
+    const auto moving = [&]() -> const gui::DrawCmd* {
+        const auto cmds = rig.dl.commands();
+        const auto firstMoving = std::ranges::find(cmds, true, &gui::DrawCmd::marquee);
+        return firstMoving == cmds.end() ? nullptr : &*firstMoving;
+    };
+    rig.settle();
+    REQUIRE(moving());
+    CHECK(snapshot::namesOnTop(rig.dl).names == 1);
+    CHECK(rig.dl.textOf(*moving()) == (tagged ? rig.view.song(1, true)->info.title : first));
+    CHECK(moving()->textClip.active());
+    CHECK(moving()->scrollPixels == 0);
+    draw(1600);
+    REQUIRE(moving());
+    CHECK(moving()->scrollPixels > 0);
+    rig.turn(1);
+    draw(16);
+    REQUIRE(moving());
+    CHECK(rig.dl.textOf(*moving()) == second);
+    CHECK(moving()->scrollPixels == 0);
+    draw(1600);
+    REQUIRE(moving());
+    CHECK(moving()->scrollPixels > 0);
+    // A search can put an identically named song from another folder in this slot.
+    rig.rows[2].alias = "$Lib/Other/mix.wav";
+    rig.view.focusRow = 2;
+    ++rig.view.focusSerial;
+    draw(16);
+    REQUIRE(moving());
+    CHECK(moving()->scrollPixels == 0);
+    rig.shell->state().reduceMotion = true;
+    draw(16);
+    CHECK_FALSE(moving());
+    rig.shell->state().reduceMotion = false;
+    rig.values.set("ui.scrollNames", 0, 0);
+    draw(16);
+    CHECK_FALSE(moving());
+    rig.values.set("ui.scrollNames", 0, 1);
+    rig.turn(1);
+    draw(1600);
+    CHECK_FALSE(moving());
+    CHECK(rig.previews.empty());
+    CHECK(rig.loads == 0);
+}
+
 TEST_CASE("browse: replacing the focused file stays silent until preview is pressed", "[browse][preview]")
 {
     BrowseRig rig;
@@ -418,7 +488,7 @@ TEST_CASE("browse: stopping a flick before its last frame never picks a song", "
     CHECK(selections == 1);
 }
 
-TEST_CASE("Browse touch scrolling stays silent and SORT includes key", "[file-workflows]")
+TEST_CASE("Browse touch scrolling stays silent and SORT includes plays", "[file-workflows]")
 {
     BrowseRig r;
     r.list({"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}, 4);
@@ -433,12 +503,18 @@ TEST_CASE("Browse touch scrolling stays silent and SORT includes key", "[file-wo
     touch(gui::touch::kUp, 330, 141);
     CHECK(r.loads == 0);
     CHECK(r.previews.empty());
+    // The PLAYS heading occupies part of the old SORT touch target.
+    touch(gui::touch::kDown, 667, 115);
+    touch(gui::touch::kUp, 667, 115);
+    CHECK_FALSE(r.shell->topPopup());
+    CHECK(r.loads == 0);
+    CHECK(r.previews.empty());
     touch(gui::touch::kDown, 730, 110);
     touch(gui::touch::kUp, 730, 110);
     REQUIRE(r.shell->topPopup());
     REQUIRE(r.shell->textKey(gui::TextKey::End));
     REQUIRE(r.shell->textKey(gui::TextKey::Return));
-    CHECK(r.order == static_cast<int>(base::FileOrder::KeyDown));
+    CHECK(r.order == static_cast<int>(base::FileOrder::PlaysDown));
 }
 
 TEST_CASE("browse: the context bar's BACK leaves to the TRACK MENU while the BACK key goes up a folder", "[browse][nav]")

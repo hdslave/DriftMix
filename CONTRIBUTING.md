@@ -53,8 +53,10 @@ and four decks in DriftMix. Its audio processing stays shared. Keep mixer routin
 ## Releasing
 
 DriftMix ships on its own, in two ZIPs with the same program. One brings the bootloader, for a new stick and for one with an
-older start menu. The other does not, for the `updates` folder of a stick that has it. Neither has a plug-in, firmware, or a
-folder that can hold a user's files, and `tools/driftmix-app.py` refuses anything else.
+older start menu. The other does not, for the `updates` folder of a stick that has it. Both ship the instruments in
+[`tools/driftmix-plugins.tsv`](tools/driftmix-plugins.tsv). Verify the published tag, ZIP and ARM CLAP digests when
+changing a pin. Append the new hash to `tools/shipped-plugins.tsv` and keep every older one for updates. Run
+`python3 tests/unit/app/test_stick_package.py` and check both ZIPs with `tools/driftmix-app.py --check`.
 
 The bootloader is a project of its own, [sp16-bootloader](https://github.com/hdslave/sp16-bootloader), and `boot/` is a submodule with it, as in DriftOS. Get it with
 `git submodule update --init`. Change it there, never here, and pin one of its releases, for example with
@@ -78,10 +80,10 @@ belongs to its source.
 
 A release has exactly these files:
 
-- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/` and `autoexec.bin`.
-- `driftmix-<version>-without-bootloader.zip`: `package.txt` and `app/`. [The release ZIP](docs/release-zip.md#driftmixs-two-zips)
+- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/`, `plugins/` and `autoexec.bin`.
+- `driftmix-<version>-without-bootloader.zip`: `package.txt`, `app/` and `plugins/`. [The release ZIP](docs/release-zip.md#driftmixs-two-zips)
   has the format. `tools/driftmix-app.py --check <zip>` checks a finished one of either.
-- `driftmix-<version>-docs.zip`: the manual, `INSTALL.txt` and the licenses. For the computer, not for the stick.
+- `driftmix-<version>-docs.zip`: the manual, plug-in guides, `PLUGINS.txt`, `INSTALL.txt` and the licenses. For the computer, not for the stick.
 - `driftmix-<version>-source.tar.gz`: the matching source. The program's Web Display page and `LICENSES.txt` link to it.
 - `driftmix-<version>.sha256`: the checksums of the other four.
 

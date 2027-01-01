@@ -1,7 +1,7 @@
 // The popups the Track area's screens open (setslice, setscale, ampenvelope, lfo, motion, browse and sampling
 // Commands.md; v1 registered them next to each screen): lists over a parameter's enum (SCALE, SHAPE), SETTING popups
 // over a few parameters (AMP ENVELOPE's and the LFO's SETTING), and the lists the app's views feed (DESTINATION,
-// ADD PARAMETER, FILTER TYPE) whose choice is a UiCommand. Every value goes through the host's
+// ADD PARAMETER) whose choice is a UiCommand. Every value goes through the host's
 // ParamSource or a command; nothing here knows the model.
 //
 // BROWSE exposes the headphone preview level. The preview route is fixed.
@@ -14,6 +14,7 @@
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/screens/lfo/LfoView.h"
+#include "gui/screens/browse/BrowseView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/widgets/Dialog.h"
@@ -245,40 +246,31 @@ std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
     return std::make_unique<ListPopup>(std::move(req));
 }
 
-// ---- BROWSE: FILTER TYPE (TEXT asks for the search text) and SETTING.
-void searchDialog(ScreenHost& h)
+// ---- BROWSE: open the keyboard directly. Cancel leaves both query and focus alone.
+std::unique_ptr<PopupWidget> makeSearch(const PopupSpec&, ScreenHost& h)
 {
     DialogRequest d;
-    d.title = "Search samples";
-    d.prompt = "Search for:";
-    d.buttons = {{"CANCEL", ButtonStyle::Plain}, {"GO", ButtonStyle::Primary}};
-    d.onResult = [&h](int button, std::string_view text)
-    {
-        if (button != 1 || text.empty())
-            return;
-        const std::string id = "browse.search." + std::string(text); // the text rides on the id (UiCommand has none)
-        h.command({id});
-    };
-    h.showDialog(std::move(d));
-}
-
-std::unique_ptr<PopupWidget> makeFilterType(const PopupSpec& s, ScreenHost& h)
-{
-    ListRequest req;
-    req.title = s.title;
-    req.items = {{"FOLDER", {}, {}, 0}, {"TEXT", {}, {}, 1}};
-    req.current = h.values().spec("browse.filterType") != nullptr && h.values().get("browse.filterType", 0) >= 0.5f;
-    req.onChoose = [&h](int, const ListItem& it)
-    {
-        if (it.value == 0)
+    d.title = "SEARCH";
+    d.prompt = "Search filenames";
+    if (const auto* browse = h.viewAs<screens::BrowseView>("browse"))
+        d.text = browse->query;
+    d.buttons = {{"CANCEL", ButtonStyle::Plain}, {"SEARCH", ButtonStyle::Primary}};
+    if (! d.text.empty())
+        d.buttons.push_back({"FOLDERS", ButtonStyle::Plain});
+    d.onResult = [&h](int button, std::string_view text) {
+        if (button == 2)
+            h.command({"browse.search."});
+        else if (button == 1)
         {
-            h.values().set("browse.filterType", 0, 0.0f);
-            h.command({"browse.setting", 0, 0});
+            const auto start = text.find_first_not_of(" \t\r\n");
+            if (start == text.npos)
+                return;
+            const auto end = text.find_last_not_of(" \t\r\n");
+            const auto id = "browse.search." + std::string(text.substr(start, end - start + 1));
+            h.command({id});
         }
-        else
-            searchDialog(h);
     };
-    return std::make_unique<ListPopup>(std::move(req));
+    return std::make_unique<Dialog>(std::move(d));
 }
 
 std::unique_ptr<PopupWidget> makeBrowseSetting(const PopupSpec&, ScreenHost& h)
@@ -354,7 +346,7 @@ void registerTrackScreenPopups(PopupRegistry& r)
     r.add({.kind = K::List, .id = "lfo.envelopeDestination", .title = "ENV DEST", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "lfo.aftertouchDestination", .title = "AT DEST", .create = &makeLfoDestination});
     r.add({.kind = K::List, .id = "motion.addParameter", .title = "ADD PARAMETER", .create = &makeAddParameter});
-    r.add({.kind = K::List, .id = "browse.filterType", .title = "FILTER TYPE", .create = &makeFilterType});
+    r.add({.kind = K::Dialog, .id = "browse.filterType", .title = "SEARCH", .create = &makeSearch});
     r.add({.kind = K::Setting, .id = "browse.setting", .title = "SETTING", .create = &makeBrowseSetting});
     r.add({.kind = K::Message, .id = "sampling.discard", .title = "Unsaved recording", .create = &makeSamplingDiscard});
     r.add({.kind = K::Setting, .id = "sampling.editList", .title = "EDIT", .create = &makeEditList});

@@ -32,6 +32,18 @@ if(APP_ARCH STREQUAL "aarch64" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     list(APPEND APP_ARCH_FLAGS -fno-stack-clash-protection)
 endif()
 
+# Debug builds, which are for the tests, link with mold where it is installed: it takes seconds and a fraction of the
+# memory that GNU ld needs for the big test programs. Release builds, the SP-16's among them, keep GNU ld.
+set(APP_LINKS_WITH_MOLD OFF)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT CMAKE_CROSSCOMPILING AND NOT DEFINED CMAKE_LINKER_TYPE
+   AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)
+    find_program(APP_MOLD mold DOC "The linker of Debug builds")
+    if(APP_MOLD)
+        set(CMAKE_LINKER_TYPE MOLD)
+        set(APP_LINKS_WITH_MOLD ON)
+    endif()
+endif()
+
 function(app_target_defaults target)
     target_compile_options(${target} PRIVATE ${APP_WARNINGS} ${APP_FP_FLAGS} ${APP_ARCH_FLAGS}
                                              -ffunction-sections -fdata-sections)
@@ -46,7 +58,7 @@ function(app_target_defaults target)
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
         # A call on arm64 reaches 128 MB. GNU ld adds jumps for the farther ones, but its default groups of 127 MB leave
         # some out of reach when a program is about that size ("relocation truncated to fit"), as tests_app is.
-        if(APP_ARCH STREQUAL "aarch64" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        if(NOT APP_LINKS_WITH_MOLD AND APP_ARCH STREQUAL "aarch64" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_link_options(${target} PRIVATE -Wl,--stub-group-size=67108864)
         endif()
     endif()

@@ -16,6 +16,7 @@ struct FileOrderKey
 {
     std::string name;
     bool folder = false;
+    std::uint32_t plays = 0;
     std::optional<std::filesystem::file_time_type> written;
     std::optional<std::uintmax_t> bytes;
     std::shared_ptr<base::SongTags> music {};
@@ -46,6 +47,8 @@ struct FileOrderKey
                 return bytes ? -1 : 1;
             return (*bytes < *other.bytes) == (order == base::FileOrder::Smallest) ? -1 : 1;
         }
+        if (! folder && base::playOrder(order) && plays != other.plays)
+            return (plays < other.plays) == (order == base::FileOrder::PlaysUp) ? -1 : 1;
         if (! folder && base::musicOrder(order))
         {
             const bool tempo = base::tempoOrder(order);

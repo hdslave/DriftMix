@@ -2,8 +2,10 @@
 
 #include "gui/widgets/SongCard.h"
 #include "services/library/SongIndex.h"
+#include "services/library/SampleLibrary.h"
 #include "services/library/Workers.h"
 
+#include <deque>
 #include <filesystem>
 #include <list>
 #include <stop_token>
@@ -25,6 +27,7 @@ public:
     void measure(const std::filesystem::path&, const std::shared_ptr<base::SongTags>&, Priority,
                  std::function<void()> redraw);
     void frame(services::library::Workers&, double nowMs);
+    void indexFolders(services::library::Workers&, const services::library::SampleLibrary&, double nowMs);
     void clear();
     bool loadingFrom(std::string_view root) const;
 
@@ -46,6 +49,15 @@ private:
         Priority priority = Priority::Sort;
         std::function<void()> redraw;
     };
+    struct Folder
+    {
+        std::filesystem::path path;
+        int depth = 0;
+    };
+    std::deque<Folder> folders_;
+    std::uint64_t revision_ = 0;
+    std::filesystem::path indexing_;
+    double nextFolder_ = 0;
     Measurement next_;
     std::shared_ptr<services::library::SongIndex> index_;
     std::stop_source cancel_;

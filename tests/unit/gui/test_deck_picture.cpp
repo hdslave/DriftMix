@@ -499,7 +499,7 @@ TEST_CASE("DriftMix browser marks the scan by file through scrolling and sorting
     check(-1, {});
 }
 
-TEST_CASE("DriftMix browser keeps titles, tempo, key and time in distinct columns", "[driftmix][music]")
+TEST_CASE("DriftMix browser keeps titles, tempo, key, plays and time in distinct columns", "[driftmix][music]")
 {
     Frame f;
     f.measure = [](gui::TextStyleId, std::string_view s) { return static_cast<float>(s.size()) * 12; };
@@ -509,8 +509,13 @@ TEST_CASE("DriftMix browser keeps titles, tempo, key and time in distinct column
     row.seconds = 245;
     row.assigned = true;
     row.music = &tags;
+    row.plays = 42;
+    gui::ListTableModel model;
+    model.rows = {&row, 1};
+    model.focused = 0;
+    model.sortable = model.musicColumns = true;
     gui::DrawList draw;
-    gui::ListTable::drawRow(draw, f.ctx, 216, 0, row, true, false);
+    gui::ListTable::draw(draw, f.ctx, model);
     const auto textX = [&](std::string_view text) {
         for (const auto& c : draw.commands())
             if (c.op == gui::DrawCmd::Op::Text && draw.textOf(c) == text)
@@ -522,7 +527,7 @@ TEST_CASE("DriftMix browser keeps titles, tempo, key and time in distinct column
     {
         if (c.op == gui::DrawCmd::Op::Fill && c.rect.h == gui::ListTable::kRowH && c.rect.w <= 2)
             divider = c.rect.x;
-        if (c.op == gui::DrawCmd::Op::Text && c.textClip.active())
+        if (c.op == gui::DrawCmd::Op::Text && c.textClip.active() && c.rect.y >= gui::ListTable::kRowY0)
             titleEnd = c.textClip.right;
     }
     CHECK(titleEnd > 0);
@@ -531,5 +536,7 @@ TEST_CASE("DriftMix browser keeps titles, tempo, key and time in distinct column
     CHECK(textX("BPM") == textX("~123.45"));
     CHECK(textX("KEY") == textX("~10B"));
     CHECK(textX("KEY") > textX("BPM"));
-    CHECK(textX("4:05") > textX("KEY"));
+    CHECK(textX("PLAYS") == textX("42"));
+    CHECK(textX("PLAYS") > textX("KEY"));
+    CHECK(textX("4:05") > textX("PLAYS"));
 }

@@ -55,10 +55,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
-        run: .github/scripts/install-ubuntu-deps.sh ninja-build make
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build make mold
       - name: Build the headless player and focused tests
         run: |
           cmake --preset driftmix-check
+          grep '^APP_MOLD:.*/mold$' build/driftmix-check/CMakeCache.txt
           cmake --build --preset driftmix-check --target driftmix tests_driftmix tests_snapshot tests_midi tests_model tests_params tests_fx -j3
       - name: Project defaults, parameter bindings, EQ and effect slots
         run: |
@@ -90,10 +91,11 @@ jobs:
         with:
           submodules: true  # boot/, the bootloader
       - name: Dependencies
-        run: .github/scripts/install-ubuntu-deps.sh ninja-build make
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build make mold
       - name: Build
         run: |
           cmake --preset driftmix-check
+          grep '^APP_MOLD:.*/mold$' build/driftmix-check/CMakeCache.txt
           cmake --build --preset driftmix-check -j3
       - name: Test
         run: |

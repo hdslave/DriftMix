@@ -33,6 +33,7 @@
 
 namespace services::library
 {
+class DriveIndex;
 enum class SortOrder : std::uint8_t
 {
     AToZ,
@@ -71,6 +72,7 @@ struct DirectoryRead
 {
     bool namesOnly = false;
     std::function<void()> checkpoint; // optional worker pacing between filesystem entries
+    DriveIndex* index = nullptr;
 };
 
 class SampleLibrary
@@ -124,6 +126,9 @@ public:
     static std::optional<std::size_t> countChildren(const std::filesystem::path&, bool libraryRoot,
                                                     std::span<const std::filesystem::path> older = {},
                                                     std::stop_token stop = {}, const DirectoryRead& = {});
+    // One idle worker pass. The caller schedules the subfolders separately.
+    static std::vector<std::filesystem::path> indexFolder(const std::vector<Location>&,
+        const std::filesystem::path&, std::stop_token, const DirectoryRead&);
     // Read one file's header and sidecar. Quick mode leaves unknown durations unset.
     static void readDetails(Entry&, bool quick);
     static std::vector<Entry> listIn(const std::vector<Location>&, std::string_view aliasPath, SortOrder,

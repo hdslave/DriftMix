@@ -4,6 +4,7 @@
 #include "base/Log.h"
 #include "base/os/Memory.h"
 #include "services/library/SamplePool.h"
+#include "services/library/SongArtwork.h"
 #include "domain/SampleEdits.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/sources/DeckSource.h"
@@ -69,13 +70,7 @@ DeckHost::~DeckHost()
 {
     alive_.reset();
     for (auto& deck : decks_)
-    {
-        if ((deck->unsaved > 0 || deck->owed) && songs_ != nullptr) // no worker may come to it any more
-            (void) songs_->write(deck->kept, deck->data, &deck->feed->peaks(), songs_->turn());
-        deck->unsaved = 0;
-        deck->owed = false;
         close(*deck);
-    }
 }
 
 void DeckHost::Release::operator() (Player* p) const noexcept
@@ -90,6 +85,7 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
 {
     try
     {
+        out.stamp = lib::DriveIndex::key(file);
         auto source = lib::FileSource::open(file);
         if (! source)
         {
@@ -139,8 +135,11 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
         {
             out.data = std::move(*known);
             out.known = true;
-            if (out.data.analysed && out.data.framesPerColumn == feed.peaks().framesPerColumn() &&
-                songs->readWave(out.id, feed.peaksToRestore()))
+            // Read-ahead can finish all the columns before the beat scanner.
+            // Show those columns now and keep the scanner running if needed.
+            out.restoredPicture = out.data.framesPerColumn == feed.peaks().framesPerColumn() &&
+                                  songs->readWave(out.id, feed.peaksToRestore());
+            if (out.restoredPicture && out.data.analysed)
                 feed.restore(out.data.grid);
         }
         // Decode into the new deck's own ring before publishing it. A plausible header
@@ -157,6 +156,35 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
         out.data.sampleRate = feed.sampleRate();
         out.data.framesPerColumn = feed.peaks().framesPerColumn();
         out.data.analysed = feed.analysed();
+        if (songs && out.stamp)
+        {
+            auto disk = songs->index();
+            disk->prepare();
+            const auto cached = disk->find(out.stamp);
+            auto tags = out.data.music;
+            if (! tags.tempo && out.data.analysed)
+            {
+                tags.tempo = base::SongTags::bpm(std::round(out.data.grid.bpm(feed.sampleRate()) * 10) / 10);
+                tags.estimatedTempo = tags.tempo != 0;
+            }
+            tags.checked = tags.key && tags.tempo;
+            const auto song = lib::DriveIndex::content(out.id);
+            if (cached.song == song)
+                out.data.plays = std::max(cached.plays, out.data.plays);
+            else if (out.known)
+            {
+                const auto info = lib::readSongInfo(file, false);
+                const auto embedded = lib::SongIndex::parse(info.bpm, info.key);
+                if (embedded.tempo)
+                    tags.tempo = embedded.tempo, tags.estimatedTempo = false;
+                if (embedded.key)
+                    tags.key = embedded.key, tags.estimatedKey = false;
+            }
+            // On coarse filesystems a same-size replacement can share a stamp.
+            // A verified new content ID supersedes even a partial old entry.
+            if (out.known || cached.tags.complete() || (cached.song && cached.song != song))
+                disk->update(out.stamp, {song, tags, out.data.plays});
+        }
     }
     catch (const std::bad_alloc&)
     {
@@ -177,6 +205,7 @@ void DeckHost::start(Deck& deck)
     deck.load = DeckStatus::Load::Loading;
     deck.error.clear();
     deck.kept = deck.song;
+    deck.saving = 0;
     deck.ticket = ++tickets_;
     auto& prepared = prepared_[static_cast<std::size_t>(deck.track)];
     if (prepared.opened.feed != nullptr && prepared.song == deck.song)
@@ -234,7 +263,12 @@ void DeckHost::opened(Deck& deck, Opened result)
     deck.feed = std::move(result.feed);
     deck.player = std::move(result.player);
     deck.data = std::move(result.data);
+    if (deck.kept != result.id)
+        deck.counted = false;
     deck.kept = std::move(result.id);
+    deck.stamp = result.stamp;
+    deck.measured = deck.newPicture = false;
+    deck.restoredPicture = result.restoredPicture;
     if (const auto* ref = bus_.project().sample(deck.song)) // now: its project may be gone when it is kept
     {
         if (result.known && deck.data.path != ref->path) // the file has moved
@@ -266,6 +300,7 @@ void DeckHost::latestCues(std::string_view song, decks::SongData& data) const
     for (const auto& d : decks_)
         if (d->kept == song && d->player != nullptr && &d->data != &data)
         {
+            data.plays = std::max(data.plays, d->data.plays);
             data.beatOne = d->data.beatOne;
             data.cue = d->data.cue;
             data.hotCues = d->data.hotCues;
@@ -273,11 +308,24 @@ void DeckHost::latestCues(std::string_view song, decks::SongData& data) const
         }
 }
 
+// The worker can finish between the last UI frame and a replacement or shutdown.
+// Capture that result even when the outgoing track no longer belongs to the project.
+void DeckHost::captureAnalysis(Deck& deck)
+{
+    auto& data = deck.data;
+    std::uint32_t seen = 0;
+    data.grid = {};
+    (void) deck.feed->grid()->read(data.grid, seen);
+    data.markers = deck.feed->markers();
+    data.analysed = true;
+    deck.newPicture = ! deck.restoredPicture;
+    data.offerMarkers();
+    deck.unsaved = 1;
+}
+
 // The engine keeps its own reference until the player's places are given back (follow, install).
 void DeckHost::close(Deck& deck)
 {
-    if (deck.unsaved > 0 || deck.owed)
-        keep(deck);
     if (deck.player != nullptr)
     {
         deck.player->setPlaying(false);
@@ -285,7 +333,26 @@ void DeckHost::close(Deck& deck)
     }
     deck.padTouched = deck.again = false;
     if (deck.feed != nullptr)
+    {
         streamer_->remove(deck.feed.get());
+        if (! deck.data.analysed && deck.feed->analysed())
+            captureAnalysis(deck);
+        else if (! deck.data.analysed && ! deck.restoredPicture &&
+                 deck.feed->peaks().known() == deck.feed->peaks().count())
+        {
+            // Save the complete display independently of the unfinished grid.
+            deck.newPicture = true;
+            deck.unsaved = 1;
+        }
+        if (! alive_)
+        {
+            if ((deck.unsaved > 0 || deck.owed || deck.saving) && songs_)
+                (void) songs_->write(deck.kept, deck.data, deck.newPicture ? &deck.feed->peaks() : nullptr,
+                                     songs_->turn(), decks::SongStore::Save::Playback, deck.stamp);
+        }
+        else if (deck.unsaved > 0 || deck.owed)
+            keep(deck);
+    }
     deck.opening.reset();
     deck.feed.reset();
     deck.pad.reset();
@@ -323,21 +390,30 @@ void DeckHost::keep(Deck& deck)
         deck.data.name = ref->name;
         deck.data.path = ref->path;
     }
+    deck.saving = songs_->turn();
     auto lost = std::make_shared<bool>(false);
     workers_.run(
-        [songs = songs_, song = deck.kept, data = deck.data, feed = deck.feed, turn = songs_->turn(), lost] {
-            if (const auto done = songs->write(song, data, &feed->peaks(), turn); ! done)
+        [songs = songs_, song = deck.kept, data = deck.data, feed = deck.newPicture ? deck.feed : Feed {},
+         stamp = deck.stamp, turn = deck.saving, lost] {
+            if (const auto done = songs->write(song, data, feed ? &feed->peaks() : nullptr, turn,
+                                               decks::SongStore::Save::Playback, stamp); ! done)
             {
                 APP_LOG_WARN("decks", "song data: %s (%s)", done.error().message.c_str(), done.error().detail.c_str());
                 *lost = true;
             }
         },
-        [this, alive = std::weak_ptr<int>(alive_), ticket = deck.ticket, lost] {
+        [this, alive = std::weak_ptr<int>(alive_), ticket = deck.ticket, turn = deck.saving,
+         picture = deck.newPicture, lost] {
             if (alive.expired())
                 return;
-            if (*lost)
-                for (auto& d : decks_)
-                    d->owed = d->owed || d->ticket == ticket;
+            for (auto& d : decks_)
+                if (d->ticket == ticket && d->saving == turn)
+                {
+                    d->saving = 0;
+                    d->owed = *lost;
+                    if (picture && ! *lost)
+                        d->newPicture = false;
+                }
             if (*lost && ! noticed_ && notice_)
                 notice_("Cues and beat grid not saved. Check the storage.");
             noticed_ = *lost;
@@ -375,9 +451,8 @@ void DeckHost::forgetSongs(std::vector<std::string> songs, std::function<void()>
 {
     workers_.run(
         [store = songs_, songs = std::move(songs)] {
-            for (const auto& s : songs)
-                if (store != nullptr)
-                    store->remove(s);
+            if (store)
+                store->removeMany(songs);
         },
         [alive = std::weak_ptr<int>(alive_), done = std::move(done)] {
             if (! alive.expired())
@@ -532,19 +607,56 @@ void DeckHost::followTrack(Deck& deck)
     deck.pad->follow();
 }
 
+void DeckHost::followSong(Deck& deck)
+{
+    if (! songs_)
+        return;
+    if (! deck.counted)
+    {
+        const auto s = deck.player->state();
+        if (s.playing && ! s.cueing && ! s.waiting && ! s.held && s.position > 0)
+        {
+            deck.counted = true;
+            const auto id = lib::DriveIndex::content(deck.kept);
+            const auto count = songs_->index()->played(deck.stamp, id, deck.data.plays);
+            for (auto& other : decks_)
+                if (other->kept == deck.kept)
+                    other->data.plays = count;
+            deck.unsaved = 1;
+        }
+    }
+    // Project loads and rapid browser loads can skip the visible-row measurement.
+    // Share the browser decoder and its pressure/cancel rules, never the refill thread.
+    if (! index_ || deck.measured || measuring_ || index_->held() || ! workers_.threads() || ! workers_.idle())
+        return;
+    measuring_ = true;
+    auto tags = std::make_shared<base::SongTags>();
+    workers_.run([index = index_, file = deck.file, stamp = deck.stamp, tags, feed = std::weak_ptr(deck.feed)] {
+        if (stamp && lib::DriveIndex::key(file) == stamp)
+            *tags = index->read(file, true, [&] { return feed.expired(); });
+        else
+            tags->checked = true;
+    }, [this, alive = std::weak_ptr<int>(alive_), ticket = deck.ticket, tags] {
+        if (alive.expired())
+            return;
+        measuring_ = false;
+        for (auto& d : decks_)
+            if (d->ticket == ticket && tags->complete())
+            {
+                d->measured = true;
+                if ((! d->data.music.key && tags->key) || (! d->data.music.tempo && tags->tempo))
+                    d->unsaved = 1;
+            }
+    });
+}
+
 void DeckHost::finishAnalysis(Deck& deck)
 {
+    captureAnalysis(deck);
     auto& data = deck.data;
-    std::uint32_t seen = 0;
-    data.grid = {};
-    (void) deck.feed->grid()->read(data.grid, seen);
-    data.markers = deck.feed->markers();
-    data.analysed = true;
-    data.offerMarkers();
     for (auto& other : decks_)
         if (other->kept == deck.kept && other->player != nullptr)
             other->data.hotCues = data.hotCues;
-    deck.unsaved = kKeepAfter;
 
     // A project owns its track's cues. Only complete a new load, and never
     // interrupt an edit group or discard an undo's pending redo.
@@ -653,6 +765,7 @@ void DeckHost::follow(int scene, int queued)
             setTouch(*deck, false);
         if (! deck->data.analysed && deck->feed->analysed())
             finishAnalysis(*deck);
+        followSong(*deck);
         if (deck->unsaved > 0 && --deck->unsaved == 0)
             keep(*deck);
     }
@@ -794,7 +907,8 @@ DeckStatus DeckHost::status(int scene, int track) const
         out.bend = state.bend;
         out.key = state.key;
         out.peaks = &deck->feed->peaks();
-        out.analysed = deck->feed->analysed() || deck->feed->cutOff();
+        // Report completion once follow() has captured the grid and queued the save.
+        out.analysed = deck->data.analysed || deck->feed->cutOff();
         out.markedBar = deck->data.beatOne >= 0;
         out.grid = deck->player->beatGrid().anchored(deck->data.beatOne);
         if (deck->feed->failed())

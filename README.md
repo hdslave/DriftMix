@@ -17,6 +17,7 @@ unit on, and the stock software starts as before. You need a computer (Windows, 
 ### Choose your download
 
 There are two versions on the [releases page](https://github.com/hdslave/DriftMix/releases). DriftMix itself is the same in both.
+Builds from this branch include **Anvil**, **Foundry** and **Slink**. The 0.1.1 downloads have no bundled instruments.
 The **bootloader** is the file `autoexec.bin`. It shows the menu in which you choose a program.
 
 ![Without the new bootloader on your stick, get the version with bootloader. With it, get the one without.](docs/manual/images/setup-choose.png)
@@ -50,15 +51,13 @@ drive of 32 GB or less is easiest, because some versions of Windows do not offer
 1. **Is the stick in use? Copy all of it to a folder on your computer first.** Do not format a stick that is in use. Keep the old
    `autoexec.bin` from this copy: with it you can go back to your earlier menu.
 2. Unpack `driftmix-<version>-with-bootloader.zip` on the computer and open the folder until you see `autoexec.bin`.
-3. Select `autoexec.bin`, `package.txt` and `app`, and drag them to the top of the stick, not into a folder on it. If the computer asks
-   about `autoexec.bin`, choose **Replace**.
-4. Make a folder named `Tracks` at the top of the stick, next to `Plugins` if you have that one. Copy your songs into it.
+3. **Empty stick** — drag `autoexec.bin`, `package.txt`, `app` and `plugins` to the top of the stick. Older ZIPs may have only the first three.
+   **Stick in use** — copy only `autoexec.bin` to the top, then put the unopened ZIP in the folder `updates`. Create it if needed.
+   **Never replace the Plugins folder.** Finder can erase your own instruments when it replaces a folder.
+4. Make a folder named `Tracks` at the top of the stick if needed. Copy your songs into it.
 5. Eject the stick on the computer. Then [start the SP-16 with it](#start-the-sp-16).
 
-![autoexec.bin, package.txt and app go to the top of the stick. Folders that are already there stay.](docs/manual/images/setup-with.png)
-
-This is safe on a stick with DriftOS or EMBER16 on it. No folder in the ZIP has the name of a folder that holds your projects, songs,
-plug-ins or settings.
+![The four items go to the top of a new stick.](docs/manual/images/setup-with.png)
 
 ### Install without bootloader
 
@@ -125,7 +124,7 @@ USB stick/
 ├── data/                   their settings
 ├── updates/                put new ZIPs here
 ├── Tracks/                 your songs for DriftMix
-├── Plugins/                plug-ins, if you use DriftOS
+├── Plugins/                instruments shared with DriftOS
 └── PIONEER DJ SAMPLER/     the stock software's projects and samples
 ```
 
@@ -252,21 +251,25 @@ In SLICE mode, each stored hot cue lights its pad in the color it has on the scr
 
 ## Loading music
 
-You can keep scrolling, selecting songs or opening another folder while the browser reads storage. Large folders show filenames first. Durations, artwork and song details fill in as you browse. Reads run in small batches and slow down during playback. Recent listings stay in a bounded RAM cache for this session. Reopening a folder checks its directory timestamps. Changing storage clears the cache. No directory index is written to the stick.
+You can keep scrolling, selecting songs or opening another folder while the browser reads storage. Large folders show filenames first. Durations, artwork and song details fill in as you browse. Reads run in small batches and slow down during playback. DriftMix indexes music folders in the background when playback is idle. It keeps recent listings in memory and saves the index in `System/Songs/Index` beside your settings. When you reopen BROWSE it checks for changes to the folders and files. A damaged listing is rebuilt from the drive. Browsing still works if DriftMix cannot save the index.
 
-Tap **BROWSE** on an empty deck or **LOAD** on any song deck. Turn knob 1 to choose **LOAD DECK**. It skips sample, plug-in and live input channels. To load a sample, use **LOAD** on a sample strip. The header shows **LOAD SAMPLE** and knob 1 changes to **LOAD TO**. Knob 2 selects **FILTER TYPE**. The song list shows full durations. Drag the song list for fine scrolling or flick it to coast. Touching a moving list stops the flick. Scrolling and selecting are silent. Highlight a song, then tap the play triangle on **PREVIEW**. Tap the pause bars to hold your place. Tap play again to resume. Selecting a different song or leaving the browser ends the preview. In **FILES**, choose an audio file and use the **PREVIEW** play/pause button. To load a song in BROWSE, tap the highlighted song again or push the selector. **LINK SEND** keeps those actions in preview mode. Hold **SHIFT** when activating the song to load it.
+Tap **BROWSE** on an empty deck or **LOAD** on any song deck. Turn knob 1 to choose **LOAD DECK**. It skips sample, plug-in and live input channels. To load a sample, use **LOAD** on a sample strip. The header shows **LOAD SAMPLE** and knob 1 changes to **LOAD TO**. The song list shows full durations. Drag the song list for fine scrolling or flick it to coast. Touching a moving list stops the flick. Scrolling and selecting are silent. Highlight a song, then tap the play triangle on **PREVIEW**. Tap the pause bars to hold your place. Tap play again to resume. Selecting a different song or leaving the browser ends the preview. In **FILES**, choose an audio file and use the **PREVIEW** play/pause button. To load a song in BROWSE, tap the highlighted song again or push the selector. **LINK SEND** keeps those actions in preview mode. Hold **SHIFT** when activating the song to load it.
 
-Tap **SORT** or turn knob 3 to order songs by **BPM** or **KEY** in either direction. FILES offers the same choices. Keys use Camelot order (1A, 1B through 12A, 12B). For example, A minor displays as **8A** and C major as **8B**. Folders stay first and unknown values come last.
+Tap **SEARCH** or turn knob 2 clockwise to open the keyboard. Enter part of a filename and press **SEARCH** or push the selector. Search ignores letter case and uses the saved folder index, including nested folders on USB. Tap **SEARCH** again to edit the query. Turn knob 2 back, press **BACK** or choose **FOLDERS** on the keyboard to return to the same folder.
+
+**PLAYS**, between **KEY** and the track length, shows the saved play count. A green **PLAYED** label means the song has played since you started DriftMix. The tick still identifies the loaded song. Each deck counts a song once when playback starts after loading it. Preview, holding CUE and resuming after a pause add nothing. Deleting a song’s record in **SONG DATA** also clears its play count.
+
+Tap **SORT** or turn knob 3 to order songs by **PLAYS**, **BPM** or **KEY** in either direction. FILES offers the same choices. Keys use Camelot order (1A, 1B through 12A, 12B). For example, A minor displays as **8A** and C major as **8B**. Folders stay first and unknown values come last.
 
 Use **PREVIEW SEEK** on knob 6 to choose a starting point. Each click moves 2.5% of the song. Hold **SHIFT** for 0.2% steps. While stopped or paused, turn the knob and press **PREVIEW** when ready. During preview, rapid turns produce one jump when you stop turning. Selecting a different song resets the start. Seeking never moves a loaded deck.
 
 Select a song and tap **ANALYZE** for a full pass without loading a deck. The whole button fills from left to right and shows **CANCEL** with the percentage while the scan runs. The song’s row shows **ANALYZING** or **SCAN PAUSED** even when you select a different song. Scroll, sort, load a deck or open the mixer at any time. Return to BROWSE and tap **CANCEL** to stop the scan. DriftMix stops headphone preview and grays out the preview button until analysis finishes or you cancel. Press **PREVIEW** to listen again. The fill pauses while live playback needs the reader. Both preview and analysis read audio in chunks of up to 32 KiB and give deck refills priority. Repeated seeks reuse the last MP3’s seek table in RAM after checking the song identity. If playback stays busy, preview stops trying after about three quarters of a second. Press **PREVIEW** to retry. DriftMix saves the waveform, beat grid, BPM, key and [detected cue points](#finding-the-first-beat) with the song data. BROWSE and FILES read the BPM and key back after a restart, even if you renamed or moved the song. Existing cues, the marked first beat and the original file stay intact. Preview reads the song without writing any files. Analysis skips unchanged results and checks for room to save before writing. Wait for the scan to finish or cancel it before using **USB STOP**. Embedded BPM and key tags keep priority in BROWSE.
 
-Turn knob 4 to step through **HARMONIC FILTER** keys or back to **OFF**. Tap its label to match the selected song, a loaded song whose key is in the current list, or a key you pick. The reference stays fixed while you browse. Folders remain accessible and songs without a key stay hidden. Choose **SHOW ALL SONGS** to clear the filter.
+Highlight a song, tap **HARMONIC FILTER** above knob 4 and choose **SELECTED TRACK**. DriftMix checks the key if needed. Matching uses that key as you browse. You can also choose **MATCH LOADED DECK** when its key is available or turn knob 4 to pick a key. Folders remain accessible and songs without a key stay hidden. Choose **SHOW ALL SONGS** to clear the filter.
 
 DriftMix reads embedded BPM and key tags first. It accepts note names, Camelot and Open Key notation. For a song in **8A**, audition **8A**, **8B**, **7A** or **9A** as possible matches. Check the transition in headphones, especially after a pitch change. The browser shows the original file’s key.
 
-A **~** marks a background estimate. A dash means there is no confident result yet. For common MP3s the browser listens in mono at half rate. It finishes early when successive tempo and key readings agree. If the intro is ambiguous, it can check a later section of a long song. It analyzes at most 24 seconds in total. A drum intro, silence or a tempo change can give an uncertain or missing result. BROWSE checks the selected song and visible rows first, then works through the list when you sort. **SCAN PAUSED** means a refill, a preview read or high audio load has priority. BROWSE closes the file and saves one song’s progress in memory. It resumes automatically when playback has room. If you choose another song for analysis or change the file, the interrupted scan starts fresh next time. In FILES, choose **FINISH SONG SORT** to retry an interrupted folder sort. The selection follows the song when analysis finishes. Results are cached in memory for the session and leave your files and deck grids unchanged.
+A **~** marks a background estimate. A dash means there is no confident result yet. For common MP3s the browser listens in mono at half rate. It finishes early when successive tempo and key readings agree. If the intro is ambiguous, it can check a later section of a long song. It analyzes at most 24 seconds in total. A drum intro, silence or a tempo change can give an uncertain or missing result. BROWSE checks the selected song and visible rows first, then works through the list when you sort. **SCAN PAUSED** means a refill, a preview read or high audio load has priority. BROWSE closes the file and saves one song’s progress in memory. It resumes automatically when playback has room. If you choose another song for analysis or change the file, the interrupted scan starts fresh next time. In FILES, choose **FINISH SONG SORT** to retry an interrupted folder sort. The selection follows the song when analysis finishes. DriftMix saves successful estimates for next time. It leaves the audio files and deck grids unchanged. A completed deck scan saves the waveform and beat grid. If the waveform is missing or damaged, loading the song rebuilds it.
 
 **DJ SETTINGS → DECKS → LOCK PLAYING DECKS** defaults to **ON**. Preview stays available while locked. Pause the destination before replacing or ejecting its song. **FILE ACTIONS → EJECT SONG** clears just that deck and keeps the file. If you turn the lock off, a load can interrupt live playback. Use knob 5 to adjust the headphone preview level. Local previews stay out of master, deck outputs and resampling. DriftMix preserves existing master routing preferences, including the preview destination saved by older builds. That saved destination has no effect on headphone preview. If no headphone output is available, they stay silent. When USB headphones share a pair with MAIN, MAIN takes priority. Choose a separate pair for the headphones. **LINK SEND** explicitly targets the linked mixer’s headphone cue.
 
@@ -452,12 +455,12 @@ The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`
 Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After it,
 `python3 -B tools/driftmix-app.py` checks the ARM application and writes four files to `deliverables/package/`:
 
-- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/` and `autoexec.bin`, for the top of any stick
-- `driftmix-<version>-without-bootloader.zip`: `package.txt` and `app/`, for the `updates` folder of a stick with the [new bootloader](docs/release-zip.md)
+- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/`, `plugins/` and `autoexec.bin`, for a new stick or an older menu
+- `driftmix-<version>-without-bootloader.zip`: `package.txt`, `app/` and `plugins/`, for the `updates` folder of a stick with the [new bootloader](docs/release-zip.md)
 - `driftmix-<version>-docs.zip`: the manual, `INSTALL.txt` and the licenses, for reading on a computer
 - `driftmix-<version>.sha256`: the checksums
 
-The program is the same in both ZIPs. Neither has firmware, plug-ins, user settings or songs. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
+Both ZIPs include the same program and [three instruments](tools/driftmix-plugins.tsv). The launcher updates known older copies and keeps custom builds. The docs ZIP includes their guides and checksums. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
 
 The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). `tests_snapshot '[driftmix-pictures]'` draws the pictures of this page and the manual, and `tools/driftmix-pictures.py` puts them in place. `tools/setup-pictures.py` draws those of the setup guide.
 

@@ -19,8 +19,9 @@ constexpr float kX = 224, kW = 1040;
 constexpr float kCoverX = kX + 4, kLabelX = kCoverX + ListTable::kRowH + 12;
 
 // One physical pixel at the panel scale. Keep a full gap before the first music field.
-constexpr float kDivider = 712.0f, kTitleEnd = kDivider - 20;
-constexpr float kBpmCentre = 814, kKeyCentre = 988;
+constexpr float kTitleEnd = ListTable::kDivider - 20;
+constexpr float kKeyCentre = 956, kFieldSpacing = 112;
+constexpr float kBpmCentre = kKeyCentre - kFieldSpacing, kPlaysCentre = kKeyCentre + kFieldSpacing;
 
 float textW(const UiContext& ctx, TextStyleId s, std::string_view t)
 {
@@ -108,10 +109,13 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         }
         constexpr float x = kLabelX;
         const auto label = [&](std::string_view text, float pos, float y, float room, TextStyleId font,
-                               std::uint32_t color) {
-            if (room > 0 && ! text.empty())
-                dl.text(pos, CapMid{y}, Align::Left, font, color,
-                        TrackTile::middleTruncate(text, room, font, ctx.measure, fit, sizeof fit), 0, {pos, pos + room});
+                               std::uint32_t color, bool name = false) {
+            if (room <= 0 || text.empty())
+                return;
+            if (focused && name && ctx.scrollNames)
+                return TrackTile::drawName(dl, ctx, pos, y + capMidAboveCentre(font), room, font, color, text);
+            dl.text(pos, CapMid{y}, Align::Left, font, color,
+                    TrackTile::middleTruncate(text, room, font, ctx.measure, fit, sizeof fit), 0, {pos, pos + room});
         };
         const bool titled = song && ! song->info.title.empty();
         const bool artist = song && ! song->info.artist.empty();
@@ -121,7 +125,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         const bool scanning = ! scan.alias.empty() && scan.alias == r.alias;
         const bool detail = scanning || artist || titled || ! r.value.empty();
         label(titled ? std::string_view(song->info.title) : r.name, x, cy - (detail ? 14 : 0), right - x,
-              style, ink);
+              style, ink, true);
         if (detail)
         {
             const auto secondary = artist ? std::string_view(song->info.artist) : titled ? r.name : r.value;
@@ -136,7 +140,7 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
                 room -= w + 12;
             }
             const float width = room * (path ? 0.48f : 1.0f);
-            label(secondary, x, cy + 16, width, TextStyleId::Body, p.text2);
+            label(secondary, x, cy + 16, width, TextStyleId::Body, p.text2, titled && ! artist);
             if (path)
                 label(r.value, x + width + 12, cy + 16, room - width - 12, TextStyleId::Caption, p.text2);
         }
@@ -150,19 +154,28 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
         {
             const auto& music = *r.music;
             const auto missing = music.complete() ? "—" : "...";
-            const auto field = [&](float centre, std::string_view name, std::string_view value, std::uint32_t colour) {
-                dl.text(centre, CapMid{cy - 17}, Align::Centre, TextStyleId::Label, p.text2, name);
-                dl.text(centre, CapMid{cy + 12}, Align::Centre, TextStyleId::Value,
+            const auto field = [&](float centre, std::string_view value, std::uint32_t colour) {
+                dl.text(centre, CapMid{cy}, Align::Centre, TextStyleId::Value,
                         value.empty() ? p.text3 : colour, value.empty() ? missing : value);
             };
+            FixedText<12> plays;
+            plays.format("%u", static_cast<unsigned>(r.plays));
+            const auto color = r.played ? p.play : p.text2;
+            if (r.played)
+            {
+                dl.fill({kPlaysCentre - 45, cy - 34, 90, 21}, p.play, tk::radiusXs);
+                dl.text(kPlaysCentre, CapMid{cy - 23.5f}, Align::Centre, TextStyleId::Label, p.bg, "PLAYED");
+            }
+            dl.text(kPlaysCentre, CapMid{cy}, Align::Centre,
+                    r.plays > 99999 ? TextStyleId::Caption : TextStyleId::ValueS, color, plays.view());
             const auto bpm = music.bpmLabel();
             const std::string_view tempo(bpm.data());
-            field(kBpmCentre, "BPM", tempo.substr(0, tempo.find(' ')), p.accent);
+            field(kBpmCentre, tempo.substr(0, tempo.find(' ')), p.accent);
             const auto key = music.keyName();
             FixedText<12> value;
             if (! key.empty())
                 value.format("%s%.*s", music.estimatedKey ? "~" : "", static_cast<int>(key.size()), key.data());
-            field(kKeyCentre, "KEY", value.view(), p.text1);
+            field(kKeyCentre, value.view(), p.text1);
         }
         if (timed)
         {
@@ -238,23 +251,49 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
     dl.fill({kX, kSort.y, kW, kSort.h}, p.surface2, tk::radiusM);
     dl.fill({kX, kRowY0 - 12, kW, 12}, p.surface2);
     const auto titleStyle = p.driftos ? TextStyleId::Value : TextStyleId::Title;
-    const float freeSpaceRight = m.sortable ? kSort.x - (m.loading >= 0 ? 116 : 20) : kX + kW - 80;
+    const float headerEnd = m.musicColumns ? kDivider : kSort.x;
+    const float freeSpaceRight = m.sortable ? headerEnd - (m.loading >= 0 ? 116 : 20) : kX + kW - 80;
+    const float titleX = kX + 24;
+    const float freeWidth = textW(ctx, TextStyleId::Label, m.freeSpace);
+    const float monitorWidth = m.monitor.empty() ? 0 : 24 + textW(ctx, TextStyleId::Label, m.monitor);
+    // Stack longer analysis messages and link status inside the title area.
+    const float titleWidth = textW(ctx, titleStyle, m.title);
+    const bool stack = m.linkSend || (m.musicColumns && titleWidth + monitorWidth + freeWidth + 24 > freeSpaceRight - titleX);
+    const float room = freeSpaceRight - titleX - monitorWidth - (stack ? 0 : freeWidth + 24);
     char fit[512];
-    const auto title = TrackTile::middleTruncate(m.title,
-        freeSpaceRight - kX - 48 - textW(ctx, TextStyleId::Label, m.freeSpace), titleStyle, ctx.measure, fit, sizeof fit);
-    dl.text(kX + 24, CapMid{184}, Align::Left, titleStyle, p.text1, title);
+    const auto title = titleWidth <= room ? m.title : TrackTile::middleTruncate(m.title, room, titleStyle, ctx.measure, fit, sizeof fit);
+    const CapMid line{stack ? 169.0f : 184.0f};
+    dl.text(titleX, line, Align::Left, titleStyle, p.text1, title);
     if (! m.monitor.empty())
-        dl.text(kX + 252, CapMid{184}, Align::Left, TextStyleId::Label,
+    {
+        const float shown = titleWidth <= room ? titleWidth : textW(ctx, titleStyle, title);
+        dl.text(titleX + shown + 24, line, Align::Left, TextStyleId::Label,
                 m.monitor == "PHONES" ? p.accent : p.warn, m.monitor);
+    }
+    if (stack)
+        dl.text(titleX, CapMid{200}, Align::Left, TextStyleId::Label, p.text2, m.freeSpace);
+    else
+        dl.text(freeSpaceRight, line, Align::Right, TextStyleId::Label, p.text2, m.freeSpace);
+    if (m.musicColumns)
+    {
+        dl.fill({kDivider, kSort.y, 1.6f, kSort.h}, theme::withOpacity(p.text2, 0.28f));
+        const auto heading = [&](float centre, std::string_view name) {
+            dl.text(centre, CapMid{184}, Align::Centre, TextStyleId::BodyStrong, p.text2, name);
+        };
+        heading(kBpmCentre, "BPM");
+        heading(kKeyCentre, "KEY");
+        heading(kPlaysCentre, "PLAYS");
+        dl.fill({kX, kRowY0 - 1.6f, kW, 1.6f}, p.borderStrong);
+    }
     if (m.sortable)
     {
         FixedText<32> sort;
         sort.format("SORT   %.*s", static_cast<int>(m.sort.size()), m.sort.data());
-        Button::draw(dl, ctx, kSort, {.label = sort.view(), .style = ButtonStyle::Primary});
+        Button::draw(dl, ctx, m.musicColumns ? kMusicSort : kSort,
+                     {.label = sort.view(), .style = ButtonStyle::Primary});
     }
     else
         dl.text(kX + kW - 24, CapMid{184}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
-    dl.text(freeSpaceRight, CapMid{184}, Align::Right, TextStyleId::Label, p.text2, m.freeSpace);
     if (count > kVisible)
         Scrollbar::draw(dl, ctx, {kX + kW - 8, kRowY0 + 4, 4, kRowH * kVisible - 8},
                         {static_cast<float>(count), static_cast<float>(kVisible), static_cast<float>(m.first) + m.rowOffset / kRowH});

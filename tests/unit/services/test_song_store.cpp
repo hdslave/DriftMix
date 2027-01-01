@@ -88,6 +88,19 @@ TEST_CASE("song store: only a song's id names a file, and a damaged one reads as
     REQUIRE(store.write(kSong, made(), &peaks, store.turn())); // … and is written again
     CHECK(store.readWave(kSong, picture));
 
+    // An intact file length does not prove all the peak data survived.
+    {
+        std::fstream wave(path / "00ab34.wave", std::ios::binary | std::ios::in | std::ios::out);
+        wave.seekp(6);
+        wave.put('x');
+    }
+    dsp::SongPeaks repaired(441000, 367);
+    CHECK_FALSE(store.readWave(kSong, repaired));
+    CHECK(repaired.known() == 0);
+    REQUIRE(store.write(kSong, made(), &peaks, store.turn()));
+    REQUIRE(store.readWave(kSong, repaired));
+    CHECK(repaired.columns()[0].load() == peaks.columns()[0].load());
+
     const auto put = [&](const std::string& text) { std::ofstream(path / "00ab34.song", std::ios::binary) << text; };
     put("something else\nframes 100\nrate 44100\n");
     CHECK_FALSE(store.read(kSong));
@@ -241,4 +254,82 @@ TEST_CASE("song store: a write that was on its way does not bring back a removed
     CHECK_FALSE(store.read(kSong));
     REQUIRE(store.write(kSong, made(), nullptr, store.turn())); // loaded once more, it is kept again
     CHECK(store.read(kSong));
+}
+
+TEST_CASE("song store: a late waveform preserves newer cues, analysis and play counts", "[services][deck][store]")
+{
+    SongStore store(folder("wave-after-edit"));
+    dsp::SongPeaks peaks(441000, 367);
+    paint(peaks);
+    const auto first = store.turn();
+    auto edited = made();
+    edited.analysed = false;
+    edited.cue = 6042;
+    edited.plays = 7;
+    edited.music = {12500, 14, true, true, true};
+    REQUIRE(store.write(kSong, edited, nullptr, store.turn()));
+    REQUIRE(store.write(kSong, made(), &peaks, first, SongStore::Save::Playback));
+    const auto saved = store.read(kSong);
+    REQUIRE(saved);
+    CHECK(saved->cue == 6042);
+    CHECK(saved->plays == 7);
+    CHECK(saved->music == edited.music);
+    CHECK(saved->analysed);
+    dsp::SongPeaks picture(441000, 367);
+    CHECK(store.readWave(kSong, picture));
+    store.remove(kSong);
+    REQUIRE(store.write(kSong, made(), &peaks, first, SongStore::Save::Playback));
+    CHECK_FALSE(store.read(kSong));
+}
+
+TEST_CASE("song store: forgetting a selection invalidates copies in a single index revision", "[services][deck][store]")
+{
+    using services::library::DriveIndex;
+    const auto path = folder("forget-selection");
+    SongStore store(path);
+    const auto disk = store.index();
+    auto data = made();
+    data.plays = 4;
+    data.music = {12700, 8, true, true, true};
+    const auto save = [&](const char* song, DriveIndex::Key stamp) {
+        REQUIRE(store.write(song, data, nullptr, store.turn(), SongStore::Save::Playback, stamp));
+    };
+    save(kSong, 10);
+    save(kSong, 11);
+    save("song:aa", 12);
+    save("song:bb", 13);
+    REQUIRE(disk->played(10, DriveIndex::content(kSong), data.plays) == 5);
+    REQUIRE(disk->find(11).played);
+    const auto before = disk->revision();
+    store.removeMany({kSong, "song:aa", "song:../invalid"});
+    CHECK(disk->revision() == before + 1);
+    CHECK_FALSE(store.read(kSong));
+    CHECK_FALSE(store.read("song:aa"));
+    REQUIRE(store.read("song:bb"));
+    SongStore restarted(path);
+    restarted.index()->prepare();
+    for (const auto stamp : {10u, 11u, 12u})
+    {
+        CHECK(disk->find(stamp) == DriveIndex::Track {});
+        CHECK(restarted.index()->find(stamp) == DriveIndex::Track {});
+    }
+    CHECK(restarted.index()->find(13).plays == 4);
+    save(kSong, 10);
+    CHECK_FALSE(disk->find(10).played);
+}
+
+TEST_CASE("song store: a folder cache releases its budget when media changes", "[services][deck][store]")
+{
+    using services::library::DriveIndex;
+    DriveIndex disk(folder("remount"));
+    auto list = std::make_shared<DriveIndex::Items>();
+    list->push_back({"one.wav", false});
+    disk.remember(1, list);
+    const auto held = disk.names(1);
+    REQUIRE(held);
+    disk.resetFolders();
+    CHECK_FALSE(disk.names(1));
+    CHECK(held->front().name == "one.wav");
+    disk.remember(2, list);
+    REQUIRE(disk.names(2));
 }

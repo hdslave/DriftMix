@@ -27,6 +27,8 @@ struct TreeRowModel
     bool usb = false, assigned = false, disabled = false;
     float seconds = 0;
     const base::SongTags* music = nullptr;
+    std::uint32_t plays = 0;
+    bool played = false;
     std::string_view alias {}; // stable across a sort, unique even for duplicate names
 };
 
@@ -45,7 +47,7 @@ struct ListTableModel
     bool previewing = false;     // ▶ PREVIEW after the focused file
     float loading = -1;          // progress 0–1 of the focused row's load, < 0 none
     int loadingRow = -1;
-    bool sortable = false;
+    bool sortable = false, musicColumns = false, linkSend = false;
     SongRow song {};
     SongScan scan {};
     std::string_view monitor {};
@@ -57,6 +59,8 @@ class ListTable
 public:
     static constexpr RectF kPanel{224, 152, 1040, 520};
     static constexpr RectF kSort{1032, 152, 232, 64};
+    static constexpr RectF kMusicSort{1120, 152, 144, 64};
+    static constexpr float kDivider = 748.8f;
     static constexpr float kRowY0 = kSort.y + kSort.h, kRowH = 76;
     static constexpr int kVisible = 6;
     static void draw(DrawList&, const UiContext&, const ListTableModel&);

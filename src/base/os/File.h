@@ -35,6 +35,14 @@ Result<void> syncFile(const std::string& path);
 Result<void> syncDirectory(const std::string& path);
 // Atomically replaces `to` with `from` (same file system). The caller syncs `from` first and the directory after.
 Result<void> replaceFile(const std::string& from, const std::string& to);
+// One metadata lookup also detects in-place edits that leave the directory timestamp alone.
+struct FileStamp
+{
+    std::uint64_t device, bytes;
+    std::int64_t modifiedNs, changedNs;
+};
+Result<FileStamp> fileStamp(const std::string& path);
+
 // Identity of the mounted filesystem containing an existing path.
 Result<std::uint64_t> volumeId(const std::string& path);
 // Bytes available to us on the file system holding `path`.
