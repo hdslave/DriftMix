@@ -2695,7 +2695,7 @@ TEST_CASE("DriftMix uses quieter scale notes below a loud third in a long intro"
 
 TEST_CASE("DriftMix keeps a minor scale with a prominent third and no bass", "[driftmix][music]")
 {
-    const auto dir = folder("driftmix-key-relative") / "Samples";
+    const auto dir = folder("driftmix-key-minor-no-bass") / "Samples";
     constexpr int rate = 8000;
     for (const int root : {7, 8})
     {
