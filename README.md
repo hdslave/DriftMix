@@ -419,14 +419,14 @@ For live qualification on an SP-16, compare the same four-song set with diagnost
 
 DriftMix defaults to **4 BARS**. The four blue markers under **BPM / CLOCK** and the blue BAR keys count bars 1–4, then start again. To use all eight bars, choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → BAR MODE → 8 BARS**. The green position lamps then show bars 1–4 and the blue keys show bars 5–8. DriftMix remembers your choice. Switching to four bars keeps steps 65–128 stored for when you switch back. At reduced panel brightness only the current lamp lights. Pattern and length editing retain their own lamp feedback. The clock keeps counting through deck loops and while the sequencer is stopped.
 
-With **INTERNAL** selected, start any deck with **SYNC** on and a beat grid. The MIDI sequencer starts at that song’s bar, beat and fraction of a beat, keeping the project BPM. Starting another deck or wrapping a loop keeps the count going. Pausing or stopping the last playing deck stops the sequencer and lets the next synced deck lead. Holding **CUE** alone leaves it stopped. If you stop or pause just the sequencer, **SHIFT + PLAY** rejoins the running synced deck without moving the song.
+With **INTERNAL** selected, the first source sets the count. Start the drum pattern first and synced songs follow its bar and beat. Start a song with **SYNC** and a beat grid first and the sequencer starts at that song’s bar, beat and fraction of a beat, keeping the project BPM. Later starts and loop wraps leave the count running. A sequencer started by a song stops when the last deck stops. Holding **CUE** alone leaves it stopped. After stopping or pausing just the sequencer, **SHIFT + PLAY** rejoins the running synced song without moving it.
 
 Choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → SYNC START** for a synced song joining a running **INTERNAL** clock. DriftMix remembers the setting for all decks.
 
-- **BAR** (default) with **QUANTIZE** on keeps the cue and waits for its place in the bar. Press **PLAY** during beat two with a cue on beat one and the song enters on the next beat one. A beat-three cue enters on beat three. A press up to 25 ms late catches up immediately. **STOP** cancels a waiting start.
-- **BEAT** starts immediately on the nearest beat, even if it falls on a different beat of the bar. Turning **QUANTIZE** off also gives this response. An external clock keeps its existing timing.
+- **BAR** (default) with **QUANTIZE** on moves the incoming song to the nearest matching position in the four-bar count. In **8 BARS** it matches all eight bars. If the drums are halfway through beat two of bar three, the song joins there as soon as its audio is ready. The saved cue stays put. A short song or beat loop may only have room to match the beat.
+- **BEAT** starts immediately on the nearest beat, even on a different bar. Turning **QUANTIZE** off also gives this response. External clocks keep their existing timing.
 
-The setting affects the next start. It leaves a queued start and songs already playing alone. Check **SET 1** on each song if the downbeats disagree.
+The setting affects the next start. Check **SET 1** on each song if the downbeats disagree.
 
 On a plug-in deck, a compatible instrument page can read and edit the pattern's steps. Open **Foundry** and tap a drum.
 The step keys show that drum in its own colour, with the playing step in white. Tap a step key to add or remove
@@ -435,7 +435,7 @@ kit. Older plug-ins keep the whole-track view.
 
 To play a plug-in along with a song at its own speed, choose **INTERNAL** and leave the song’s **SYNC** off. Tap **SYNC** beside **FX** on the plug-in strip on HOME or MIXER, or on the plug-in row in either wave view. **SYNC ARMED** waits for a playing song with a beat grid. **SYNC DECK 2**, for example, means deck 2 is leading. You can join mid-song. The plug-in receives the song’s tempo and beat position. Use its own pattern mode if it has one, or enter steps in **MIDI SEQ**.
 
-Arm each plug-in strip you want to hear. The first eligible song leads until it pauses or stops. If several are already playing, the lowest deck number leads. The count continues through loops. Turning off the last plug-in’s **SYNC** leaves the song playing and restores the project tempo. These switches reset when you open a set. A song with **SYNC** on takes priority and runs the whole sequencer as usual. Manual transport and external clocks also keep control.
+Arm each plug-in strip you want to hear. The first eligible song leads until it pauses or stops, even when you arm plug-in **SYNC** after starting several songs. For simultaneous starts the lower deck number leads. A later synced song follows the running clock. The count continues through loops. Turning off the last plug-in’s **SYNC** leaves the song playing and restores the project tempo. The switches reset when you open a set.
 
 On **HOME**, tap the circular arrows beside the settings gear to open **SYNC I/O**. You can also tap **CLOCK** in the header. Select the tempo source, then turn **SYNC** on for each deck that should follow it. With the internal clock, hold **SHIFT** and tap **BPM** to copy a deck’s current playback tempo into the project. Beat sync needs a usable song grid. Check the grid and phase in headphones.
 

@@ -51,7 +51,7 @@ struct BlockContext
     double startPpq = 0.0; // transport position at that edge, before rounding to a frame
 
     bool internalDeckClock = false; // a quantized PLAY may join this sequencer's bar
-    bool deckBarStart = true; // SYNC START in DJ SETTINGS, sampled at PLAY
+    int deckStartBars = base::kStockBarsPerPattern; // SYNC START at PLAY, zero for BEAT
     bool deckClockArmed = false; // a ready synced deck can start the internal sequencer at its own position
 
     bool pluginClockArmed = false; // a free song with a grid can start the selected plug-in sequences
