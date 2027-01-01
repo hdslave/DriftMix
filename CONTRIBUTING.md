@@ -58,7 +58,7 @@ older start menu. The other does not, for the `updates` folder of a stick that h
 changing a pin. Append the new hash to `tools/shipped-plugins.tsv` and keep every older one for updates. Run
 `python3 tests/unit/app/test_stick_package.py` and check both ZIPs with `tools/driftmix-app.py --check`.
 
-The bootloader is a project of its own, [sp16-bootloader](https://github.com/hdslave/sp16-bootloader), and `boot/` is a submodule with it, as in DriftOS. Get it with
+The bootloader is a project of its own, [sp16-bootloader](https://github.com/PimpMySP16/sp16-bootloader), and `boot/` is a submodule with it, as in DriftOS. Get it with
 `git submodule update --init`. Change it there, never here, and pin one of its releases, for example with
 `git -C boot fetch --tags && git -C boot checkout v4`. `tools/stick-package.py --check-launcher` checks that its `autoexec.bin`
 belongs to its source.

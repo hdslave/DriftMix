@@ -473,7 +473,7 @@ The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_
   its [network audio protocol](https://github.com/hdslave/DriftNet-protocol), the bundled hdslave CLAP plug-ins, the DRIFTOS
   theme and the original app artwork. hdslave also started freesp16's
   [`feat/plugin-tracks`](https://github.com/freesp16/freesp16/tree/feat/plugin-tracks) branch, which the
-  [sp16plugins](https://github.com/hdslave/sp16plugins) plug-in standard was based on. It brought CLAP instrument
+  [sp16plugins](https://github.com/PimpMySP16/sp16plugins) plug-in standard was based on. It brought CLAP instrument
   tracks, CLAP effects in FX slots, plug-in presets, the shared plug-in folder and the first `org.sixteen.screen`
   plug-in screen extension to freesp16, which merged it into main on November 30, 2026. hdslave's other freesp16
   work on main includes the delays' TAPE mode, live-take protection during track swaps, checked storage before

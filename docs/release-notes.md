@@ -58,5 +58,5 @@ Something does not work? [Open an issue](https://github.com/hdslave/DriftMix/iss
 
 The bootloader combines EMBER16's boot launcher (Copyright (C) 2026 the EMBER16 authors, AGPL-3.0), parts of the freesp16 boot menu
 (GPL-3.0-or-later) and DriftOS's additions (AGPL-3.0). Its source is in
-[`boot/`](https://github.com/hdslave/sp16-bootloader/tree/00a494fd56707c8860f0a62c1ceb3257d2e569b6). DriftMix is based on
+[`boot/`](https://github.com/PimpMySP16/sp16-bootloader/tree/00a494fd56707c8860f0a62c1ceb3257d2e569b6). DriftMix is based on
 [DriftOS](https://github.com/hdslave/DriftOS). [All sources and licenses](https://github.com/hdslave/DriftMix/blob/v0.1.1/THIRD_PARTY.md)
