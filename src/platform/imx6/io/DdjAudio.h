@@ -13,6 +13,10 @@ hal::AudioDeviceInfo ddjInfo();
 using DdjResult = base::Result<std::unique_ptr<hal::AudioDevice>>;
 DdjResult openDdj(const hal::AudioRequest& request, const base::threads::ThreadMap& map);
 
+// Pack four planar outputs into a zero-initialized transfer (18 bytes per frame).
+// Reuse the same buffer only for DDJ output so its last stereo pair stays silent.
+void packDdjOutput(const hal::AudioIO& io, std::uint8_t* dst) noexcept;
+
 // Takes ownership of the descriptor even on failure. Tests supply a socket and record the usbfs requests.
 using UsbIoctl = int (*)(int, unsigned long, void*) noexcept;
 DdjResult adoptDdj(int fd, const base::threads::ThreadMap& map, UsbIoctl usb);

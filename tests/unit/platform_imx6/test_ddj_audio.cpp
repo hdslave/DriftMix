@@ -75,7 +75,7 @@ struct Bus
     {
         None, Busy, Rate, Submit, Short, Packet, Silent, Warmup, ShortOut, TotalOut, TotalIn,
         WrongRate, Stale, Interrupted, Split, Reordered, LossAfterStart, Alt, Stop,
-        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold, Refill, Quiet, Resume
+        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold, Refill, Quiet, Resume, Sweep
     } fault = None;
     int retries = 0, readBytes = 0, maxWrite = 0, checkedFrames = 0;
     std::atomic<bool> primed {false};
@@ -296,6 +296,15 @@ struct Bus
 
     int framesAt(int p) const
     {
+        if (fault == Sweep)
+        {
+            // Exercise every 80..96-frame transfer and each tail length. Alternate
+            // short and long so the half-second clock stays inside its tolerance.
+            constexpr int totals[] = {80, 96, 81, 95, 82, 94, 83, 93, 84, 92,
+                                      85, 91, 86, 90, 87, 89, 88, 89, 89, 90};
+            const int frames = totals[(p / 8) % 20]; // 1,764 frames in 20 transfers
+            return frames / 8 + (p % 8 < frames % 8);
+        }
         if (fault == WrongRate)
             return 11;
         if (p == 2 || p == 3)
@@ -331,10 +340,42 @@ TEST_CASE("DDJ: restrict audio setup to the expected interface and release on er
     CHECK(b.alt == 0);
 }
 
+TEST_CASE("DDJ: the last four samples stay inside the transfer", "[ddj-audio]")
+{
+    std::array<std::array<float, 96>, 4> signals {};
+    std::array<float*, 4> channels {};
+    for (std::size_t c = 0; c < channels.size(); ++c)
+    {
+        for (std::size_t i = 0; i < signals[c].size(); ++i)
+            signals[c][i] = ramp(static_cast<int>(i + 97 * c));
+        channels[c] = signals[c].data();
+    }
+    // Include the scalar fallback and every overlap of the final vector.
+    for (const int n : {0, 1, 2, 3, 4, 5, 6, 7, 88, 89, 94, 95, 96})
+    {
+        CAPTURE(n);
+        std::array<std::uint8_t, 96 * 18 + 128> actual;
+        actual.fill(0xa5);
+        std::fill_n(actual.begin() + 64, n * 18, 0);
+        auto expected = actual;
+        for (int i = 0; i < n; ++i)
+            for (std::size_t c = 0; c < channels.size(); ++c)
+            {
+                const auto sample = static_cast<std::uint32_t>(platform::shared::toS24(channels[c][i]));
+                const auto offset = 64 + static_cast<std::size_t>(i) * 18 + c * 3;
+                for (unsigned j = 0; j < 3; ++j)
+                    expected[offset + j] = static_cast<std::uint8_t>(sample >> (8 * j));
+            }
+        io::packDdjOutput({{}, channels, n}, actual.data() + 64);
+        CHECK(actual == expected);
+    }
+}
+
 TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent", "[ddj-audio]")
 {
     Bus b;
     SECTION("one second then unplug") {}
+    SECTION("all valid transfer lengths across buffer reuse") { b.fault = Bus::Sweep; }
     SECTION("short master holds at most one transfer across packet size changes") { b.fault = Bus::Hold; }
     SECTION("master catches up on OUT before the next feedback") { b.fault = Bus::Refill; }
     SECTION("five paired completions followed by quiet intervals") { b.fault = Bus::Resume; }
@@ -388,6 +429,8 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
              b.fault == Bus::OneShortOut || b.fault == Bus::OneBadOut) ? 1u : 0u;
         CHECK(device.stats().xruns == faults + 1); // final unplug
         CHECK(b.maxWrite <= 8 * 216);
+        if (b.fault == Bus::Sweep)
+            CHECK(b.maxWrite == 96 * 18);
         CHECK(b.readBytes == (500 + (b.fault == Bus::Warmup)) * 4096);
     }
     CHECK(audio.frames == (played ? 44100 : 0));

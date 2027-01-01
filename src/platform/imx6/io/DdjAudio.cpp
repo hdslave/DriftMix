@@ -178,15 +178,18 @@ struct Transfer
         urb->buffer_length += static_cast<int>(length);
     }
 };
+} // namespace
 
 // Four audible channels and a silent pair, all packed little-endian.
 // No valid or replacement packet splits a frame. The unused pair in
 // each zero-initialized transfer therefore stays silent across reuses.
-void pack(const hal::AudioIO& io, std::uint8_t* dst) noexcept
+void packDdjOutput(const hal::AudioIO& io, std::uint8_t* dst) noexcept
 {
-    int i = 0;
 #if APP_SIMD_NEON
     using namespace base::simd;
+    // Keep the channel pointers and length in registers across byte stores.
+    const int frames = io.frames;
+    const float* const src[] = {io.outputs[0], io.outputs[1], io.outputs[2], io.outputs[3]};
     // Zip master and cue separately, then strip each word's high byte.
     // The last four indices are out of range and write silence.
 #if APP_SIMD_NEON_64
@@ -195,10 +198,10 @@ void pack(const hal::AudioIO& io, std::uint8_t* dst) noexcept
     const uint8x8_t first = {0, 1, 2, 4, 5, 6, 8, 9};
     const uint8x8_t last = {10, 12, 13, 14, 16, 16, 16, 16};
 #endif
-    for (; i + 4 <= io.frames; i += 4)
-    {
+    const auto packFour = [&](int i) {
+        auto* out = dst + i * kOutBytes;
         const auto words = [&](int c) {
-            const auto x = F32x4::load(io.outputs[c] + i);
+            const auto x = F32x4::load(src[c] + i);
             // Use one absolute value for both the finite check and clipping.
             // Restore the sign after rounding the magnitude, ties away from zero.
             const auto magnitude = abs(x);
@@ -211,22 +214,32 @@ void pack(const hal::AudioIO& io, std::uint8_t* dst) noexcept
         const auto cue = vzipq_s32(words(2), words(3));
         const auto frame = [&](int32x2_t m, int32x2_t c) {
 #if APP_SIMD_NEON_64
-            vst1q_u8(dst, vqtbl1q_u8(vreinterpretq_u8_s32(vcombine_s32(m, c)), layout));
+            vst1q_u8(out, vqtbl1q_u8(vreinterpretq_u8_s32(vcombine_s32(m, c)), layout));
 #else
             const uint8x8x2_t row = {{vreinterpret_u8_s32(m), vreinterpret_u8_s32(c)}};
-            vst1_u8(dst, vtbl2_u8(row, first));
-            vst1_u8(dst + 8, vtbl2_u8(row, last));
+            vst1q_u8(out, vcombine_u8(vtbl2_u8(row, first), vtbl2_u8(row, last)));
 #endif
-            dst += kOutBytes;
+            out += kOutBytes;
         };
         for (int j = 0; j < 2; ++j)
         {
             frame(vget_low_s32(master.val[j]), vget_low_s32(cue.val[j]));
             frame(vget_high_s32(master.val[j]), vget_high_s32(cue.val[j]));
         }
+    };
+    // End the last vector at the transfer boundary. A partial vector
+    // rewrites up to three identical frames without reading past the input.
+    if (frames >= 4)
+    {
+        int i = 0;
+        for (; i + 4 <= frames; i += 4)
+            packFour(i);
+        if (i < frames)
+            packFour(frames - 4);
+        return;
     }
 #endif
-    for (; i < io.frames; ++i)
+    for (int i = 0; i < io.frames; ++i)
     {
         for (auto* channel : io.outputs)
         {
@@ -240,6 +253,8 @@ void pack(const hal::AudioIO& io, std::uint8_t* dst) noexcept
     }
 }
 
+namespace
+{
 class DdjDevice final : public hal::AudioDevice
 {
 public:
@@ -474,7 +489,7 @@ private:
         auto io = buffers_.io(period, wake);
         io.frames = frames;
         callback.process(io);
-        pack(io, static_cast<std::uint8_t*>(output.urb->buffer));
+        packDdjOutput(io, static_cast<std::uint8_t*>(output.urb->buffer));
         if (! submit(output))
             return false;
         framesSent_ += static_cast<unsigned>(frames);
