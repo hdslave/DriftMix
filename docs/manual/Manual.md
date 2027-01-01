@@ -584,7 +584,7 @@ DriftMix can follow MIDI clock and send its own. Each part has its own switch in
 2. Set steps with the sixteen step keys.
 3. For external equipment, switch on **NOTE / CC** in SYNC I/O and **STEP OUT** in the sequencer. Set note, velocity and length.
 
-Start the drums first and the songs follow their count. Start a synced song first and the drums join at its bar and beat. After **SHIFT + STOP**, **SHIFT + PLAY** rejoins a running synced song without moving it.
+Start the drums first and synced songs follow their count. Start a synced song first and the drums join at its bar and beat. Stop or pause the leader and the next playing deck keeps the tempo, bar and beat. After **SHIFT + STOP**, **SHIFT + PLAY** rejoins a running synced song without moving it.
 
 ### Start another synced song
 
@@ -680,9 +680,9 @@ A channel does not have to be a deck. It can play a sample or a plug-in instrume
 3. Tap **LOAD** for a sample or **PICK** for a plug-in.
 4. Tap **EDIT SAMPLE** or **EDIT PLUGIN** for its sound. Tap **SEQ** on the bottom panel for its steps.
 
-With **INTERNAL** selected, play a song with its **SYNC** off. Tap **SYNC** beside **FX** on each plug-in strip you want to join. **SYNC ARMED** waits for a beat grid. **SYNC DECK 2** means the pattern follows deck 2 at its playing speed. Use **MIDI SEQ** or the plug-in's own pattern mode.
+With **INTERNAL** selected, play a song with its **SYNC** off. Tap **SYNC** beside **FX** on each plug-in strip you want to join. **SYNC ARMED** waits for a beat grid. **SYNC DECK 2** means deck 2 leads. Use **MIDI SEQ** or the plug-in's own pattern mode.
 
-The first eligible song keeps the clock until it stops or pauses. Later synced songs follow it. Opening a set clears the plug-in switches.
+The first eligible song sets the clock. When it stops, the next song in play order keeps that clock. With **SYNC** off, the song keeps its own speed and position. Opening a set clears the plug-in switches.
 
 **DECK** recalls the song. A source change clears the channel's knob movements. Undo restores them.
 

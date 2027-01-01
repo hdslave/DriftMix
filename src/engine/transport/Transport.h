@@ -78,6 +78,7 @@ public:
     // A free song temporarily drives the internal sequencer. Leave the project and external clocks intact.
     void setDeckTempo(double bpm) noexcept
     {
+        heldDeckTempo_ = false;
         if (deckBpm_ != bpm)
         {
             rebase();
@@ -85,6 +86,10 @@ public:
             updateRate();
         }
     }
+    // A successor inherits the live rate until a tempo edit or the end of the run.
+    void holdDeckTempo() noexcept { heldDeckTempo_ = deckBpm_ > 0.0; }
+    bool followingDeck() const noexcept { return deckBpm_ > 0.0 && ! heldDeckTempo_; }
+    bool hasDeckTempo() const noexcept { return deckBpm_ > 0.0; }
     void setCorrection(CorrectionFn fn, void* user) noexcept
     {
         correction_ = fn;
@@ -133,7 +138,6 @@ public:
     bool restartedThisBlock() const noexcept { return restartedEdge_; } // started again while it was playing
 
 private:
-    void applyTempo(double bpm) noexcept;
     double position(std::int64_t extraFrames) const noexcept; // anchor + frames · ppqPerFrame (Transport.cpp)
     void rebase() noexcept;                   // fold the frames into the anchor (before a rate change)
     void locate(double ppq) noexcept;         // anchor = ppq exactly
@@ -145,6 +149,7 @@ private:
     double deckBpm_ = 0.0;
     double syncBpm_ = 0.0; // the correction hook's tempo, 0 = the stored tempo
     double syncTempo_ = 0.0; // the followed tempo without the steer (the hook's `tempo`, startAt's), 0 = none yet
+    bool heldDeckTempo_ = false;
     int nudgeDir_ = 0;
     float nudgeAmount_ = 0.03f;
     double ppf_ = 120.0 / (60.0 * base::kEngineRate);

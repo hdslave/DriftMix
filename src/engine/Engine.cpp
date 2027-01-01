@@ -66,8 +66,9 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     const double fs = config.sampleRate > 0.0 ? config.sampleRate : base::kEngineRate;
     config_.sampleRate = fs;
     transport_.prepare(fs);
-    deckStarted_ = deckWaitForStop_ = false;
-    pluginLeader_ = -1;
+    pluginOnly_ = deckWaitForStop_ = false;
+    deckLeader_ = -1;
+    leaderStart_ = 0;
     previousSync_ = 0;
     mixer_.setInactiveSteps(0);
     preview_.prepare(fs);
@@ -842,8 +843,8 @@ bool Engine::collectClock() noexcept
     f.phaseOriginPpq = sequencer_.phaseOrigin();
     f.patternPass = sequencer_.patternPass();
     f.runStartPpq = sequencer_.runStart();
-    f.pluginLeader = pluginLeader_;
-    const double bpm = pluginLeader_ >= 0 ? ctx_.bpm : transport_.bpm();
+    f.pluginLeader = pluginOnly_ ? deckLeader_ : -1;
+    const double bpm = transport_.transport().hasDeckTempo() ? ctx_.bpm : transport_.bpm();
     f.bpm = static_cast<float>(bpm);
     f.patternStep = f.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(f.ppq)) : 0;
     const bool playing = transport_.playing();
@@ -1171,9 +1172,8 @@ void Engine::fadeLoops(bool paused) noexcept
     sampling_.stopLivePlayback(paused);
 }
 
-void Engine::followFreeSong(int track, const sources::DeckClock& clock, std::uint16_t followers) noexcept
+void Engine::followFreeSong(const sources::DeckClock& clock) noexcept
 {
-    mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
     if (clock.ppq < 0)
         return; // keep the same leader and rate through a seek, then locate once it is audible again
 
@@ -1183,7 +1183,7 @@ void Engine::followFreeSong(int track, const sources::DeckClock& clock, std::uin
     songOffset_ += clock.wrapped;
     const double error = clock.songBeat + songOffset_ - transport_.ppq();
     double bpm = clock.bpm;
-    if (track != pluginLeader_ || std::abs(error) > 0.01)
+    if (! transport_.playing() || std::abs(error) > 0.01)
     {
         if (! transport_.playing())
             transport_.command({TransportCmd::Play, 0.0});
@@ -1193,33 +1193,32 @@ void Engine::followFreeSong(int track, const sources::DeckClock& clock, std::uin
     else if (std::abs(error) > 1e-9)
         bpm += std::clamp(error * (60.0 / 0.05), -0.05 * bpm, 0.05 * bpm);
     transport_.transport().setDeckTempo(bpm);
-    pluginLeader_ = track;
-    deckStarted_ = true;
 }
 
 void Engine::followDeckTransport() noexcept
 {
     ctx_.deckClockArmed = ctx_.pluginClockArmed = false;
     const auto releaseSong = [this] {
-        if (pluginLeader_ < 0)
+        if (deckLeader_ < 0)
             return;
-        pluginLeader_ = -1;
+        deckLeader_ = -1;
         transport_.transport().setDeckTempo(0);
-        mixer_.setInactiveSteps(0);
+        if (pluginOnly_)
+            mixer_.setInactiveSteps(0);
+        pluginOnly_ = false;
     };
     ctx_.internalDeckClock = midi_.syncSource() == midi_rt::SyncSource::Internal && ! transport_.preCount();
     ctx_.deckStartBars = deckStartBars_.load(std::memory_order_relaxed);
     if (! ctx_.internalDeckClock)
     {
         // Do not turn the plug-in-only run into a start for every track on a clock change.
-        if (pluginLeader_ >= 0 && transport_.playing())
+        if (pluginOnly_ && transport_.playing())
             transport_.command({TransportCmd::Stop, 1.0});
         releaseSong();
-        deckStarted_ = false;
         return;
     }
     const bool running = transport_.playing();
-    if (running && ! deckStarted_)
+    if (running && deckLeader_ < 0)
     {
         // PLAY resets PPQ and Continue recalls the pause position. A synced deck has
         // kept counting meanwhile. Rejoin its uninterrupted clock once, so starting
@@ -1247,7 +1246,6 @@ void Engine::followDeckTransport() noexcept
     {
         // An explicit sequencer stop must not be undone by a deck that is already playing.
         releaseSong();
-        deckStarted_ = false;
         deckWaitForStop_ = true;
     }
     std::uint16_t followers = 0;
@@ -1259,8 +1257,7 @@ void Engine::followDeckTransport() noexcept
     }
     const bool follow = followers && ! deckWaitForStop_;
     const bool arm = ! running && ! deckWaitForStop_;
-    const bool wasFree = pluginLeader_ >= 0;
-    const bool needClock = arm || follow || wasFree;
+    const bool needClock = arm || follow || pluginOnly_;
     bool playing = false;
     int leader = -1;
     sources::DeckClock song;
@@ -1275,40 +1272,56 @@ void Engine::followDeckTransport() noexcept
         playing = true;
         if (! needClock)
             break;
-        // A synced deck already running the project keeps its uninterrupted count,
-        // even with a hand on the deck or while a loop wraps.
-        if (clock.synced && running && ! wasFree)
+        // A start needs a grid position. A handoff already has a running
+        // clock, even during a seek, a hold or a wait for the next grid.
+        if (! clock.synced && ! follow)
+            continue;
+        if (! running && clock.ppq < 0)
+            continue;
+        const bool current = t == deckLeader_ && clock.started == leaderStart_;
+        if (current && clock.synced && ! pluginOnly_)
             return;
-        if (! clock.synced && clock.bpm <= 0)
-            continue;
-        // Keep a free song in charge through a seek and when a synced deck joins.
-        // Otherwise choose the earliest playable source, using deck order only for ties.
-        if (t != pluginLeader_ && (clock.ppq < 0 || (leader >= 0 && clock.started >= song.started)))
-            continue;
-        if (clock.synced && clock.ppq < 0)
+        if (! current && leader >= 0 && clock.started >= song.started)
             continue;
         leader = t;
         song = clock;
-        if (t == pluginLeader_)
+        if (current)
             break;
     }
-    if (leader >= 0 && ! song.synced)
+    if (leader >= 0)
     {
-        followFreeSong(leader, song, followers);
+        // Only the first song can set the rate and position. On a handoff the
+        // next song owns the existing clock, even if its own grid runs freely.
+        auto& clock = transport_.transport();
+        if (running && (leader != deckLeader_ || song.started != leaderStart_ || song.synced))
+            clock.holdDeckTempo();
+        if (! song.synced)
+        {
+            mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
+            if (arm || clock.followingDeck())
+                followFreeSong(song);
+        }
+        else
+        {
+            if (pluginOnly_)
+                mixer_.setInactiveSteps(0);
+            if (arm)
+            {
+                transport_.command({TransportCmd::Play, 0.0});
+                transport_.command({TransportCmd::Locate, song.ppq});
+            }
+        }
+        pluginOnly_ = ! song.synced;
+        deckLeader_ = leader;
+        leaderStart_ = song.started;
         return;
     }
-    releaseSong();
-    if (! playing || (wasFree && leader < 0))
+    if (! playing || pluginOnly_)
     {
-        if (deckStarted_)
+        if (deckLeader_ >= 0)
             transport_.command({TransportCmd::Stop, 1.0});
-        deckStarted_ = deckWaitForStop_ = false;
-    }
-    if (leader >= 0 && arm)
-    {
-        transport_.command({TransportCmd::Play, 0.0});
-        transport_.command({TransportCmd::Locate, song.ppq});
-        deckStarted_ = true;
+        releaseSong();
+        deckWaitForStop_ = false;
     }
     ctx_.deckClockArmed = ! transport_.playing() && ! deckWaitForStop_;
     ctx_.pluginClockArmed = ctx_.deckClockArmed && followers;
