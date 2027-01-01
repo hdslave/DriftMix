@@ -3282,7 +3282,12 @@ TEST_CASE("deck: only continuous synced playback holds an unfinished grid", "[en
         CHECK(deck.state().speed == Catch::Approx(0.9));
         deck.setSync(true);
     }
+    SECTION("mark beat one")
+    {
+        deck.setBeatOne(21000);
+    }
     player.run(200);
+    CHECK(deck.beatGrid().beat == 21000);
     CHECK(deck.state().speed == Catch::Approx(120.0 / 126.0));
     song.grid->publish({}); // a final rejection still counts
     player.run(120);
@@ -3291,24 +3296,33 @@ TEST_CASE("deck: only continuous synced playback holds an unfinished grid", "[en
 
 TEST_CASE("deck: a dotted beat loop never fights the internal clock on a wrap", "[engine][deck][driftmix][sync]")
 {
+    using Action = base::LoopAction;
     Song song(300000, 44100, tone(440), 18);
     Player player(song);
     auto& deck = *song.deck;
-    song.grid->publish({22050, 0});
+    song.grid->publish({24000, 0});
     player.ctx.playing = true;
-    player.ctx.bpm = 120;
+    player.ctx.bpm = 110.25; // 24000 frames per beat, including an integral half-loop
     deck.setSync(true);
     deck.setPlaying(true);
-    deck.loop(base::LoopAction::Auto, 12); // 1.5 beats
-    for (int i = 1; i <= 12; ++i)
-    {
-        player.run(600);
-        const auto state = deck.state();
-        CAPTURE(i);
-        REQUIRE(state.loop.active);
-        CHECK(state.position == (i * 600 * kBlockFrames) % 33075);
-        CHECK(std::abs(state.bend) < 1e-6);
-    }
+    deck.loop(Action::Auto, 12); // 1.5 beats
+    const auto check = [&](int length) {
+        for (int i = 1; i <= 6; ++i)
+        {
+            player.run(375); // one clock beat, back at the start after all six
+            const auto state = deck.state();
+            CAPTURE(length, i);
+            REQUIRE(state.loop.active);
+            CHECK(state.loop.out - state.loop.in == length);
+            CHECK(state.position == (i * 24000) % length);
+            CHECK(std::abs(state.bend) < 1e-6);
+        }
+    };
+    check(36000);
+    deck.loop(Action::Half);
+    check(18000);
+    deck.loop(Action::Double);
+    check(36000);
 }
 
 TEST_CASE("deck: four 32-beat loops wrap in the normal song windows at 44.1 and 48 kHz", "[engine][deck][driftmix][sync]")
