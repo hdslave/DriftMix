@@ -2621,6 +2621,14 @@ try
         {
             recent_.splice(recent_.begin(), recent_, it->second.use);
             tags = it->second.tags;
+            // Playback or a PLAYS lookup can publish one field after the
+            // file's first tag lookup. Resume analysis with the new inputs.
+            if ((prior.tags.tempo || prior.tags.key) && tags != prior.tags)
+            {
+                tags = it->second.tags = prior.tags;
+                if (paused_ && paused_->path == file)
+                    paused_.reset();
+            }
             if (! analyse || tags.complete())
                 return tags;
             cached = true;

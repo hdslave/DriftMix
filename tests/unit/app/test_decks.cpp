@@ -3319,6 +3319,30 @@ TEST_CASE("DriftMix keeps automatic measurements across launches and rejects a c
     CHECK_FALSE(next.read(song, true).key);
 }
 
+TEST_CASE("DriftMix shows measurements saved after a blank browser lookup", "[driftmix][browse-index]")
+{
+    namespace lib = services::library;
+    const auto root = folder("late-browse-estimates");
+    const auto file = root / "Samples" / "one.wav";
+    const auto stamp = lib::DriveIndex::key(file);
+    auto songs = std::make_shared<services::decks::SongStore>(root / "Songs");
+    lib::SongIndex index;
+    index.setStore(songs);
+    const auto blank = index.read(file, false);
+    REQUIRE_FALSE(blank.tempo);
+    REQUIRE_FALSE(blank.key);
+    SECTION("tempo arrives first")
+    {
+        songs->index()->update(stamp, {123, {12650, 0, true}});
+        CHECK(index.read(file, false).tempo == 12650);
+    }
+    SECTION("key arrives first")
+    {
+        songs->index()->update(stamp, {123, {0, 17, false, true}});
+        CHECK(index.read(file, false).key == 17);
+    }
+}
+
 TEST_CASE("DriftMix restores partial measurements and retries just the missing fields", "[driftmix][browse-index]")
 {
     namespace lib = services::library;
