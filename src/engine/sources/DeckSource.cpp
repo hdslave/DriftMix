@@ -1249,7 +1249,8 @@ double DeckSource::bend(double own) noexcept
 void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 {
     // Stopping the clock must not make an unheard, queued deck suddenly audible.
-    if ((launch_ == Launch::Match || launch_ == Launch::Loading) && ! ctx.playing)
+    if ((launch_ == Launch::Match || launch_ == Launch::Loading) && ! ctx.playing &&
+        (! ctx.deckOnly || ctx.stoppedThisBlock))
     {
         if (launch_ == Launch::Loading)
         {
@@ -1360,7 +1361,7 @@ bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
 // supplied this position to the transport. Only an incoming deck needs to move.
 void DeckSource::matchBar(const BlockContext& ctx, int at) noexcept
 {
-    const double master = ctx.ppqStart + at * ctx.bpm / (60.0 * base::kEngineRate);
+    const double master = ctx.deckBeat() + at * ctx.bpm / (60.0 * base::kEngineRate);
     const double from = kernels::fromFixed(place());
     const double song = grid_.beatsAt(from) / beats_;
     const double quarter = grid_.beat * beats_;
@@ -1404,7 +1405,7 @@ DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexc
 {
     Lock lock;
     const double perFrame = ctx.bpm / (60.0 * base::kEngineRate);
-    const double at0 = (ctx.playing ? ctx.ppqStart : ctx.beats) + at * perFrame;
+    const double at0 = ctx.deckBeat() + at * perFrame;
     lock.unit = std::min(1.0, beats_);
     if (beatLoop())
         lock.unit = std::min(lock.unit, loopUnit_);
@@ -1959,7 +1960,7 @@ bool DeckSource::soundOf(const Motion& m, float* l, float* r) noexcept
 bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int& n) noexcept
 {
     // Capture BAR MODE and SYNC START before a decoder wait or a STOP fade.
-    if (launch_ == Launch::Play && ctx.playing)
+    if (launch_ == Launch::Play && (ctx.playing || ctx.deckOnly))
     {
         launchBars_ = ctx.deckStartBars;
         const bool bar = ctx.internalDeckClock && launchBars_ > 0 && sync_.load(std::memory_order_relaxed) &&

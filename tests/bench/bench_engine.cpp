@@ -729,14 +729,15 @@ BENCH(driftmix_plugin_handoff, 12000)
     next->release();
 }
 
-// Stop the last song, carry a sparse plug-in pattern through the rest,
-// then explicitly stop the sequencer before the next run.
-BENCH(driftmix_last_song, 12000)
+// Carry a sparse pattern past the last song. Optionally bring in a synced
+// song before stopping the sequencer and measure the return handoff too.
+static void pluginClockRun(bench::State& state, bool handBack)
 {
     ProbeInstrument instrument;
     auto grid = std::make_shared<dsp::SongGrid>();
     grid->publish({21000.0, 0.0});
     auto* deck = playingDeck(44100, 0, grid);
+    auto* next = handBack ? playingDeck(44100, 0, grid) : nullptr;
     model::Pattern pattern;
     pattern.cells[3][8].trig = model::Trig::Full;
     const auto* data = engine::seq::buildPattern(pattern);
@@ -747,6 +748,13 @@ BENCH(driftmix_last_song, 12000)
     e->sources().setType(3, engine::notes::TrackType::Plugin);
     e->setInstrument(0, 0, deck);
     e->setInstrument(0, 3, &instrument);
+    if (next)
+    {
+        next->transport(false);
+        next->setSync(true);
+        e->sources().setType(1, engine::notes::TrackType::Deck);
+        e->setInstrument(0, 1, next);
+    }
     e->setPluginSync(1u << 3);
     Io io;
     int phase = 0;
@@ -755,16 +763,35 @@ BENCH(driftmix_last_song, 12000)
             deck->transport(true);
         if (phase == 6)
             deck->transport(false);
-        if (phase == 12)
+        if (next && phase == 12)
+            next->transport(true);
+        if (phase == (next ? 18 : 12))
             e->transport().command({engine::TransportCmd::Stop, 1.0});
+        if (next && phase == 24)
+            next->transport(false);
         e->process(io.io);
         bench::doNotOptimize(e->transport().ppq());
-        phase = (phase + 1) % 16;
+        phase = (phase + 1) % (next ? 32 : 16);
     });
+    if (next)
+    {
+        e->setInstrument(0, 1, nullptr);
+        next->release();
+    }
     e->setInstrument(0, 0, nullptr);
     e->sequencer().install(0, 0, nullptr);
     engine::seq::destroyPattern(data);
     deck->release();
+}
+
+BENCH(driftmix_last_song, 12000)
+{
+    pluginClockRun(state, false);
+}
+
+BENCH(driftmix_plugin_to_song, 12000)
+{
+    pluginClockRun(state, true);
 }
 
 // Jog reports in batches, then a reversal, with a second deck changing key.

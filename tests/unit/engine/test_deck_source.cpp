@@ -3051,6 +3051,86 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         CHECK(feed.deckBeats > 4);
         CHECK(d.state().position == Catch::Approx(grid.frameOf(feed.deckBeats)).margin(1));
     }
+    SECTION("Stopping the plug-in master hands its live clock back to a song across bar four")
+    {
+        const bool synced = GENERATE(true, false);
+        const bool pause = GENERATE(false, true);
+        CAPTURE(synced, pause);
+        d.seek(1000 + 15 * 21000);
+        d.transport(true);
+        rig.run(30);
+        d.transport(false);
+        rig.run(10);
+        REQUIRE(a.last.playing);
+        REQUIRE(a.last.bpm == Catch::Approx(126));
+        other.deck->setSync(synced);
+        other.deck->transport(true);
+        const int frames = static_cast<int>(std::lround((16 - a.last.ppqEnd) * 21000));
+        rig.run(frames / kBlockFrames);
+        REQUIRE(other.deck->state().playing);
+        const auto position = other.deck->state().position;
+        const double at = a.last.ppqEnd;
+        REQUIRE(at < 16);
+        REQUIRE(at + kBlockFrames / 21000.0 > 16);
+        rig.e->transport().command({pause ? engine::TransportCmd::Pause : engine::TransportCmd::Stop, 1.0});
+        const double rate = synced ? 24000.0 / 21000 : 48000.0 / 44100;
+        int blocks = 0;
+        for (int advance : {1, 512})
+        {
+            rig.run(advance);
+            blocks += advance;
+            const auto feed = rig.e->uiFeed();
+            CHECK_FALSE(feed.playing);
+            CHECK_FALSE(a.last.playing);
+            CHECK(feed.bpm == 126);
+            CHECK(feed.deckBeats == Catch::Approx(at + blocks * kBlockFrames / 21000.0));
+            CHECK(other.deck->state().position == Catch::Approx(position + blocks * kBlockFrames * rate).margin(1));
+        }
+        CHECK(rig.e->transport().bpm() == 120);
+        other.deck->transport(false);
+        rig.run(4);
+        CHECK_FALSE(a.last.playing);
+        CHECK(rig.e->transport().effectiveBpm() == 120);
+    }
+    SECTION("Synced PLAY and the drums rejoin the song that took over from the plug-in")
+    {
+        const bool rearm = GENERATE(false, true);
+        d.seek(1000 + 5 * 21000);
+        d.transport(true);
+        rig.run(30);
+        d.transport(false);
+        rig.run(10);
+        other.deck->setSync(true);
+        other.deck->transport(true);
+        rig.run(30);
+        const auto at = a.last.ppqEnd;
+        REQUIRE(at > 5);
+        REQUIRE(at < 6);
+        rig.e->transport().command({engine::TransportCmd::HardStop, 0.0});
+        rig.run(30);
+        REQUIRE_FALSE(a.last.playing);
+        REQUIRE(other.deck->state().playing);
+        rig.e->setPluginSync(0);
+        d.setSync(true);
+        d.seek(1000);
+        d.transport(true);
+        rig.run(30);
+        const auto beat = at + 60 * kBlockFrames / 21000.0;
+        CHECK_FALSE(a.last.playing);
+        CHECK(rig.e->uiFeed().deckBeats == Catch::Approx(beat));
+        CHECK(d.state().position == Catch::Approx(grid.frameOf(beat)).margin(1));
+        CHECK(other.deck->state().position == Catch::Approx(beat * 24000).margin(1));
+        if (rearm)
+            rig.e->setPluginSync(2);
+        else
+            rig.e->transport().command({engine::TransportCmd::Play, 0.0});
+        rig.run(8);
+        REQUIRE(a.last.playing);
+        CHECK(a.first == Catch::Approx(beat));
+        CHECK(a.last.bpm == Catch::Approx(126));
+        CHECK(a.last.ppqEnd == Catch::Approx(beat + 8 * kBlockFrames / 21000.0));
+        CHECK(a.starts == 2);
+    }
     SECTION("A plug-in following the first free deck keeps that master when SYNC joins")
     {
         d.seek(1000 + 5 * 21000);

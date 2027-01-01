@@ -66,7 +66,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     const double fs = config.sampleRate > 0.0 ? config.sampleRate : base::kEngineRate;
     config_.sampleRate = fs;
     transport_.prepare(fs);
-    pluginOnly_ = deckWaitForStop_ = false;
+    pluginOnly_ = false;
     deckLeader_ = -1;
     leaderStart_ = 0;
     previousSync_ = 0;
@@ -1225,6 +1225,7 @@ void Engine::followDeckTransport() noexcept
 {
     ctx_.deckClockArmed = ctx_.pluginClockArmed = false;
     const auto releaseSong = [this] {
+        ctx_.deckOnly = false;
         if (deckLeader_ < 0 && ! pluginOnly_ && ! transport_.transport().hasDeckTempo())
             return;
         deckLeader_ = -1;
@@ -1245,34 +1246,20 @@ void Engine::followDeckTransport() noexcept
     }
     const bool running = transport_.playing();
     if (running && deckLeader_ < 0 && ! pluginOnly_)
-    {
-        // PLAY resets PPQ and Continue recalls the pause position. A synced deck has
-        // kept counting meanwhile. Rejoin its uninterrupted clock once, so starting
-        // the drums cannot pull the song back to a different beat or restart a loop.
-        if (! ctx_.playing && deckWaitForStop_)
-            for (int t = 0; t < base::kDecks; ++t)
-            {
-                if (sources_.type(t) != notes::TrackType::Deck || b_->lineAt(t + 1))
-                    continue;
-                sources::DeckClock clock;
-                const auto* deck = sources_.instrument(t);
-                if (deck && deck->deckPlaying(&clock, false) && clock.synced)
-                {
-                    transport_.command({TransportCmd::Locate, ctx_.beats});
-                    break;
-                }
-            }
         return; // a manual start or a project pattern that outlasted its songs
-    }
+
     const auto requested = pluginSync();
-    if ((requested & ~previousSync_) != 0)
-        deckWaitForStop_ = false; // deliberately re-armed after SHIFT + STOP
+    const bool rearm = ctx_.deckOnly && (requested & ~previousSync_) != 0;
     previousSync_ = requested;
     if (! running && ctx_.playing)
     {
-        // An explicit sequencer stop must not be undone by a deck that is already playing.
-        releaseSong();
-        deckWaitForStop_ = true;
+        // STOP resets the sequencer's PPQ, but a playing song still owns the
+        // uninterrupted beat count and tempo. Drop the plug-in gates only.
+        if (pluginOnly_)
+            mixer_.setInactiveSteps(0);
+        pluginOnly_ = false;
+        transport_.transport().holdDeckTempo();
+        ctx_.deckOnly = true;
     }
     std::uint16_t followers = 0;
     for (unsigned mask = requested; mask; mask &= mask - 1)
@@ -1288,9 +1275,9 @@ void Engine::followDeckTransport() noexcept
         mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
         return;
     }
-    const bool follow = followers && ! deckWaitForStop_;
-    const bool arm = ! running && ! deckWaitForStop_;
-    const bool needClock = arm || follow || pluginOnly_;
+    const bool includeFree = followers || ctx_.deckOnly;
+    const bool arm = ! running && ! ctx_.deckOnly;
+    const bool needClock = arm || includeFree || pluginOnly_;
     bool playing = false;
     int leader = -1;
     sources::DeckClock song;
@@ -1300,19 +1287,19 @@ void Engine::followDeckTransport() noexcept
             continue;
         const auto* deck = sources_.instrument(t);
         sources::DeckClock clock;
-        if (! deck || ! deck->deckPlaying(needClock ? &clock : nullptr, follow))
+        if (! deck || ! deck->deckPlaying(needClock ? &clock : nullptr, includeFree))
             continue;
         playing = true;
         if (! needClock)
             break;
         // A start needs a grid position. A handoff already has a running
         // clock, even during a seek, a hold or a wait for the next grid.
-        if (! clock.synced && ! follow)
+        if (! clock.synced && ! includeFree)
             continue;
-        if (! running && clock.ppq < 0)
+        if (arm && clock.ppq < 0)
             continue;
         const bool current = t == deckLeader_ && clock.started == leaderStart_;
-        if (current && clock.synced && ! pluginOnly_)
+        if (current && clock.synced && ! pluginOnly_ && ! ctx_.deckOnly)
             return;
         if (! current && leader >= 0 && clock.started >= song.started)
             continue;
@@ -1321,8 +1308,32 @@ void Engine::followDeckTransport() noexcept
         if (current)
             break;
     }
+    if (ctx_.deckOnly && running)
+    {
+        // Manual PLAY or Continue rejoins the live count, including through loops.
+        if (playing)
+            transport_.command({TransportCmd::Locate, ctx_.beats});
+        else
+            releaseSong();
+        ctx_.deckOnly = false;
+        deckLeader_ = -1;
+        return;
+    }
     if (leader >= 0)
     {
+        if (ctx_.deckOnly)
+        {
+            if (! rearm || ! followers)
+            {
+                // A handoff by itself must never undo an explicit sequencer stop.
+                deckLeader_ = leader;
+                leaderStart_ = song.started;
+                return;
+            }
+            transport_.command({TransportCmd::Play, 0.0});
+            transport_.command({TransportCmd::Locate, ctx_.beats});
+            ctx_.deckOnly = false;
+        }
         // Only the first song can set the rate and position. On a handoff the
         // next song owns the existing clock, even if its own grid runs freely.
         auto& clock = transport_.transport();
@@ -1361,12 +1372,11 @@ void Engine::followDeckTransport() noexcept
     }
     if (! playing || pluginOnly_)
     {
-        if (deckLeader_ >= 0 || pluginOnly_)
+        if (running && (deckLeader_ >= 0 || pluginOnly_))
             transport_.command({TransportCmd::Stop, 1.0});
         releaseSong();
-        deckWaitForStop_ = false;
     }
-    ctx_.deckClockArmed = ! transport_.playing() && ! deckWaitForStop_;
+    ctx_.deckClockArmed = ! transport_.playing() && ! ctx_.deckOnly;
     ctx_.pluginClockArmed = ctx_.deckClockArmed && followers;
 }
 

@@ -594,8 +594,8 @@ private:
 
     // Stages (declaration order = construction order; the router and the sinks before their users).
     transport::TransportStage transport_;
-    bool pluginOnly_ = false, deckWaitForStop_ = false;
-    int deckLeader_ = -1; // leading song, -1 for a stopped or independent sequencer
+    bool pluginOnly_ = false;
+    int deckLeader_ = -1; // leading song, also while the sequencer is stopped
     std::uint64_t leaderStart_ = 0; // a rapid restart can replace the leader on the same strip
     double songOffset_ = 0; // unwrapped sequencer PPQ minus the song grid position
     std::uint16_t previousSync_ = 0;

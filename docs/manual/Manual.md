@@ -682,7 +682,7 @@ A channel does not have to be a deck. It can play a sample or a plug-in instrume
 
 With **INTERNAL** selected, play a song with its **SYNC** off. Tap **SYNC** beside **FX** on each plug-in strip you want to join. **SYNC ARMED** waits for a beat grid. **SYNC DECK 2** means deck 2 leads. Use **MIDI SEQ** or the plug-in's own pattern mode.
 
-The first song sets the clock. After the last song stops, a running plug-in pattern keeps the tempo and bar count. The next synced song joins it. **SHIFT + STOP** stops the sequencer. Opening a set clears the plug-in switches.
+Stop the last song and a running plug-in keeps the tempo and bar count. Start a synced song, then press **STOP** on the plug-in or **SHIFT + STOP**. The song takes over at the same tempo and beat. Opening a set clears the plug-in switches.
 
 **DECK** recalls the song. A source change clears the channel's knob movements. Undo restores them.
 
