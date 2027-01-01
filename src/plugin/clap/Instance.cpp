@@ -7,6 +7,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "plugin/clap/DsoRegistry.h"
 #include "plugin/clap/HostImpl.h"
+#include "plugin/clap/OwnSequencer.h"
 #include "plugin/clap/ParamsState.h"
 #include "plugin/lv2/Adapter.h"
 #include "plugin/lv2/Metadata.h"
@@ -449,6 +450,17 @@ void Instance::publishSnapshot() noexcept
     }
     std::sort(next->entries.begin(), next->entries.end(),
               [](const ParamSnapshot::Entry& a, const ParamSnapshot::Entry& b) noexcept { return a.id < b.id; });
+    // Resolve CLAP parameter texts only on the message thread. The audio
+    // thread reads the same live value as the rest of the parameter snapshot.
+    if (role_ == Role::Instrument)
+    {
+        const auto own = ownSequencer(*this);
+        if (own.found())
+        {
+            next->sequenceMode = next->find(own.param)->base.get();
+            next->patternValue = own.pattern;
+        }
+    }
     // Dekker pattern with rtParam() (seq_cst on snapshotPub_ and inAudioCall_): if pruneRetiredSnapshots()
     // observes inAudioCall_ == 0 after this store, any subsequent audio reader is guaranteed to observe `next`.
     snapshotPub_.store(next.get(), std::memory_order_seq_cst);

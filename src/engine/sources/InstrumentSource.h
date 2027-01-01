@@ -51,6 +51,8 @@ public:
     }
     // Still producing sound (held notes or a tail): the engine keeps rendering a fading instrument while true.
     virtual bool sounding() const noexcept = 0;
+    // A sequence can keep the internal clock through a rest. Sounding tails alone cannot.
+    virtual bool playsSequence(bool hostPattern) const noexcept { return hostPattern; }
     // Read after both audio partitions have joined. CUE alone never leads.
     virtual bool deckPlaying(DeckClock* /*clock*/, bool /*includeFree*/) const noexcept { return false; }
     // Sampled for the UI after both audio partitions have joined.

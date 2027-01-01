@@ -3072,7 +3072,93 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         CHECK(a.starts == 1);
         CHECK(rig.e->uiFeed().bpm == 126);
         CHECK(rig.e->transport().bpm() == 120);
+        const auto before = a.last.ppqEnd;
         other.deck->transport(false);
+        rig.run(4);
+        CHECK(a.last.playing);
+        CHECK(a.last.ppqEnd == Catch::Approx(before + 4 * kBlockFrames / 21000.0));
+        CHECK(a.last.bpm == Catch::Approx(126));
+        rig.e->transport().command({engine::TransportCmd::Stop, 1.0});
+        rig.run(2);
+        CHECK_FALSE(a.last.playing);
+        CHECK(rig.e->transport().effectiveBpm() == 120);
+    }
+    SECTION("The last song hands the four-bar downbeat to a running plug-in without restarting it")
+    {
+        const bool synced = GENERATE(false, true);
+        const bool pause = GENERATE(false, true);
+        const int beat = synced ? 22050 : 21000;
+        const int bpm = synced ? 120 : 126;
+        CAPTURE(synced, pause);
+        model::Pattern drums;
+        drums.length = 64;
+        drums.cells[1][0].trig = model::Trig::Full; // silent on the handoff block until the downbeat
+        drums.cells[3][0].trig = model::Trig::Full;
+        REQUIRE(rig.bridge->installRaw(InstallKind::PatternEdit, 0, 0, engine::seq::buildPattern(drums),
+                                       &engine::seq::destroyPattern));
+        rig.e->setPluginSync(0);
+        d.setSync(synced);
+        d.seek(1000 + 15 * 21000);
+        d.transport(true);
+        rig.run(24);
+        if (! synced)
+            rig.e->setPluginSync(2); // plug-in joins the free song after it starts
+        rig.run(8);
+        REQUIRE(a.last.playing);
+        REQUIRE(a.last.bpm == Catch::Approx(bpm));
+        const int frames = static_cast<int>(std::lround((16 - a.last.ppqEnd) * beat));
+        rig.run(frames / kBlockFrames - 1);
+        if (pause)
+            d.setPlaying(false);
+        else
+            d.transport(false);
+        rig.run(1);
+        const auto at = a.last.ppqEnd;
+        REQUIRE(a.notes == 0);
+        rig.run(1);
+        REQUIRE(a.last.playing);
+        CHECK_FALSE(a.last.startedThisBlock);
+        CHECK_FALSE(a.last.stoppedThisBlock);
+        CHECK_FALSE(a.last.locatedThisBlock);
+        CHECK(a.last.ppqStart == at);
+        CHECK(a.notes == 1);
+        CHECK(a.frame == frames % kBlockFrames);
+        CHECK(b.notes == (synced ? 1 : 0));
+        rig.run(1500);
+        CHECK(a.last.ppqEnd == Catch::Approx(at + 1501 * kBlockFrames / static_cast<double>(beat)));
+        CHECK(a.last.bpm == Catch::Approx(bpm));
+        CHECK(rig.e->uiFeed().bpm == bpm);
+        CHECK(rig.e->uiFeed().heardPpq == Catch::Approx(a.last.ppqEnd));
+        CHECK(rig.e->transport().bpm() == 120);
+        CHECK(a.starts == 1);
+        CHECK(b.last.playing == synced);
+        other.deck->setSync(true);
+        other.deck->transport(true);
+        rig.run(10);
+        CHECK(other.deck->state().position == Catch::Approx((a.last.ppqEnd - 16) * 24000).margin(1));
+        CHECK(a.last.bpm == Catch::Approx(bpm));
+        other.deck->transport(false);
+        rig.run(10);
+        CHECK(a.last.ppqEnd == Catch::Approx(at + 1521 * kBlockFrames / static_cast<double>(beat)));
+        CHECK(a.starts == 1);
+        rig.e->transport().command({engine::TransportCmd::Stop, 1.0});
+        rig.run(4);
+        CHECK_FALSE(a.last.playing);
+        CHECK(rig.e->transport().effectiveBpm() == 120);
+    }
+    SECTION("An installed plug-in without a running pattern does not keep the transport alive")
+    {
+        const bool synced = GENERATE(false, true);
+        model::Pattern empty;
+        if (! synced)
+            empty.cells[3][0].trig = model::Trig::Full; // only the unarmed strip has steps
+        REQUIRE(rig.bridge->installRaw(InstallKind::PatternEdit, 0, 0, engine::seq::buildPattern(empty),
+                                       &engine::seq::destroyPattern));
+        d.setSync(synced);
+        d.transport(true);
+        rig.run(12);
+        REQUIRE(a.last.playing);
+        d.transport(false);
         rig.run(4);
         CHECK_FALSE(a.last.playing);
         CHECK(rig.e->transport().effectiveBpm() == 120);
@@ -3330,6 +3416,10 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         CHECK(a.last.ppqEnd == Catch::Approx(ppq + 8000 * kBlockFrames * 1.1 / 21000).margin(0.001));
         d.setPlaying(false);
         rig.run(4);
+        CHECK(a.last.playing);
+        CHECK(a.last.bpm == Catch::Approx(138.6).margin(0.001));
+        rig.e->setPluginSync(0);
+        rig.run(2);
         CHECK_FALSE(a.last.playing);
         CHECK(rig.e->transport().effectiveBpm() == 120);
     }

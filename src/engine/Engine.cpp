@@ -1195,11 +1195,37 @@ void Engine::followFreeSong(const sources::DeckClock& clock) noexcept
     transport_.transport().setDeckTempo(bpm);
 }
 
+// Called only as the final song leaves. A trigger later in the pattern still
+// needs this clock, even when no plug-in has a voice sounding on this block.
+bool Engine::pluginSequencePlaying(std::uint16_t tracks) const noexcept
+{
+    const int scene = b_->timing.scene;
+    for (unsigned mask = tracks & ~mixer_.stepsMutedMask(); mask; mask &= mask - 1)
+    {
+        const int t = std::countr_zero(mask);
+        if (sources_.type(t) != notes::TrackType::Plugin || b_->lineAt(t + 1) || sources_.carrying(t))
+            continue;
+        const auto* inst = sources_.instrument(t);
+        if (! inst)
+            continue;
+        const int source = sequencer_.trackSource(t);
+        const auto* pattern = sequencer_.installed(scene, source >= 0 ? source : b_->timing.pattern);
+        const auto& gen = sequencer_.generative(scene, t);
+        const bool generates = gen.enabled && (gen.drums || gen.route != 1); // GATE requires written steps
+        const unsigned bit = 1u << t;
+        const bool sequence = pattern && ((pattern->tracksWithSteps & bit) ||
+                                         (generates && ! (pattern->frozenGenerators & bit)));
+        if (inst->playsSequence(sequence))
+            return true;
+    }
+    return false;
+}
+
 void Engine::followDeckTransport() noexcept
 {
     ctx_.deckClockArmed = ctx_.pluginClockArmed = false;
     const auto releaseSong = [this] {
-        if (deckLeader_ < 0)
+        if (deckLeader_ < 0 && ! pluginOnly_ && ! transport_.transport().hasDeckTempo())
             return;
         deckLeader_ = -1;
         transport_.transport().setDeckTempo(0);
@@ -1218,7 +1244,7 @@ void Engine::followDeckTransport() noexcept
         return;
     }
     const bool running = transport_.playing();
-    if (running && deckLeader_ < 0)
+    if (running && deckLeader_ < 0 && ! pluginOnly_)
     {
         // PLAY resets PPQ and Continue recalls the pause position. A synced deck has
         // kept counting meanwhile. Rejoin its uninterrupted clock once, so starting
@@ -1236,7 +1262,7 @@ void Engine::followDeckTransport() noexcept
                     break;
                 }
             }
-        return; // a manually started sequencer keeps its own transport
+        return; // a manual start or a project pattern that outlasted its songs
     }
     const auto requested = pluginSync();
     if ((requested & ~previousSync_) != 0)
@@ -1252,8 +1278,15 @@ void Engine::followDeckTransport() noexcept
     for (unsigned mask = requested; mask; mask &= mask - 1)
     {
         const int t = std::countr_zero(mask);
-        if (sources_.type(t) == notes::TrackType::Plugin && ! b_->lineAt(t + 1))
+        if (sources_.type(t) == notes::TrackType::Plugin && sources_.instrument(t) && ! b_->lineAt(t + 1))
             followers |= static_cast<std::uint16_t>(1u << t);
+    }
+    if (running && deckLeader_ < 0 && followers)
+    {
+        // The plug-in strips now lead. A later song joins their clock. Keep
+        // unarmed strips gated and still honour changes to the SYNC switches.
+        mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
+        return;
     }
     const bool follow = followers && ! deckWaitForStop_;
     const bool arm = ! running && ! deckWaitForStop_;
@@ -1316,9 +1349,19 @@ void Engine::followDeckTransport() noexcept
         leaderStart_ = song.started;
         return;
     }
+    if (! playing && running && deckLeader_ >= 0 && pluginSequencePlaying(pluginOnly_ ? followers : base::kDeckMask))
+    {
+        // Keep the running transport itself. PLAY, STOP or Locate here would
+        // change phase or release notes. Keep a free song's live BPM as well.
+        transport_.transport().holdDeckTempo();
+        deckLeader_ = -1;
+        if (pluginOnly_)
+            mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
+        return;
+    }
     if (! playing || pluginOnly_)
     {
-        if (deckLeader_ >= 0)
+        if (deckLeader_ >= 0 || pluginOnly_)
             transport_.command({TransportCmd::Stop, 1.0});
         releaseSong();
         deckWaitForStop_ = false;

@@ -63,6 +63,10 @@ public:
     bool renderWithInput(const engine::BlockContext& ctx, engine::sources::LineInput input, float* l,
                          float* r) noexcept override;
     bool sounding() const noexcept override { return instance_->sounding(); }
+    bool playsSequence(bool hostPattern) const noexcept override
+    {
+        return ! bypassed() && ! instance_->startRefused() && (hostPattern || instance_->playsOwnPattern());
+    }
     const void* library() const noexcept override { return instance_->library(); }
     bool takesTranspose() const noexcept override { return instance_->takesTranspose(); }
     void setTranspose(int semitones) noexcept override { instance_->setTranspose(semitones); }

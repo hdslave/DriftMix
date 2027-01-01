@@ -158,6 +158,19 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
         liveControls_.fetch_add(1, std::memory_order_relaxed); // before process() reports what it moved
 }
 
+bool Instance::playsOwnPattern() const noexcept
+{
+    ScopedAudioCall callGuard(inAudioCall_);
+    if (audio_.load(std::memory_order_seq_cst) == Detached)
+        return false;
+    const auto* s = snapshotPub_.load(std::memory_order_seq_cst);
+    if (! s || ! s->sequenceMode)
+        return false;
+    const auto& mode = *s->sequenceMode;
+    const auto& value = mode.active.load(std::memory_order_acquire) ? mode.effective : mode.value;
+    return value.load(std::memory_order_acquire) == s->patternValue;
+}
+
 bool Instance::rtParam(clap_id id, RtParamView& out) const noexcept
 {
     ScopedAudioCall callGuard(inAudioCall_);

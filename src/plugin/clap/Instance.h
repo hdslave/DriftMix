@@ -225,6 +225,7 @@ public:
     };
     // Audio thread: lock-free lookup of a parameter's cookie from the latest published ParamSnapshot.
     bool rtParam(clap_id id, RtParamView& out) const noexcept;
+    bool playsOwnPattern() const noexcept; // audio thread, no calls into the plug-in
     const lv2::Description* lv2Description() const noexcept { return lv2Description_; }
     // clap.note-name: the plug-in's keys with a name of their own, in its order (a name for every key is left out).
     // Read after init and again when it says that they changed: noteNamesSerial() counts the readings.
@@ -498,6 +499,8 @@ private:
         };
         std::uint64_t plugin = 0;
         std::vector<Entry> entries; // sorted by id
+        const ClipBase* sequenceMode = nullptr; // owned by an entry in this snapshot
+        double patternValue = 0.0;
         const Entry* find(clap_id id) const noexcept
         {
             const auto it = std::lower_bound(entries.begin(), entries.end(), id,

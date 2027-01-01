@@ -643,6 +643,12 @@ TEST_CASE("clap: a sequencer of the plug-in's own is found by what its control s
     CHECK_FALSE(plugin::clap::ownSequencer(*plain.inst).found());
     const plugintest::Hosted own(plugintest::behaviourFixture(), "test.synth.sequencer");
     CHECK(plugin::clap::ownSequencer(*own.inst).param == 7);
+    CHECK_FALSE(plain.inst->playsOwnPattern());
+    REQUIRE(own.inst->playsOwnPattern());
+    REQUIRE(own.inst->setValue(7, 1.0));
+    CHECK_FALSE(own.inst->playsOwnPattern());
+    REQUIRE(own.inst->setValue(7, 0.0));
+    CHECK(own.inst->playsOwnPattern());
 }
 
 TEST_CASE("clap: a value the plug-in reports as derived (DONT_RECORD) changes its state, but is no edit",

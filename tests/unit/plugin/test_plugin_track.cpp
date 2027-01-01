@@ -109,6 +109,68 @@ TEST_CASE("plugin track: a CLAP instrument plays on a PLUGIN track and retires c
     CHECK(rig.block() == 0.0f);
 }
 
+TEST_CASE("plugin track: an instrument playing its own pattern inherits the last song clock",
+          "[plugin][engine][plugin-handoff]")
+{
+    struct Song final : engine::sources::InstrumentSource
+    {
+        bool playing = true;
+        void push(const engine::notes::NoteEvent&) noexcept override {}
+        void allNotesOff(int) noexcept override {}
+        bool sounding() const noexcept override { return false; }
+        bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+        bool deckPlaying(engine::sources::DeckClock* clock, bool includeFree) const noexcept override
+        {
+            if (playing && includeFree && clock)
+            {
+                clock->started = 1;
+                clock->bpm = 126;
+                clock->ppq = clock->songBeat = 7.5;
+            }
+            return playing;
+        }
+    } song;
+    DsoRegistry reg;
+    EngineRig rig;
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), "test.synth.sequencer", Role::Instrument);
+    REQUIRE(made);
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new PluginInstrument(std::move(made.value()));
+    auto& fx = plugintest::introspect(node->instance());
+    fx.reset();
+    const int mode = GENERATE(0, 1, 2); // internal sequence, notes with no host steps, bypass
+    CAPTURE(mode);
+    if (mode == 1)
+        REQUIRE(node->instance().setValue(7, 1.0));
+    node->setBypass(mode == 2);
+    rig.e->router().setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Deck));
+    rig.e->router().setTrackParam(0, 2, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    rig.e->setInstrument(0, 0, &song);
+    REQUIRE(node->installInto(*rig.bridge, 0, 2));
+    rig.e->setPluginSync(1u << 2);
+    rig.block();
+    REQUIRE(rig.e->transport().playing());
+    const auto at = rig.e->transport().ppq();
+    song.playing = false;
+    for (int i = 0; i < 12; ++i)
+        rig.block();
+    CHECK(rig.e->transport().playing() == (mode == 0));
+    if (mode == 0)
+    {
+        CHECK(rig.e->transport().ppq() == Catch::Approx(at + 12 * engine::kBlockFrames / 21000.0));
+        CHECK(fx.lastTempo.load() == Catch::Approx(126));
+        CHECK(fx.sequenceStart.load() == Catch::Approx(7.5));
+        CHECK(rig.block() > 0.0f);
+    }
+    CHECK(fx.wrongThread == 0);
+    CHECK(node->instance().hostThreadViolations() == 0);
+    rig.e->transport().command({engine::TransportCmd::Stop, 1.0});
+    rig.block();
+    while (! node->instance().detach())
+        rig.block();
+    node->release();
+}
+
 TEST_CASE("plugin track: a plug-in dropped asleep wakes with the transport when it is heard again",
           "[plugin][engine][mute]")
 {

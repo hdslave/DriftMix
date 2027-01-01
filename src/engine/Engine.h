@@ -167,7 +167,7 @@ struct UiFeed
     std::int64_t auditionFrame = -1;        // the frame the wave screens' audition plays, −1 none
     std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
     std::uint32_t publishes = 0;            // the whole snapshot's number (a clock alone keeps it)
-    float bpm = 0.0f;                       // the stored tempo, or the free song tempo during plug-in SYNC
+    float bpm = 0.0f;                       // project BPM or the live song tempo, including handoffs
     int pluginLeader = -1;                  // free song leading the plug-in sequences, zero-based
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
@@ -555,6 +555,7 @@ private:
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
     void followDeckTransport() noexcept;
+    bool pluginSequencePlaying(std::uint16_t tracks) const noexcept;
     void followFreeSong(const sources::DeckClock& clock) noexcept;
     void stepTransport() noexcept;
     // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
@@ -594,7 +595,7 @@ private:
     // Stages (declaration order = construction order; the router and the sinks before their users).
     transport::TransportStage transport_;
     bool pluginOnly_ = false, deckWaitForStop_ = false;
-    int deckLeader_ = -1; // song which owns this run, -1 for a manual or stopped sequencer
+    int deckLeader_ = -1; // leading song, -1 for a stopped or independent sequencer
     std::uint64_t leaderStart_ = 0; // a rapid restart can replace the leader on the same strip
     double songOffset_ = 0; // unwrapped sequencer PPQ minus the song grid position
     std::uint16_t previousSync_ = 0;
