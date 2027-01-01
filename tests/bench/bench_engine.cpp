@@ -601,6 +601,27 @@ BENCH(deck_block_128_to_120, 12000) { deckBlocks(state, 44100, -6.25); }
 BENCH(deck_block_48k, 12000) { deckBlocks(state, 48000, 0); }
 BENCH(deck_block_dearest, 30000) { deckBlocks(state, 192000, 50); }
 
+// Keep a provisional result waiting while the playing deck repeats a dotted loop.
+BENCH(deck_block_sync_loop, 12000)
+{
+    auto grid = std::make_shared<dsp::SongGrid>();
+    grid->publish({21000, 0}, dsp::SongGrid::Stage::Estimate);
+    auto* deck = playingDeck(44100, 0, grid);
+    deck->setSync(true);
+    deck->loop(base::LoopAction::Auto, 12);
+    engine::StereoBlock block;
+    engine::BlockContext ctx;
+    ctx.playing = true;
+    const double step = ctx.bpm * engine::kBlockFrames / (60.0 * base::kEngineRate);
+    renderDeckBlock(*deck, ctx, block);
+    grid->publish({21010, 100}, dsp::SongGrid::Stage::Estimate);
+    state.run([&] {
+        ctx.ppqStart += step;
+        renderDeckBlock(*deck, ctx, block);
+    });
+    deck->release();
+}
+
 // Four different source tempos matched to 120 BPM. Measure only deck rendering.
 BENCH(deck_block_four_tempos, 48000)
 {

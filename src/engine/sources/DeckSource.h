@@ -13,7 +13,8 @@
 //   hot cue an empty one is set here; a set one is played from at once.
 //   SYNC    the song's beats (dsp/SongGrid.h) run at DriftOS's tempo, or at half or twice it if that is closer, and on
 //           its beats. The first synced player starts the internal sequencer at its own grid position.
-//           Later players can move by up to half a beat to join it. Small errors pull in over about a second.
+//           Later players can move by up to half a beat to join it. While playing, wait for the final analysis
+//           before replacing a provisional grid. Small grid corrections settle with less than a cent of bend.
 //   hand    the song follows a finger: grab, drag, let go (it takes its speed up again, or runs out when paused).
 //   NUDGE   the finger bends the speed instead, as the rim of a jog wheel does: a drag forwards is a little faster for
 //           as long as it moves, one backwards slower, and the song never stops. Over a whole drag it has moved by a
@@ -108,6 +109,7 @@ public:
         std::uint32_t marbleSteps = 0;
     };
     State state() const noexcept;
+    dsp::BeatGrid beatGrid() const noexcept; // the player's estimate before SET 1, for the waveform and beat lights
     void setPlaying(bool on) noexcept;
     void transport(bool play) noexcept { command({play ? Do::Start : Do::Stop}); }
     void seek(std::int64_t frame) noexcept;
@@ -333,6 +335,7 @@ private:
     const std::int64_t startFrames_;
     const double perStep_; // of the song's own speed
     const std::shared_ptr<const dsp::SongGrid> shared_;
+    dsp::SongGrid shownGrid_;
     const std::shared_ptr<const dsp::CueCache> cueCache_;
     mutable std::atomic<int> refs_ {1};
 
@@ -379,6 +382,7 @@ private:
     bool ended_ = false;  // it stopped by itself, at the last decoded frame
     bool align_ = false;  // SYNC: move to the beat as soon as it is silent
     bool synced_ = false; // … was on in the last block
+    bool refining_ = false; // applying a small phase change from a revised grid
     double lean_ = 0;     // … beats a nudge has left the song ahead
     double beats_ = 1;    // … the song's for one of DriftOS's: 1, or a half, 2 …
     float gain_ = 0.0f;
@@ -391,6 +395,7 @@ private:
     base::DeckLoop<Fixed> loop_;
     Fixed wrapped_ = 0; // file frames crossed by loop joins in the last block
     double loopBeats_ = 0; // zero for manual marks, otherwise the requested duration even after grid refinement
+    double loopUnit_ = 1; // largest power of two that divides the beat count, including dotted loops
     Slip diversion_ = Slip::Off;
     int errorFrames_ = 0;
     static constexpr int kJoin = 32;

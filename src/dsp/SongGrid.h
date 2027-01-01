@@ -35,21 +35,26 @@ struct BeatGrid
 class SongGrid
 {
 public:
-    void publish(const BeatGrid& g) noexcept
+    enum class Stage { Estimate, Final };
+    void publish(const BeatGrid& g, Stage stage = Stage::Final) noexcept
     {
         const auto serial = serial_.load(std::memory_order_relaxed);
         serial_.store(serial + 1, std::memory_order_relaxed); // odd: being written
         std::atomic_thread_fence(std::memory_order_release);
+        stage_.store(stage, std::memory_order_relaxed);
         beat_.store(g.beat, std::memory_order_relaxed);
         downbeat_.store(g.downbeat, std::memory_order_relaxed);
         serial_.store(serial + 2, std::memory_order_release);
     }
     // The latest one into `out` when it is another than the one `seen` stands for. False: nothing new, or it is being
     // written this moment (ask again later); `out` and `seen` stay.
-    bool read(BeatGrid& out, std::uint32_t& seen) const noexcept
+    // A playing deck can hold its estimate. Leave newer estimates unread so a pause can take the latest one.
+    bool read(BeatGrid& out, std::uint32_t& seen, bool finalOnly = false) const noexcept
     {
         const auto serial = serial_.load(std::memory_order_acquire);
         if (serial == seen || (serial & 1u) != 0)
+            return false;
+        if (finalOnly && stage_.load(std::memory_order_relaxed) == Stage::Estimate)
             return false;
         BeatGrid g;
         g.beat = beat_.load(std::memory_order_relaxed);
@@ -63,8 +68,9 @@ public:
     }
 
 private:
-    static_assert(std::atomic<double>::is_always_lock_free);
+    static_assert(std::atomic<double>::is_always_lock_free && std::atomic<Stage>::is_always_lock_free);
     std::atomic<std::uint32_t> serial_ {0};
+    std::atomic<Stage> stage_ {Stage::Final};
     std::atomic<double> beat_ {0}, downbeat_ {0};
 };
 } // namespace dsp
