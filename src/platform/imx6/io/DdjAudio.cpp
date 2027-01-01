@@ -1,5 +1,6 @@
 #include "platform/imx6/io/DdjAudio.h"
 
+#include "base/Compiler.h"
 #include "base/Log.h"
 #include "base/os/Time.h"
 #include "base/rt/RealtimeContract.h"
@@ -499,10 +500,11 @@ private:
 
     // A readiness notification can race a nonblocking reap. A stream of stale events
     // must not spin forever at USB-audio priority, even when poll keeps waking.
-    bool retry(hal::AudioCallback& callback) noexcept
+    APP_COLD bool retry(hal::AudioCallback& callback) noexcept
     {
         const auto now = base::os::monotonicNs();
-        const bool repeated = stalledSince_ != 0;
+        const auto since = stalledSince_;
+        const bool repeated = since != 0;
         if (! repeated)
             stalledSince_ = now;
         else if (now - stalledSince_ >= kTimeoutNs)
@@ -516,7 +518,7 @@ private:
         {
             if (! callback.deferPlayback(heldFrames_))
                 return submitHeld(callback);
-            wait = refill_.retryDelayNs(now, repeated);
+            wait = refill_.retryDelayNs(now, since);
         }
         if (wait > 0)
         {
@@ -534,8 +536,7 @@ private:
         {
             if (errno != EAGAIN && errno != EINTR)
                 return fail("reap", errno);
-            // Only poll readiness followed by no progress counts as a stall.
-            return received || retry(callback);
+            return true; // service checks for progress after the first reap
         }
         received = true;
         stalledSince_ = 0;
@@ -589,7 +590,11 @@ private:
         bool received = false;
         if (! reap(callback, received))
             return false;
-        return ! received || quit_.load() || reap(callback, received);
+        // Unwind the reap before retrying. Only an empty first reap counts
+        // as stalled, never the speculative second one.
+        if (! received)
+            return retry(callback);
+        return quit_.load() || reap(callback, received);
     }
 
     bool waitForUsb(hal::AudioCallback& callback) noexcept
@@ -600,6 +605,10 @@ private:
             return service(callback, fd, ::poll(&fd, 1, kTimeoutMs));
 
         auto now = base::os::monotonicNs();
+        // A short backoff can run past a whole USB packet. Reuse the wait
+        // clock to catch a ready master before another blocking poll.
+        if (held_ && refill_.resume(now) && ! quit_.load() && ! callback.deferPlayback(heldFrames_))
+            return submitHeld(callback);
         const auto timeout = (stalledSince_ ? stalledSince_ : now) + kTimeoutNs;
         // At most two timed checks per held transfer. Let real completions
         // interrupt the wait, even if a check is already due.

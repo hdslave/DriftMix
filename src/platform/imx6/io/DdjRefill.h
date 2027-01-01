@@ -15,7 +15,8 @@ public:
     // intervening OUT completion must not restart the wait from zero.
     void start(std::int64_t wake) noexcept
     {
-        retryAt_ = 0;
+        retryOffsetNs_ = 0;
+        backoff_ = Backoff::Normal;
         wakeNs_ = wake;
         nextNs_ = wake + kPeriodNs / 2;
     }
@@ -34,24 +35,60 @@ public:
         return true;
     }
 
-    // While a refill check is pending, allow one immediate retry per
-    // high-speed USB microframe. Limit the backoff to the next check.
-    std::int64_t retryDelayNs(std::int64_t now, bool repeated) noexcept
+    // Observe each timed backoff once. If a check is already due, leave
+    // the zero-time poll in charge so a pending completion goes first.
+    bool resume(std::int64_t now) noexcept
     {
+        if (backoff_ != Backoff::Waiting)
+            return false;
+        const auto late = now - (wakeNs_ + retryOffsetNs_);
+        if (late >= 2 * kMicroframeNs)
+            backoff_ = Backoff::LatePacket;
+        else
+            backoff_ = late >= kMicroframeNs ? Backoff::LateMicroframe : Backoff::Normal;
+        return backoff_ != Backoff::Normal && now < nextNs_;
+    }
+
+    // A zero stalledSince marks the first stale wake. Allow one immediate
+    // retry per microframe. If the last wait overshot by a full packet,
+    // shorten the interval from one microframe before the first check.
+    std::int64_t retryDelayNs(std::int64_t now, std::int64_t stalledSince) noexcept
+    {
+        const bool due = takeDue(now);
         if (! nextNs_)
             return 0;
-        if (takeDue(now) || ! repeated || now >= retryAt_)
+        const auto retryAt = wakeNs_ + retryOffsetNs_;
+        if (due || ! stalledSince || now >= retryAt)
         {
-            retryAt_ = now + 125'000;
+            const auto elapsed = now - wakeNs_;
+            const bool urgent = backoff_ == Backoff::LatePacket && elapsed >= kPeriodNs / 2 - kMicroframeNs;
+            retryOffsetNs_ = static_cast<std::int32_t>(elapsed + (urgent ? kShortRetryNs : kMicroframeNs));
             return 0;
         }
-        return std::min(retryAt_, nextNs_) - now;
+        // After a late sleep and sustained stale wakes, let USB interrupt
+        // the final quarter-microframe before a check. Capping retryAt
+        // gives this chance only once, even on a continuously ready fd.
+        if (backoff_ != Backoff::Normal && now - stalledSince >= kMicroframeNs &&
+            retryAt > nextNs_ && nextNs_ - now <= kShortRetryNs)
+        {
+            retryOffsetNs_ = static_cast<std::int32_t>(nextNs_ - wakeNs_);
+            return 0;
+        }
+        const auto until = std::min(retryAt, nextNs_);
+        retryOffsetNs_ = static_cast<std::int32_t>(until - wakeNs_);
+        backoff_ = Backoff::Waiting;
+        return until - now;
     }
 
 private:
     static constexpr std::int64_t kPeriodNs = 1'000'000'000 / hal::kDdj1000PeriodsPerSecond;
+    static constexpr std::int64_t kMicroframeNs = 125'000;
+    static constexpr std::int64_t kShortRetryNs = kMicroframeNs / 4;
+    enum class Backoff { Normal, Waiting, LateMicroframe, LatePacket };
     std::int64_t wakeNs_ = 0;
     std::int64_t nextNs_ = 0;
-    std::int64_t retryAt_ = 0;
+    // Offset within a single 2 ms transfer, never an absolute timestamp.
+    std::int32_t retryOffsetNs_ = 0;
+    Backoff backoff_ = Backoff::Normal;
 };
 } // namespace platform::imx6::io
