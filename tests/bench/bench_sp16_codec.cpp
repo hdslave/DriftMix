@@ -65,7 +65,8 @@ BENCH(ddj_refill_checks, 2000)
         bench::doNotOptimize(offsets.data());
         refill.start(wake);
         for (const auto offset : offsets)
-            bench::doNotOptimize(refill.takeDue(wake + offset));
+            if (refill.nextNs())
+                bench::doNotOptimize(refill.retryDelayNs(wake + offset, offset != offsets.front()));
         bench::doNotOptimize(refill.nextNs());
         wake += 2'000'000;
     });

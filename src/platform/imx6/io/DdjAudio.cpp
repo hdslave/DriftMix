@@ -508,17 +508,20 @@ private:
         else if (now - stalledSince_ >= kTimeoutNs)
             return fail("no completions", 0);
 
-        // Stale readiness or an interrupted wait can keep ppoll from ever
-        // timing out. Service the same two checks without resetting the stall.
-        if (held_ && refill_.takeDue(now))
-            return refillIfReady(callback);
-        if (repeated)
+        // A signal or stale readiness can keep ppoll from ever timing out.
+        // If the master caught up, use this wake before backing off. Sending
+        // the held OUT does not count as a USB completion for the watchdog.
+        std::int64_t wait = repeated ? 1'000'000 : 0;
+        if (held_ && refill_.nextNs())
         {
-            // Back off without sleeping past the next check or the loss deadline.
-            auto until = std::min(now + 1'000'000, stalledSince_ + kTimeoutNs);
-            if (held_ && refill_.nextNs())
-                until = std::min(until, refill_.nextNs());
-            const timespec delay {0, static_cast<long>(until - now)};
+            if (! callback.deferPlayback(heldFrames_))
+                return submitHeld(callback);
+            wait = refill_.retryDelayNs(now, repeated);
+        }
+        if (wait > 0)
+        {
+            wait = std::min(wait, kTimeoutNs - (now - stalledSince_));
+            const timespec delay {0, static_cast<long>(wait)};
             ::ppoll(nullptr, 0, &delay, nullptr);
         }
         return true;
