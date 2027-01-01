@@ -5163,7 +5163,9 @@ TEST_CASE("DriftMix Link Send auditions a browser section without loading or lea
     CHECK(rig.samples.preview().previewing(rig.samples.preview().focused()));
     CHECK_FALSE(shell.command({"browse.linkSection", song, 1000}));
     REQUIRE(shell.command({"browse.linkSection", song, 250}));
-    tap(768, 176);
+    tap(768, 176); // Past the divider, in the BPM column.
+    CHECK(shows("TAP TO SEEK   0%"));
+    tap(709, 176);
     CHECK(shows("TAP TO SEEK   90%"));
     for (int frame = 0; frame < 7; ++frame)
         host->frame(screen, now += 50);

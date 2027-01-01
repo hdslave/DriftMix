@@ -46,7 +46,8 @@ namespace
 {
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
-constexpr RectF kLinkSeek{438, 152, 366, ListTable::kSort.h};
+constexpr RectF kLinkSeek{438, 152, 300, ListTable::kSort.h};
+static_assert(kLinkSeek.x + kLinkSeek.w < ListTable::kDivider);
 
 std::string_view linkLabel(base::LinkState state)
 {
