@@ -22,8 +22,8 @@ DriftMix runs from a USB stick, and nothing is installed on the SP-16 itself. Th
 ![Look at what is on your stick, then take the download on the right.](images/setup-choose.png)
 
 | Choice | For |
-| **With bootloader** | A new stick, or one with DriftOS 0.0.7 or earlier, EMBER16 or another start menu. The file ends in `-with-bootloader.zip` |
-| **Without bootloader** | A stick that already has the new bootloader. The file ends in `-without-bootloader.zip` |
+| **With bootloader** | A new stick, or one with DriftOS 0.0.7 or earlier, DriftMix 0.1.0-alpha, EMBER16 or another start menu. The file ends in `-with-bootloader.zip` |
+| **Without bootloader** | A stick that already has DriftMix 0.1.1 or DriftOS 0.0.8, or later. The file ends in `-without-bootloader.zip` |
 
 > Not sure? Choose the version with bootloader. Both are at [github.com/hdslave/DriftMix](https://github.com/hdslave/DriftMix/releases).
 

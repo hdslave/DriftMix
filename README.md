@@ -81,9 +81,9 @@ This is also how you update DriftMix later, and how you add other programs.
 
 | It installs DriftMix | Then you choose a program |
 | --- | --- |
-| ![The bootloader's screen "Setting up DriftMix 0.1.0-alpha" with a full bar](.github/screenshots/launcher/driftmix-setup.png) | ![The menu "Choose a program" with DriftMix, DriftOS, EMBER16, the Pioneer DJ software and Settings](docs/manual/images/setup-menu.png) |
+| ![The bootloader's screen "Setting up DriftMix 0.1.1" with a full bar](.github/screenshots/launcher/driftmix-setup.png) | ![The menu "Choose a program" with DriftMix, DriftOS, EMBER16, the Pioneer DJ software and Settings](docs/manual/images/setup-menu.png) |
 
-*These PC bootloader pictures show an earlier version. Check for 0.1.1 in DJ SETTINGS after installing this update.*
+*The version numbers on your stick can be newer.*
 
 - **What starts by itself:** With DriftMix alone on the stick, it starts after 8 seconds. With more programs the menu waits the first
   time. Later the one you used last starts after 8 seconds. Turn or press any control to stop the countdown, or change this in
