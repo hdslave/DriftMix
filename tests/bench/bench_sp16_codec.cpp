@@ -2,6 +2,7 @@
 
 #include "platform/imx6/io/CodecMap.h"
 #include "platform/imx6/io/DdjAudio.h"
+#include "platform/imx6/io/DdjRefill.h"
 
 #include <array>
 
@@ -50,5 +51,22 @@ BENCH(ddj_output_pair, 80000)
         platform::imx6::io::packDdjOutput({{}, channels, 89}, second.data());
         bench::doNotOptimize(first.data());
         bench::doNotOptimize(second.data());
+    });
+}
+
+// One held transfer with stale wakeups before, on and after both deadlines.
+// Only the scheduling decisions are timed. Leave the USB waits to the worker.
+BENCH(ddj_refill_checks, 2000)
+{
+    platform::imx6::io::DdjRefill refill;
+    std::array<std::int64_t, 6> offsets {750'000, 1'000'000, 1'000'000, 1'250'000, 1'500'000, 1'750'000};
+    std::int64_t wake = 8'000'000'000;
+    state.run([&] {
+        bench::doNotOptimize(offsets.data());
+        refill.start(wake);
+        for (const auto offset : offsets)
+            bench::doNotOptimize(refill.takeDue(wake + offset));
+        bench::doNotOptimize(refill.nextNs());
+        wake += 2'000'000;
     });
 }

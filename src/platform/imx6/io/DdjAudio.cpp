@@ -499,15 +499,28 @@ private:
 
     // A readiness notification can race a nonblocking reap. A stream of stale events
     // must not spin forever at USB-audio priority, even when poll keeps waking.
-    bool retry() noexcept
+    bool retry(hal::AudioCallback& callback) noexcept
     {
         const auto now = base::os::monotonicNs();
-        if (! stalledSince_)
+        const bool repeated = stalledSince_ != 0;
+        if (! repeated)
             stalledSince_ = now;
         else if (now - stalledSince_ >= kTimeoutNs)
             return fail("no completions", 0);
-        else
-            ::poll(nullptr, 0, 1);
+
+        // Stale readiness or an interrupted wait can keep ppoll from ever
+        // timing out. Service the same two checks without resetting the stall.
+        if (held_ && refill_.takeDue(now))
+            return refillIfReady(callback);
+        if (repeated)
+        {
+            // Back off without sleeping past the next check or the loss deadline.
+            auto until = std::min(now + 1'000'000, stalledSince_ + kTimeoutNs);
+            if (held_ && refill_.nextNs())
+                until = std::min(until, refill_.nextNs());
+            const timespec delay {0, static_cast<long>(until - now)};
+            ::ppoll(nullptr, 0, &delay, nullptr);
+        }
         return true;
     }
 
@@ -519,7 +532,7 @@ private:
             if (errno != EAGAIN && errno != EINTR)
                 return fail("reap", errno);
             // Only poll readiness followed by no progress counts as a stall.
-            return received || retry();
+            return received || retry(callback);
         }
         received = true;
         stalledSince_ = 0;
@@ -564,7 +577,7 @@ private:
         if (quit_.load())
             return false;
         if (result < 0 && errno == EINTR)
-            return retry();
+            return retry(callback);
         if (result <= 0 || (fd.revents & (POLLERR | POLLHUP | POLLNVAL)))
             return fail(result == 0 ? "timeout" : "poll", result < 0 ? errno : fd.revents);
 
@@ -600,8 +613,7 @@ private:
             now = base::os::monotonicNs();
             if (now >= timeout)
                 return fail("timeout", 0);
-            refill_.expired(now);
-            if (! refillIfReady(callback))
+            if (refill_.takeDue(now) && ! refillIfReady(callback))
                 return false;
             now = base::os::monotonicNs();
         }

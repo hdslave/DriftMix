@@ -23,10 +23,13 @@ public:
 
     // Keep a final chance for a slow render, leaving two USB packets
     // before the next IN. A late wake covers both checks in one pass.
-    void expired(std::int64_t now) noexcept
+    bool takeDue(std::int64_t now) noexcept
     {
+        if (! nextNs_ || now < nextNs_)
+            return false;
         const auto last = wakeNs_ + 3 * kPeriodNs / 4;
-        nextNs_ = nextNs_ && nextNs_ < last && now < last ? last : 0;
+        nextNs_ = now < last ? last : 0;
+        return true;
     }
 
 private:
