@@ -40,14 +40,14 @@ inline std::int64_t perFrame(std::int64_t d, int n) noexcept
 }
 
 // The windowed-sinc lengths: Asrc::process instantiates sincFrames for these two.
-constexpr int kStandardTaps = 16, kHighTaps = 32;
+constexpr int kStandardTaps = 16, kHighTaps = 32, kSincPhaseBits = 7;
 
 constexpr Design designOf(AsrcQuality q) noexcept
 {
     switch (q)
     {
-    case AsrcQuality::High: return {kHighTaps, 7, 10.0};
-    case AsrcQuality::Standard: return {kStandardTaps, 7, 10.0};
+    case AsrcQuality::High: return {kHighTaps, kSincPhaseBits, 10.0};
+    case AsrcQuality::Standard: return {kStandardTaps, kSincPhaseBits, 10.0};
     case AsrcQuality::LowCpu: break;
     }
     return {4, 0, 0.0};
@@ -81,16 +81,28 @@ std::uint64_t sincFrames(const AsrcTable& t, const float* const* src, float* con
     constexpr int kVectors = Taps / 4;
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
     const bool paired = neonMatchesVfp();
+    // Keep the four-channel loop on NEON. For other rounding modes or
+    // unflushed subnormals use the general loop with its scalar reduction.
+    if constexpr (Channels == 4)
+        if (! paired)
+            return sincFrames<Taps, 0>(t, src, dst, channels, n, pos, s, delta, s1);
 #endif
     const int count = Channels > 0 ? Channels : channels;
-    const int phaseBits = t.phaseBits();
+    constexpr int phaseBits = kSincPhaseBits;
     const float* table = t.phase(0);
     for (int i = 0; i < n; ++i)
     {
         const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
         const auto frac = static_cast<std::uint32_t>(pos);
         const auto p = static_cast<int>(frac >> (32 - phaseBits));
-        const F32x4 a = F32x4::splat(static_cast<float>(frac << phaseBits) * (1.0f / 4294967296.0f));
+        const auto blend = frac << phaseBits;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        // Convert the unsigned 0.32 fraction directly in the vector register.
+        const auto a = paired ? F32x4 {vcvtq_n_f32_u32(vdupq_n_u32(blend), 32)}
+                              : F32x4::splat(static_cast<float>(blend) * (1.0f / 4294967296.0f));
+#else
+        const auto a = F32x4::splat(static_cast<float>(blend) * (1.0f / 4294967296.0f));
+#endif
         const float* h0 = table + static_cast<std::ptrdiff_t>(p) * Taps;
         F32x4 h[kVectors];
         for (int j = 0; j < kVectors; ++j, h0 += 4)

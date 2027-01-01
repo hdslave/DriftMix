@@ -7,7 +7,9 @@
 
 // Two adjacent 2 ms transfers including their 64-frame master writes.
 // Allow 10% of those 4 ms for the bridge alone. No USB or deck synthesis.
-BENCH(ddj_bridge_pair, 400000)
+namespace
+{
+void ddjPair(bench::State& state, bool cue)
 {
     using namespace audio::bridge;
     BridgeConfig config;
@@ -26,7 +28,8 @@ BENCH(ddj_bridge_pair, 400000)
     {
         route.setOutput(i, i);
         const auto c = static_cast<std::size_t>(i);
-        mix[c].fill(0.125f * static_cast<float>(i + 1));
+        if (i < 2 || cue)
+            mix[c].fill(0.125f * static_cast<float>(i + 1));
         inputs[c] = mix[c].data();
         outputs[c] = usb[c].data();
     }
@@ -54,4 +57,15 @@ BENCH(ddj_bridge_pair, 400000)
         transfer();
         transfer();
     });
+}
+} // namespace
+
+BENCH(ddj_bridge_pair, 400000)
+{
+    ddjPair(state, true);
+}
+
+BENCH(ddj_bridge_idle_cue, 400000)
+{
+    ddjPair(state, false);
 }

@@ -262,7 +262,7 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
     const int lengths[] = {1, 2, 3, 7, 16, 37, 64, 128, 256};
     int bad = 0, frames = 0, adv = 0;
     for (const auto q : {dsp::AsrcQuality::Standard, dsp::AsrcQuality::High})
-        for (const int channels : {1, 2, 5})
+        for (const int channels : {1, 2, 4, 5})
             for (const bool skipOne : {false, true})
             {
                 dsp::AsrcTable t;
@@ -315,7 +315,7 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
 TEST_CASE("asrc: framesNeeded and advance agree with process across many slewed calls", "[dsp][asrc]")
 {
     dsp::AsrcTable t;
-    t.build(dsp::AsrcQuality::Standard);
+    t.build(GENERATE(dsp::AsrcQuality::Standard, dsp::AsrcQuality::High, dsp::AsrcQuality::LowCpu));
     dsp::Asrc a;
     a.prepare(t, 1.0);
     std::vector<float> in(1 << 16, 0.0f), out(300);
