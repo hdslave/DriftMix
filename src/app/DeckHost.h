@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -128,6 +129,8 @@ public:
 
     // 0-based scene and track.
     DeckStatus status(int scene, int track) const;
+    // Original song metadata of a loaded deck, independent of pitch shift and the browser folder.
+    std::optional<base::SongTags> songMusic(int scene, int track) const;
     void setPlaying(int scene, int track, bool on);
     void transport(int scene, int track, bool play);
     void seek(int scene, int track, std::int64_t frame);

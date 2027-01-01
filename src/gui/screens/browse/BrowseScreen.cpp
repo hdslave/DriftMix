@@ -405,33 +405,27 @@ public:
         request.title = "HARMONIC FILTER";
         request.touchScroll = true;
         request.items.push_back({"SHOW ALL SONGS", {}, {}, 0, true, "OFF"});
-        const auto* selected = selectionVisible() && loadable(focus_) ?
-            v->rows[static_cast<std::size_t>(focus_)].music : nullptr;
-        const auto addMatch = [&](std::string_view label, const base::SongTags* tags) {
-            if (tags && tags->key)
-                request.items.push_back({label, {}, {}, tags->key, true, tags->keyName()});
-        };
-        const std::string reference = selected ? std::string(v->rows[static_cast<std::size_t>(focus_)].alias) : "";
-        request.items.push_back({"SELECTED TRACK", {}, {}, -1, selected != nullptr,
-                                 ! selected ? "PICK A SONG" : selected->key ? selected->keyName() : "CHECK KEY"});
-        if (v->deck && ! v->line)
-            addMatch("MATCH LOADED DECK", v->assignedMusic);
+        const auto deck = v->deckMusic ? v->deckMusic() : std::nullopt;
+        const bool available = deck && (deck->key || ! deck->checked);
+        request.items.push_back({"SELECTED DECK", {}, {}, -1, available,
+                                 ! v->deck || v->line ? "NO DECK" : ! deck ? "LOAD SONG" :
+                                 deck->key ? deck->keyName() : deck->checked ? "NO KEY" : "CHECK KEY"});
         // Pitch names are ordered like the wheel, starting with 1A and 1B.
         constexpr std::string_view names[] = {"Ab minor", "B major", "Eb minor", "F# major",
             "Bb minor", "Db major", "F minor", "Ab major", "C minor", "Eb major", "G minor", "Bb major",
             "D minor", "F major", "A minor", "C major", "E minor", "G major", "B minor", "D major",
             "F# minor", "A major", "C# minor", "E major"};
-        request.current = 0;
+        request.current = v->matchDeck ? 1 : 0;
         request.focus = 0;
         for (std::uint8_t key = 1; key <= std::size(names); ++key)
         {
-            if (key == v->harmonicKey)
+            if (! v->matchDeck && key == v->harmonicKey)
                 request.current = static_cast<int>(request.items.size());
             request.items.push_back({base::SongTags{0, key}.keyName(), {}, {}, key, true, names[key - 1]});
         }
-        request.onChoose = [host = host_, reference](int, const ListItem& item) {
+        request.onChoose = [host = host_](int, const ListItem& item) {
             if (item.value == -1)
-                host->command({"browse.match." + reference});
+                host->command({"browse.matchDeck"});
             else
                 host->command({"browse.harmonic", item.value});
         };
@@ -460,7 +454,7 @@ public:
         {
             const auto* v = view();
             c.value = v ? static_cast<float>(v->harmonicKey) : 0;
-            c.valueText = v && v->checkingSelected ? "CHECKING" :
+            c.valueText = v && v->matchDeck && ! v->harmonicKey ? "CHECKING" :
                 v && v->harmonicKey ? base::SongTags{0, v->harmonicKey}.keyName() : "OFF";
             return;
         }

@@ -462,7 +462,7 @@ Keys use the Camelot wheel: a number from 1 to 12 with **A** for minor and **B**
 
 ### Find songs that fit
 
-Highlight a song. Tap **HARMONIC FILTER** above knob 4 and choose **SELECTED TRACK**. The list keeps songs that fit its key. You can also turn knob 4 to choose a key. **SHOW ALL SONGS** clears the filter.
+Tap **HARMONIC FILTER** above knob 4 and choose **SELECTED DECK**. The filter follows the song loaded on the deck you select with knob 1. Browsing other songs keeps that reference. Turn knob 4 to pick a key manually or choose **SHOW ALL SONGS** to clear the filter.
 
 | From 8A, try | Why |
 | **8A** | The same key |

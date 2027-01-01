@@ -201,6 +201,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 {
     explicit BrowsePart(Shared& s) : sh(s)
     {
+        view.deckMusic = [this] { return selectedDeck(); };
         view.song = [this](int i, bool focused) -> gui::SongCardPtr {
             i = nodeAt(i);
             if (! host() || picking || ! validRow(i))
@@ -1573,59 +1574,20 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return it == visible.end() || *it != node ? -1 : static_cast<int>(it - visible.begin());
     }
 
-    std::string matchAlias;
-    bool matchSelected(std::string_view alias)
+    std::optional<base::SongTags> selectedDeck() const
     {
-        const int at = find(alias);
-        if (picking || ! validRow(at))
-            return false;
-        const auto& selected = nodes[static_cast<std::size_t>(at)];
-        if (! selected.music || ! selected.readable)
-            return false;
-        matchAlias = selected.alias;
-        followMatch();
-        return true;
+        if (picking || ! sh.ctx.decks || ! base::deckIndex(sh.track()) || line(sh.track()))
+            return {};
+        return sh.ctx.decks->songMusic(sh.scene(), sh.track());
     }
 
-    void followMatch()
-    {
-        view.checkingSelected = false;
-        if (matchAlias.empty())
-            return;
-        const int at = find(matchAlias);
-        if (! validRow(at) || picking)
-        {
-            matchAlias.clear();
-            return;
-        }
-        const auto& n = nodes[static_cast<std::size_t>(at)];
-        if (n.music && n.music->key)
-        {
-            harmonic(n.music->key);
-            return;
-        }
-        if (! n.music || n.music->checked || ! n.readable || ! host()->workers().threads())
-        {
-            matchAlias.clear();
-            if (sh.ctx.host)
-                sh.ctx.host->showToast("No reliable key. Try ANALYZE.");
-            return;
-        }
-        view.checkingSelected = true;
-        host()->songCards().measure(n.file, n.music, SongCards::Priority::Focus, [weak = weak_from_this()] {
-            if (auto self = weak.lock(); self && self->sh.ctx.host)
-                self->sh.ctx.host->requestRedraw();
-        });
-    }
-
-    bool harmonic(int key)
+    bool harmonic(int key, bool matchDeck = false)
     {
         if (key < 0 || key > 24 || (key && picking))
             return false;
-        matchAlias.clear();
-        view.checkingSelected = false;
-        if (view.harmonicKey != key)
+        if (view.harmonicKey != key || view.matchDeck != matchDeck)
         {
+            view.matchDeck = matchDeck;
             view.harmonicKey = static_cast<std::uint8_t>(key);
             rowsDirty = true;
             ++view.focusSerial;
@@ -1633,9 +1595,24 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return true;
     }
 
+    bool matchSelectedDeck()
+    {
+        const auto deck = selectedDeck();
+        if (! deck || (! deck->key && deck->checked))
+        {
+            if (view.matchDeck)
+                harmonic(0);
+            if (sh.ctx.host)
+                sh.ctx.host->showToast(deck ? "No reliable key. Try ANALYZE." : "Load a song on the selected deck.");
+            return false;
+        }
+        // A zero key suspends filtering while the deck's existing worker
+        // measures the song. Never leave the previous deck's key applied.
+        return harmonic(deck->key, true);
+    }
+
     void rebuildRows(const std::string& assigned)
     {
-        view.assignedMusic = nullptr;
         visible.clear();
         rows.clear();
         info.clear();
@@ -1645,8 +1622,6 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         for (std::size_t i = 0; i < nodes.size(); ++i)
         {
             const auto& n = nodes[i];
-            if (! assigned.empty() && n.alias == assigned)
-                view.assignedMusic = n.music.get();
             if (view.harmonicKey)
             {
                 if (! n.folder && ! n.message)
@@ -1819,7 +1794,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 rowsDirty |= changed;
             }
         }
-        followMatch();
+        if (view.matchDeck)
+            matchSelectedDeck();
         followSort();
         view.query = query;
         const auto assigned = assignedPath(sh.scene(), sh.track());
@@ -1946,9 +1922,7 @@ void registerBrowse(UiRouter& r, Shared& sh)
         p.open(c.a);
         return true;
     });
-    on("browse.match.", [](BrowsePart& p, const gui::UiCommand& c) {
-        return p.matchSelected(c.id.substr(std::string_view("browse.match.").size()));
-    });
+    on("browse.matchDeck", [](BrowsePart& p, const gui::UiCommand&) { return p.matchSelectedDeck(); });
     on("browse.harmonic", [](BrowsePart& p, const gui::UiCommand& c) { return p.harmonic(c.a); });
     auto onRow = [&on](std::string_view id, auto fn) {
         on(id, [fn](BrowsePart& p, gui::UiCommand c) {
