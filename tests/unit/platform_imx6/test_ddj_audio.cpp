@@ -2,6 +2,7 @@
 #include "base/os/Time.h"
 #include "platform/imx6/io/DdjAudio.h"
 #include "platform/imx6/io/DdjDisplay.h"
+#include "platform/imx6/io/DdjRefill.h"
 #include "platform/shared/audio/PcmFormat.h"
 
 #include <catch_amalgamated.hpp>
@@ -46,7 +47,7 @@ struct Source final : hal::AudioCallback
         if (! hold || next < 98 || next >= 103)
             return false;
         ++checks;
-        return (! masterReady || ! *masterReady) && (! recoverInGap || checks < 3);
+        return (! masterReady || ! *masterReady) && (! recoverInGap || checks % 3 != 0);
     }
     std::atomic<bool> ended {false};
     void prepare(const hal::AudioFormat& f) override { channels = f.outputChannels; }
@@ -74,7 +75,7 @@ struct Bus
     {
         None, Busy, Rate, Submit, Short, Packet, Silent, Warmup, ShortOut, TotalOut, TotalIn,
         WrongRate, Stale, Interrupted, Split, Reordered, LossAfterStart, Alt, Stop,
-        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold, Refill, Quiet
+        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold, Refill, Quiet, Resume
     } fault = None;
     int retries = 0, readBytes = 0, maxWrite = 0, checkedFrames = 0;
     std::atomic<bool> primed {false};
@@ -83,7 +84,7 @@ struct Bus
     std::array<usbdevfs_urb*, 16> queue {};
     int count = 0, feedback = 0, maxAhead = 0;
     int refills = 0;
-    bool masterReady = false;
+    bool masterReady = false, waiting = false;
     static inline Bus* bus = nullptr;
     base::threads::ThreadMap map = base::threads::desktopThreadMap();
 
@@ -151,6 +152,15 @@ struct Bus
                 primed = true;
             if (u->endpoint == 1)
             {
+                if (fault == Resume && waiting)
+                {
+                    // Restore POLLOUT once the worker has submitted the held transfer.
+                    std::array<char, 1024> block {};
+                    while (::recv(sender, block.data(), block.size(), MSG_DONTWAIT) > 0) {}
+                    ok &= errno == EAGAIN;
+                    waiting = false;
+                    ++refills;
+                }
                 maxWrite = std::max(maxWrite, u->buffer_length);
                 auto* bytes = static_cast<const std::uint8_t*>(u->buffer);
                 if (sent++ < (fault == Warmup ? 6 : 5) || fault == Silent)
@@ -211,7 +221,7 @@ struct Bus
             {
                 readBytes += u->buffer_length;
                 masterReady = false;
-                const bool trackFeedback = fault == Hold || fault == Refill || fault == Quiet;
+                const bool trackFeedback = fault == Hold || fault == Refill || fault == Quiet || fault == Resume;
                 for (int p = 0; p < 8; ++p)
                 {
                     ok &= u->iso_frame_desc[p].length >= 432 && u->iso_frame_desc[p].length <= 1024;
@@ -248,10 +258,11 @@ struct Bus
                     masterReady = true;
                     ++refills;
                 }
-                if (fault == Quiet && feedback > packets)
+                if ((fault == Quiet || fault == Resume) && feedback > packets)
                 {
-                    // Suppress POLLOUT after the paired completions. No more
-                    // feedback can rescue this transfer before the device timeout.
+                    // Suppress POLLOUT after the paired completions. Only
+                    // a timed check can rescue the transfer in this gap.
+                    waiting = true;
                     std::array<char, 1024> block {};
                     while (::send(worker, block.data(), block.size(), MSG_DONTWAIT) > 0) {}
                     ok &= errno == EAGAIN;
@@ -326,6 +337,7 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     SECTION("one second then unplug") {}
     SECTION("short master holds at most one transfer across packet size changes") { b.fault = Bus::Hold; }
     SECTION("master catches up on OUT before the next feedback") { b.fault = Bus::Refill; }
+    SECTION("five paired completions followed by quiet intervals") { b.fault = Bus::Resume; }
     SECTION("OUT burst before IN feedback") { b.fault = Bus::Reordered; }
     SECTION("only one completion ready per poll") { b.fault = Bus::Split; }
     SECTION("transient interruptions") { b.fault = Bus::Interrupted; }
@@ -338,7 +350,8 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     SECTION("two faults with clean feedback in between") { b.fault = Bus::Separated; }
     SECTION("queue failure") { b.fault = Bus::Submit; }
     Source audio;
-    audio.hold = b.fault == Bus::Hold || b.fault == Bus::Refill;
+    audio.recoverInGap = b.fault == Bus::Resume;
+    audio.hold = b.fault == Bus::Hold || b.fault == Bus::Refill || audio.recoverInGap;
     audio.masterReady = &b.masterReady;
     auto d = b.open();
     REQUIRE(d);
@@ -360,7 +373,9 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     CHECK(audio.orderOk);
     if (b.fault == Bus::Hold)
         CHECK(b.maxAhead == 8);
-    if (b.fault == Bus::Refill)
+    if (b.fault == Bus::Resume)
+        CHECK(audio.checks == 15);
+    if (b.fault == Bus::Refill || b.fault == Bus::Resume)
     {
         CHECK(b.refills == 5);
         CHECK(b.maxAhead == 0);
@@ -383,7 +398,28 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     CHECK(b.alt == 0);
 }
 
-TEST_CASE("DDJ: one chance to refill between completions without hiding a lost device", "[ddj-audio]")
+TEST_CASE("DDJ: refill checks stay on the feedback clock", "[ddj-audio]")
+{
+    io::DdjRefill refill;
+    constexpr std::int64_t wake = 8'000'000'000;
+    refill.start(wake);
+    CHECK(refill.nextNs() - (wake + 750'000) == 250'000);
+    refill.expired(wake + 1'200'000);
+    CHECK(refill.nextNs() == wake + 1'500'000);
+    refill.expired(wake + 1'500'000);
+    CHECK(refill.nextNs() == 0);
+    CHECK(refill.wakeNs() == wake);
+
+    // A delayed first check already covers the second. Never replay it.
+    refill.start(wake + 2'000'000);
+    CHECK(refill.nextNs() == wake + 3'000'000);
+    refill.expired(wake + 3'700'000);
+    CHECK(refill.nextNs() == 0);
+    refill.expired(wake + 4'000'000);
+    CHECK(refill.nextNs() == 0);
+}
+
+TEST_CASE("DDJ: refill between completions without hiding a lost device", "[ddj-audio]")
 {
     Bus b;
     b.fault = Bus::Quiet;
@@ -401,7 +437,9 @@ TEST_CASE("DDJ: one chance to refill between completions without hiding a lost d
     REQUIRE(audio.ended.load());
     CHECK(device.lost());
     CHECK(device.stats().xruns == 1);
-    CHECK(audio.checks == 3); // IN, OUT, one bounded recheck
+    // IN, OUT and one or two timed checks. A late first wake can cover both.
+    CHECK(audio.checks >= 3);
+    CHECK(audio.checks <= (audio.recoverInGap ? 3 : 4));
     CHECK(audio.orderOk);
     CHECK(b.ok);
     CHECK(b.feedback == 99 * 8);
