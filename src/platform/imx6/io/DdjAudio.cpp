@@ -5,6 +5,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "base/simd/F32x4.h"
 #include "base/threads/Spawn.h"
+#include "platform/imx6/io/DdjRefill.h"
 #include "platform/shared/audio/PcmFormat.h"
 #include "platform/shared/audio/PlanarBuffers.h"
 
@@ -50,9 +51,7 @@ constexpr int kWarmup = 128 / kPackets; // allow the clock 32 ms to start
 constexpr int kNominalFrames = 22050;
 constexpr int kTolerance = 32; // bridge tracking range plus packet-boundary jitter
 constexpr int kTimeoutMs = 40;
-// Half a feedback interval. A real completion always wakes the worker first.
-constexpr int kRefillMs = 1000 / (2 * hal::kDdj1000PeriodsPerSecond);
-static_assert(kRefillMs > 0 && kRefillMs < kTimeoutMs);
+constexpr std::int64_t kTimeoutNs = kTimeoutMs * 1'000'000LL;
 
 struct Address
 {
@@ -451,8 +450,7 @@ private:
         {
             held_ = output;
             heldFrames_ = frames;
-            heldWake_ = wake;
-            rechecked_ = false;
+            refill_.start(wake);
             return true;
         }
         return render(*output, frames, wake, callback);
@@ -462,7 +460,7 @@ private:
     {
         auto& output = *held_;
         held_ = nullptr;
-        return render(output, heldFrames_, heldWake_, callback);
+        return render(output, heldFrames_, refill_.wakeNs(), callback);
     }
 
     bool refillIfReady(hal::AudioCallback& callback) noexcept
@@ -491,7 +489,7 @@ private:
         const auto now = base::os::monotonicNs();
         if (! stalledSince_)
             stalledSince_ = now;
-        else if (now - stalledSince_ >= kTimeoutMs * 1'000'000LL)
+        else if (now - stalledSince_ >= kTimeoutNs)
             return fail("no completions", 0);
         else
             ::poll(nullptr, 0, 1);
@@ -545,47 +543,60 @@ private:
         return fail("unknown completion", 0);
     }
 
+    // Deal with poll interruptions separately from a failed OUT submission.
+    bool service(hal::AudioCallback& callback, const pollfd& fd, int result) noexcept
+    {
+        if (quit_.load())
+            return false;
+        if (result < 0 && errno == EINTR)
+            return retry();
+        if (result <= 0 || (fd.revents & (POLLERR | POLLHUP | POLLNVAL)))
+            return fail(result == 0 ? "timeout" : "poll", result < 0 ? errno : fd.revents);
+
+        // The endpoints usually complete together. Try the second completion
+        // without a second poll, then return to the blocking wait.
+        bool received = false;
+        if (! reap(callback, received))
+            return false;
+        return ! received || quit_.load() || reap(callback, received);
+    }
+
+    bool waitForUsb(hal::AudioCallback& callback) noexcept
+    {
+        pollfd fd {fd_, POLLOUT, 0};
+        // Steady playback takes one poll and no additional clock reads.
+        if (! held_ && ! stalledSince_)
+            return service(callback, fd, ::poll(&fd, 1, kTimeoutMs));
+
+        auto now = base::os::monotonicNs();
+        const auto timeout = (stalledSince_ ? stalledSince_ : now) + kTimeoutNs;
+        // At most two timed checks per held transfer. Let real completions
+        // interrupt the wait, even if a check is already due.
+        for (;;)
+        {
+            const auto check = held_ ? refill_.nextNs() : 0;
+            const auto until = check ? std::min(check, timeout) : timeout;
+            const auto left = std::max<std::int64_t>(0, until - now);
+            const timespec delay {0, static_cast<long>(left)};
+            const int result = ::ppoll(&fd, 1, &delay, nullptr);
+            if (result != 0 || until == timeout || quit_.load())
+                return service(callback, fd, result);
+
+            now = base::os::monotonicNs();
+            if (now >= timeout)
+                return fail("timeout", 0);
+            refill_.expired(now);
+            if (! refillIfReady(callback))
+                return false;
+            now = base::os::monotonicNs();
+        }
+    }
+
     void run(hal::AudioCallback& callback) noexcept
     {
         const base::rt::ScopedRealtimeThread guard;
         if (prime())
-        {
-            while (! quit_.load())
-            {
-                pollfd pollFd {fd_, POLLOUT, 0};
-                // If the master was still rendering at the last completion,
-                // split this wait once. Keep listening for USB throughout.
-                // A short ring still waits for the next IN to force playback.
-                const bool recheck = held_ && ! rechecked_;
-                int r = ::poll(&pollFd, 1, recheck ? kRefillMs : kTimeoutMs);
-                if (r == 0 && recheck)
-                {
-                    rechecked_ = true;
-                    if (quit_.load() || ! refillIfReady(callback))
-                        break;
-                    r = ::poll(&pollFd, 1, kTimeoutMs - kRefillMs);
-                }
-                if (r < 0 && errno == EINTR)
-                {
-                    if (! retry())
-                        break;
-                    continue;
-                }
-                if (r <= 0 || (pollFd.revents & (POLLERR | POLLHUP | POLLNVAL)))
-                {
-                    fail(r == 0 ? "timeout" : "poll", r < 0 ? errno : pollFd.revents);
-                    break;
-                }
-                // The feedback and output endpoints usually complete together.
-                // Try the second completion without a second poll. A lone
-                // completion still returns to the blocking wait immediately.
-                bool received = false;
-                if (! reap(callback, received))
-                    break;
-                if (received && ! quit_.load() && ! reap(callback, received))
-                    break;
-            }
-        }
+            while (! quit_.load() && waitForUsb(callback)) {}
         if (! quit_.load())
         {
             lost_.store(true);
@@ -611,9 +622,8 @@ private:
     std::int64_t stalledSince_ = 0;
     std::uint64_t framesSent_ = 0;
     Transfer* held_ = nullptr; // worker only, packet lengths set but not submitted
-    bool rechecked_ = false;
     int heldFrames_ = 0;
-    std::int64_t heldWake_ = 0;
+    DdjRefill refill_;
     shared::PlanarBuffers buffers_;
     std::array<Transfer, 3 * kDepth> transfers_ {};
     std::array<std::array<std::uint8_t, kPackets * kReadPacket>, kDepth> reads_ {};
