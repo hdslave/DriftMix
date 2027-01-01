@@ -3051,6 +3051,64 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         CHECK(feed.deckBeats > 4);
         CHECK(d.state().position == Catch::Approx(grid.frameOf(feed.deckBeats)).margin(1));
     }
+    SECTION("One plug-in stops on the four-bar downbeat while the other inherits the live tempo")
+    {
+        const bool pause = GENERATE(false, true);
+        const bool swap = GENERATE(false, true);
+        CAPTURE(pause, swap);
+        auto& leaving = swap ? b : a;
+        auto& remaining = swap ? a : b;
+        const int track = swap ? 3 : 1;
+        model::Pattern drums;
+        drums.length = 64;
+        drums.cells[1][0].trig = model::Trig::Full;
+        drums.cells[3][0].trig = model::Trig::Full;
+        REQUIRE(rig.bridge->installRaw(InstallKind::PatternEdit, 0, 0, engine::seq::buildPattern(drums),
+                                       &engine::seq::destroyPattern));
+        rig.e->setPluginSync(10);
+        d.seek(1000 + 15 * 21000);
+        d.transport(true);
+        rig.run(30);
+        d.transport(false);
+        rig.run(10);
+        REQUIRE(a.last.playing);
+        REQUIRE(b.last.playing);
+        const int frames = static_cast<int>(std::lround((16 - remaining.last.ppqEnd) * 21000));
+        rig.run(frames / kBlockFrames);
+        const double at = remaining.last.ppqEnd;
+        REQUIRE(at < 16);
+        REQUIRE(rig.bridge->post(engine::TransportCmd {pause ? engine::TransportCmd::Pause : engine::TransportCmd::Stop,
+                                                        1.0, track}));
+        rig.run(1);
+        CHECK_FALSE(leaving.last.playing);
+        CHECK(leaving.notes == 0);
+        REQUIRE(remaining.last.playing);
+        CHECK_FALSE(remaining.last.startedThisBlock);
+        CHECK_FALSE(remaining.last.stoppedThisBlock);
+        CHECK_FALSE(remaining.last.locatedThisBlock);
+        CHECK(remaining.last.ppqStart == at);
+        CHECK(remaining.notes == 1);
+        CHECK(remaining.frame == frames % kBlockFrames);
+        rig.run(1500);
+        CHECK(remaining.last.ppqEnd == Catch::Approx(at + 1501 * kBlockFrames / 21000.0));
+        CHECK(remaining.starts == 1);
+        CHECK(rig.e->uiFeed().bpm == 126);
+        CHECK(rig.e->uiFeed().heardPpq == Catch::Approx(remaining.last.ppqEnd));
+        CHECK(rig.e->pluginSync() == 10);
+        CHECK_FALSE(leaving.last.playing);
+        REQUIRE(rig.bridge->post(engine::TransportCmd {engine::TransportCmd::Pause, 1.0, track}));
+        rig.run(1);
+        CHECK(leaving.last.playing);
+        CHECK(leaving.last.ppqStart == remaining.last.ppqStart);
+        CHECK(remaining.starts == 1);
+        CHECK(remaining.last.bpm == Catch::Approx(126));
+        REQUIRE(rig.bridge->post(engine::TransportCmd {engine::TransportCmd::Stop, 1.0, track}));
+        REQUIRE(rig.bridge->post(engine::TransportCmd {engine::TransportCmd::Stop, 1.0, swap ? 1 : 3}));
+        rig.run(3);
+        CHECK_FALSE(rig.e->uiFeed().playing);
+        CHECK(rig.e->uiFeed().bpm == 120);
+        CHECK(rig.e->mixer().stoppedPlugins() == 0);
+    }
     SECTION("Stopping the plug-in master hands its live clock back to a song across bar four")
     {
         const bool synced = GENERATE(true, false);

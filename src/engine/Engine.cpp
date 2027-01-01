@@ -71,6 +71,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     leaderStart_ = 0;
     previousSync_ = 0;
     mixer_.setInactiveSteps(0);
+    mixer_.setStoppedPlugins(0);
     preview_.prepare(fs);
     switcher_.reset();
     sequencer_.prepare(fs);
@@ -511,7 +512,11 @@ void Engine::setInstrument(int s, int t, sources::InstrumentSource* inst) noexce
     sources::InstrumentSource* old = slot;
     slot = inst;
     if (s == currentScene())
+    {
+        if (old != inst)
+            mixer_.setStoppedPlugins(static_cast<std::uint16_t>(mixer_.stoppedPlugins() & ~(1u << t)));
         sources_.setInstrument(t, inst, false); // the old one is being retired: no fade
+    }
     if (old != nullptr && old != inst)
         sources_.forget(old);
 }
@@ -1195,8 +1200,8 @@ void Engine::followFreeSong(const sources::DeckClock& clock) noexcept
     transport_.transport().setDeckTempo(bpm);
 }
 
-// Called only as the final song leaves. A trigger later in the pattern still
-// needs this clock, even when no plug-in has a voice sounding on this block.
+// Only scan patterns on a handoff. A rest still needs the clock, even
+// when no plug-in has a voice sounding on this block.
 bool Engine::pluginSequencePlaying(std::uint16_t tracks) const noexcept
 {
     const int scene = b_->timing.scene;
@@ -1219,6 +1224,44 @@ bool Engine::pluginSequencePlaying(std::uint16_t tracks) const noexcept
             return true;
     }
     return false;
+}
+
+bool Engine::pluginTransport(const TransportCmd& command) noexcept
+{
+    if (command.kind != TransportCmd::Stop && command.kind != TransportCmd::HardStop && command.kind != TransportCmd::Pause)
+        return false;
+    const int t = command.pluginDeck;
+    if (! base::deckIndex(t) || ! transport_.playing() || midi_.syncSource() != midi_rt::SyncSource::Internal ||
+        sources_.type(t) != notes::TrackType::Plugin || b_->lineAt(t + 1))
+        return false;
+    const unsigned bit = 1u << t;
+    const auto stopped = mixer_.stoppedPlugins();
+    // PLAY on a running project normally pauses it. On a stopped strip it
+    // rejoins the current step without sending PLAY or Locate to the clock.
+    if (command.kind == TransportCmd::Pause && (stopped & bit))
+    {
+        mixer_.setStoppedPlugins(static_cast<std::uint16_t>(stopped & ~bit));
+        return true;
+    }
+    if (! pluginSequencePlaying(static_cast<std::uint16_t>(base::kDeckMask & ~bit)))
+        return false; // the last plug-in uses the normal sequencer stop and song handoff
+
+    // Both patterns already share one clock. Leave the survivor's transport,
+    // note queue and tempo alone, including on the first frame of a new bar.
+    mixer_.setStoppedPlugins(static_cast<std::uint16_t>(stopped | bit));
+    router_.trackSilent(t);
+    if (auto* inst = sources_.instrument(t))
+    {
+        if (command.kind == TransportCmd::HardStop || (stopped & bit))
+        {
+            notes::NoteEvent choke;
+            choke.kind = notes::NoteKind::Choke;
+            inst->push(choke);
+        }
+        else
+            inst->allNotesOff(0);
+    }
+    return true;
 }
 
 void Engine::followDeckTransport() noexcept
@@ -1391,6 +1434,8 @@ void Engine::stepTransport() noexcept
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     followDeckTransport();
     transport_.process(ctx_, b);
+    if (mixer_.stoppedPlugins() && (! ctx_.playing || ! ctx_.internalDeckClock || ctx_.startedThisBlock))
+        mixer_.setStoppedPlugins(0);
     if (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock)
         router_.cancelAttacks();
     if (ctx_.hardStopThisBlock)
@@ -1435,6 +1480,7 @@ void Engine::stepTransport() noexcept
     b.timing.nextSwitchBarBpm = queuedBpm > 0.0 ? transport_.transport().barBpmAt(queuedBpm) : 0.0;
     if (r.sceneChanged)
     {
+        mixer_.setStoppedPlugins(0);
         activateScene(b.timing.scene, heard);
         if (r.frame > 0)
             for (int t = 0; t < base::kDecks; ++t)

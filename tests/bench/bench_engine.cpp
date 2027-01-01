@@ -794,6 +794,37 @@ BENCH(driftmix_plugin_to_song, 12000)
     pluginClockRun(state, true);
 }
 
+// Stop and rejoin one of two sparse plug-in patterns on alternating blocks.
+// Exercise the handoff scan even while both instruments are between hits.
+BENCH(driftmix_plugin_to_plugin, 12000)
+{
+    ProbeInstrument first, second;
+    model::Pattern pattern;
+    pattern.cells[0][0].trig = model::Trig::Full;
+    pattern.cells[3][8].trig = model::Trig::Full;
+    const auto* data = engine::seq::buildPattern(pattern);
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->sequencer().install(0, 0, data);
+    e->sources().setType(0, engine::notes::TrackType::Plugin);
+    e->sources().setType(3, engine::notes::TrackType::Plugin);
+    e->setInstrument(0, 0, &first);
+    e->setInstrument(0, 3, &second);
+    engine::bridge::EngineBridge bridge(*e);
+    bridge.transport(engine::TransportCmd::Play);
+    Io io;
+    e->process(io.io);
+    bool stop = true;
+    state.run([&] {
+        bridge.post(engine::TransportCmd {stop ? engine::TransportCmd::Stop : engine::TransportCmd::Pause, 1.0, 0});
+        e->process(io.io);
+        bench::doNotOptimize(e->transport().ppq());
+        stop = ! stop;
+    });
+    e->sequencer().install(0, 0, nullptr);
+    engine::seq::destroyPattern(data);
+}
+
 // Jog reports in batches, then a reversal, with a second deck changing key.
 BENCH(deck_block_scratch_and_key, 60000)
 {

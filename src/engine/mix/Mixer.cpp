@@ -606,6 +606,7 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     hardCut_ = exchangeBits(hardCut_, a, b);
     stepAllowed_ = exchangeBits(stepAllowed_, a, b);
     stepMuted_ = exchangeBits(stepMuted_, a, b);
+    stoppedPlugins_ = exchangeBits(stoppedPlugins_, a, b);
     stripOut_ = exchangeBits(stripOut_, a, b);
 }
 

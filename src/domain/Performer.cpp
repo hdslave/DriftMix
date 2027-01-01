@@ -391,6 +391,35 @@ void Performer::endProjectOpen(bool ready)
     }
 }
 
+bool Performer::pluginTransport(int track, bool play)
+{
+    if (! bridge_ || opening_ || gating_ || state_ == TransportState::PreCount || ! base::deckIndex(track))
+        return false;
+    if (play && state_ != TransportState::Playing)
+        return false;
+    const auto& t = trackAt(bus_.project(), currentScene(), track);
+    if (t.type != model::TrackType::Plugin || t.isFrozen())
+        return false;
+    // Only the audio thread knows whether another pattern can carry on.
+    // Keep Continue available if PLAY paused the last pattern. A running
+    // feed restores Playing after a local pause or rejoin.
+    if (play)
+    {
+        if (bridge_->post(TransportCmd {TransportCmd::Pause, 1.0, track}))
+            state_ = TransportState::Paused;
+    }
+    else
+    {
+        // STOP can follow a rejoin before the next feed. Always send the
+        // strip, even when the panel still shows Paused or Stopped.
+        const bool hard = stopCutsAll_ || state_ == TransportState::Stopped;
+        if (bridge_->post(TransportCmd {hard ? TransportCmd::HardStop : TransportCmd::Stop, hard ? 0.0 : 1.0, track})
+            && state_ == TransportState::Paused)
+            state_ = TransportState::Stopped;
+    }
+    return true;
+}
+
 void Performer::play()
 {
     if (opening_)

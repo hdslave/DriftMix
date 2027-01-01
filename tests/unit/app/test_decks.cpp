@@ -39,6 +39,7 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
+#include "engine/sources/InstrumentSource.h"
 #include "engine/parallel/ForkJoin.h"
 #include "gui/core/Shell.h"
 #include "gui/core/Layout.h"
@@ -5332,6 +5333,106 @@ TEST_CASE("DriftMix Link Send auditions a browser section without loading or lea
     CHECK_FALSE(midi.wanted().linkSend);
     CHECK_FALSE(source.generation());
     CHECK_FALSE(rig.engine.engine().preview().active());
+}
+
+TEST_CASE("DriftMix console stops only the selected plug-in while another pattern plays",
+          "[driftmix][sync][plugin-stop]")
+{
+    struct Instrument final : engine::sources::InstrumentSource
+    {
+        engine::BlockContext last {};
+        void push(const engine::notes::NoteEvent&) noexcept override {}
+        void allNotesOff(int) noexcept override {}
+        bool sounding() const noexcept override { return false; }
+        bool playsSequence(bool) const noexcept override { return true; }
+        bool render(const engine::BlockContext& ctx, float*, float*) noexcept override
+        {
+            last = ctx;
+            return false;
+        }
+    } first, second;
+    Rig rig("driftmix-plugin-stop");
+    auto project = std::make_unique<model::Project>(rig.bus.project());
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    project->scenes[0].tracks[2].type = model::TrackType::Plugin;
+    rig.bus.replaceProject(std::move(project));
+    app::AppContext context;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas",
+                                               fs::path {}, context);
+    auto& core = rig.engine.engine();
+    platform::shared::MemorySurface screen({800, 480});
+    double now = 1000;
+    const auto run = [&] {
+        rig.run(12);
+        host->frame(screen, now += 75);
+    };
+    using C = hal::Control;
+    using K = hal::ControlEvent::Kind;
+    const auto key = [&](C control) {
+        host->control({K::Press, control, 100}, ++now);
+        host->control({K::Release, control, 0}, ++now);
+        run();
+    };
+    run();
+    core.setInstrument(0, 0, &first);
+    core.setInstrument(0, 2, &second);
+    host->shell().state().selectedTrack = 1;
+    key(C::Play);
+    REQUIRE(first.last.playing);
+    REQUIRE(second.last.playing);
+    const auto before = second.last.ppqEnd;
+    key(C::Stop);
+    CHECK_FALSE(first.last.playing);
+    REQUIRE(second.last.playing);
+    CHECK(second.last.ppqEnd == Catch::Approx(before + 12 * 256 * second.last.bpm / (60 * 44100)));
+    key(C::Play);
+    CHECK(first.last.playing);
+    CHECK(second.last.playing);
+    CHECK(first.last.ppqStart == second.last.ppqStart);
+    host->shell().state().selectedTrack = 3;
+    key(C::Stop);
+    REQUIRE(first.last.playing);
+    CHECK_FALSE(second.last.playing);
+    SECTION("The last active plug-in stops the sequencer")
+    {
+        host->shell().state().selectedTrack = 1;
+        key(C::Stop);
+    }
+    SECTION("PLAY on the last plug-in pauses and continues the sequencer")
+    {
+        host->shell().state().selectedTrack = 1;
+        const double at = first.last.ppqEnd;
+        key(C::Play);
+        REQUIRE_FALSE(rig.engine.feed().playing);
+        key(C::Play);
+        CHECK(rig.engine.feed().playing);
+        CHECK(first.last.ppqEnd == Catch::Approx(at + 12 * 256 * first.last.bpm / (60 * 44100)));
+        host->control({K::Press, C::Shift, 100}, ++now);
+        key(C::Stop);
+        host->control({K::Release, C::Shift, 0}, ++now);
+    }
+    SECTION("STOP just after rejoining still targets the selected plug-in before the next frame")
+    {
+        host->control({K::Press, C::Play, 100}, ++now);
+        host->control({K::Release, C::Play, 0}, ++now);
+        key(C::Stop);
+        REQUIRE(first.last.playing);
+        CHECK_FALSE(second.last.playing);
+        host->shell().state().selectedTrack = 1;
+        key(C::Stop);
+    }
+    SECTION("SHIFT and STOP still stop both")
+    {
+        key(C::Play);
+        REQUIRE(second.last.playing);
+        host->control({K::Press, C::Shift, 100}, ++now);
+        key(C::Stop);
+        host->control({K::Release, C::Shift, 0}, ++now);
+    }
+    CHECK_FALSE(first.last.playing);
+    CHECK_FALSE(second.last.playing);
+    CHECK_FALSE(rig.engine.feed().playing);
 }
 
 TEST_CASE("DriftMix console starts the sequencer at the first synced song position", "[driftmix][sync]")

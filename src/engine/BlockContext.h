@@ -25,6 +25,7 @@ struct TransportCmd
         Locate
     } kind;
     double value;
+    int pluginDeck = -1; // unshifted panel transport on a plug-in strip, otherwise global
 };
 
 struct BlockContext

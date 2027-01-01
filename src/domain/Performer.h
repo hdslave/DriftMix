@@ -176,6 +176,7 @@ public:
     void endProjectOpen(bool ready);
     void play();
     void stop();
+    bool pluginTransport(int track, bool play);
     // GATE PLAY (the DJS-1000's STOP/GATE, played like a CDJ's CUE): the surface calls gateStart for a PLAY press while
     // STOP is held, then gateEnd when that PLAY is let go, or latchGate when STOP is let go before it: the song plays
     // on and PLAY's release does nothing. From Stopped, gateStart plays from step 1 at once (no
