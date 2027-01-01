@@ -520,6 +520,26 @@ public:
                                    &voices_, &recurring_, &narrowTones_, &lowMids_, &lowerBass_, &upperBass_});
     }
 
+    // Keep the browser's most confident opening judgement in a manual
+    // scan. Continue collecting the full song in the same windows. An
+    // isolated note or held intro chord says little about what follows.
+    void finishIntro()
+    {
+        opening_ = false;
+        if (windows_ < kMinChordWindows || upperWindows_ < 3 || singleTone() || sustainedTriad())
+            return;
+        const auto vote = openingVote();
+        if (vote.support == detail::OpeningVote::Decisive)
+            introKey_ = vote.key;
+        else
+        {
+            // Use the browser's check against the underlying harmony
+            // for less certain votes, and only to break a close tie.
+            introKey_ = openingHarmony(scaleMatch(), bands(), vote);
+            introTieBreak_ = true;
+        }
+    }
+
     // A diffuse vote adds little when it just echoes a strong chord.
     // It can still help when the spectrum is weak, the chord is tied,
     // or a missing bass line leaves the mode ambiguous.
@@ -1339,7 +1359,21 @@ public:
         // Require musical evidence in at least a fifth of the excerpt.
         if (windows_ < 3 || windows_ * 5 < analysed_)
             return 0;
+        // A third louder than both the root and fifth can make a profile
+        // prefer the relative key. For a clear, sustained three-note chord
+        // identify its intervals directly, as in the opening check.
+        if (auto chord = sustainedTriad())
+            return chord;
         const auto& [full, upper] = bands;
+        if (introKey_)
+        {
+            // Keep a strong full-song consensus, even when the intro
+            // gives a decisive vote for another key.
+            const bool settled = full.key && full.key == upper.key && std::min(full.fit, upper.fit) >= 0.75 &&
+                                 std::min(full.margin, upper.margin) >= 0.10;
+            if (! settled && (! introTieBreak_ || full.margin < 0.10))
+                return introKey_;
+        }
         if (full.fit == 0 || upperWindows_ * 5 < analysed_)
             return full.key;
 
@@ -1938,11 +1972,18 @@ private:
             else if (k > strongest)
             {
                 const auto multiple = std::round(bin / fundamental);
-                if (std::abs(bin - multiple * fundamental) > bin * 0.014f)
+                const float offset = bin - multiple * fundamental;
+                if (std::abs(offset) > bin * 0.014f)
                     independent = std::max(independent, b);
                 else
                 {
                     harmonic = std::max(harmonic, b);
+                    // A major third two octaves up (5.040 times the bass)
+                    // lies above the fifth harmonic, never below it.
+                    // Count it only when both peaks are sharp. Retain the
+                    // usual attenuation for this partial in a busy mix.
+                    if (multiple == 5 && clear && sides < 0.15f * b && offset > bin * 0.005f)
+                        independent = std::max(independent, b);
                     // Octaves support the same pitch. Other partials can sound
                     // like an extra fifth or third when the bass is very loud.
                     if (! std::has_single_bit(static_cast<unsigned>(multiple)))
@@ -2032,7 +2073,9 @@ private:
     bool tail_ = false;
     int pairedWindows_ = 0, minorRoot_ = -1;
     Chroma lowerBass_ {}, upperBass_ {};
-    bool opening_; // collect narrow peaks only until the second browser checkpoint
+    bool opening_; // collect narrow peaks only until the 15 s checkpoint
+    std::uint8_t introKey_ = 0;
+    bool introTieBreak_ = false;
     int steadyWindows_ = 0, recurringWindows_ = 0;
     int voiceWindows_ = 0, narrowWindows_ = 0, midWindows_ = 0;
     Chroma narrowTones_ {}, lowMids_ {};
@@ -2222,8 +2265,11 @@ struct SongIndex::Analysis
             scan.emplace(*beats, rate, width);
         }
         if (! tags.key)
-            key = std::make_unique<Tonality>(mono ? rate / 2 : rate, longBrowser);
-        check = static_cast<std::int64_t>(rate * 9);
+            key = std::make_unique<Tonality>(mono ? rate / 2 : rate, longSong);
+        if (! full)
+            check = static_cast<std::int64_t>(rate * 9);
+        else if (key && longSong)
+            check = static_cast<std::int64_t>(rate * 15);
         return true;
     }
 
@@ -2495,6 +2541,11 @@ struct SongIndex::Analysis
             }
             if (progress)
             {
+                if (key && check && pos >= check)
+                {
+                    key->finishIntro();
+                    check = 0;
+                }
                 progress->store(0.98f * static_cast<float>(pos) / static_cast<float>(frames), std::memory_order_relaxed);
                 continue; // the manual job always finishes the waveform, even with a confident intro
             }
