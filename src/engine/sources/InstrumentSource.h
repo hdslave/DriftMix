@@ -34,6 +34,7 @@ struct DeckClock
 {
     double ppq = -1, songBeat = 0, bpm = 0;
     double wrapped = 0; // quarters skipped backwards by a loop in the last block
+    std::uint64_t started = 0; // first playing block, so arming SYNC late still respects start order
     bool synced = false;
 };
 

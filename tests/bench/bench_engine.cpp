@@ -639,8 +639,8 @@ BENCH(deck_block_four_tempos, 48000)
         deck->release();
 }
 
-// Quantized PLAY on a running internal clock. Include a waiting block, the
-// split at the downbeat and the return to cue after the fade.
+// A quantized PLAY joins a running bar in the decoded window. Include the
+// return to the saved cue after the fade, ready for the next start.
 BENCH(deck_block_bar_start, 12000)
 {
     auto grid = std::make_shared<dsp::SongGrid>();
