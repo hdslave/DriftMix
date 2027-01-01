@@ -168,7 +168,7 @@ struct UiFeed
     std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
     std::uint32_t publishes = 0;            // the whole snapshot's number (a clock alone keeps it)
     float bpm = 0.0f;                       // project BPM or the live song tempo, including handoffs
-    int pluginLeader = -1;                  // free song leading the plug-in sequences, zero-based
+    int clockLeader = -1;                   // song or plug-in leading INTERNAL, zero-based
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
     std::int8_t pendingScene = -1, pendingPattern = -1; // the switch the switcher has queued (−1 none)
@@ -556,7 +556,7 @@ private:
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
     void followDeckTransport() noexcept;
-    bool pluginSequencePlaying(std::uint16_t tracks) const noexcept;
+    unsigned playingPlugins() const noexcept;
     void followFreeSong(const sources::DeckClock& clock) noexcept;
     void stepTransport() noexcept;
     // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
@@ -595,8 +595,10 @@ private:
 
     // Stages (declaration order = construction order; the router and the sinks before their users).
     transport::TransportStage transport_;
-    bool pluginOnly_ = false;
-    int deckLeader_ = -1; // leading song, also while the sequencer is stopped
+    bool syncGated_ = false; // only armed plug-ins play on a free-song start
+    bool songStarted_ = false; // stop an automatic run when its last source leaves
+    std::array<std::uint64_t, base::kDecks> pluginStarts_ {};
+    int deckLeader_ = -1; // playing song or plug-in with first claim on the clock
     std::uint64_t leaderStart_ = 0; // a rapid restart can replace the leader on the same strip
     double songOffset_ = 0; // unwrapped sequencer PPQ minus the song grid position
     std::uint16_t previousSync_ = 0;

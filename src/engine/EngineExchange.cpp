@@ -57,6 +57,8 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
         auto& n = mfxChord_[static_cast<std::size_t>(i)];
         n.track = static_cast<std::uint8_t>(exchangedTrack(n.track, a, b));
     }
+    std::swap(pluginStarts_[ia], pluginStarts_[ib]);
+    deckLeader_ = exchangedTrack(deckLeader_, a, b);
     sources_.exchangeTracks(a, b);
     stretch_.exchangeLanes(a, b);
     fx_.exchangeInserts(a, b);

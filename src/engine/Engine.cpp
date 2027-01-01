@@ -66,7 +66,8 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     const double fs = config.sampleRate > 0.0 ? config.sampleRate : base::kEngineRate;
     config_.sampleRate = fs;
     transport_.prepare(fs);
-    pluginOnly_ = false;
+    syncGated_ = songStarted_ = false;
+    pluginStarts_.fill(0);
     deckLeader_ = -1;
     leaderStart_ = 0;
     previousSync_ = 0;
@@ -513,8 +514,11 @@ void Engine::setInstrument(int s, int t, sources::InstrumentSource* inst) noexce
     slot = inst;
     if (s == currentScene())
     {
-        if (old != inst)
+        if (old != inst && base::deckIndex(t))
+        {
+            pluginStarts_[static_cast<std::size_t>(t)] = 0;
             mixer_.setStoppedPlugins(static_cast<std::uint16_t>(mixer_.stoppedPlugins() & ~(1u << t)));
+        }
         sources_.setInstrument(t, inst, false); // the old one is being retired: no fade
     }
     if (old != nullptr && old != inst)
@@ -848,7 +852,7 @@ bool Engine::collectClock() noexcept
     f.phaseOriginPpq = sequencer_.phaseOrigin();
     f.patternPass = sequencer_.patternPass();
     f.runStartPpq = sequencer_.runStart();
-    f.pluginLeader = pluginOnly_ ? deckLeader_ : -1;
+    f.clockLeader = deckLeader_;
     const double bpm = transport_.transport().hasDeckTempo() ? ctx_.bpm : transport_.bpm();
     f.bpm = static_cast<float>(bpm);
     f.patternStep = f.ppq > 0.0 ? static_cast<std::uint8_t>(switcher_.stepAt(f.ppq)) : 0;
@@ -1200,12 +1204,13 @@ void Engine::followFreeSong(const sources::DeckClock& clock) noexcept
     transport_.transport().setDeckTempo(bpm);
 }
 
-// Only scan patterns on a handoff. A rest still needs the clock, even
-// when no plug-in has a voice sounding on this block.
-bool Engine::pluginSequencePlaying(std::uint16_t tracks) const noexcept
+// Check the four strips' precomputed trigger masks and instrument mode.
+// A rest keeps a pattern in the play order. A sounding tail alone does not.
+unsigned Engine::playingPlugins() const noexcept
 {
+    unsigned playing = 0;
     const int scene = b_->timing.scene;
-    for (unsigned mask = tracks & ~mixer_.stepsMutedMask(); mask; mask &= mask - 1)
+    for (unsigned mask = base::kDeckMask & ~mixer_.stepsMutedMask(); mask; mask &= mask - 1)
     {
         const int t = std::countr_zero(mask);
         if (sources_.type(t) != notes::TrackType::Plugin || b_->lineAt(t + 1) || sources_.carrying(t))
@@ -1221,9 +1226,9 @@ bool Engine::pluginSequencePlaying(std::uint16_t tracks) const noexcept
         const bool sequence = pattern && ((pattern->tracksWithSteps & bit) ||
                                          (generates && ! (pattern->frozenGenerators & bit)));
         if (inst->playsSequence(sequence))
-            return true;
+            playing |= bit;
     }
-    return false;
+    return playing;
 }
 
 bool Engine::pluginTransport(const TransportCmd& command) noexcept
@@ -1243,11 +1248,12 @@ bool Engine::pluginTransport(const TransportCmd& command) noexcept
         mixer_.setStoppedPlugins(static_cast<std::uint16_t>(stopped & ~bit));
         return true;
     }
-    if (! pluginSequencePlaying(static_cast<std::uint16_t>(base::kDeckMask & ~bit)))
+    if (! (playingPlugins() & ~bit))
         return false; // the last plug-in uses the normal sequencer stop and song handoff
 
     // Both patterns already share one clock. Leave the survivor's transport,
     // note queue and tempo alone, including on the first frame of a new bar.
+    pluginStarts_[static_cast<std::size_t>(t)] = 0; // even if PLAY follows in this drain
     mixer_.setStoppedPlugins(static_cast<std::uint16_t>(stopped | bit));
     router_.trackSilent(t);
     if (auto* inst = sources_.instrument(t))
@@ -1267,160 +1273,161 @@ bool Engine::pluginTransport(const TransportCmd& command) noexcept
 void Engine::followDeckTransport() noexcept
 {
     ctx_.deckClockArmed = ctx_.pluginClockArmed = false;
-    const auto releaseSong = [this] {
-        ctx_.deckOnly = false;
-        if (deckLeader_ < 0 && ! pluginOnly_ && ! transport_.transport().hasDeckTempo())
-            return;
-        deckLeader_ = -1;
-        transport_.transport().setDeckTempo(0);
-        if (pluginOnly_)
-            mixer_.setInactiveSteps(0);
-        pluginOnly_ = false;
-    };
     ctx_.internalDeckClock = midi_.syncSource() == midi_rt::SyncSource::Internal && ! transport_.preCount();
     ctx_.deckStartBars = deckStartBars_.load(std::memory_order_relaxed);
+    auto& clock = transport_.transport();
+    const auto release = [this, &clock] {
+        if (deckLeader_ < 0 && ! ctx_.deckOnly && ! songStarted_ && ! clock.hasDeckTempo())
+            return;
+        ctx_.deckOnly = false;
+        deckLeader_ = -1;
+        if (clock.hasDeckTempo())
+            clock.setDeckTempo(0);
+        if (syncGated_)
+            mixer_.setInactiveSteps(0);
+        syncGated_ = false;
+        songStarted_ = false;
+        pluginStarts_.fill(0);
+    };
     if (! ctx_.internalDeckClock)
     {
-        // Do not turn the plug-in-only run into a start for every track on a clock change.
-        if (pluginOnly_ && transport_.playing())
+        // A free song must not start every other track on a clock change.
+        if (syncGated_ && transport_.playing())
             transport_.command({TransportCmd::Stop, 1.0});
-        releaseSong();
+        release();
         return;
     }
-    const bool running = transport_.playing();
-    if (running && deckLeader_ < 0 && ! pluginOnly_)
-        return; // a manual start or a project pattern that outlasted its songs
 
     const auto requested = pluginSync();
     const bool rearm = ctx_.deckOnly && (requested & ~previousSync_) != 0;
     previousSync_ = requested;
-    if (! running && ctx_.playing)
-    {
-        // STOP resets the sequencer's PPQ, but a playing song still owns the
-        // uninterrupted beat count and tempo. Drop the plug-in gates only.
-        if (pluginOnly_)
-            mixer_.setInactiveSteps(0);
-        pluginOnly_ = false;
-        transport_.transport().holdDeckTempo();
-        ctx_.deckOnly = true;
-    }
     std::uint16_t followers = 0;
-    for (unsigned mask = requested; mask; mask &= mask - 1)
+    const bool checkArmed = ! transport_.playing() || ctx_.deckOnly || syncGated_;
+    for (unsigned mask = checkArmed ? requested : 0; mask; mask &= mask - 1)
     {
         const int t = std::countr_zero(mask);
         if (sources_.type(t) == notes::TrackType::Plugin && sources_.instrument(t) && ! b_->lineAt(t + 1))
             followers |= static_cast<std::uint16_t>(1u << t);
     }
-    if (running && deckLeader_ < 0 && followers)
+    // Only a free-song start gates the sequencer to armed strips. A
+    // handoff alone must never change which patterns are running.
+    const bool disarm = syncGated_ && ! followers && transport_.playing();
+    if (disarm)
+        transport_.command({TransportCmd::Stop, 1.0});
+    const bool running = transport_.playing();
+    if (! running && ctx_.playing)
     {
-        // The plug-in strips now lead. A later song joins their clock. Keep
-        // unarmed strips gated and still honour changes to the SYNC switches.
-        mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
-        return;
+        // An explicit sequencer stop leaves the songs' beat counter running.
+        if (syncGated_)
+            mixer_.setInactiveSteps(0);
+        syncGated_ = songStarted_ = false;
+        clock.holdDeckTempo();
+        ctx_.deckOnly = true;
     }
-    const bool includeFree = followers || ctx_.deckOnly;
+    if (syncGated_)
+        mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
+
     const bool arm = ! running && ! ctx_.deckOnly;
-    const bool needClock = arm || includeFree || pluginOnly_;
-    bool playing = false;
+    const unsigned plugins = running && ! ctx_.deckOnly ? playingPlugins() : 0;
     int leader = -1;
+    std::uint64_t start = 0;
+    bool current = false;
     sources::DeckClock song;
+    // DeckSource stamps the first rendered block, excluding CUE. Use that
+    // same one-based timeline for local PLAY, new patterns and CLAP sequences.
+    for (int t = 0; t < base::kDecks; ++t)
+    {
+        auto& since = pluginStarts_[static_cast<std::size_t>(t)];
+        if ((plugins & (1u << t)) == 0)
+        {
+            since = 0;
+            continue;
+        }
+        if (! since)
+            since = ctx_.blockIndex + 1;
+        const bool incumbent = t == deckLeader_ && since == leaderStart_;
+        const bool selected = ! ctx_.playing && t == router_.padState().selected;
+        if (! current && (incumbent || leader < 0 || since < start || (since == start && selected)))
+        {
+            leader = t;
+            start = since;
+            current = incumbent;
+        }
+    }
+    if (current)
+        return;
+    if (running && ! ctx_.deckOnly && leader < 0 && deckLeader_ < 0 && ! songStarted_)
+        return; // a manually started sequencer with no deck pattern
+
+    // A running clock can pass to any playing song, even when its grid is
+    // missing or SYNC is off. Only an initial start needs a usable position.
     for (int t = 0; t < base::kDecks; ++t)
     {
         if (sources_.type(t) != notes::TrackType::Deck || b_->lineAt(t + 1))
             continue;
         const auto* deck = sources_.instrument(t);
-        sources::DeckClock clock;
-        if (! deck || ! deck->deckPlaying(needClock ? &clock : nullptr, includeFree))
+        sources::DeckClock candidate;
+        if (! deck || ! deck->deckPlaying(&candidate, ! arm || followers))
             continue;
-        playing = true;
-        if (! needClock)
-            break;
-        // A start needs a grid position. A handoff already has a running
-        // clock, even during a seek, a hold or a wait for the next grid.
-        if (! clock.synced && ! includeFree)
+        if (arm && (candidate.ppq < 0 || (! candidate.synced && ! followers)))
             continue;
-        if (arm && clock.ppq < 0)
-            continue;
-        const bool current = t == deckLeader_ && clock.started == leaderStart_;
-        if (current && clock.synced && ! pluginOnly_ && ! ctx_.deckOnly)
-            return;
-        if (! current && leader >= 0 && clock.started >= song.started)
+        const bool incumbent = t == deckLeader_ && candidate.started == leaderStart_;
+        if (! incumbent && leader >= 0 && candidate.started >= start)
             continue;
         leader = t;
-        song = clock;
+        start = candidate.started;
+        song = candidate;
+        current = incumbent;
         if (current)
             break;
     }
-    if (ctx_.deckOnly && running)
+    if (leader < 0 || (disarm && current && ! song.synced))
     {
-        // Manual PLAY or Continue rejoins the live count, including through loops.
-        if (playing)
-            transport_.command({TransportCmd::Locate, ctx_.beats});
-        else
-            releaseSong();
-        ctx_.deckOnly = false;
-        deckLeader_ = -1;
-        return;
-    }
-    if (leader >= 0)
-    {
-        if (ctx_.deckOnly)
-        {
-            if (! rearm || ! followers)
-            {
-                // A handoff by itself must never undo an explicit sequencer stop.
-                deckLeader_ = leader;
-                leaderStart_ = song.started;
-                return;
-            }
-            transport_.command({TransportCmd::Play, 0.0});
-            transport_.command({TransportCmd::Locate, ctx_.beats});
-            ctx_.deckOnly = false;
-        }
-        // Only the first song can set the rate and position. On a handoff the
-        // next song owns the existing clock, even if its own grid runs freely.
-        auto& clock = transport_.transport();
-        if (running && (leader != deckLeader_ || song.started != leaderStart_ || song.synced))
-            clock.holdDeckTempo();
-        if (! song.synced)
-        {
-            mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
-            if (arm || clock.followingDeck())
-                followFreeSong(song);
-        }
-        else
-        {
-            if (pluginOnly_)
-                mixer_.setInactiveSteps(0);
-            if (arm)
-            {
-                transport_.command({TransportCmd::Play, 0.0});
-                transport_.command({TransportCmd::Locate, song.ppq});
-            }
-        }
-        pluginOnly_ = ! song.synced;
-        deckLeader_ = leader;
-        leaderStart_ = song.started;
-        return;
-    }
-    if (! playing && running && deckLeader_ >= 0 && pluginSequencePlaying(pluginOnly_ ? followers : base::kDeckMask))
-    {
-        // Keep the running transport itself. PLAY, STOP or Locate here would
-        // change phase or release notes. Keep a free song's live BPM as well.
-        transport_.transport().holdDeckTempo();
-        deckLeader_ = -1;
-        if (pluginOnly_)
-            mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
-        return;
-    }
-    if (! playing || pluginOnly_)
-    {
-        if (running && (deckLeader_ >= 0 || pluginOnly_))
+        // Disarming the last follower of the same free song ends SYNC.
+        if (running && songStarted_)
             transport_.command({TransportCmd::Stop, 1.0});
-        releaseSong();
+        release();
+        ctx_.deckClockArmed = ! transport_.playing();
+        ctx_.pluginClockArmed = ctx_.deckClockArmed && followers;
+        return;
     }
-    ctx_.deckClockArmed = ! transport_.playing() && ! ctx_.deckOnly;
-    ctx_.pluginClockArmed = ctx_.deckClockArmed && followers;
+
+    deckLeader_ = leader;
+    leaderStart_ = start;
+    if (ctx_.deckOnly)
+    {
+        if (! running && (! rearm || ! followers))
+            return; // a change of song alone must not undo an explicit STOP
+        if (! running)
+            transport_.command({TransportCmd::Play, 0.0});
+        transport_.command({TransportCmd::Locate, ctx_.beats});
+        ctx_.deckOnly = false;
+        songStarted_ = ! running;
+        syncGated_ = ! running && ! song.synced;
+    }
+    else if (arm)
+    {
+        songStarted_ = true;
+        syncGated_ = ! song.synced;
+        if (song.synced)
+        {
+            transport_.command({TransportCmd::Play, 0.0});
+            transport_.command({TransportCmd::Locate, song.ppq});
+        }
+        else
+            followFreeSong(song);
+    }
+    else if (! current || song.synced)
+    {
+        // The winner inherits the existing clock. Never seek, restart or
+        // pull the tempo to the successor's grid, including a free song.
+        clock.holdDeckTempo();
+    }
+    else if (clock.followingDeck())
+        followFreeSong(song);
+
+    if (syncGated_ && ! running)
+        mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
 }
 
 void Engine::stepTransport() noexcept
@@ -1481,6 +1488,7 @@ void Engine::stepTransport() noexcept
     if (r.sceneChanged)
     {
         mixer_.setStoppedPlugins(0);
+        pluginStarts_.fill(0);
         activateScene(b.timing.scene, heard);
         if (r.frame > 0)
             for (int t = 0; t < base::kDecks; ++t)

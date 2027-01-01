@@ -2947,17 +2947,27 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         CHECK(a.last.ppqEnd == Catch::Approx(grid.beatsAt(static_cast<double>(d.state().position))));
         CHECK(a.last.bpm == Catch::Approx(126));
     }
+    // Song-to-song tests bring the pattern in after the second song. An
+    // instrument listening to transport alone has no place in the order.
+    const auto steps = [&](bool on) {
+        model::Pattern blank;
+        REQUIRE(rig.bridge->installRaw(InstallKind::PatternEdit, 0, 0,
+                                       engine::seq::buildPattern(on ? pattern : blank), &engine::seq::destroyPattern));
+    };
     SECTION("A successor waiting for its grid keeps the clock even when analysis finishes")
     {
+        steps(false);
         other.deck->transport(true);
         rig.run(12);
         REQUIRE(a.last.playing);
         d.transport(true);
-        rig.run(8);
+        rig.run(4);
+        steps(true);
+        rig.run(4);
         const double at = a.last.ppqEnd;
         other.deck->transport(false);
         rig.run(8);
-        CHECK(rig.e->uiFeed().pluginLeader == 2);
+        CHECK(rig.e->uiFeed().clockLeader == 2);
         CHECK(a.last.playing);
         song.grid->publish(grid);
         rig.run(20);
@@ -3050,6 +3060,154 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         CHECK(feed.deckBeats == Catch::Approx(at + 40 * kBlockFrames / 21000.0));
         CHECK(feed.deckBeats > 4);
         CHECK(d.state().position == Catch::Approx(grid.frameOf(feed.deckBeats)).margin(1));
+    }
+    SECTION("A song and a plug-in inherit in play order on either side of a four-bar wrap")
+    {
+        const bool songNext = GENERATE(true, false);
+        const bool synced = GENERATE(true, false);
+        CAPTURE(songNext, synced);
+        using Cmd = engine::TransportCmd;
+        const auto strip = [&](Cmd::Kind kind, int t) {
+            REQUIRE(rig.bridge->post(Cmd {kind, 1.0, t}));
+            rig.run(1);
+        };
+        rig.e->transport().setTempo(126);
+        rig.e->transport().command({Cmd::Play, 0.0});
+        rig.e->transport().command({Cmd::Locate, 15.0});
+        rig.run(12);
+        strip(Cmd::Stop, 3);
+        REQUIRE(a.last.playing);
+        REQUIRE_FALSE(b.last.playing);
+        if (! songNext)
+            strip(Cmd::Pause, 3); // PLAY rejoins a stopped strip
+        other.deck->setSync(synced);
+        other.deck->transport(true);
+        rig.run(25);
+        REQUIRE(other.deck->state().playing);
+        if (songNext)
+            strip(Cmd::Pause, 3);
+        REQUIRE(b.last.playing);
+        const int frames = static_cast<int>(std::lround((16 - b.last.ppqEnd) * 21000));
+        rig.run(frames / kBlockFrames);
+        const auto at = b.last.ppqEnd;
+        const auto position = other.deck->state().position;
+        const auto notes = b.notes;
+        const auto starts = b.starts;
+        REQUIRE(at < 16);
+        CHECK(rig.e->uiFeed().clockLeader == 1);
+        strip(Cmd::Stop, 1);
+        CHECK(rig.e->uiFeed().clockLeader == (songNext ? 0 : 3));
+        CHECK_FALSE(a.last.playing);
+        CHECK_FALSE(b.last.locatedThisBlock);
+        CHECK(b.last.ppqStart == at);
+        CHECK(b.notes == notes + 1);
+        CHECK(b.frame == frames % kBlockFrames);
+        rig.run(600);
+        CHECK(b.starts == starts);
+        CHECK(b.last.ppqEnd == Catch::Approx(at + 601 * kBlockFrames / 21000.0));
+        CHECK(rig.e->uiFeed().bpm == 126);
+        const double rate = synced ? 24000.0 / 21000 : 48000.0 / 44100;
+        CHECK(other.deck->state().position == Catch::Approx(position + 601 * kBlockFrames * rate).margin(1));
+        strip(Cmd::Pause, 1); // the original master now goes to the back
+        CHECK(rig.e->uiFeed().clockLeader == (songNext ? 0 : 3));
+        if (songNext)
+        {
+            other.deck->transport(false);
+            rig.run(8);
+            CHECK(rig.e->uiFeed().clockLeader == 3);
+            strip(Cmd::Stop, 3);
+        }
+        else
+        {
+            strip(Cmd::Stop, 3);
+            CHECK(rig.e->uiFeed().clockLeader == 0);
+            other.deck->transport(false);
+            rig.run(8);
+        }
+        CHECK(rig.e->uiFeed().clockLeader == 1);
+        CHECK(a.last.playing);
+        CHECK(a.last.ppqEnd == Catch::Approx(at + 611 * kBlockFrames / 21000.0));
+        CHECK(rig.e->uiFeed().bpm == 126);
+    }
+    SECTION("Four decks pass an inherited tempo to an older pattern before a newer song")
+    {
+        using Cmd = engine::TransportCmd;
+        d.seek(1000 + 6 * 21000);
+        d.transport(true);
+        rig.run(16); // song 3 at 126 BPM, then the armed pattern on strip 2
+        REQUIRE(rig.e->uiFeed().clockLeader == 2);
+        REQUIRE(a.last.playing);
+        REQUIRE_FALSE(b.last.playing);
+        other.deck->setSync(true);
+        other.deck->transport(true);
+        rig.run(24);
+        rig.e->setPluginSync(10);
+        rig.run(8);
+        REQUIRE(b.last.playing);
+        const double at = b.last.ppqEnd;
+        d.transport(false);
+        rig.run(10);
+        CHECK(rig.e->uiFeed().clockLeader == 1);
+        d.transport(true); // now last, even with the original free tempo
+        rig.run(12);
+        CHECK(rig.e->uiFeed().clockLeader == 1);
+        REQUIRE(rig.bridge->post(Cmd {Cmd::Stop, 1.0, 1}));
+        rig.run(4);
+        CHECK(rig.e->uiFeed().clockLeader == 0);
+        other.deck->transport(false);
+        rig.run(8);
+        CHECK(rig.e->uiFeed().clockLeader == 3);
+        CHECK(b.starts == 1);
+        CHECK(b.last.ppqEnd == Catch::Approx(at + 34 * kBlockFrames / 21000.0));
+        REQUIRE(rig.bridge->post(Cmd {Cmd::Stop, 1.0, 3}));
+        rig.run(10);
+        const auto feed = rig.e->uiFeed();
+        CHECK_FALSE(feed.playing);
+        CHECK(feed.clockLeader == 2);
+        CHECK(feed.bpm == 126);
+        CHECK(feed.deckBeats == Catch::Approx(at + 44 * kBlockFrames / 21000.0));
+        d.transport(false);
+        rig.run(8);
+        CHECK(rig.e->uiFeed().clockLeader == -1);
+        CHECK(rig.e->uiFeed().bpm == 120);
+    }
+    SECTION("Disarming the last leading plug-in leaves the synced song on the inherited count")
+    {
+        d.transport(true);
+        rig.run(20);
+        d.transport(false);
+        rig.run(10);
+        REQUIRE(rig.e->uiFeed().clockLeader == 1);
+        other.deck->setSync(true);
+        other.deck->transport(true);
+        rig.run(30);
+        const auto at = a.last.ppqEnd;
+        rig.e->setPluginSync(0);
+        rig.run(10);
+        const auto feed = rig.e->uiFeed();
+        CHECK_FALSE(feed.playing);
+        CHECK(feed.clockLeader == 0);
+        CHECK(feed.bpm == 126);
+        CHECK(feed.deckBeats == Catch::Approx(at + 10 * kBlockFrames / 21000.0));
+    }
+    SECTION("Simultaneous patterns favour the selected strip and a same-block restart goes last")
+    {
+        using Cmd = engine::TransportCmd;
+        rig.e->router().setSelected(3);
+        rig.e->transport().command({Cmd::Play, 0.0});
+        rig.run(12);
+        REQUIRE(rig.e->uiFeed().clockLeader == 3);
+        other.deck->setSync(true);
+        other.deck->transport(true);
+        rig.run(12);
+        REQUIRE(rig.bridge->post(Cmd {Cmd::Stop, 1.0, 3}));
+        REQUIRE(rig.bridge->post(Cmd {Cmd::Pause, 1.0, 3}));
+        rig.run(4);
+        CHECK(rig.e->uiFeed().clockLeader == 1);
+        REQUIRE(rig.bridge->post(Cmd {Cmd::Stop, 1.0, 1}));
+        rig.run(4);
+        CHECK(rig.e->uiFeed().clockLeader == 0);
+        CHECK(b.last.playing);
     }
     SECTION("One plug-in stops on the four-bar downbeat while the other inherits the live tempo")
     {
@@ -3308,6 +3466,7 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         const int beat = firstSync ? 22050 : 21000;
         const int bpm = firstSync ? 120 : 126;
         CAPTURE(firstSync, nextSync);
+        steps(false);
         d.setSync(firstSync);
         d.seek(1000 + 15 * 21000);
         d.transport(true);
@@ -3315,6 +3474,8 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         REQUIRE(a.first == Catch::Approx(15));
         other.deck->setSync(nextSync);
         other.deck->transport(true);
+        rig.run(4);
+        steps(true);
         const int frames = static_cast<int>(std::lround((16 - a.last.ppqEnd) * beat));
         rig.run(frames / kBlockFrames - 1);
         REQUIRE(a.last.bpm == Catch::Approx(bpm));
@@ -3335,7 +3496,7 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         CHECK(a.last.ppqEnd == Catch::Approx(at + 1501 * kBlockFrames / static_cast<double>(beat)));
         CHECK(rig.e->uiFeed().bpm == bpm);
         CHECK(rig.e->uiFeed().heardPpq == Catch::Approx(a.last.ppqEnd));
-        CHECK(rig.e->uiFeed().pluginLeader == (nextSync ? -1 : 0));
+        CHECK(rig.e->uiFeed().clockLeader == 0);
         const double rate = nextSync ? 24000.0 / beat : 48000.0 / 44100;
         CHECK(other.deck->state().position == Catch::Approx(position + 1502 * kBlockFrames * rate).margin(1));
     }
@@ -3367,6 +3528,7 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
     }
     SECTION("Handoffs follow play order through a third song and a restarted deck")
     {
+        steps(false);
         Song third(300000, 44100, tone(440), 18);
         third.grid->publish({22050, 0});
         rig.songs.push_back(&third);
@@ -3383,16 +3545,16 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         const auto at = a.last.ppqEnd;
         d.transport(false);
         rig.run(10);
-        CHECK(rig.e->uiFeed().pluginLeader == 3);
+        CHECK(rig.e->uiFeed().clockLeader == 3);
         d.transport(true);
         rig.run(10);
-        CHECK(rig.e->uiFeed().pluginLeader == 3);
+        CHECK(rig.e->uiFeed().clockLeader == 3);
         third.deck->transport(false);
         rig.run(10);
-        CHECK(rig.e->uiFeed().pluginLeader == -1);
+        CHECK(rig.e->uiFeed().clockLeader == 0);
         other.deck->transport(false);
         rig.run(10);
-        CHECK(rig.e->uiFeed().pluginLeader == 2);
+        CHECK(rig.e->uiFeed().clockLeader == 2);
         CHECK(a.last.ppqEnd == Catch::Approx(at + 40 * kBlockFrames / 21000.0));
         CHECK(a.last.bpm == Catch::Approx(126));
         CHECK(a.starts == 1);
@@ -3635,7 +3797,9 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         rig.run(8);
         CHECK(a.last.bpm == Catch::Approx(120));
         CHECK(a.last.ppqEnd == Catch::Approx(before + 8 * kBlockFrames / 22050.0));
-        CHECK_FALSE(b.last.playing);
+        CHECK(rig.e->uiFeed().clockLeader == 1); // both patterns started before the free song
+        CHECK(b.last.playing);
+        CHECK(b.starts == 1);
     }
     SECTION("Deck SYNC still starts the whole project at the project tempo")
     {

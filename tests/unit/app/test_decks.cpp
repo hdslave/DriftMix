@@ -5377,19 +5377,26 @@ TEST_CASE("DriftMix console stops only the selected plug-in while another patter
     run();
     core.setInstrument(0, 0, &first);
     core.setInstrument(0, 2, &second);
+    core.setPluginSync(5);
     host->shell().state().selectedTrack = 1;
     key(C::Play);
     REQUIRE(first.last.playing);
     REQUIRE(second.last.playing);
     const auto before = second.last.ppqEnd;
+    CHECK(rig.engine.feed().clockLeader == 0);
     key(C::Stop);
     CHECK_FALSE(first.last.playing);
     REQUIRE(second.last.playing);
+    CHECK(rig.engine.feed().clockLeader == 2);
     CHECK(second.last.ppqEnd == Catch::Approx(before + 12 * 256 * second.last.bpm / (60 * 44100)));
     key(C::Play);
     CHECK(first.last.playing);
     CHECK(second.last.playing);
     CHECK(first.last.ppqStart == second.last.ppqStart);
+    CHECK(rig.engine.feed().clockLeader == 2);
+    const auto* strips = host->shell().viewAs<gui::screens::DeckOverview>(gui::screens::kDeckOverview);
+    REQUIRE(strips);
+    CHECK((*strips)[0].syncDeck == 3); // SYNC DECK 3 after strip 1 rejoins
     host->shell().state().selectedTrack = 3;
     key(C::Stop);
     REQUIRE(first.last.playing);

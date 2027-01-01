@@ -78,8 +78,9 @@ struct DeckPart : std::enable_shared_from_this<DeckPart>
                 if (out.plugin && sh.ctx.engine)
                 {
                     out.sync = (sh.ctx.engine->engine().pluginSync() & (1u << track)) != 0;
-                    if (out.sync)
-                        out.syncDeck = sh.ctx.engine->shownFeed().pluginLeader + 1;
+                    const auto& feed = sh.ctx.engine->shownFeed();
+                    if (out.sync && feed.playing)
+                        out.syncDeck = feed.clockLeader + 1;
                 }
                 out.name = channel.name;
                 if (out.name.empty() && out.plugin)

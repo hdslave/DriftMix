@@ -825,6 +825,59 @@ BENCH(driftmix_plugin_to_plugin, 12000)
     engine::seq::destroyPattern(data);
 }
 
+// Alternate the leading plug-in, the song and a later pattern without
+// stopping the shared transport. Both patterns have rests between hits.
+BENCH(driftmix_mixed_order, 12000)
+{
+    using Cmd = engine::TransportCmd;
+    ProbeInstrument first, second;
+    auto grid = std::make_shared<dsp::SongGrid>();
+    grid->publish({21000.0, 0.0});
+    auto* song = playingDeck(44100, 0, grid);
+    song->setSync(true);
+    song->transport(false);
+    model::Pattern pattern;
+    pattern.cells[1][8].trig = pattern.cells[3][0].trig = model::Trig::Full;
+    const auto* data = engine::seq::buildPattern(pattern);
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->sequencer().install(0, 0, data);
+    e->sources().setType(0, engine::notes::TrackType::Deck);
+    e->sources().setType(1, engine::notes::TrackType::Plugin);
+    e->sources().setType(3, engine::notes::TrackType::Plugin);
+    e->setInstrument(0, 0, song);
+    e->setInstrument(0, 1, &first);
+    e->setInstrument(0, 3, &second);
+    engine::bridge::EngineBridge bridge(*e);
+    Io io;
+    bridge.transport(Cmd::Play);
+    e->process(io.io);
+    bridge.post(Cmd {Cmd::Stop, 1.0, 3});
+    e->process(io.io);
+    int phase = 0, active = 1, waiting = 3;
+    state.run([&] {
+        if (phase == 0)
+            song->transport(true);
+        if (phase == 6)
+            bridge.post(Cmd {Cmd::Pause, 1.0, waiting});
+        if (phase == 10)
+            bridge.post(Cmd {Cmd::Stop, 1.0, active});
+        if (phase == 16)
+            song->transport(false);
+        e->process(io.io);
+        bench::doNotOptimize(e->transport().ppq());
+        if (++phase == 24)
+        {
+            std::swap(active, waiting);
+            phase = 0;
+        }
+    });
+    e->setInstrument(0, 0, nullptr);
+    song->release();
+    e->sequencer().install(0, 0, nullptr);
+    engine::seq::destroyPattern(data);
+}
+
 // Jog reports in batches, then a reversal, with a second deck changing key.
 BENCH(deck_block_scratch_and_key, 60000)
 {

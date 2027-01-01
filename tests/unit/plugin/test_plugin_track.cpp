@@ -200,6 +200,7 @@ TEST_CASE("plugin track: stopping one internal pattern leaves the other CLAP seq
     for (int i = 0; i < 12; ++i)
         rig.block();
     CHECK(rig.e->transport().playing() == ! bypass);
+    CHECK(rig.e->uiFeed().clockLeader == (bypass ? -1 : 1));
     if (! bypass)
     {
         CHECK(rig.e->transport().ppq() == Catch::Approx(before + 12 * engine::kBlockFrames / 21000.0));
@@ -209,6 +210,7 @@ TEST_CASE("plugin track: stopping one internal pattern leaves the other CLAP seq
         REQUIRE(rig.bridge->post(engine::TransportCmd {engine::TransportCmd::Pause, 1.0, 0}));
         rig.block();
         CHECK(fx.sequenceStart.load() == Catch::Approx(resume));
+        CHECK(rig.e->uiFeed().clockLeader == 1);
     }
     CHECK(fx.wrongThread == 0);
     REQUIRE(rig.bridge->transport(engine::TransportCmd::Stop, 1.0));
