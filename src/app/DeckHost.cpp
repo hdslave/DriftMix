@@ -865,6 +865,32 @@ bool DeckHost::openFrom(const std::filesystem::path& folder) const
 
 // ---- the controls ----
 
+std::optional<base::SongTags> DeckHost::songMusic(int scene, int track) const
+{
+    if (! inRange(scene, track))
+        return {};
+    const auto& t = trackAt(bus_.project(), scene, track);
+    if (t.type != model::TrackType::Deck || t.deck.song.empty())
+        return {};
+    const auto* deck = find(track, t.deck.song);
+    if (deck && deck->load == DeckStatus::Load::Failed)
+        return {};
+    // A new assignment can precede follow() by a frame. Keep deck matching
+    // pending through the hand-off, with no key from the previous song.
+    if (! deck || deck->load == DeckStatus::Load::Loading)
+        return base::SongTags {};
+    // The opening worker captured the file stamp. Only consult the in-memory
+    // index here, including results published since this deck was loaded.
+    auto tags = songs_ ? songs_->index()->find(deck->stamp).tags : base::SongTags {};
+    if (! tags.key)
+    {
+        tags.key = deck->data.music.key;
+        tags.estimatedKey = deck->data.music.estimatedKey;
+    }
+    tags.checked |= deck->measured || ! songs_ || ! index_;
+    return tags;
+}
+
 DeckStatus DeckHost::status(int scene, int track) const
 {
     DeckStatus out;

@@ -3712,17 +3712,10 @@ TEST_CASE("DriftMix publishes names before headers, retains recent folders and d
     REQUIRE(song > folder);
     REQUIRE(row("bad63.mp3") >= 0);
     CHECK(view()->focusRow == 0);
-    // The key has not reached this row yet. Choose the reference now, then
-    // let the worker resolve it independently of the current cursor.
-    REQUIRE(shell.command({"browse.match.$Lib/Samples/two.wav"}));
-    CHECK(view()->checkingSelected);
-    rig.samples.songCards().frame(workers, 1000);
-    workers.drain();
-    CHECK(view()->harmonicKey == 17);
-    CHECK_FALSE(view()->checkingSelected);
-    CHECK(row("two.wav") >= 0);
-    CHECK(row("one.wav") < 0);
-    REQUIRE(shell.command({"browse.harmonic", 0}));
+    // The focused browser row cannot stand in for a deck with no song.
+    CHECK_FALSE(shell.command({"browse.matchDeck"}));
+    CHECK_FALSE(view()->matchDeck);
+    CHECK(view()->harmonicKey == 0);
     CHECK(row("one.wav") == song);
     const int broken = row("broken.wav");
     REQUIRE(broken >= 0);
@@ -3774,6 +3767,105 @@ TEST_CASE("DriftMix publishes names before headers, retains recent folders and d
     auto& library = rig.samples.library();
     library.removeLocation("$Lib");
     CHECK(row("Library") < 0);
+}
+
+TEST_CASE("DriftMix harmonic matching follows the selected deck outside the browser results", "[driftmix][browse-index]")
+{
+    Rig rig("deck-harmonic");
+    const auto songs = rig.lib / "Samples";
+    tagTone(songs / "one.wav", 0);  // 8A
+    tagTone(songs / "two.wav", 1);  // 9A
+    tagTone(songs / "four.wav", 3); // 8B
+    rig.project({{0, "one"}, {1, "two"}});
+    REQUIRE(rig.ready(0));
+    REQUIRE(rig.ready(1));
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto gui = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, APP_SOURCE_DIR "/resources/atlas", fs::path {}, context);
+    auto& shell = gui->shell();
+    shell.selectTrack(1);
+    REQUIRE(shell.open("track.browse"));
+    const auto view = [&] { return shell.viewAs<gui::screens::BrowseView>("browse"); };
+    const auto listed = [&](std::string_view name) {
+        return std::ranges::any_of(view()->rows, [&](const auto& row) { return row.name == name; });
+    };
+
+    // Neither deck's file is in the search. Request a match before the next
+    // deck worker runs and make sure moving the selection cannot reuse it.
+    auto index = rig.samples.songCards().index();
+    index->setStore(rig.decks->songStore());
+    rig.decks->setSongIndex(index);
+    REQUIRE(shell.command({"browse.matchDeck"}));
+    CHECK(view()->matchDeck);
+    CHECK(view()->harmonicKey == 0);
+    shell.selectTrack(2);
+    REQUIRE(rig.wait([&] { return view()->harmonicKey == 17; }));
+    REQUIRE(shell.command({"browse.harmonic", 0}));
+    REQUIRE(shell.command({"browse.search.four"}));
+    REQUIRE(rig.wait([&] { return listed("four.wav"); }));
+    REQUIRE_FALSE(listed("one.wav"));
+    REQUIRE_FALSE(listed("two.wav"));
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        dl.clear();
+        shell.frame(dl, now += 100);
+    };
+    draw();
+    using Kind = hal::TouchEvent::Kind;
+    for (const auto event : {Kind::Down, Kind::Up})
+        gui->touch({event, 468, 446}, ++now);
+    draw();
+    REQUIRE(shell.topPopup());
+    platform::shared::MemorySurface screen({800, 480});
+    for (int i = 0; i < 7; ++i)
+        gui->frame(screen, now += 50);
+    REQUIRE(gui->writeScreenshot(APP_ARTIFACT_DIR "/driftmix-harmonic-picker.ppm"));
+    gui->control({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 1}, ++now);
+    gui->control({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++now);
+    gui->control({hal::ControlEvent::Kind::Release, hal::Control::SelectorPush, 0}, ++now);
+    draw();
+    REQUIRE(view()->matchDeck);
+    CHECK(view()->harmonicKey == 17);
+    CHECK_FALSE(listed("four.wav")); // The selected deck's 9A excludes the highlighted 8B.
+    gui->control({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, -1}, ++now);
+    REQUIRE(rig.wait([&] { return view()->harmonicKey == 15 && listed("four.wav"); }));
+    CHECK(view()->query == "four");
+    CHECK(rig.samples.preview().playing().empty());
+
+    // A replacement follows the deck. Choosing a manual key, even the same
+    // one, detaches it. Unloading in deck mode must clear the old filter.
+    rig.decks->load(0, 0, songs / "four.wav", {});
+    REQUIRE(rig.wait([&] { return view()->harmonicKey == 16; }));
+    REQUIRE(shell.command({"browse.harmonic", 16}));
+    shell.selectTrack(2);
+    CHECK_FALSE(view()->matchDeck);
+    CHECK(view()->harmonicKey == 16);
+    REQUIRE(shell.command({"browse.matchDeck"}));
+    CHECK(view()->harmonicKey == 17);
+    REQUIRE(shell.command({"mixer.line", 2, 100}));
+    CHECK(view()->harmonicKey == 0);
+    CHECK_FALSE(view()->matchDeck);
+    CHECK_FALSE(shell.command({"browse.matchDeck"}));
+    REQUIRE(shell.command({"mixer.line", 0, 100}));
+    REQUIRE(shell.command({"browse.matchDeck"}));
+    REQUIRE(rig.decks->unload(0, 1));
+    CHECK(view()->harmonicKey == 0);
+    CHECK_FALSE(view()->matchDeck);
+    CHECK(listed("four.wav"));
+
+    // Finishing analysis without a reliable key must not strand CHECKING.
+    writeSignal(songs / "silent.wav", 44100, [](int) { return 0.0; });
+    rig.decks->load(0, 1, songs / "silent.wav", {});
+    REQUIRE(rig.ready(1));
+    REQUIRE(rig.wait([&] {
+        const auto tags = rig.decks->songMusic(0, 1);
+        return tags && tags->checked && ! tags->key;
+    }));
+    CHECK_FALSE(shell.command({"browse.matchDeck"}));
+    CHECK_FALSE(view()->matchDeck);
+    CHECK(view()->harmonicKey == 0);
 }
 
 TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]")
@@ -4061,13 +4153,13 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     turn(hal::Control::Knob6, 10);
     CHECK(drew("2.50 s"));
     tap(748, 713);
-    REQUIRE(drew("SELECTED TRACK"));
-    host.frame(screen, now += 50);
-    REQUIRE(host.writeScreenshot(APP_ARTIFACT_DIR "/driftmix-harmonic-picker.ppm"));
-    turn(hal::Control::Selector, 1);
-    host.control({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++now);
-    host.control({hal::ControlEvent::Kind::Release, hal::Control::SelectorPush, 0}, ++now);
+    REQUIRE(drew("SELECTED DECK"));
+    CHECK(drew("LOAD SONG"));
+    CHECK_FALSE(drew("SELECTED TRACK"));
+    CHECK_FALSE(drew("MATCH LOADED DECK"));
+    shell.back();
     draw();
+    turn(hal::Control::Knob4, 17); // A manual reference also works on an empty deck.
     REQUIRE(shell.viewAs<gui::screens::BrowseView>("browse")->harmonicKey == 17); // 9A
     CHECK(row("Samples") >= 0);
     CHECK(row("one.wav") >= 0); // 8A
