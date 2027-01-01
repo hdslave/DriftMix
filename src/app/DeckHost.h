@@ -134,6 +134,7 @@ public:
     void hotCue(int scene, int track, int i); // plays from it, or sets it here
     bool markBeatOne(int scene, int track, bool reset);
     void loop(int scene, int track, base::LoopAction action, int eighths);
+    void jumpBeats(int scene, int track, int beats); // back below 0; the song keeps its place in the beat
     void holdHotCue(int scene, int track, int i, bool down);
     void clearHotCue(int scene, int track, int i);
     void setKey(int scene, int track, int semitones);

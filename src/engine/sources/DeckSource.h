@@ -19,6 +19,8 @@
 //           as long as it moves, one backwards slower, and the song never stops. Over a whole drag it has moved by a
 //           kNudgeShare of what it would have in a hand. With SYNC on, the beat it is left on is kept until the next
 //           start, jump or SYNC. Paused, the drag places the song, kFineShare as far as a hand would.
+//   jump    by whole beats, inside the file: the song keeps its place in the beat, also where a nudge has left it. A
+//           decoded place is joined like a loop's end. Elsewhere the song goes on unheard until it is decoded there.
 //   key     moves the pitch alone (dsp/stretch); costs nothing at 0.
 //
 // The same player is installed in every scene that has the song on the same track (app/DeckHost), so a song plays on
@@ -125,6 +127,7 @@ public:
     {
         command({Do::Loop, eighths, 0, action});
     }
+    void jumpBeats(int beats) noexcept { command({Do::Jump, beats}); } // back below 0; nothing without a grid
     struct Mark
     {
         int hotCue = 0; // −1 = CUE's
@@ -169,7 +172,7 @@ private:
     static_assert(kScratch > kMaxStep * kBlockFrames + voice::kernels::kSincTaps + 4);
     static constexpr int kHits = 8; // pad hits in one block
 
-    enum class Do : std::uint8_t { Start, Stop, Toggle, CueDown, CueUp, HotCue, HotDown, HotUp, ClearHotCue, Key, Loop };
+    enum class Do : std::uint8_t { Start, Stop, Toggle, CueDown, CueUp, HotCue, HotDown, HotUp, ClearHotCue, Key, Loop, Jump };
     struct Command
     {
         Do what = Do::Toggle;
@@ -274,7 +277,8 @@ private:
     void act(const Command&) noexcept;
     void switchTo(bool on) noexcept;
     void goTo(std::int64_t frame) noexcept;
-    std::int64_t here() const noexcept;
+    Fixed place() const noexcept; // where the song is, or is about to be
+    std::int64_t here() const noexcept; // … its frame
     std::int64_t onBeat(std::int64_t frame) const noexcept; // the nearest beat, with QUANTIZE
     void mark(int hotCue, std::int64_t frame) noexcept;
     void jump() noexcept;
@@ -283,6 +287,7 @@ private:
     void returnFrom(Slip) noexcept;
     void relocate(Fixed) noexcept;
     void loopCommand(base::LoopAction, int eighths) noexcept;
+    void beatJump(int beats) noexcept;
     bool validLoop(Fixed first, Fixed length) noexcept;
     void followLoop() noexcept;
     void smoothJoin(float* l, float* r, int n) noexcept;
@@ -378,6 +383,7 @@ private:
     double beats_ = 1;    // … the song's for one of DriftOS's: 1, or a half, 2 …
     float gain_ = 0.0f;
     std::int64_t jump_ = kNoCue; // the frame to go on from once it is silent
+    Fixed arrive_ = -1;    // … where a jump by beats has the song by now, until it is heard there
     Fixed pos_ = 0, step_; // step_: the song's own speed
     Fixed run_;            // … with the nudge's and the pull to the beat
     Fixed glide_ = 0;      // change of speed per output frame around that mean

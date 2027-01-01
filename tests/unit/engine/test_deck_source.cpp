@@ -3198,3 +3198,182 @@ TEST_CASE("deck: joined audio workers can exchange a deck with live mixer comman
         CHECK_FALSE(song.deck->nextMark(mark));
     }
 }
+
+TEST_CASE("deck: a jump by beats keeps the song's place in the beat, inside the file", "[engine][deck][driftmix][beat-jump]")
+{
+    constexpr double kBeat = 20671.3;
+    Song song(30 * 20672, 44100, tone(200), dsp::SongWindow::kDefaultBits);
+    Player player(song);
+    song.grid->publish({kBeat, 100});
+    auto& d = *song.deck;
+    const auto place = [&] { return static_cast<double>(d.state().position); };
+    d.setPlaying(true);
+    auto out = player.run(700);
+    REQUIRE(place() == 700 * kBlockFrames);
+    double expected = place();
+    for (const int beats : {4, 16, -4, -16, 1})
+    {
+        CAPTURE(beats);
+        d.jumpBeats(beats);
+        const auto more = player.run(50);
+        out.insert(out.end(), more.begin(), more.end());
+        expected += beats * kBeat + 50 * kBlockFrames;
+        CHECK(std::abs(place() - expected) <= 1.0);
+        CHECK(d.state().playing);
+        CHECK(song.restarts == 1);
+    }
+    CHECK(worstStep(out) < 0.06f); // 32 frames from one place of the wave to another
+
+    // Before the start and past the end there is nothing: as far as whole beats go.
+    d.jumpBeats(-128);
+    player.run(1);
+    CHECK(place() >= kBlockFrames);
+    CHECK(place() < kBeat + kBlockFrames);
+    d.jumpBeats(128);
+    player.run(1);
+    CHECK(d.state().playing);
+    CHECK(place() > static_cast<double>(song.frames) - kBeat - 1);
+
+    // It ends a loop; paused, the song stays paused.
+    d.jumpBeats(-20);
+    d.loop(base::LoopAction::Auto, 8);
+    player.run(4);
+    REQUIRE(d.state().loop.active);
+    d.jumpBeats(1);
+    player.run(4);
+    CHECK_FALSE(d.state().loop.active);
+    d.setPlaying(false);
+    player.run(10);
+    expected = place() + 2 * kBeat;
+    d.jumpBeats(2);
+    CHECK(peak(player.run(4)) == 0.0f);
+    CHECK(std::abs(place() - expected) <= 1.0);
+    CHECK_FALSE(d.state().playing);
+
+    song.grid->publish({});
+    player.run(1);
+    d.jumpBeats(4);
+    player.run(1);
+    CHECK(std::abs(place() - expected) <= 1.0);
+}
+
+TEST_CASE("deck: a jump by beats beyond the decoded part comes in on the beat", "[engine][deck][driftmix][beat-jump]")
+{
+    constexpr double kBeat = 20671.3;
+    Song song(120 * 20672, 44100, tone(200), 17); // three seconds of it are kept
+    Player player(song);
+    song.grid->publish({kBeat, 100});
+    auto& d = *song.deck;
+    const auto place = [&] { return static_cast<double>(d.state().position); };
+    d.setPlaying(true);
+    auto out = player.run(700);
+    double expected = place();
+    const auto run = [&](int blocks, bool serve = true) {
+        const auto more = player.run(blocks, serve);
+        out.insert(out.end(), more.begin(), more.end());
+        expected += blocks * kBlockFrames;
+        return peak(more, more.size() - kBlockFrames);
+    };
+    int restarts = song.restarts;
+    for (const int beats : {64, -32})
+    {
+        CAPTURE(beats);
+        d.jumpBeats(beats);
+        expected += beats * kBeat;
+        CHECK(run(200, false) == 0.0f); // the stick takes 0.3 s
+        CHECK(d.state().waiting);
+        CHECK(std::abs(place() - expected) <= 1.0);
+        CHECK(run(50) > 0.4f);
+        CHECK_FALSE(d.state().waiting);
+        CHECK(std::abs(place() - expected) <= 1.0);
+        CHECK(song.restarts == ++restarts);
+    }
+    CHECK(worstStep(out) < 0.02f); // it faded out and in
+
+    // Again before it is there: both count.
+    d.jumpBeats(32);
+    run(2, false);
+    d.jumpBeats(8);
+    expected += 40 * kBeat;
+    run(60, false);
+    run(50);
+    CHECK_FALSE(d.state().waiting);
+    CHECK(std::abs(place() - expected) <= 1.0);
+
+    // A stick so slow that the song has gone further than the ring is long: it still comes back.
+    d.jumpBeats(-32);
+    expected -= 32 * kBeat;
+    run(2500, false);
+    CHECK(d.state().waiting);
+    run(200);
+    CHECK_FALSE(d.state().waiting);
+    CHECK(std::abs(place() - expected) <= 1.0);
+
+    // Another place asked for meanwhile is played from there, and a paused song waits where it was put.
+    d.jumpBeats(32);
+    run(20, false);
+    d.seek(100000);
+    player.run(30, false);
+    CHECK(place() == 100000);
+    player.run(50);
+    CHECK(place() == 100000 + 50 * kBlockFrames);
+    d.setPlaying(false);
+    player.run(10);
+    expected = place() + 64 * kBeat;
+    d.jumpBeats(64);
+    player.run(30, false);
+    player.run(30);
+    CHECK_FALSE(d.state().playing);
+    CHECK(std::abs(place() - expected) <= 1.0);
+}
+
+TEST_CASE("deck: with SYNC a jump by beats stays where the song is beside the beat", "[engine][deck][driftmix][beat-jump]")
+{
+    const int bits = GENERATE(16, 21); // the place jumped to is decoded, or not
+    CAPTURE(bits);
+    Song song(6000000, 44100, tone(200), bits);
+    const dsp::BeatGrid grid {22050.5, 5000};
+    song.grid->publish(grid);
+    Player player(song);
+    auto& d = *song.deck;
+    player.ctx.bpm = 124;
+    player.ctx.playing = true;
+    d.setSync(true);
+    d.setNudge(true);
+    player.run(10);
+    d.setPlaying(true);
+    player.run(1500);
+    const auto offNow = [&] { return off(player, grid, player.ctx.ppqStart); };
+    REQUIRE(std::abs(offNow()) < 0.003);
+    for (const bool nudged : {false, true})
+    {
+        CAPTURE(nudged);
+        if (nudged)
+        {
+            d.grab(true);
+            for (int i = 1; i <= 600; ++i)
+            {
+                d.drag(0.04 * grid.beat * 16 * i / 600);
+                player.run(1);
+            }
+            player.run(300);
+            d.grab(false);
+            player.run(3000);
+            REQUIRE(offNow() > 0.03);
+        }
+        for (const int beats : {16, -8, 1})
+        {
+            CAPTURE(beats);
+            const auto from = grid.beatsAt(static_cast<double>(d.state().position));
+            const auto began = player.ctx.ppqStart;
+            const auto beside = offNow();
+            d.jumpBeats(beats);
+            player.run(30, false);
+            player.run(170);
+            CHECK_FALSE(d.state().waiting);
+            CHECK(std::abs(offNow() - beside) < 0.001);
+            CHECK(grid.beatsAt(static_cast<double>(d.state().position)) - from ==
+                  Catch::Approx(beats + player.ctx.ppqStart - began).margin(0.001));
+        }
+    }
+}

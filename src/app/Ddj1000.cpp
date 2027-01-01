@@ -637,8 +637,7 @@ void Ddj1000::padInput(DeckHost& decks, int channel, int number, bool down)
             const auto state = decks.status(scene, deck);
             if (state.grid.known() && ! state.held)
             {
-                const auto delta = std::llround(kJumps[pad / 2] * state.grid.beat);
-                player->seek(state.position + (pad % 2 ? delta : -delta));
+                player->jumpBeats(pad % 2 ? kJumps[pad / 2] : -kJumps[pad / 2]);
                 seen("JUMP");
             }
             break;

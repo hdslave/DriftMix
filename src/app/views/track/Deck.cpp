@@ -311,10 +311,10 @@ void registerDeck(UiRouter& r, Shared& sh)
     });
     r.addCommand(screens::kDeckJump, [part](const gui::UiCommand& c) {
         const auto s = part->status();
-        if (s.load != DeckStatus::Load::Ready || ! s.grid.known() || s.sampleRate <= 0)
+        if (s.load != DeckStatus::Load::Ready || ! s.grid.known())
             return false;
-        const double frames = static_cast<double>(s.position) + std::clamp(c.a, -16, 16) * s.grid.beat;
-        return part->seek(frames / s.sampleRate);
+        part->sh.ctx.decks->jumpBeats(part->sh.scene(), part->sh.track(), std::clamp(c.a, -16, 16));
+        return true;
     });
     r.addCommand(screens::kDeckSeekBy, [part](const gui::UiCommand& c) {
         const auto s = part->status();
