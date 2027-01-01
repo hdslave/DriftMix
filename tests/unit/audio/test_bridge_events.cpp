@@ -684,6 +684,66 @@ TEST_CASE("bridge: sustained late wakes cannot wind up the clock after lock", "[
     CHECK(r.rmsRateErrorPpm < 40.0);
 }
 
+TEST_CASE("DDJ playback: hold only when the converter still needs the next master block",
+          "[audio][bridge][ddj-recovery]")
+{
+    using namespace audio::bridge;
+    BridgeConfig cfg;
+    cfg.devicePeriod = 96;
+    cfg.deviceOutputs = 4;
+    cfg.masterPeriod = 64;
+    cfg.fixedPlaybackHz = 500;
+    cfg.quality = GENERATE(dsp::AsrcQuality::Standard, dsp::AsrcQuality::High, dsp::AsrcQuality::LowCpu);
+    SecondaryBridge bridge;
+    bridge.prepare(cfg);
+    BridgeRoute route;
+    route.setOutput(0, 0);
+    bridge.setRoute(route);
+    std::array<float, 64> block {};
+    block.fill(0.25f);
+    const float* mix[] = {block.data()};
+    std::array<std::array<float, 96>, 4> out {};
+    float* wires[] = {out[0].data(), out[1].data(), out[2].data(), out[3].data()};
+
+    // Stop publishing for 6 ms. The two alignments leave exactly the
+    // required window and two frames too few, respectively.
+    const int target = GENERATE(753, 761);
+    const auto pause = (target - 3) * 2'000'000LL;
+    int frame = 0;
+    for (int p = 1; p <= target; ++p)
+    {
+        const auto wake = p * 2'000'000LL;
+        while (true)
+        {
+            const auto due = (frame + 64) * 1'000'000'000LL / 44100;
+            if (due >= pause || due + 1'000'000 > wake)
+                break;
+            bridge.beginPeriod(64, static_cast<std::uint64_t>(frame / 64), due);
+            bridge.endPeriod(mix, 1, 64);
+            frame += 64;
+        }
+        const int n = 88 + (p % 5 == 0);
+        if (p == target)
+        {
+            const bool shortRead = target == 761;
+            CHECK(bridge.deferPlayback(n) == shortRead);
+            CHECK(bridge.waitForPlayback(n, 0) == ! shortRead);
+            if (shortRead)
+            {
+                bridge.beginPeriod(64, static_cast<std::uint64_t>(frame / 64), wake + 50'000);
+                bridge.endPeriod(mix, 1, 64);
+                REQUIRE(bridge.waitForPlayback(n, 0));
+            }
+        }
+        bridge.process({{}, wires, n, static_cast<std::uint64_t>(p - 1), wake});
+        if (p == target)
+            CHECK(out[0][static_cast<std::size_t>(n - 1)] == Catch::Approx(0.25f).margin(0.0001));
+    }
+    CHECK(bridge.stats().extendedFrames == 0);
+    CHECK(bridge.stats().playDrops == 0);
+    CHECK(bridge.stats().overflows == 0);
+}
+
 TEST_CASE("DDJ playback: extend a sustained cycle through a gap without repeating a tap",
           "[audio][bridge][ddj-recovery]")
 {

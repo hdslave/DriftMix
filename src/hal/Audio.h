@@ -107,6 +107,13 @@ public:
     // render this period on the next completion, preserving its timestamp and
     // order. The driver may still need to call process immediately.
     virtual bool deferPlayback(int /*frames*/) const noexcept { return false; }
+    // [rt] True when the driver can submit now. Only a queued output on
+    // its own worker may wait for a writer until this monotonic deadline.
+    // The default just rechecks readiness.
+    virtual bool waitForPlayback(int frames, std::int64_t /*untilNs*/) const noexcept
+    {
+        return ! deferPlayback(frames);
+    }
     virtual void process(const AudioIO& io) noexcept = 0; // [rt]
     // [rt] after process(): false while nothing needs the internal device's analog filter loop.
     virtual bool filterLoopInUse() const noexcept { return true; }

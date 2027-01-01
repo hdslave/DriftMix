@@ -151,6 +151,7 @@ public:
     // ---- device thread (hal::AudioCallback of the secondary) ----
     void prepare(const hal::AudioFormat&) override {}
     bool deferPlayback(int frames) const noexcept override;
+    bool waitForPlayback(int frames, std::int64_t untilNs) const noexcept override;
     void process(const hal::AudioIO& io) noexcept override;
     void stopped() noexcept override { markLost(); }
 

@@ -7,12 +7,13 @@
 //  - Positions are 64-bit frame counters. The writer publishes a complete position after its samples. The reader
 //    publishes `released` = the oldest frame it may still read (its base minus the converter's history), which is what
 //    bounds the writer's room.
-//  - Each commit records the writer's monotonic stamp and the largest commit seen (the URB burst the drift controller's
-//    target is built from).
+//  - Each commit records the writer's monotonic stamp. Capture also tracks the largest burst for the drift target.
 //
-// Storage is allocated on the message thread before either side runs; read/write calls never allocate or block.
+// Storage is allocated before either side runs. Only the explicit reader wait may block.
 #pragma once
 
+#include "base/os/Time.h"
+#include "base/os/WaitWord.h"
 #include "base/rt/TripleBuffer.h"
 #include "base/simd/F32x4.h"
 
@@ -50,6 +51,7 @@ public:
         released_.store(0, std::memory_order_relaxed);
         maxCommit_.store(0, std::memory_order_relaxed);
         commits_.store(0, std::memory_order_relaxed);
+        waiting_.store(0, std::memory_order_relaxed);
         run_ = 0;
     }
 
@@ -121,6 +123,17 @@ public:
         commits_.fetch_add(1, std::memory_order_relaxed);
     }
 
+    // DDJ playback has no use for capture burst statistics. The master
+    // never waits. Only an armed reader needs a wake syscall.
+    void commitPlayback(int n, std::int64_t stampNs) noexcept
+    {
+        writer_.written += static_cast<std::uint64_t>(n);
+        writer_.stampNs = stampNs;
+        publish();
+        if (waiting_.exchange(0, std::memory_order_acq_rel))
+            base::os::wakeOne(waiting_);
+    }
+
     // The writer had n frames but no room (the reader stalled): they are dropped, and counted, so that a model of
     // the writer's position (FillEstimator) can tell frames it never got from frames not yet produced.
     void skip(int n, std::int64_t stampNs) noexcept
@@ -132,6 +145,22 @@ public:
 
     // ---- single reader only, including the optional check before conversion ----
     std::uint64_t written() const noexcept { return published_.read().written; }
+
+    // Arm before checking the position again. The exchanges on the same
+    // word order us against a racing commit: either we see its frames or it
+    // disarms the wait, including in the gap just before the kernel check.
+    void waitForCommit(std::uint64_t seen, std::int64_t untilNs) const noexcept
+    {
+        waiting_.exchange(1, std::memory_order_acq_rel);
+        if (written() == seen)
+        {
+            const auto left = untilNs - base::os::monotonicNs();
+            if (left > 0)
+                base::os::waitWhileEqual(waiting_, 1, left);
+        }
+        waiting_.store(0, std::memory_order_release);
+    }
+
     std::uint64_t snapshot(std::int64_t& stampNs, std::uint64_t* skipped = nullptr) const noexcept
     {
         const auto& p = published_.read();
@@ -226,6 +255,7 @@ private:
     int run_ = 0; // writer: frames of the current burst
     std::atomic<int> maxCommit_ {0};
     std::atomic<std::uint64_t> commits_ {0};
+    mutable std::atomic<std::uint32_t> waiting_ {0}; // spare space on the writer cache line
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 };
 } // namespace audio::bridge

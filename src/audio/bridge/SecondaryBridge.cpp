@@ -22,6 +22,7 @@ constexpr int kMaxExtension = 882; // no more than 20 ms per incident at 44.1 kH
 constexpr double kAcquireSeconds = 0.0009;
 constexpr double kDeviceRangePpm = 1000.0;
 constexpr double kHeadroomPpm = 200.0;
+constexpr double kRatioClamp = (kDeviceRangePpm + kHeadroomPpm) * 1e-6;
 // Leave room for the phase of a single device period as it walks across a USB packet boundary.
 constexpr double kPacketPhaseSeconds = 0.0014;
 constexpr double kCaptureAcquireSeconds = 0.00125;
@@ -280,7 +281,7 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
     // Devices run up to ±1000 ppm off; the correction may go 20 % past that. Clamped at the range's edge, a device
     // that far off left the loop no headroom: what its fill lost while the loop acquired could never come back
     // (capture drops at 96 kHz −1000 ppm), and it was reported as pinned (a fault) while in range.
-    tuning.clamp = (kDeviceRangePpm + kHeadroomPpm) * 1e-6;
+    tuning.clamp = kRatioClamp;
     // Keep that headroom for transient fill correction. Learning it as clock drift
     // can keep draining the ring long after the burst that caused the error.
     tuning.integralClamp = kDeviceRangePpm * 1e-6;
@@ -470,11 +471,30 @@ void SecondaryBridge::observePlaybackClock(std::uint64_t period, double masterFr
 
 bool SecondaryBridge::deferPlayback(int frames) const noexcept
 {
-    // Only the USB worker reads the cursor. No wait, and no extra transfer
-    // in the steady path. Leave room for fractional phase and filter reach.
-    return retained_ && playPrimed_ &&
-           playRing_.written() - playBase_ < static_cast<unsigned>(frames + tableOut_.lookahead() + 1) &&
-           ! stopRequested_.load(std::memory_order_relaxed) && ! lost();
+    // The DDJ has equal nominal rates and no capture trim. Keep the
+    // common full-ring check cheap. At the boundary use the converter's
+    // actual phase and cover even the fastest step the controller allows.
+    if (! retained_ || ! playPrimed_)
+        return false;
+    const auto avail = playRing_.written() - playBase_;
+    const auto full = static_cast<unsigned>(frames + tableOut_.lookahead() + 1);
+    if (avail >= full)
+        return false;
+    // At unity the last output uses frame n - 1. Only the last two
+    // frames of the conservative guard can be surplus at the maximum step.
+    constexpr double maxStep = 1.0 / (1.0 - kRatioClamp);
+    if (avail >= full - 2 && avail >= static_cast<unsigned>(asrcOut_.framesNeeded(frames, maxStep)))
+        return false;
+    return ! stopRequested_.load(std::memory_order_relaxed) && ! lost();
+}
+
+bool SecondaryBridge::waitForPlayback(int frames, std::int64_t untilNs) const noexcept
+{
+    const auto seen = playRing_.written();
+    if (! deferPlayback(frames))
+        return true;
+    playRing_.waitForCommit(seen, untilNs);
+    return ! deferPlayback(frames);
 }
 
 int SecondaryBridge::extendPlayback(std::uint64_t w, int n, double step, std::uint64_t& silentMask) noexcept
@@ -1142,7 +1162,10 @@ void SecondaryBridge::endPeriod(const float* const* engineOut, int numOut, int f
                 else
                     playRing_.writeRamp(c, nullptr, frames, 0.0f, 0.0f);
             }
-            playRing_.commit(frames, stampNs);
+            if (retained_)
+                playRing_.commitPlayback(frames, stampNs);
+            else
+                playRing_.commit(frames, stampNs);
         }
     }
     finishRouteSwap(frames);
