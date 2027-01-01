@@ -37,11 +37,16 @@ struct Source final : hal::AudioCallback
     int channels = 0, frames = 0;
     bool hold = false, orderOk = true;
     const bool* masterReady = nullptr;
+    bool recoverInGap = false;
+    mutable int checks = 0;
     std::uint64_t next = 0;
     std::int64_t last = 0;
     bool deferPlayback(int) const noexcept override
     {
-        return hold && next >= 98 && next < 103 && (! masterReady || ! *masterReady);
+        if (! hold || next < 98 || next >= 103)
+            return false;
+        ++checks;
+        return (! masterReady || ! *masterReady) && (! recoverInGap || checks < 3);
     }
     std::atomic<bool> ended {false};
     void prepare(const hal::AudioFormat& f) override { channels = f.outputChannels; }
@@ -69,7 +74,7 @@ struct Bus
     {
         None, Busy, Rate, Submit, Short, Packet, Silent, Warmup, ShortOut, TotalOut, TotalIn,
         WrongRate, Stale, Interrupted, Split, Reordered, LossAfterStart, Alt, Stop,
-        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold, Refill
+        OneShortIn, OneBadIn, OneShortOut, OneBadOut, Separated, TwoIn, Hold, Refill, Quiet
     } fault = None;
     int retries = 0, readBytes = 0, maxWrite = 0, checkedFrames = 0;
     std::atomic<bool> primed {false};
@@ -89,11 +94,12 @@ struct Bus
         REQUIRE(::write(fds[0], bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
         bus = this;
         sender = fds[0];
+        worker = fds[1];
         return io::adoptDdj(fds[1], map, [](int, unsigned long cmd, void* data) noexcept {
             return bus->handle(cmd, data);
         });
     }
-    int sender = -1;
+    int sender = -1, worker = -1;
     ~Bus() { if (sender >= 0) ::close(sender); }
 
     int handle(unsigned long cmd, void* data) noexcept
@@ -205,7 +211,7 @@ struct Bus
             {
                 readBytes += u->buffer_length;
                 masterReady = false;
-                const bool trackFeedback = fault == Hold || fault == Refill;
+                const bool trackFeedback = fault == Hold || fault == Refill || fault == Quiet;
                 for (int p = 0; p < 8; ++p)
                 {
                     ok &= u->iso_frame_desc[p].length >= 432 && u->iso_frame_desc[p].length <= 1024;
@@ -241,6 +247,14 @@ struct Bus
                 {
                     masterReady = true;
                     ++refills;
+                }
+                if (fault == Quiet && feedback > packets)
+                {
+                    // Suppress POLLOUT after the paired completions. No more
+                    // feedback can rescue this transfer before the device timeout.
+                    std::array<char, 1024> block {};
+                    while (::send(worker, block.data(), block.size(), MSG_DONTWAIT) > 0) {}
+                    ok &= errno == EAGAIN;
                 }
                 for (int p = 0; p < 8; ++p)
                     u->iso_frame_desc[p].actual_length = u->iso_frame_desc[p].length;
@@ -367,6 +381,33 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     CHECK(b.cancelled == b.count);
     CHECK(b.releases == 1);
     CHECK(b.alt == 0);
+}
+
+TEST_CASE("DDJ: one chance to refill between completions without hiding a lost device", "[ddj-audio]")
+{
+    Bus b;
+    b.fault = Bus::Quiet;
+    Source audio;
+    audio.hold = true;
+    SECTION("master finishes after both completions") { audio.recoverInGap = true; }
+    SECTION("master remains short") {}
+    auto d = b.open();
+    REQUIRE(d);
+    auto& device = *d.value();
+    REQUIRE(device.start(audio));
+    for (int n = 0; n < 1000 && ! audio.ended; ++n)
+        base::os::sleepForNs(1'000'000);
+    device.stop();
+    REQUIRE(audio.ended.load());
+    CHECK(device.lost());
+    CHECK(device.stats().xruns == 1);
+    CHECK(audio.checks == 3); // IN, OUT, one bounded recheck
+    CHECK(audio.orderOk);
+    CHECK(b.ok);
+    CHECK(b.feedback == 99 * 8);
+    CHECK(b.packets == (audio.recoverInGap ? 99 : 98) * 8);
+    CHECK(b.checkedFrames == audio.frames);
+    CHECK(b.cancelled == b.count);
 }
 
 TEST_CASE("DDJ: reject broken clock and partial completion reports", "[ddj-audio][ddj-review]")

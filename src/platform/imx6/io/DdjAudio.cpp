@@ -50,6 +50,9 @@ constexpr int kWarmup = 128 / kPackets; // allow the clock 32 ms to start
 constexpr int kNominalFrames = 22050;
 constexpr int kTolerance = 32; // bridge tracking range plus packet-boundary jitter
 constexpr int kTimeoutMs = 40;
+// Half a feedback interval. A real completion always wakes the worker first.
+constexpr int kRefillMs = 1000 / (2 * hal::kDdj1000PeriodsPerSecond);
+static_assert(kRefillMs > 0 && kRefillMs < kTimeoutMs);
 
 struct Address
 {
@@ -449,6 +452,7 @@ private:
             held_ = output;
             heldFrames_ = frames;
             heldWake_ = wake;
+            rechecked_ = false;
             return true;
         }
         return render(*output, frames, wake, callback);
@@ -459,6 +463,11 @@ private:
         auto& output = *held_;
         held_ = nullptr;
         return render(output, heldFrames_, heldWake_, callback);
+    }
+
+    bool refillIfReady(hal::AudioCallback& callback) noexcept
+    {
+        return ! held_ || callback.deferPlayback(heldFrames_) || submitHeld(callback);
     }
 
     bool render(Transfer& output, int frames, std::int64_t wake, hal::AudioCallback& callback) noexcept
@@ -531,9 +540,7 @@ private:
             // An OUT completion can arrive after the master caught up but
             // before the next IN. Refill now if ready, using the original
             // feedback and timestamp. Only the next IN can force a short read.
-            if (held_ && ! callback.deferPlayback(heldFrames_))
-                return submitHeld(callback);
-            return true;
+            return refillIfReady(callback);
         }
         return fail("unknown completion", 0);
     }
@@ -546,7 +553,18 @@ private:
             while (! quit_.load())
             {
                 pollfd pollFd {fd_, POLLOUT, 0};
-                const int r = ::poll(&pollFd, 1, kTimeoutMs);
+                // If the master was still rendering at the last completion,
+                // split this wait once. Keep listening for USB throughout.
+                // A short ring still waits for the next IN to force playback.
+                const bool recheck = held_ && ! rechecked_;
+                int r = ::poll(&pollFd, 1, recheck ? kRefillMs : kTimeoutMs);
+                if (r == 0 && recheck)
+                {
+                    rechecked_ = true;
+                    if (quit_.load() || ! refillIfReady(callback))
+                        break;
+                    r = ::poll(&pollFd, 1, kTimeoutMs - kRefillMs);
+                }
                 if (r < 0 && errno == EINTR)
                 {
                     if (! retry())
@@ -593,6 +611,7 @@ private:
     std::int64_t stalledSince_ = 0;
     std::uint64_t framesSent_ = 0;
     Transfer* held_ = nullptr; // worker only, packet lengths set but not submitted
+    bool rechecked_ = false;
     int heldFrames_ = 0;
     std::int64_t heldWake_ = 0;
     shared::PlanarBuffers buffers_;
