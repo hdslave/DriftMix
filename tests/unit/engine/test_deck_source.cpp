@@ -2612,6 +2612,124 @@ TEST_CASE("deck: slip returns from pause, scratch and a held hot cue", "[engine]
     CHECK(d.state().position == 702 * kBlockFrames);
 }
 
+TEST_CASE("deck: slip returns on the beat to a place that is no longer decoded", "[engine][deck][driftmix][slip-return]")
+{
+    enum Detour { Pause, Scratch, HotCue, Loop };
+    const auto detour = GENERATE(Pause, Scratch, HotCue, Loop);
+    CAPTURE(detour);
+    Song song(120 * 20672, 44100, tone(200), 17); // three seconds of it are kept
+    Player player(song);
+    song.grid->publish({20671.3, 100});
+    auto& d = *song.deck;
+    const auto place = [&] { return static_cast<double>(d.state().position); };
+    d.setHotCue(3, 1500000);
+    d.loop(base::LoopAction::Slip);
+    d.setPlaying(true);
+    player.run(700);
+    double expected = place();
+    const auto run = [&](int blocks, bool serve = true) {
+        const auto out = player.run(blocks, serve);
+        expected += blocks * kBlockFrames;
+        return peak(out, out.size() - kBlockFrames);
+    };
+    const auto leave = [&](Detour how) {
+        if (how == Pause)
+            d.setPlaying(false);
+        else if (how == Scratch)
+            d.grab(true);
+        else if (how == HotCue)
+            d.holdHotCue(3, true);
+        else
+            d.loop(base::LoopAction::Auto, 8);
+    };
+    const auto comeBack = [&](Detour how) {
+        if (how == Pause)
+            d.setPlaying(true);
+        else if (how == Scratch)
+            d.grab(false);
+        else if (how == HotCue)
+            d.holdHotCue(3, false);
+        else
+            d.loop(base::LoopAction::Reloop);
+    };
+    const auto isBack = [&] {
+        CHECK(run(50) > 0.4f);
+        CHECK(d.state().playing);
+        CHECK_FALSE(d.state().waiting);
+        const double late = expected - place();
+        CAPTURE(late / 44.1); // ms
+        CHECK(std::abs(late) <= 1.0);
+    };
+    for (int round = 0; round < 2; ++round)
+    {
+        CAPTURE(round);
+        leave(detour);
+        run(3000);
+        CHECK(std::abs(static_cast<double>(d.state().loop.returning) - expected) <= 1.0);
+        comeBack(detour);
+        CHECK(run(200, false) == 0.0f); // the stick takes 0.3 s
+        CHECK(d.state().waiting);
+        CHECK(std::abs(place() - expected) <= 1.0);
+        isBack();
+    }
+
+    // Away again before it is back: it still returns to where the song would be.
+    for (const auto again : {Pause, Scratch, HotCue})
+    {
+        CAPTURE(again);
+        leave(detour);
+        run(3000);
+        comeBack(detour);
+        run(20, false);
+        leave(again);
+        run(60, false);
+        comeBack(again);
+        run(200, false);
+        isBack();
+    }
+
+    // The song ends while it is read.
+    d.seek(song.frames - 3400 * kBlockFrames);
+    player.run(300);
+    leave(detour);
+    run(3000);
+    comeBack(detour);
+    run(200, false);
+    run(50);
+    CHECK_FALSE(d.state().playing);
+    CHECK(d.state().position == song.frames);
+}
+
+TEST_CASE("deck: with SYNC slip returns on the sequencer's beat after a read", "[engine][deck][driftmix][slip-return]")
+{
+    Song song(6000000, 44100, tone(200), 17);
+    const dsp::BeatGrid grid {22050.5, 5000};
+    song.grid->publish(grid);
+    Player player(song);
+    auto& d = *song.deck;
+    player.ctx.bpm = 124;
+    player.ctx.playing = true;
+    d.setHotCue(3, 4000000);
+    d.setSync(true);
+    d.loop(base::LoopAction::Slip);
+    player.run(10);
+    d.setPlaying(true);
+    player.run(1500);
+    const auto offNow = [&] { return off(player, grid, player.ctx.ppqStart); };
+    REQUIRE(std::abs(offNow()) < 0.003);
+    const auto from = grid.beatsAt(static_cast<double>(d.state().position));
+    const auto began = player.ctx.ppqStart;
+    d.holdHotCue(3, true);
+    player.run(3000);
+    d.holdHotCue(3, false);
+    player.run(200, false);
+    player.run(50);
+    CHECK_FALSE(d.state().waiting);
+    CHECK(std::abs(offNow()) < 0.005);
+    CHECK(grid.beatsAt(static_cast<double>(d.state().position)) - from ==
+          Catch::Approx(player.ctx.ppqStart - began).margin(0.005));
+}
+
 TEST_CASE("deck: a command flood cannot strand a held hot cue", "[engine][deck][driftmix][ddj]")
 {
     Song song(300000, 44100, tone(215), 18);

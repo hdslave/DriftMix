@@ -383,7 +383,7 @@ private:
     double beats_ = 1;    // … the song's for one of DriftOS's: 1, or a half, 2 …
     float gain_ = 0.0f;
     std::int64_t jump_ = kNoCue; // the frame to go on from once it is silent
-    Fixed arrive_ = -1;    // … where a jump by beats has the song by now, until it is heard there
+    Fixed arrive_ = -1;    // … where a jump by beats or SLIP has the song by now, until it is heard there
     Fixed pos_ = 0, step_; // step_: the song's own speed
     Fixed run_;            // … with the nudge's and the pull to the beat
     Fixed glide_ = 0;      // change of speed per output frame around that mean
