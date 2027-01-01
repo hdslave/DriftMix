@@ -400,7 +400,7 @@ A turntable preamp, a phone or another player can use IN 1-2. Start with the lev
 
 ## Load a song {load}
 
-**BROWSE** shows the songs on the stick. Open it with **LOAD** on a deck. Scrolling and selecting are silent, so you can look for the next song while one plays.
+Tap **LOAD** on a deck to open **BROWSE**. Selecting a song is silent. If its title or filename is too long to fit, it scrolls after a short pause.
 
 ![BROWSE for deck 1. The tick marks the loaded song. PLAYED marks a song heard this session.](images/browse.png)
 

@@ -305,14 +305,34 @@ struct Set : snapshot::ShellFixture // decks 1 and 2 in the mix, 3 cued in the h
         const auto& frame = settle();
         if (name == "browse" || name == "cloud-browse")
         {
+            // The transport above the panel has its own BPM label.
+            const auto inTable = [&](const gui::DrawCmd& cmd, std::string_view label) {
+                return cmd.op == gui::DrawCmd::Op::Text && cmd.rect.y >= gui::ListTable::kPanel.y &&
+                       cmd.rect.y < gui::ListTable::kPanel.bottom() && frame.textOf(cmd) == label;
+            };
             const auto column = [&](std::string_view label) {
                 for (const auto& cmd : frame.commands())
-                    if (cmd.op == gui::DrawCmd::Op::Text && frame.textOf(cmd) == label)
+                    if (inTable(cmd, label))
                         return cmd.rect.x;
                 return -1.0f;
             };
-            REQUIRE(column("KEY") > 0);
+            for (const auto label : {"BPM", "KEY", "PLAYS"})
+            {
+                int count = 0;
+                for (const auto& cmd : frame.commands())
+                    if (inTable(cmd, label))
+                    {
+                        CHECK(cmd.rect.y < gui::ListTable::kRowY0);
+                        ++count;
+                    }
+                CHECK(count == 1);
+            }
+            REQUIRE(column("BPM") > 0);
+            CHECK(column("122") == column("BPM"));
+            CHECK(column("8B") == column("KEY"));
+            CHECK(column("BPM") < column("KEY"));
             CHECK(column("KEY") < column("PLAYS"));
+            CHECK(column("KEY") - column("BPM") == column("PLAYS") - column("KEY"));
             CHECK(column("PLAYS") == column("PLAYED"));
             CHECK(column("PLAYED") < column("5:41"));
         }
@@ -329,6 +349,35 @@ struct Set : snapshot::ShellFixture // decks 1 and 2 in the mix, 3 cued in the h
     std::vector<base::SongTags> music;
 };
 } // namespace
+
+TEST_CASE("snapshot.driftmix: selected filename from the first letter to the extension", "[.][driftmix-scroll-pictures]")
+{
+    Set set(gui::theme::Skin::Classic);
+    auto& selected = set.rows.at(static_cast<std::size_t>(set.browse.focusRow));
+    selected.alias = selected.name = "Nine Lanterns - Harbour Lights (Club Mix).wav";
+    REQUIRE(set.shell->open("track.browse"));
+    set.settle();
+    const auto names = snapshot::namesOnTop(set.dl);
+    REQUIRE(names.names == 1);
+    const int travel = set.dl.maxTextScrollTravel();
+    REQUIRE(travel > 0);
+    set.dl.clear();
+    set.shell->frame(set.dl, set.now, 0.625f, gui::TextScrollTick{0, 36});
+    set.now += 1200;
+    // Capture one frame per changed pixel, omitting the holds at either end.
+    for (int offset = 0; offset <= travel; ++offset)
+    {
+        set.dl.clear();
+        set.shell->frame(set.dl, set.now += 1000.0 / 30, 0.625f,
+                         gui::TextScrollTick{static_cast<std::uint64_t>(36 + offset), 36});
+        const auto cmds = set.dl.commands();
+        const auto name = std::ranges::find(cmds, true, &gui::DrawCmd::marquee);
+        REQUIRE(name != cmds.end());
+        CHECK(name->scrollPixels == offset);
+        snapshot::writePpm(snapshot::render(set.dl, 800, 480),
+                           std::string(APP_ARTIFACT_DIR) + "/driftmix-scroll-" + std::to_string(offset) + ".ppm");
+    }
+}
 
 TEST_CASE("snapshot.driftmix: the pictures of the README and the manual", "[.][driftmix-pictures]")
 {

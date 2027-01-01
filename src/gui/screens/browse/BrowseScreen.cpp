@@ -177,6 +177,7 @@ public:
         FixedText<32> destination;
         if (v && ! forPlugin_)
         {
+            m.musicColumns = true;
             m.song = v->song;
             m.scan = {v->analysisAlias, v->analysisHeld};
             if (v->title.empty() && ! v->linkSend)
@@ -224,6 +225,7 @@ public:
             m.freeSpace = "DECK LOCKED";
         if (sending)
         {
+            m.linkSend = true;
             m.title = "LINK SEND";
             m.freeSpace = drawnPaused_ && drawnLink_ == base::LinkState::Preview ? "PAUSED" : linkLabel(drawnLink_);
         }
@@ -238,7 +240,9 @@ public:
                            static_cast<int>(shortName.size()), shortName.data());
             m.freeSpace = running.view();
         }
-        ListTable::draw(dl, ctx, m);
+        auto table = ctx;
+        table.scrollNames = ctx.scrollNames && ! forPlugin_ && ! host_->state().reduceMotion;
+        ListTable::draw(dl, table, m);
         if (sending)
         {
             const auto& p = ctx.palette;
@@ -252,7 +256,10 @@ public:
                     ready ? p.text1 : p.text3, ready ? label.view() : "SELECT A TRACK TO PREVIEW");
         }
         if (m.loading >= 0)
-            wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion, {ListTable::kSort.x - 100, 165, 84, 38});
+        {
+            const float right = m.musicColumns ? ListTable::kDivider : ListTable::kSort.x;
+            wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion, {right - 100, 165, 84, 38});
+        }
     }
 
     bool dirty(double nowMs) const override
@@ -305,7 +312,7 @@ public:
                 return true;
             }
         }
-        if (e.value == touch::kDown && v && contains(ListTable::kSort, x, y))
+        if (e.value == touch::kDown && v && contains(forPlugin_ ? ListTable::kSort : ListTable::kMusicSort, x, y))
         {
             touch_.cancel();
             ListRequest request;
@@ -723,6 +730,7 @@ private:
         if (n == 0)
             return;
         touch_.cancel();
+        const int previous = focus_;
         focus_ = std::clamp(i, 0, n - 1);
         if (scroll) // Keep a tapped edge row in place for the second tap.
             first_ = ListTable::scrollFor(focus_, first_, n);
@@ -730,6 +738,9 @@ private:
         // Keep the seek marker across reordering, but never start audio on a focus event.
         previewRow_ = loadable(focus_) ? focus_ : -1;
         const auto alias = previewRow_ >= 0 ? view()->rows[static_cast<std::size_t>(focus_)].alias : std::string_view {};
+        // Equal-width names still need their own pause at the beginning.
+        if (previewKey_ != alias || (alias.empty() && focus_ != previous))
+            host_->restartTextScroll();
         if (previewKey_ != alias)
         {
             previewKey_ = alias;
