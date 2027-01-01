@@ -618,6 +618,30 @@ BENCH(deck_block_four_tempos, 48000)
         deck->release();
 }
 
+// Quantized PLAY on a running internal clock. Include a waiting block, the
+// split at the downbeat and the return to cue after the fade.
+BENCH(deck_block_bar_start, 12000)
+{
+    auto grid = std::make_shared<dsp::SongGrid>();
+    grid->publish({21000, 0});
+    auto* deck = playingDeck(44100, 0, grid);
+    deck->setSync(true);
+    engine::StereoBlock block {};
+    engine::BlockContext ctx;
+    ctx.internalDeckClock = ctx.playing = true;
+    int phase = 0;
+    state.run([&] {
+        if (phase == 0)
+            deck->transport(true);
+        if (phase == 6)
+            deck->transport(false);
+        ctx.ppqStart = 4.0 + (phase * engine::kBlockFrames - 96) / 22050.0;
+        renderDeckBlock(*deck, ctx, block);
+        phase = (phase + 1) % 12;
+    });
+    deck->release();
+}
+
 // One free song, a short beat loop and a plug-in following at 126 BPM. Includes the whole block.
 BENCH(driftmix_plugin_sync, 48000)
 {

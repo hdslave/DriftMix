@@ -244,6 +244,7 @@ void DeckSource::push(const notes::NoteEvent& e) noexcept
 void DeckSource::allNotesOff(int) noexcept
 {
     playing_ = cueing_ = false;
+    launch_ = Launch::Off;
     hand_.held = nudged_.held = false;
     diversion_ = Slip::Off;
     loop_.returning = -1;
@@ -272,6 +273,7 @@ std::int64_t DeckSource::here() const noexcept
 
 void DeckSource::goTo(std::int64_t frame) noexcept
 {
+    launch_ = Launch::Off;
     if (hand_.on)
         letGo();
     loop_.active = false;
@@ -297,8 +299,11 @@ void DeckSource::switchTo(bool on) noexcept
         }
         align_ = true;
         lean_ = 0.0;
+        launch_ = ! cueing_ && gain_ == 0.0f && diversion_ != Slip::Pause ? Launch::Play : Launch::Off;
     }
     playing_ = on;
+    if (! on)
+        launch_ = Launch::Off;
     if (on)
     {
         returnFrom(Slip::Pause);
@@ -669,6 +674,7 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
         nudged_ = {true, 0.0, nudged_.speed};
         return;
     }
+    launch_ = Launch::Off;
     if (jump_ != kNoCue)
     {
         gain_ = 0.0f;
@@ -1217,6 +1223,12 @@ double DeckSource::bend(double own) noexcept
 
 void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 {
+    // Stopping the clock must not make an unheard, queued deck suddenly audible.
+    if (launch_ == Launch::Waiting && ! ctx.playing)
+    {
+        launch_ = Launch::Off;
+        playing_ = false;
+    }
     if (shared_ != nullptr)
     {
         const auto mark = beatOne_.load(std::memory_order_relaxed);
@@ -1290,7 +1302,7 @@ bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
     }
     // A seek or a hand on the deck temporarily hides its position. The current leader
     // can keep time, but a new follower must wait for a playable position.
-    if (waiting_ || hand_.on || jump_ != kNoCue || synced_ != sync)
+    if (waiting_ || launch_ == Launch::Waiting || hand_.on || jump_ != kNoCue || synced_ != sync)
         return true;
     const double position = kernels::fromFixed(pos_);
     const double quarters = synced_ ? grid_.beatsAt(position) / beats_ : (position - grid_.downbeat) * perFrame;
@@ -1304,6 +1316,24 @@ bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
             clock->wrapped = kernels::fromFixed(wrapped_) * perFrame;
     }
     return true;
+}
+
+// Keep the selected cue. Count in project quarters, including at half or double tempo.
+// Re-evaluate each block so a tempo change does not move the launch off the grid.
+int DeckSource::framesToStart(const BlockContext& ctx, int at, int count) const noexcept
+{
+    constexpr double bar = dsp::BeatGrid::kBar;
+    constexpr double lateSeconds = 0.025; // same grace as live quantize
+    const double perFrame = ctx.bpm / (60.0 * base::kEngineRate);
+    const double song = grid_.beatsAt(kernels::fromFixed(pos_)) / beats_;
+    const double distance = song - (ctx.ppqStart + at * perFrame);
+    const double grace = lateSeconds * base::kEngineRate * perFrame;
+    const double until = distance - bar * std::floor((distance + grace) / bar);
+    // An exact frame can be a few ulps either side of the boundary.
+    constexpr double epsilon = 1e-6; // frames
+    if (until <= epsilon * perFrame)
+        return 0;
+    return until >= count * perFrame ? count : static_cast<int>(std::ceil(until / perFrame - epsilon));
 }
 
 DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexcept
@@ -1897,12 +1927,30 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
         if (ctx.deckClockArmed && playing_ && ! cueing_ && index < frames_ &&
             (synced_ || (ctx.pluginClockArmed && grid_.known())))
             return false;
+        if (launch_ != Launch::Off)
+        {
+            if (playing_ && ctx.internalDeckClock && ctx.playing && synced_ && index < frames_ &&
+                (ctx.deckBarStart || launch_ == Launch::Waiting) && quantize_.load(std::memory_order_relaxed) &&
+                (! loop_.active || beatLoop()))
+            {
+                const int waitFrames = framesToStart(ctx, at, n);
+                if (waitFrames > 0)
+                {
+                    launch_ = Launch::Waiting;
+                    n = waitFrames; // render the remainder from the cue in this very block
+                    return false;
+                }
+            }
+            launch_ = Launch::Off;
+        }
         // Leave auto-loop alignment for steer() once the buffer is ready and the deck is audible.
         if (! beatLoop() && std::exchange(align_, align_ && ! playing_) && playing_ && ! loop_.active &&
             diversion_ == Slip::Off && locked())
         {
             const auto lock = lockAt(ctx, at);
-            double place = kernels::fromFixed(pos_) - lock.off * grid_.beat;
+            const double adjust = lock.off * grid_.beat;
+            // A rounding error at frame zero must not select the following beat.
+            double place = kernels::fromFixed(pos_) - (std::abs(adjust) < 1e-6 ? 0.0 : adjust);
             const auto from = [&] { return std::max<std::int64_t>(0, static_cast<std::int64_t>(place) - kTapsBefore); };
             if (cueActive_)
             {
@@ -2132,7 +2180,7 @@ void DeckSource::publish() noexcept
     shownError_.store(loop_.error, kNow);
     shownPlaying_.store(playing_, kNow);
     shownCueing_.store(cueing_, kNow);
-    shownWaiting_.store(hand_.on ? ! window_->ready() : waiting_, kNow);
+    shownWaiting_.store(hand_.on ? ! window_->ready() : waiting_ || (playing_ && launch_ == Launch::Waiting), kNow);
     shownHeld_.store(hand_.on, kNow);
     const auto speed = [this](Fixed step) { return static_cast<float>(base::toDouble(step) * perStep_); };
     shownSpeed_.store(speed(step_), kNow);

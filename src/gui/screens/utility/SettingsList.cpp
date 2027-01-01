@@ -115,6 +115,7 @@ constexpr auto kInfo = RowSpec::Kind::Info;
 // The category pages (Categories.h), regrouped from v1's PROJECT SETTING / DEVICE / SYSTEM / INFORMATION
 // sections. Put deck loading and headphone preview ahead of MIDI sequencing.
 constexpr RowSpec kSequence[] = {
+    {kValue, "SYNC START", "deck.syncStart"},
     {kValue, "PATTERN QUANTIZE", "settings.patternQuantize"},
     {kValue, "BAR MODE", "seq.barMode"},
     {kValue, "SEQUENCE FOLLOW", base::BarSelection::kFollowSetting},
@@ -1541,6 +1542,7 @@ private:
         // A network route too: turning past MULTICAST, or through an address, must not send there.
         return page_ == "utility.outputMap" || row.bind.store == Binding::Store::Interface ||
                row.bind.store == Binding::Store::Sync || row.bind.key == "deck.loadLock" ||
+               row.bind.key == "deck.syncStart" ||
                row.bind.store == Binding::Store::Pitch || projectStored(row.bind.key) ||
                row.bind.key == "pads.shiftLatch" || row.bind.key == "ribbon.followDeck" ||
                startsWith(row.bind.key, "driftnet.");
