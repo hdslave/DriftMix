@@ -5,6 +5,7 @@ DriftMix 0.1.1 updates four-deck playback, scratching and the song browser on th
 - With a single original DDJ-1000 and its standard mapping, the first platter touch can start between display updates. Short cuts keep their attack. The USB output queues less audio and handles late transfers more reliably.
 - A quick tap on the large waveform leaves playback alone. Drag or hold to scratch or nudge. Tapping the overview jumps to the point you first touched, even if your finger slips as you lift.
 - The deck’s −4 and +4 BEATS buttons and the DDJ-1000 Beat Jump pads keep the song in time across repeated jumps. Near either end of the song, the player jumps only as many whole beats as fit.
+- With **SLIP** on, a song also comes back in time after a long loop, scratch or pause, or from a hot cue far away in the song. It can be silent for a moment while the stick is read.
 - Pitch bends, tempo changes and key shifts use the revised deck processing. Short key scans compare the bass and upper voices across more of the opening.
 - The browser reads unprotected mono and stereo M4A (AAC or Apple Lossless), ADTS AAC, WMA and Ogg (Vorbis or Opus), alongside WAV, AIFF, FLAC and MP3. A raw AAC file can take longer to open for seeking.
 - Analysis suggests hot cue 1 on the first audible downbeat and hot cue 2 where the full beat comes in after an intro. It preserves your saved cues.
@@ -42,6 +43,7 @@ checking the downloads.
 
 ## Not tried with real equipment yet
 
+- The finished 0.1.1 files on an SP-16. They passed their tests on a computer and in emulation. 0.1.0-alpha was tested on a real one.
 - A DDJ-1000 over a USB hub (experimental)
 - PRO DJ LINK with real players and mixers
 
