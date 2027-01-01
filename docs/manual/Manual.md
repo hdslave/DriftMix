@@ -58,12 +58,13 @@ For a new stick, and for one with an older start menu.
 
 1. Is the stick in use? Copy all of it to your computer first. Keep the old `autoexec.bin`: with it you can go back.
 2. Unpack `driftmix-0.1.1-with-bootloader.zip` on the computer.
-3. Drag `autoexec.bin`, `package.txt` and `app` to the top of the stick. Choose **Replace** if you are asked about `autoexec.bin`.
-4. Make a folder named `Tracks` at the top of the stick and copy your songs into it. Eject the stick.
+3. **Empty stick** — drag `autoexec.bin`, `package.txt`, `app` and `plugins` to the top. Older ZIPs have only the first three.
+4. **Stick in use** — copy only `autoexec.bin` to the top. Put the unopened ZIP in the folder `updates`. Make that folder if needed.
+5. Make a folder named `Tracks` for your songs if needed. Eject the stick.
 
-![The three items go to the top of the stick. Everything else on it stays.](images/setup-with.png)
+![The four items go to the top of an empty stick.](images/setup-with.png)
 
-> This is safe on a stick with DriftOS or EMBER16. No folder in the ZIP has the name of one that holds your projects, songs, plug-ins or settings.
+> Never replace the Plugins folder. You could lose your own plug-ins.
 
 ## Install without bootloader {update}
 
@@ -681,7 +682,7 @@ A synced song runs the whole sequencer as usual. Opening a set clears the plug-i
 
 **DECK** recalls the song. A source change clears the channel's knob movements. Undo restores them.
 
-Plug-ins are shared by every program on the stick, in the folder `Plugins`. DriftMix has none of its own.
+Anvil, Foundry and Slink share the `Plugins` folder with DriftOS. With Foundry 0.8.0-sp16.5 or later, select a drum and tap a step key to add or remove just that drum.
 
 ![The track menu of deck 1, with its device chain, mixer, LFO and XY pad.](images/deck-menu.png)
 

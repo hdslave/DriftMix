@@ -17,6 +17,7 @@ unit on, and the stock software starts as before. You need a computer (Windows, 
 ### Choose your download
 
 There are two versions on the [releases page](https://github.com/hdslave/DriftMix/releases). DriftMix itself is the same in both.
+Builds from this branch include **Anvil**, **Foundry** and **Slink**. The 0.1.1 downloads have no bundled instruments.
 The **bootloader** is the file `autoexec.bin`. It shows the menu in which you choose a program.
 
 ![Without the new bootloader on your stick, get the version with bootloader. With it, get the one without.](docs/manual/images/setup-choose.png)
@@ -50,15 +51,13 @@ drive of 32 GB or less is easiest, because some versions of Windows do not offer
 1. **Is the stick in use? Copy all of it to a folder on your computer first.** Do not format a stick that is in use. Keep the old
    `autoexec.bin` from this copy: with it you can go back to your earlier menu.
 2. Unpack `driftmix-<version>-with-bootloader.zip` on the computer and open the folder until you see `autoexec.bin`.
-3. Select `autoexec.bin`, `package.txt` and `app`, and drag them to the top of the stick, not into a folder on it. If the computer asks
-   about `autoexec.bin`, choose **Replace**.
-4. Make a folder named `Tracks` at the top of the stick, next to `Plugins` if you have that one. Copy your songs into it.
+3. **Empty stick** — drag `autoexec.bin`, `package.txt`, `app` and `plugins` to the top of the stick. Older ZIPs may have only the first three.
+   **Stick in use** — copy only `autoexec.bin` to the top, then put the unopened ZIP in the folder `updates`. Create it if needed.
+   **Never replace the Plugins folder.** Finder can erase your own instruments when it replaces a folder.
+4. Make a folder named `Tracks` at the top of the stick if needed. Copy your songs into it.
 5. Eject the stick on the computer. Then [start the SP-16 with it](#start-the-sp-16).
 
-![autoexec.bin, package.txt and app go to the top of the stick. Folders that are already there stay.](docs/manual/images/setup-with.png)
-
-This is safe on a stick with DriftOS or EMBER16 on it. No folder in the ZIP has the name of a folder that holds your projects, songs,
-plug-ins or settings.
+![The four items go to the top of a new stick.](docs/manual/images/setup-with.png)
 
 ### Install without bootloader
 
@@ -125,7 +124,7 @@ USB stick/
 ├── data/                   their settings
 ├── updates/                put new ZIPs here
 ├── Tracks/                 your songs for DriftMix
-├── Plugins/                plug-ins, if you use DriftOS
+├── Plugins/                instruments shared with DriftOS
 └── PIONEER DJ SAMPLER/     the stock software's projects and samples
 ```
 
@@ -452,12 +451,12 @@ The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`
 Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After it,
 `python3 -B tools/driftmix-app.py` checks the ARM application and writes four files to `deliverables/package/`:
 
-- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/` and `autoexec.bin`, for the top of any stick
-- `driftmix-<version>-without-bootloader.zip`: `package.txt` and `app/`, for the `updates` folder of a stick with the [new bootloader](docs/release-zip.md)
+- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/`, `plugins/` and `autoexec.bin`, for a new stick or an older menu
+- `driftmix-<version>-without-bootloader.zip`: `package.txt`, `app/` and `plugins/`, for the `updates` folder of a stick with the [new bootloader](docs/release-zip.md)
 - `driftmix-<version>-docs.zip`: the manual, `INSTALL.txt` and the licenses, for reading on a computer
 - `driftmix-<version>.sha256`: the checksums
 
-The program is the same in both ZIPs. Neither has firmware, plug-ins, user settings or songs. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
+Both ZIPs include the same program and [three instruments](tools/driftmix-plugins.tsv). The launcher updates known older copies and keeps custom builds. The docs ZIP includes their guides and checksums. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
 
 The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). `tests_snapshot '[driftmix-pictures]'` draws the pictures of this page and the manual, and `tools/driftmix-pictures.py` puts them in place. `tools/setup-pictures.py` draws those of the setup guide.
 

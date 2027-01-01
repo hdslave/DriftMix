@@ -340,7 +340,7 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
                   f"https://github.com/{pin['repository']}/releases/tag/{pin['tag']}",
                   f"Plugins/{clap.rsplit('/', 1)[1]}  SHA-256 {pin['clap_sha256']}",
                   f"{pin['asset']}  SHA-256 {pin['zip_sha256']}", bundled_docs_path(license_path, name)]
-    head = [f"The plug-ins that come with DriftOS, in Plugins on the stick. Their documents are in {BUNDLED_DOCS}.",
+    head = [f"The plug-ins that come with DriftMix, in Plugins on the stick. Their documents are in {BUNDLED_DOCS}.",
             "A manual that is not there is on the plug-in's release page.",
             "", f"{'Plug-in':<15}{'File':<20}Version", *table, "", "", "RELEASES, CHECKSUMS AND LICENSES"]
     return "\n".join([*head, *lines, ""])
@@ -400,6 +400,29 @@ def earlier_plugins(pins: list[dict[str, str]], plugins: dict[str, tuple[bytes, 
         earlier[path] += [(row[-1], f"{PLUGIN_FOLDER}/{row[0].removeprefix('Plugins/')}") for row in retired
                           if row[1] == f"Plugins/{path.rsplit('/', 1)[1]}"]
     return earlier
+
+
+def plugin_pins():
+    """Both DriftMix packagers ship the same instruments. Offline tests can supply a private manifest."""
+    return read_pins(pathlib.Path(os.environ.get("PINS") or ROOT / "tools/driftmix-plugins.tsv"))
+
+
+def plugin_history(pins, plugins, retired):
+    shipped = read_table(ROOT / "tools/shipped-plugins.tsv", SHIPPED_COLUMNS)
+    return earlier_plugins(pins, plugins, retired, shipped, complete=not os.environ.get("PINS"))
+
+
+def plugin_bundle():
+    """Verify the release assets and keep the manuals out of the program ZIP."""
+    pins = plugin_pins()
+    bundled = {}
+    plugin_table = add_plugins(bundled, pins)
+    retired = check_retired(ROOT / "tools" / "retired-plugins.tsv", bundled)
+    plugins = single_files({path: entry for path, entry in bundled.items() if path.startswith("Plugins/")}, pins)
+    earlier = plugin_history(pins, plugins, retired)
+
+    docs = {path: entry for path, entry in bundled.items() if not path.startswith("Plugins/")}
+    return plugins, docs, plugin_table, earlier
 
 
 def package_list(ident: dict, files: dict[str, tuple[bytes, int]], earlier: dict[str, list[tuple[str, str]]]) -> str:
@@ -690,15 +713,7 @@ def build(app_path: pathlib.Path, directory: pathlib.Path, ident: dict, *, launc
     check_app_info(app_path, ident)
     image = launcher_image() if launcher else None
     name = ident["NAME"]
-    pins = read_pins(pathlib.Path(os.environ.get("PINS") or ROOT / "tools" / "bundled-plugins.tsv"))
-    bundled = {}
-    plugin_table = add_plugins(bundled, pins)
-    retired = check_retired(ROOT / "tools" / "retired-plugins.tsv", bundled)
-    plugins = single_files({path: entry for path, entry in bundled.items() if path.startswith("Plugins/")}, pins)
-    earlier = earlier_plugins(pins, plugins, retired, read_table(ROOT / "tools" / "shipped-plugins.tsv", SHIPPED_COLUMNS),
-                              complete=not os.environ.get("PINS"))
-
-    docs = {path: entry for path, entry in bundled.items() if not path.startswith("Plugins/")}
+    plugins, docs, plugin_table, earlier = plugin_bundle()
     licenses = licenses_text(ident, docs).encode()
     texts = {"INSTALL.txt": install_text(ident).encode(), BUNDLED_LIST: plugin_table.encode(), LICENSES: licenses,
              f"{ident['DISPLAY_NAME']} User Manual.pdf": (ROOT / "docs/manual/DriftMix User Manual.pdf").read_bytes(),
