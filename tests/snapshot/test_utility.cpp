@@ -308,8 +308,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     using List = std::vector<std::string>;
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
-         {"LOCK PLAYING DECKS", "PREVIEW OUTPUT", "PREVIEW LEVEL", "SONG DATA", "PATTERN QUANTIZE", "BAR MODE",
-          "SEQUENCE FOLLOW", "PATTERN SWITCH", "SCENE BPM", "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY",
+         {"LOCK PLAYING DECKS", "PREVIEW OUTPUT", "PREVIEW LEVEL", "SONG DATA", "SYNC START", "PATTERN QUANTIZE",
+          "BAR MODE", "SEQUENCE FOLLOW", "PATTERN SWITCH", "SCENE BPM", "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY",
           "REC INTO OFF LANE", "MONITOR", "VOLUME"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
         {"utility.sync", {"CLOCK SOURCE", "AUDIO IN SOURCE", "MIDI CLOCK / OUTPUT", "LINK CUE / LINK SEND"}},
