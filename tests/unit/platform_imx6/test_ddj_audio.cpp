@@ -472,20 +472,94 @@ TEST_CASE("DDJ: a stale wake yields only until the next refill check", "[ddj-aud
     io::DdjRefill refill;
     constexpr std::int64_t wake = 8'000'000'000;
     refill.start(wake);
-    CHECK(refill.retryDelayNs(wake + 700'000, false) == 0);
-    CHECK(refill.retryDelayNs(wake + 720'000, true) == 105'000);
-    CHECK(refill.retryDelayNs(wake + 825'000, true) == 0);
-    CHECK(refill.retryDelayNs(wake + 950'000, true) == 0);
-    CHECK(refill.retryDelayNs(wake + 990'000, true) == 10'000);
-    CHECK(refill.retryDelayNs(wake + 1'000'000, true) == 0);
+    const auto first = wake + 700'000;
+    CHECK(refill.retryDelayNs(wake + 700'000, 0) == 0);
+    CHECK(refill.retryDelayNs(wake + 720'000, first) == 105'000);
+    CHECK_FALSE(refill.resume(wake + 825'000));
+    CHECK(refill.retryDelayNs(wake + 825'000, first) == 0);
+    CHECK(refill.retryDelayNs(wake + 950'000, first) == 0);
+    CHECK(refill.retryDelayNs(wake + 990'000, first) == 10'000);
+    CHECK_FALSE(refill.resume(wake + 1'000'000));
+    CHECK(refill.retryDelayNs(wake + 1'000'000, first) == 0);
     CHECK(refill.nextNs() == wake + 1'500'000);
-    CHECK(refill.retryDelayNs(wake + 1'010'000, true) == 115'000);
-    CHECK(refill.retryDelayNs(wake + 1'450'000, false) == 0);
-    CHECK(refill.retryDelayNs(wake + 1'460'000, true) == 40'000);
-    CHECK(refill.retryDelayNs(wake + 1'520'000, true) == 0);
+    CHECK(refill.retryDelayNs(wake + 1'010'000, first) == 115'000);
+    CHECK_FALSE(refill.resume(wake + 1'125'000));
+    CHECK(refill.retryDelayNs(wake + 1'450'000, 0) == 0);
+    CHECK(refill.retryDelayNs(wake + 1'460'000, wake + 1'450'000) == 40'000);
+    CHECK_FALSE(refill.resume(wake + 1'520'000));
+    CHECK(refill.retryDelayNs(wake + 1'520'000, first) == 0);
     CHECK(refill.nextNs() == 0);
-    CHECK(refill.retryDelayNs(wake + 1'530'000, true) == 0);
+    CHECK(refill.retryDelayNs(wake + 1'530'000, first) == 0);
     CHECK(refill.wakeNs() == wake);
+}
+
+TEST_CASE("DDJ: late backoff keeps a ready master ahead of another USB wait", "[ddj-audio]")
+{
+    static_assert(sizeof(io::DdjRefill) <= 3 * sizeof(std::int64_t));
+    io::DdjRefill refill;
+    constexpr std::int64_t wake = 8'000'000'000;
+    refill.start(wake);
+    const auto first = wake + 92'000;
+    CHECK(refill.retryDelayNs(first, 0) == 0);
+    CHECK(refill.retryDelayNs(wake + 184'000, first) == 33'000);
+
+    SECTION("a late wake can service the master just once before the next check")
+    {
+        CHECK(refill.resume(wake + 405'000));
+        CHECK_FALSE(refill.resume(wake + 405'000));
+        CHECK(refill.retryDelayNs(wake + 902'000, first) == 0);
+        CHECK(refill.retryDelayNs(wake + 994'000, first) == 0);
+        // Even a stream of stale notifications must give up the CPU.
+        CHECK(refill.retryDelayNs(wake + 994'000, first) == 6'000);
+        CHECK_FALSE(refill.resume(wake + 1'188'000));
+        CHECK(refill.takeDue(wake + 1'188'000));
+        CHECK(refill.nextNs() == wake + 1'500'000);
+    }
+
+    SECTION("a full packet late shortens the retry window only for this hold")
+    {
+        CHECK(refill.resume(wake + 861'000));
+        CHECK(refill.retryDelayNs(wake + 953'000, first) == 0);
+        CHECK(refill.retryDelayNs(wake + 1'045'000, first) == 0);
+        CHECK(refill.retryDelayNs(wake + 1'137'000, first) == 0);
+        CHECK(refill.retryDelayNs(wake + 1'137'000, first) == 31'250);
+        refill.start(wake + 2'000'000);
+        CHECK_FALSE(refill.resume(wake + 2'000'000));
+        CHECK(refill.retryDelayNs(wake + 3'000'000, 0) == 0);
+        CHECK(refill.retryDelayNs(wake + 3'010'000, wake + 3'000'000) == 115'000);
+    }
+
+    SECTION("a due check still gives a real completion priority")
+    {
+        CHECK_FALSE(refill.resume(wake + 1'700'000));
+        CHECK(refill.retryDelayNs(wake + 1'700'000, first) == 0);
+        CHECK(refill.nextNs() == 0);
+    }
+
+    SECTION("an interrupted backoff cannot claim a late wake")
+    {
+        CHECK_FALSE(refill.resume(wake + 190'000));
+        CHECK(refill.retryDelayNs(wake + 190'000, first) == 27'000);
+        CHECK_FALSE(refill.resume(wake + 341'999));
+    }
+}
+
+TEST_CASE("DDJ: repeated late timers do not mask a ready master after the halfway check", "[ddj-audio]")
+{
+    io::DdjRefill refill;
+    constexpr std::int64_t wake = 8'000'000'000;
+    const auto first = wake + 46'000;
+    refill.start(wake);
+    CHECK(refill.retryDelayNs(first, 0) == 0);
+    CHECK(refill.retryDelayNs(wake + 92'000, first) == 79'000);
+    CHECK(refill.resume(wake + 465'000));
+    // Outside the critical window the worker still backs off normally.
+    CHECK(refill.retryDelayNs(wake + 511'000, first) == 0);
+    CHECK(refill.retryDelayNs(wake + 557'000, first) == 79'000);
+    CHECK(refill.resume(wake + 930'000));
+    for (const auto offset : {976'000, 1'022'000, 1'068'000, 1'114'000})
+        CHECK(refill.retryDelayNs(wake + offset, first) == 0);
+    CHECK(refill.nextNs() == wake + 1'500'000);
 }
 
 TEST_CASE("DDJ: refill between completions without hiding a lost device", "[ddj-audio]")
