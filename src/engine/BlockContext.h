@@ -50,6 +50,8 @@ struct BlockContext
     int startFrame = 0; // first playing frame of a start block (pre-count, MIDI Start / Continue)
     double startPpq = 0.0; // transport position at that edge, before rounding to a frame
 
+    bool internalDeckClock = false; // a quantized PLAY may join this sequencer's bar
+    bool deckBarStart = true; // SYNC START in DJ SETTINGS, sampled at PLAY
     bool deckClockArmed = false; // a ready synced deck can start the internal sequencer at its own position
 
     bool pluginClockArmed = false; // a free song with a grid can start the selected plug-in sequences
