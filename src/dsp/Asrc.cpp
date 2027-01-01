@@ -279,9 +279,14 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
         for (int i = 0; i < n; ++i)
         {
             const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
-            const float f = static_cast<float>(static_cast<std::uint32_t>(pos)) * (1.0f / 4294967296.0f);
+            const auto fraction = static_cast<std::uint32_t>(pos);
             if (four)
             {
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+                const F32x4 f {vcvtq_n_f32_u32(vdupq_n_u32(fraction), 32)};
+#else
+                const float f = static_cast<float>(fraction) * (1.0f / 4294967296.0f);
+#endif
                 // One Hermite interpolator per lane, sharing the same phase.
                 auto m = F32x4::load(src[0] + k), a = F32x4::load(src[1] + k);
                 auto b = F32x4::load(src[2] + k), c = F32x4::load(src[3] + k);
@@ -290,15 +295,26 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
                 const auto c2 = (m - a * 2.5f) + (b * 2.0f - c * 0.5f);
                 const auto c3 = (c - m) * 0.5f + (a - b) * 1.5f;
                 const auto y = ((c3 * f + c2) * f + c1) * f + a;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+                // Constant lane stores keep all four samples off the stack on ARMv7.
+                vst1q_lane_f32(dst[0] + i, y.v, 0);
+                vst1q_lane_f32(dst[1] + i, y.v, 1);
+                vst1q_lane_f32(dst[2] + i, y.v, 2);
+                vst1q_lane_f32(dst[3] + i, y.v, 3);
+#else
                 for (int channel = 0; channel < 4; ++channel)
                     dst[channel][i] = y.lane(channel);
+#endif
             }
             else
+            {
+                const float f = static_cast<float>(fraction) * (1.0f / 4294967296.0f);
                 for (int c = 0; c < active; ++c)
                 {
                     const float* x = src[c] + k;
                     dst[c][i] = interp::hermite(x[0], x[1], x[2], x[3], f);
                 }
+            }
             s += delta;
             pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
         }
