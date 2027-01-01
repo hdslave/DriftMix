@@ -27,9 +27,9 @@ base::Result<PcmReader> PcmReader::open(ByteSource& source, const AudioFileInfo&
     r.at_ = info.dataOffset;
     r.frameBytes_ = info.bytesPerFrame;
     r.chunkFrames_ = std::max<std::int64_t>(1, kChunkBytes / info.bytesPerFrame);
-    if (info.container == AudioContainer::Flac || info.container == AudioContainer::Mp3)
+    if (compressedContainer(info.container))
     {
-        auto reader = CompressedAudio::open(source, info.container, false, info.dataOffset);
+        auto reader = CompressedAudio::open(source, info.container, false, info.dataOffset, &info);
         if (! reader)
             return reader.error();
         if (reader.value()->info().channels != info.channels || reader.value()->info().sampleRate != info.sampleRate)

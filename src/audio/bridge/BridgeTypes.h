@@ -70,6 +70,7 @@ struct BridgeStats
     double ppm = 0.0;             // the device clock's offset: the correction averaged over ~2 s (DRIFT)
     double correctionPpm = 0.0;   // the ratio correction applied this period
     std::uint64_t drops = 0;      // capture ring ran dry (each one = fade out, re-prime, fade in) (DROPS)
+    std::uint64_t extendedFrames = 0; // device playback sustained from matched history during starvation
     std::uint64_t playDrops = 0;  // playback ring ran dry on the device side
     std::uint64_t overflows = 0;  // a ring was full (the other side stalled)
     int captureFill = 0;          // device frames in the capture ring at the last period

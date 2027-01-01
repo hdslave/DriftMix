@@ -3,7 +3,7 @@
 
   tools/driftmix-pictures.py <folder with driftmix-*.ppm>
 
-Writes .github/screenshots/home-themes.gif (one HOME frame for each theme, in the order of kTheme) and
+Writes .github/screenshots/home-themes.gif (one HOME frame for each theme) and
 docs/manual/images/*.png with docs/manual/images.sha256. Needs Pillow. The setup guide's are tools/setup-pictures.py's.
 """
 import hashlib
@@ -13,7 +13,7 @@ import sys
 from PIL import Image
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-THEMES = ("driftos", "classic", "dark", "light", "noir")
+THEMES = ("driftos", "classic", "dark", "light", "noir", "cloudpop")
 PAGES = {"home-classic": "home", "player": "player", "loop": "loop", "waves-four": "waves-four",
          "browse": "browse", "xfader": "xfader", "cue": "cue", "line": "line", "sync": "sync", "settings": "settings",
          "deck-menu": "deck-menu"}

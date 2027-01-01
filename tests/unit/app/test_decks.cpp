@@ -67,6 +67,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -83,9 +84,9 @@ namespace
 void put32(std::ofstream& f, std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); }
 void put16(std::ofstream& f, std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); }
 
-// Mono 16-bit 44.1 kHz WAV (little-endian host).
+// Mono 16-bit WAV (little-endian host).
 template<typename Sample>
-void writeSignal(const fs::path& file, int frames, Sample sample)
+void writeSignal(const fs::path& file, int frames, Sample sample, int rate = 44100)
 {
     std::ofstream f(file, std::ios::binary);
     f.write("RIFF", 4);
@@ -94,8 +95,8 @@ void writeSignal(const fs::path& file, int frames, Sample sample)
     put32(f, 16);
     put16(f, 1);
     put16(f, 1);
-    put32(f, 44100);
-    put32(f, 44100 * 2);
+    put32(f, rate);
+    put32(f, rate * 2);
     put16(f, 2);
     put16(f, 16);
     f.write("data", 4);
@@ -155,7 +156,7 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
         headerKey(303 + 88 * i, 387 + 88 * i);
     headerKey(655, 720); // SYNC I/O
     headerKey(724, 789); // Utility
-    // All seven HOME actions share top and bottom edges. Both rows use three-pixel gaps.
+    // All seven keys share a top edge. SOURCE and SEQ leave space for the DECK tab.
     const auto background = screen.pixel(0, 374);
     int first = 10;
     for (int width : {87, 87, 87, 222, 105, 87, 87})
@@ -170,17 +171,30 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
         const int centre = first + width / 2;
         CHECK(screen.pixel(centre, 349) == background);
         CHECK(screen.pixel(centre, 350) != background);
-        CHECK(screen.pixel(centre, 406) != background);
-        CHECK(screen.pixel(centre, 407) == background);
-        CHECK(screen.pixel(centre, 408) == background);
+        const int bottom = first < 190 ? 408 : 410;
+        CHECK(screen.pixel(centre, bottom - 1) != background);
+        CHECK(screen.pixel(centre, bottom) == background);
+        CHECK(screen.pixel(centre, bottom + 1) == background);
         first += width + 3;
     }
     CHECK(first - 3 == 790);
-    // Two clear pixels separate the plug key from the short DECK tab.
-    for (int row = 0; row < 11; ++row)
+    // SEQ and the DECK indicator follow the same slope with two clear rows between them.
+    for (int row = 0; row < 8; ++row)
     {
         CAPTURE(row);
-        const int edge = 98 + row, y = 409 + row;
+        CHECK(screen.pixel(100 + row, 400 + row) == background);
+        CHECK(screen.pixel(101 + row, 400 + row) != background);
+    }
+    // The label has a clear row above and below its ink.
+    for (int x = 10; x < 47; ++x)
+    {
+        CHECK(screen.pixel(x, 410) == screen.pixel(66, 410));
+        CHECK(screen.pixel(x, 419) == screen.pixel(66, 419));
+    }
+    for (int row = 0; row < 10; ++row)
+    {
+        CAPTURE(row);
+        const int edge = 108 + row, y = 410 + row;
         // Row 419 crosses the divider. Compare to the same scanline outside the tab.
         const auto outside = screen.pixel(200, y);
         CHECK(screen.pixel(edge - 1, y) != outside);
@@ -243,7 +257,7 @@ struct Rig
         samples.detach();
     }
     // UI frames with one device period each; the peak of MAIN L.
-    float run(int frames)
+    float run(int frames, bool clocked = false)
     {
         float peak = 0;
         for (int i = 0; i < frames; ++i)
@@ -257,6 +271,8 @@ struct Rig
             io.inputs = std::span<const float* const>(ins, static_cast<std::size_t>(engine.inputChannels()));
             io.outputs = std::span<float* const>(outs, 2);
             io.frames = 256;
+            if (clocked)
+                io.wakeNs = base::os::monotonicNs();
             engine.process(io);
             engine.collect();
             samples.frame();
@@ -637,6 +653,43 @@ TEST_CASE("app: a deck says which stick it needs while its song is open", "[app]
     CHECK(r.wait([&] { return ! r.decks->openFrom(r.lib); }));
 }
 
+TEST_CASE("app: short touchscreen taps leave the playing deck at the same sample", "[app][deck][touch]")
+{
+    Rig rig("deck-taps");
+    rig.project({{0, "two"}});
+    REQUIRE(rig.ready(0));
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto host = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = host->shell();
+    REQUIRE(shell.open(gui::screens::kDeckScreen));
+    gui::DrawList dl;
+    double now = 1000;
+    shell.frame(dl, now);
+    rig.decks->setPlaying(0, 0, true);
+    REQUIRE(rig.wait([&] { return rig.status(0).playing && ! rig.status(0).waiting; }));
+    rig.run(12);
+    const auto start = rig.status(0).position;
+    for (int tap = 0; tap < 48; ++tap)
+    {
+        CAPTURE(tap);
+        const int x = 150 + tap * 10;
+        const int drift = (tap % 2 ? -1 : 1) * (1 + tap % 15);
+        using Kind = hal::TouchEvent::Kind;
+        for (auto phase : {Kind::Down, Kind::Move, Kind::Up})
+        {
+            now += 17;
+            host->touch({phase, phase == Kind::Down ? x : x + drift, 170}, now);
+            dl.clear();
+            shell.frame(dl, now);
+            CHECK(rig.run(3) > 0.0f);
+            CHECK_FALSE(rig.status(0).held);
+        }
+        REQUIRE(rig.status(0).position == start + (tap + 1) * 9 * 256);
+    }
+}
+
 TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and jumps", "[app][deck][track-menu]")
 {
     Rig rig("decks-screen");
@@ -739,13 +792,17 @@ TEST_CASE("app: BROWSE loads the song, and the DECK track's screen plays it and 
     REQUIRE(rig.wait([&] { return ! rig.status(0).waiting; }));
     draw();
     finger(hal::TouchEvent::Kind::Down, 700, 270);
+    rig.run(60);
+    CHECK_FALSE(rig.status(0).held); // it may be a tap
     draw();
-    CHECK(rig.status(0).held);
+    rig.run(60);
+    CHECK(rig.status(0).held); // it stayed
+    draw();
     CHECK(drew("SCRATCH"));
-    finger(hal::TouchEvent::Kind::Move, 700 - 96, 270); // 60 pixels, half a second
+    finger(hal::TouchEvent::Kind::Move, 700 - 12 - 96, 270); // it sets off, then 60 pixels, half a second
     rig.run(200);
     CHECK(rig.status(0).position == Catch::Approx(22080).margin(400));
-    finger(hal::TouchEvent::Kind::Up, 700 - 96, 270);
+    finger(hal::TouchEvent::Kind::Up, 700 - 12 - 96, 270);
     rig.run(60);
     draw();
     CHECK_FALSE(rig.status(0).held);
@@ -2400,15 +2457,82 @@ TEST_CASE("DriftMix checks beyond a sparse opening and keeps the intro if the ne
     }
 }
 
+TEST_CASE("DriftMix distinguishes a rival tonic from diffuse opening votes", "[driftmix][music]")
+{
+    using services::library::detail::OpeningVote;
+    using services::library::detail::openingWinner;
+    std::array<float, 24> scores {};
+    CHECK(openingWinner(scores, 0).key == 0);
+    scores[23] = 0.80f;
+    CHECK(openingWinner(scores, 1).support == OpeningVote::Decisive);
+    scores[0] = 0.32f;
+    CHECK(openingWinner(scores, 1).support == OpeningVote::Strong);
+    scores[0] = scores[1] = scores[2] = scores[3] = 0.25f;
+    CHECK(openingWinner(scores, 1).key == base::SongTags::camelot(11, true));
+    CHECK(openingWinner(scores, 1).support == OpeningVote::ClearPeak);
+    // Same residual energy concentrated in a single rival.
+    scores[0] = 0.50f;
+    scores[1] = scores[2] = scores[3] = 0;
+    CHECK(openingWinner(scores, 1).key == 0);
+    scores[0] = 0;
+    CHECK(openingWinner(scores, 2).key == 0);
+    // Keep a softer winner available for comparison with the chord.
+    scores[23] = 0.65f;
+    scores[0] = 0.31f;
+    scores[1] = -0.20f;
+    CHECK(openingWinner(scores, 1).key == base::SongTags::camelot(11, true));
+    CHECK(openingWinner(scores, 1).support == OpeningVote::ClearPeak);
+    scores[23] = 0.62f;
+    CHECK(openingWinner(scores, 1).support == OpeningVote::Weak);
+    CHECK(openingWinner(scores, 1).key == base::SongTags::camelot(11, true));
+    scores[23] = 0.65f;
+    scores[0] = 0.33f;
+    CHECK(openingWinner(scores, 1).key == 0);
+    scores[0] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(openingWinner(scores, 1).key == 0);
+    scores[0] = scores[1] = scores[2] = 0.35f;
+    CHECK(openingWinner(scores, 1).key == 0);
+}
+
+TEST_CASE("DriftMix follows a bass change only with support beyond one note", "[driftmix][music]")
+{
+    using namespace services::library::detail;
+    for (int root = 0; root < 12; ++root)
+    {
+        for (int step : {-1, 1})
+        {
+            CAPTURE(root, step);
+            const auto shifted = (root + step + 12) % 12;
+            PitchClasses low {}, high {};
+            low[shifted] = 100;
+            CHECK(bassChange(root, low, high) == 0);
+            high[shifted] = 1;
+            CHECK(bassChange(root, low, high) == 0);
+            // A quiet upper octave can corroborate a move across B/C.
+            low[(shifted + 10) % 12] = 100;
+            low[(shifted + 3) % 12] = 100;
+            low[(shifted + 7) % 12] = 100;
+            high[(shifted + 10) % 12] = 1;
+            high[(shifted + 3) % 12] = 1;
+            high[(shifted + 7) % 12] = 1;
+            CHECK(bassChange(root, low, high) == base::SongTags::camelot(shifted, true));
+            CHECK(bassChange(shifted, low, high) == 0);
+            high.fill(1);
+            low.fill(1);
+            CHECK(bassChange(root, low, high) == 0);
+        }
+    }
+}
+
 TEST_CASE("DriftMix rotates the opening vote with the chord and abstains on flat bands", "[driftmix][music]")
 {
     using namespace services::library::detail;
     PitchClasses empty {}, chord {};
     OpeningBands bands;
     bands.fill(&chord);
-    CHECK(openingKey(bands) == 0);
+    CHECK(openingKey(bands).key == 0);
     chord.fill(1);
-    CHECK(openingKey(bands) == 0);
+    CHECK(openingKey(bands).key == 0);
     // A minor triad in all but the bass and low mids. Its transpositions
     // must have identical support even as the fifth wraps past B.
     bands[2] = bands[9] = &empty;
@@ -2419,7 +2543,7 @@ TEST_CASE("DriftMix rotates the opening vote with the chord and abstains on flat
         chord[root] = 10;
         chord[(root + 3) % 12] = 8;
         chord[(root + 7) % 12] = 6;
-        CHECK(openingKey(bands) == base::SongTags::camelot(root, true));
+        CHECK(openingKey(bands).key == base::SongTags::camelot(root, true));
     }
 }
 
@@ -2537,6 +2661,129 @@ TEST_CASE("DriftMix weighs the quieter note that separates relative keys in a lo
     }
 }
 
+TEST_CASE("DriftMix uses quieter scale notes below a loud third in a long intro", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-phrase") / "Samples";
+    for (const bool minor : {false, true})
+    {
+        CAPTURE(minor);
+        const auto file = dir / (minor ? "minor.wav" : "major.wav");
+        // The third is the strongest pitch in both mixtures. Its relative
+        // major can win a chord comparison in the minor case.
+        writeSignal(file, 92 * 44100, [=](int i) {
+            if (i >= 24 * 44100)
+                return 0.0;
+            const double a = 261.6255653 * 6.283185307179586 * i / 44100;
+            const auto pitch = [a](int semitones) { return std::sin(a * std::exp2(semitones / 12.0)); };
+            return 3600 * (pitch(0) + 1.4 * pitch(minor ? 3 : 4) + 0.85 * pitch(7) +
+                           0.58 * pitch(2) + 0.63 * pitch(5) + 0.52 * pitch(minor ? 8 : 9) +
+                           0.49 * pitch(minor ? 10 : 11));
+        });
+        if (minor)
+            tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.checked);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == (minor ? "5A" : "8B"));
+        if (minor)
+        {
+            CHECK(tags.tempo == 12400);
+            CHECK_FALSE(tags.estimatedTempo);
+        }
+    }
+}
+
+TEST_CASE("DriftMix keeps a minor scale with a prominent third and no bass", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-minor-no-bass") / "Samples";
+    constexpr int rate = 8000;
+    for (const int root : {7, 8})
+    {
+        CAPTURE(root);
+        const double hz = 261.6255653 * std::exp2(root / 12.0);
+        const auto file = dir / (root == 7 ? "g.wav" : "ab.wav");
+        // Repeat the same high-register mixture at a low sample rate.
+        // A strong third makes the relative major sound plausible.
+        writeSignal(file, 100 * rate, [=](int i) {
+            const double a = hz * (i % (2 * rate)) * 6.283185307179586 / rate;
+            const auto pitch = [a](int n) { return std::sin(a * std::exp2(n / 12.0)); };
+            return 3600 * (pitch(0) + 0.85 * pitch(7) + 1.4 * pitch(3) + 0.58 * pitch(2) +
+                           0.63 * pitch(5) + 0.52 * pitch(8) + 0.49 * pitch(10));
+        }, rate);
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.tempo == 12400);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.key == base::SongTags::camelot(root, true));
+    }
+}
+
+TEST_CASE("DriftMix checks a bright intro against a later chord and survives a preview hold", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-bright") / "Samples";
+    for (bool silent : {false, true})
+    {
+        CAPTURE(silent);
+        const auto file = dir / (silent ? "silent.wav" : "chord.wav");
+        writeSignal(file, 100 * 44100, [=](int i) {
+            if (i < 15 * 44100)
+            {
+                const double d = 261.6255653 * std::exp2(2.0 / 12.0) * i * 6.283185307179586 / 44100;
+                const auto pitch = [d](int n) { return std::sin(d * std::exp2(n / 12.0)); };
+                return 4200 * (1.2 * pitch(0) + 0.99 * pitch(7) + 0.94 * pitch(4) +
+                               0.35 * pitch(2) + 0.32 * pitch(8) + 0.36 * pitch(10));
+            }
+            if (silent || i < 50 * 44100 || i >= 60 * 44100)
+                return 0.0;
+            const double a = 110.0 * (i - 50 * 44100) * 6.283185307179586 / 44100;
+            return 5000 * (std::sin(a) + 0.93 * std::sin(a * std::exp2(3.0 / 12.0)) +
+                           0.81 * std::sin(a * std::exp2(7.0 / 12.0)));
+        });
+        tagTone(file, 1, false);
+        auto load = std::make_shared<services::library::AnalysisLoad>();
+        services::library::SongIndex index(load);
+        int calls = 0;
+        const auto partial = index.read(file, true, [&] {
+            if (++calls == 360)
+                load->preview = true;
+            return false;
+        });
+        REQUIRE(index.held());
+        CHECK_FALSE(partial.checked);
+        load->preview = false;
+        const auto tags = index.read(file, true);
+        CHECK(tags.tempo == 12400);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == (silent ? "10B" : "8A"));
+    }
+}
+
+TEST_CASE("DriftMix keeps the sustained low chord under quieter scale tones", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-registers") / "Samples";
+    for (const bool minor : {false, true})
+    {
+        CAPTURE(minor);
+        const auto file = dir / (minor ? "minor.wav" : "major.wav");
+        // Keep the complete F sharp triad below 300 Hz when softer
+        // notes in the next octave suggest the relative key.
+        writeSignal(file, 92 * 44100, [minor](int i) {
+            if (i >= 15 * 44100)
+                return 0.0;
+            const double a = 184.997211 * 6.283185307179586 * i / 44100;
+            const auto pitch = [a](int semitones) { return std::sin(a * std::exp2(semitones / 12.0)); };
+            return 4300 * (pitch(0) + 0.82 * pitch(minor ? 3 : 4) + 0.80 * pitch(7) +
+                           0.5 * (pitch(14) + pitch(21) + (minor ? pitch(22) + pitch(17) : pitch(23))));
+        });
+        tagTone(file, 1, false);
+        const auto tags = services::library::SongIndex().read(file, true);
+        CHECK(tags.estimatedKey);
+        CHECK(tags.keyName() == (minor ? "11A" : "2B"));
+        CHECK(tags.tempo == 12400);
+        CHECK_FALSE(tags.estimatedTempo);
+    }
+}
+
 TEST_CASE("DriftMix checks the chord below a loud fifth in a short scan", "[driftmix][music]")
 {
     const auto dir = folder("driftmix-key-dominant") / "Samples";
@@ -2564,6 +2811,66 @@ TEST_CASE("DriftMix checks the chord below a loud fifth in a short scan", "[drif
         CHECK(tags.tempo == 12400);
         CHECK_FALSE(tags.estimatedTempo);
     }
+}
+
+TEST_CASE("DriftMix keeps a sustained bass root below a loud upper fifth at different starts", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-upper-fifth") / "Samples";
+    constexpr int rate = 44100;
+    for (const bool minor : {false, true})
+    {
+        for (const int offset : {0, 5489})
+        {
+            CAPTURE(minor, offset);
+            const auto file = dir / ((minor ? "minor-" : "major-") + std::to_string(offset) + ".wav");
+            // G and D remain in the bass while the high D is louder than
+            // the third. A and C make a competing interpretation plausible.
+            const double hz = 110 * std::exp2(-2.0 / 12);
+            writeSignal(file, 100 * rate, [=](int i) {
+                if (i >= 24 * rate)
+                    return 0.0;
+                const double a = (i % (2 * rate) + offset) * 6.283185307179586 * hz / rate;
+                const auto pitch = [a](int n) { return std::sin(a * std::exp2(n / 12.0)); };
+                const double bass = pitch(0) + 0.8 * pitch(7) + 0.30 * pitch(-12);
+                const double treble = 0.9 * pitch(minor ? 27 : 28) + 1.6 * pitch(31);
+                return 3300 * (bass + treble + (0.45 * pitch(26) + 0.35 * pitch(29)));
+            });
+            tagTone(file, 1, false);
+            const auto tags = services::library::SongIndex().read(file, true);
+            CHECK(tags.estimatedKey);
+            CHECK(tags.key == base::SongTags::camelot(7, minor));
+            CHECK(tags.tempo == 12400);
+            CHECK_FALSE(tags.estimatedTempo);
+        }
+    }
+}
+
+TEST_CASE("DriftMix keeps the minor tonic under a loud fourth in a partial intro", "[driftmix][music]")
+{
+    const auto dir = folder("driftmix-key-fourth") / "Samples";
+    constexpr int rate = 44100;
+    for (int root : {0, 5, 9})
+        for (int offset : {0, 5489})
+        {
+            CAPTURE(root, offset);
+            const auto file = dir / (std::to_string(root) + "-" + std::to_string(offset) + ".wav");
+            const double hz = 440 * std::exp2((root - 9) / 12.0);
+            // The fourth is louder than any of the triad notes. Leave
+            // a gap so the second checkpoint hears only a partial phrase.
+            writeSignal(file, 100 * rate, [=](int i) {
+                if (i >= 10 * rate)
+                    return 0.0;
+                const double a = (i % (2 * rate) + offset) * 6.283185307179586 * hz / rate;
+                const auto pitch = [a](int n) { return std::sin(a * std::exp2(n / 12.0)); };
+                return 4100 * (pitch(0) + 0.74 * pitch(3) + 1.7 * pitch(5) + 0.88 * pitch(7));
+            });
+            tagTone(file, 1, false);
+            const auto tags = services::library::SongIndex().read(file, true);
+            CHECK(tags.estimatedKey);
+            CHECK(tags.key == base::SongTags::camelot(root, true));
+            CHECK(tags.tempo == 12400);
+            CHECK_FALSE(tags.estimatedTempo);
+        }
 }
 
 TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", "[driftmix][music]")
@@ -2613,6 +2920,78 @@ TEST_CASE("DriftMix analyses missing tags once and invalidates replaced files", 
     CHECK(silent.tempo == 0);
     CHECK(silent.key == 0);
     CHECK(index.read(samples / "broken.wav", true).complete());
+}
+
+TEST_CASE("DriftMix intro cues follow the finished scan and respect deck edits", "[driftmix][music][deck]")
+{
+    Rig rig("driftmix-intro-cues");
+    const auto song = rig.lib / "Samples" / "intro.wav";
+    constexpr int first = 13230, full = first + 16 * 22050;
+    writeSignal(song, 44100 * 26, [](int i) {
+        if (i < first)
+            return 0.0;
+        const int beat = (i - first) / 22050;
+        const double t = ((i - first) % 22050) / 44100.0;
+        const double tick = 4200 * std::sin(6.283185307 * t * 580) * std::exp(-32 * t);
+        const double kick = (beat % 4 == 0 ? 24500 : 16000) * std::sin(6.283185307 * t * 72) * std::exp(-14 * t);
+        return tick + (i >= full ? kick : 0);
+    });
+    auto* store = rig.decks->songs();
+    services::library::SongIndex index;
+    std::atomic<float> progress {0};
+    const auto analyze = [&] { return index.analyze(song, "$Lib/Samples/intro.wav", store, progress, {}); };
+    SECTION("BROWSE prepares the two pads before loading")
+    {
+        REQUIRE(analyze());
+        const auto songs = store->list();
+        REQUIRE(songs.size() == 1);
+        const auto& data = songs.front().data;
+        REQUIRE(data.markers.first == Catch::Approx(first).margin(530));
+        REQUIRE(data.markers.full == Catch::Approx(full).margin(530));
+        CHECK(data.hotCues[0] == data.markers.first);
+        CHECK(data.hotCues[1] == data.markers.full);
+    }
+    SECTION("a fresh deck adds them once, after the final grid")
+    {
+        REQUIRE(store->list().empty());
+    }
+    rig.decks->load(0, 0, song, {});
+    REQUIRE(rig.ready(0));
+    REQUIRE(rig.wait([&] { return rig.status(0).analysed; }));
+    rig.run(1);
+    const auto& deck = rig.track(0, 0).deck;
+    REQUIRE(deck.hotCues.size() == 2);
+    CHECK(deck.cue == 0);
+    CHECK(deck.hotCues[0].pad == 0);
+    CHECK(deck.hotCues[0].frame == Catch::Approx(first).margin(530));
+    CHECK(deck.hotCues[1].pad == 1);
+    CHECK(deck.hotCues[1].frame == Catch::Approx(full).margin(530));
+    CHECK_FALSE(rig.status(0).playing);
+    rig.decks->hotCue(0, 0, 1);
+    REQUIRE(rig.wait([&] { return rig.status(0).playing && ! rig.status(0).waiting; }));
+    CHECK(rig.status(0).position == Catch::Approx(full).margin(2048));
+    rig.decks->setPlaying(0, 0, false);
+    REQUIRE(rig.wait([&] { return ! rig.status(0).playing; }));
+    rig.decks->clearHotCue(0, 0, 0);
+    rig.decks->clearHotCue(0, 0, 1);
+    rig.run(2);
+    rig.decks->seek(0, 0, 90000);
+    REQUIRE(rig.wait([&] { return rig.status(0).position == 90000 && ! rig.status(0).waiting; }));
+    rig.decks->hotCue(0, 0, 0);
+    REQUIRE(rig.wait([&] { return rig.track(0, 0).deck.hotCues.size() == 1; }));
+    const auto edited = rig.track(0, 0).deck.hotCues;
+    REQUIRE(edited.front().frame > first + 22050);
+    rig.run(75);
+    rig.samples.workers().drain();
+    REQUIRE(analyze());
+    const auto saved = store->read(rig.track(0, 0).deck.song);
+    REQUIRE(saved);
+    CHECK(saved->hotCues[0] == edited.front().frame);
+    CHECK(saved->hotCues[1] == services::decks::SongData::kNoCue);
+    CHECK(saved->markers.full == Catch::Approx(full).margin(530));
+    rig.decks->load(0, 1, song, {});
+    REQUIRE(rig.ready(1));
+    CHECK(rig.track(0, 1).deck.hotCues == edited);
 }
 
 TEST_CASE("DriftMix manual song analysis hears past the intro and preserves DJ edits", "[driftmix][music]")
@@ -3787,7 +4166,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
             sides += text;
             CHECK(std::ranges::any_of(dl.commands(), [&](const auto& legend) {
                 return legend.op == gui::DrawCmd::Op::Text && legend.rect.y >= 350 * gui::touch::kToCanvas &&
-                       legend.rect.y < 407 * gui::touch::kToCanvas && legend.rect.x >= 280 * gui::touch::kToCanvas &&
+                       legend.rect.y < 410 * gui::touch::kToCanvas && legend.rect.x >= 280 * gui::touch::kToCanvas &&
                        legend.rect.x < 502 * gui::touch::kToCanvas && dl.textOf(legend) == text && legend.argb == cmd.argb;
             }));
         }
@@ -3805,7 +4184,7 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     const auto tapRow = [&](float x, int row) { tap(x, static_cast<float>(row) * gui::touch::kToCanvas); };
     tapRow(100, 410); // the DECK tab remains outside SOURCE
     REQUIRE(shell.current().id == "home");
-    tapRow(119 * gui::touch::kToCanvas, 411); // below SEQ
+    tapRow(119 * gui::touch::kToCanvas, 408); // below SEQ
     REQUIRE(shell.current().id == "home");
     for (int gap : {97, 187, 277, 502, 610, 700})
         for (int pixel : {gap, gap + 1, gap + 2})
@@ -3815,7 +4194,12 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
             REQUIRE(shell.current().id == "home");
             REQUIRE_FALSE(shell.popupOpen());
         }
-    tapRow(100 * gui::touch::kToCanvas, 406); // bottom left of SEQ
+    for (int row = 0; row < 8; ++row)
+    {
+        tapRow(static_cast<float>(100 + row) * gui::touch::kToCanvas, 400 + row);
+        REQUIRE(shell.current().id == "home");
+    }
+    tapRow(108 * gui::touch::kToCanvas, 407); // first live pixel beside the DECK cutout
     REQUIRE(shell.current().id == "track.sequence");
     REQUIRE(shell.open("home"));
     draw();
@@ -4048,11 +4432,11 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     REQUIRE(rig.ready(0));
     CHECK(rig.track(0, 0).deck.song == songId);
     draw();
+    tapRow(80, 409);
+    CHECK_FALSE(shell.popupOpen());
     tapRow(80, 408);
     CHECK_FALSE(shell.popupOpen());
-    tapRow(80, 407);
-    CHECK_FALSE(shell.popupOpen());
-    tapRow(80, 406); // last pixel of the plug key
+    tapRow(80, 407); // last pixel of the plug key
     REQUIRE(shell.popupOpen());
     shell.back();
     draw();
@@ -4126,9 +4510,9 @@ TEST_CASE("DriftMix console controls address the touched deck and the selected b
     shell.values().set("xy.output", 0, 1);
     shell.values().set("xy.tracks", 0, 3);
     shell.values().set("xy.bypass", 0, 1);
-    tapRow(1050, 407); // clear margin above the tab
+    tapRow(1050, 410); // clear margin above the tab
     REQUIRE(shell.current().id == "home");
-    tapRow(1050, 406);
+    tapRow(1050, 409);
     REQUIRE(shell.current().id == "xyfx");
     CHECK(shell.values().get("xy.output", 0) == 1);
     CHECK(shell.values().get("xy.tracks", 0) == 3);
@@ -4678,7 +5062,7 @@ TEST_CASE("DriftMix waves switch layouts and pairs without moving the other play
     REQUIRE(shell.current().id == "waves.two");
     tap(90, 600);
     REQUIRE(shell.current().id == "home");
-    tap(1195, 406 * gui::touch::kToCanvas); // remember the layout and pair across HOME
+    tap(1195, 409 * gui::touch::kToCanvas); // remember the layout and pair across HOME
     REQUIRE(shell.current().id == "waves.two");
     CHECK(shell.state().wavePair == 1);
     tap(980, 295);
@@ -4723,7 +5107,7 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     CHECK(rig.left.back() == 0);
     CHECK_FALSE(shell.command({"mixer.line", 6, 100}));
     CHECK_FALSE(shell.command({"mixer.line", 5, 128}));
-    tap(330, 406 * gui::touch::kToCanvas); // EXT opens IN 1-2
+    tap(330, 409 * gui::touch::kToCanvas); // EXT opens IN 1-2
     REQUIRE(shell.current().id == "mixer.line");
     tap(1150, 295);
     REQUIRE(engine.lineInput().route == 5);
@@ -6775,6 +7159,128 @@ TEST_CASE("DDJ-1000 through a USB host port drives four players and gets indepen
         REQUIRE(until([&] { return rig.status(1).playing; }));
         CHECK(host.ports()[0].deckInput == "D2 PLAY / 4");
     }
+    SECTION("a leading platter press, short cut and lift can finish between controller frames")
+    {
+        const auto before = rig.status(0).position;
+        send({0x90, 54, 127, 0xb0, 34, 67, 0xb0, 34, 67, 0x90, 54, 0});
+        REQUIRE(host.waitForPlatter(500'000'000));
+        REQUIRE(host.takePlatter());
+        CHECK_FALSE(host.takePlatter());
+        CHECK_FALSE(host.waitForPlatter(0));
+        rig.run(12, true);
+        CHECK(rig.status(0).position > before + 40);
+        rig.run(72);
+        CHECK_FALSE(rig.status(0).held);
+        const auto parked = rig.status(0).position;
+        frame();
+        rig.run(72);
+        CHECK_FALSE(rig.status(0).held);
+        CHECK_FALSE(rig.status(0).playing);
+        CHECK(rig.status(0).position == parked);
+    }
+    SECTION("early platter taps retain the normal attack level and settled position")
+    {
+        for (const int count : {1, 2, 3, 6, -1, -3})
+        {
+            CAPTURE(count);
+            const auto tap = [&](bool early) {
+                rig.decks->seek(0, 0, 44100);
+                rig.run(72, true);
+                frame();
+                send({0x90, 54, 127, 0xb0, 34, static_cast<std::uint8_t>(64 + count), 0x80, 54, 0});
+                REQUIRE(host.waitForPlatter(500'000'000));
+                if (early)
+                    REQUIRE(host.takePlatter());
+                else
+                    frame();
+                const auto peak = rig.run(12, true);
+                frame();
+                rig.run(72, true);
+                REQUIRE_FALSE(rig.status(0).held);
+                return std::pair {peak, rig.status(0).position};
+            };
+            const auto normal = tap(false);
+            const auto early = tap(true);
+            REQUIRE(normal.first > 0.001f);
+            CHECK(std::abs(early.first - normal.first) < 0.00001f);
+            CHECK(early.second == normal.second);
+        }
+    }
+    SECTION("a platter wake cannot pass an earlier command or claim a second USB connection")
+    {
+        const bool ambiguous = GENERATE(false, true);
+        if (ambiguous)
+        {
+            second.info.id = "usb:3";
+            second.info.fixedSlot = 3;
+            system.second = &second;
+            midi.rescan();
+            send({0x90, 54, 127});
+        }
+        else
+            send({0x91, 11, 127, 0x90, 54, 127});
+        REQUIRE(host.waitForPlatter(500'000'000));
+        CHECK_FALSE(host.takePlatter());
+        rig.run(4);
+        CHECK_FALSE(rig.status(0).held);
+        CHECK_FALSE(rig.status(1).playing);
+        frame();
+        rig.run(4);
+        CHECK(rig.status(0).held == ! ambiguous);
+        CHECK(rig.status(1).playing == ! ambiguous);
+    }
+    SECTION("a platter wake rejects a damaged sequence and never wakes for an ordinary turn")
+    {
+        send({0xb2, 34, 66, 0x82, 54, 0});
+        REQUIRE(rig.wait([&] { return wake.consume() > 0; }));
+        CHECK_FALSE(host.waitForPlatter(0));
+        frame();
+        send({0x90, 54, 127});
+        REQUIRE(host.waitForPlatter(500'000'000));
+        send({0xb0, 34, 0x90, 11, 127});
+        REQUIRE(rig.wait([&] { return midi.ports().surfaceStatus(2).dropped != 0; }));
+        CHECK_FALSE(host.takePlatter());
+        frame();
+        rig.run(4);
+        CHECK_FALSE(rig.status(0).held);
+        CHECK_FALSE(rig.status(0).playing);
+    }
+    SECTION("a touched platter follows MIDI before the next controller frame")
+    {
+        send({0x90, 54, 127});
+        REQUIRE(until([&] { return rig.status(0).held; }));
+        const auto before = rig.status(0).position;
+        send({0xb6, 31, 32, 0xb0, 34, 70});
+        // Run audio while the UI stays put, then let it confirm the very same count.
+        REQUIRE(rig.wait([&] {
+            rig.run(1, true);
+            return rig.status(0).position > before + 40;
+        }));
+        frame();
+        rig.run(32);
+        CHECK(std::abs(rig.status(0).position - before - 238) < 4);
+        send({0x80, 54, 0});
+        REQUIRE(rig.wait([&] {
+            rig.run(1, true);
+            return ! rig.status(0).held;
+        }));
+        frame();
+        rig.run(4);
+        CHECK_FALSE(rig.status(0).held);
+    }
+    SECTION("a DDJ vinyl cut delivered with its lift still moves the paused deck")
+    {
+        const auto before = rig.status(0).position;
+        const auto received = midi.ports().stats(2).messagesIn;
+        send({0x90, 54, 127, 0xb0, 34, 67, 0xb0, 34, 67, 0x90, 54, 0});
+        REQUIRE(rig.wait([&] { return midi.ports().stats(2).messagesIn >= received + 4; }));
+        frame();
+        rig.run(12);
+        CHECK(rig.status(0).position > before + 40);
+        rig.run(72);
+        CHECK_FALSE(rig.status(0).held);
+        CHECK_FALSE(rig.status(0).playing);
+    }
     SECTION("panel grab takes ownership from a DDJ touch")
     {
         send({0x90, 54, 127});
@@ -6933,7 +7439,7 @@ struct DdjMonitor final : hal::AudioSystem
     {
         explicit Device(DdjMonitor& monitor) : owner(monitor) {}
         DdjMonitor& owner;
-        hal::AudioFormat actual {44100, 192, 3, 0, 4, hal::SampleFormat::S24_3LE};
+        hal::AudioFormat actual {44100, 96, 5, 0, 4, hal::SampleFormat::S24_3LE};
         const hal::AudioDeviceInfo& info() const noexcept override { return owner.ddj; }
         const hal::AudioFormat& format() const noexcept override { return actual; }
         std::span<const hal::ChannelInfo> inputs() const noexcept override { return {}; }
@@ -6959,7 +7465,143 @@ struct DdjMonitor final : hal::AudioSystem
         return std::unique_ptr<hal::AudioDevice>(std::make_unique<Device>(*this));
     }
 };
+
+constexpr double kLongBeat = 20671.3; // 128 BPM
+
+// One song on decks 1 and 2. Only the first one leaves its place, so the other one tells where the beat is.
+void loadTwice(Rig& rig)
+{
+    constexpr int frames = 44100 * 100; // longer than the 48 s that a deck keeps in memory
+    const auto path = rig.lib / "Samples" / "long.wav";
+    writeSignal(path, frames, [](int i) { return (i % 200) * 80 - 8000; });
+    const auto file = services::library::FileSource::open(path);
+    REQUIRE(file);
+    const auto id = services::decks::songIdOf(*file.value());
+    REQUIRE(id);
+    services::decks::SongData data;
+    data.name = "long";
+    data.frames = frames;
+    data.sampleRate = 44100;
+    data.framesPerColumn = services::decks::SongScan::framesPerColumn(frames, 44100);
+    data.analysed = true;
+    data.grid = {kLongBeat, 1000.0};
+    dsp::SongPeaks peaks(frames, data.framesPerColumn);
+    auto store = rig.decks->songs();
+    REQUIRE(store->write(id.value(), data, &peaks, store->turn()));
+    for (const int t : {0, 1})
+    {
+        rig.decks->load(0, t, path, {});
+        REQUIRE(rig.ready(t));
+        REQUIRE(rig.status(t).grid == data.grid);
+    }
+}
 } // namespace
+
+TEST_CASE("DriftMix comes back from a far hot cue in SLIP where the song would be", "[driftmix][slip-return]")
+{
+    Rig rig("decks-slip-return");
+    loadTwice(rig);
+    rig.decks->seek(0, 0, 44100 * 80);
+    rig.run(4);
+    rig.decks->hotCue(0, 0, 2); // an empty one: set here
+    REQUIRE(rig.wait([&] { return rig.track(0, 0).deck.hotCues.size() == 1; }));
+    rig.decks->seek(0, 0, 0);
+    REQUIRE(rig.wait([&] { return ! rig.status(0).waiting && rig.status(0).position == 0; }));
+    rig.decks->loop(0, 0, base::LoopAction::Slip, 0);
+    rig.decks->setPlaying(0, 0, true);
+    rig.decks->setPlaying(0, 1, true);
+    rig.play(300);
+    const auto apart = [&] { return static_cast<double>(rig.status(0).position - rig.status(1).position); };
+    REQUIRE(apart() == 0);
+    for (int round = 1; round <= 4; ++round)
+    {
+        rig.decks->holdHotCue(0, 0, 2, true);
+        rig.play(200);
+        REQUIRE(apart() > 44100 * 60);
+        rig.decks->holdHotCue(0, 0, 2, false);
+        rig.play(8);
+        REQUIRE(rig.wait([&] { return ! rig.status(0).waiting; }));
+        rig.play(8);
+        CHECK(rig.status(0).playing);
+        CHECK_FALSE(rig.status(1).waiting);
+        const double late = -apart();
+        CAPTURE(round, late / 44.1); // ms
+        CHECK(std::abs(late) <= 1.0);
+    }
+}
+
+TEST_CASE("DriftMix jumps by beats without moving the beat, from the page and the controller", "[driftmix][ddj][beat-jump]")
+{
+    Rig rig("decks-beat-jump");
+    constexpr double beat = kLongBeat;
+    loadTwice(rig);
+
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    const auto interface = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = interface->shell();
+    shell.state().selectedTrack = 1;
+    TestDdj system;
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    base::threads::ThreadMap map;
+    base::os::Event wake;
+    app::MidiHost midi(system, rig.engine, map, settings, &rig.bus, nullptr, &wake);
+    app::ControllerHost controller(&midi, settings, rig.decks.get(), &rig.engine);
+    double ms = 0;
+    const auto frame = [&] {
+        controller.frame([](const hal::ControlEvent&) {});
+        rig.engine.takeFeed();
+        midi.frame(ms += 16);
+    };
+    frame();
+    frame();
+    REQUIRE(controller.ddjConnected());
+
+    rig.decks->setPlaying(0, 0, true);
+    rig.decks->setPlaying(0, 1, true);
+    rig.play(300);
+    const auto apart = [&] { return static_cast<double>(rig.status(0).position - rig.status(1).position); };
+    REQUIRE(apart() == 0);
+    int beats = 0;
+    const auto landed = [&](int by) {
+        beats += by;
+        rig.play(8);
+        REQUIRE(rig.wait([&] { return ! rig.status(0).waiting; }));
+        rig.play(8);
+        CHECK(rig.status(0).playing);
+        CHECK_FALSE(rig.status(1).waiting);
+        const double late = beats * beat - apart();
+        CAPTURE(by, late / 44.1); // ms
+        CHECK(std::abs(late) <= 1.0);
+    };
+    SECTION("the page's keys")
+    {
+        for (const int by : {4, 16, -4, -16})
+        {
+            REQUIRE(shell.command({gui::screens::kDeckJump, by}));
+            landed(by);
+        }
+    }
+    SECTION("the BEAT JUMP pads, near and beyond what is in memory")
+    {
+        for (const int pad : {5, 7, 6, 15, 14, 1}) // 4 and 8 on, 8 back, 128 on, 128 back, 1 on
+        {
+            constexpr std::array kBeats {1, 2, 4, 8, 16, 32, 64, 128};
+            const int by = kBeats[static_cast<std::size_t>(pad / 2)] * (pad % 2 ? 1 : -1);
+            const auto before = apart();
+            const auto number = static_cast<std::uint8_t>(32 + pad);
+            const std::array<std::uint8_t, 6> tap {0x97, number, 127, 0x97, number, 0};
+            REQUIRE(system.keys->write(tap) == static_cast<int>(tap.size()));
+            REQUIRE(rig.wait([&] {
+                frame();
+                return std::abs(apart() - before) > beat / 2;
+            }));
+            landed(by);
+        }
+    }
+}
 
 TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PFL private", "[driftmix][ddj-audio]")
 {
@@ -7022,7 +7664,7 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
     std::array<float*, 10> out {};
     for (int i = 0; i < 10; ++i)
         out[i] = main[i].data();
-    std::array<std::array<float, 192>, 4> usb {};
+    std::array<std::array<float, 96>, 4> usb {};
     std::array<float*, 4> wires {};
     std::array<std::vector<float>, 4> captured;
     for (int i = 0; i < 4; ++i)
@@ -7031,8 +7673,8 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
     int rendered = 0;
     // The clock controller measures the device's burst size for its first second.
     // Allow 1.2 s for that and priming. Capture from 200 ms into playback through the end.
-    constexpr int warmup = 300;
-    const int periods = warmup + (moving ? 500 : 100);
+    constexpr int warmup = 600;
+    const int periods = warmup + (moving ? 1000 : 200);
     engine::parallel::ForkJoin fork;
     std::thread worker;
     if (profile >= 3)
@@ -7047,20 +7689,20 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
         if (p == warmup)
             for (int t = 0; t < 4; ++t)
                 rig.decks->setPlaying(0, t, true);
-        if ((profile == 5 || profile == 6) && p >= warmup && p % 4 == 0)
+        if ((profile == 5 || profile == 6) && p >= warmup && p % 8 == 0)
         {
             // Two-second pass with just MID on deck 2, then a separate pass adding LOW on deck 4.
-            const float u = static_cast<float>(std::abs(((p - warmup) / 4) % 64 - 32)) / 32;
+            const float u = static_cast<float>(std::abs(((p - warmup) / 8) % 64 - 32)) / 32;
             mix.strip[1].mid = -0.08f - 0.49f * u;
             if (profile == 6)
                 mix.strip[3].low = -0.09f - 0.45f * (1 - u);
             rig.engine.engine().djEffects().publish(mix);
         }
-        if (profile == 4 && p >= warmup && p % 4 == 0)
+        if (profile == 4 && p >= warmup && p % 8 == 0)
         {
             // A new UI snapshot every 16 ms. Exercise four pitch shifters, four EQs
             // and one reverb before changing the Color processor with audio running.
-            const int tick = (p - warmup) / 4;
+            const int tick = (p - warmup) / 8;
             mix.beat = Dj::Beat::Reverb;
             mix.target = tick < 42 ? 3 : 1;
             mix.color = tick < 64 ? Dj::Color::Pitch : Dj::Color::Dub;
@@ -7071,8 +7713,8 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
             }
             rig.engine.engine().djEffects().publish(mix);
         }
-        ns = start + (p + 1) * 4'000'000LL;
-        while (rendered + 64 <= (p + 1) * 44100 / 250)
+        ns = start + (p + 1) * 2'000'000LL;
+        while (rendered + 64 <= (p + 1) * 44100 / 500)
         {
             if (profile == 7 && p >= warmup)
             {
@@ -7096,9 +7738,9 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
             rig.engine.process({{}, out, 64, static_cast<std::uint64_t>(rendered / 64),
                                 start + rendered * 1'000'000'000LL / 44100});
         }
-        const int frames = (p + 1) * 44100 / 250 - p * 44100 / 250;
+        const int frames = (p + 1) * 44100 / 500 - p * 44100 / 500;
         monitor.sink->process({{}, wires, frames, static_cast<std::uint64_t>(p), ns});
-        if (p >= warmup + 50)
+        if (p >= warmup + 100)
             for (int c = 0; c < 4; ++c)
                 captured[c].insert(captured[c].end(), wires[c], wires[c] + frames);
     }
@@ -7114,7 +7756,7 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
     if (full)
     {
         // Count only the playing interval, allowing for the start event to cross a block boundary.
-        const auto expected = static_cast<std::uint64_t>((periods - warmup) * 44100 / (250 * 64));
+        const auto expected = static_cast<std::uint64_t>((periods - warmup) * 44100 / (500 * 64));
         CHECK(timing.elapsed.count() >= expected - 5);
         CHECK(timing.elapsed.count() <= expected + 2);
         CHECK(timing.longest <= timing.over);
@@ -7141,7 +7783,7 @@ TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PF
         }
         return std::hypot(x, y) / 4410;
     };
-    const auto capturedFrames = static_cast<std::size_t>((periods - warmup - 50) * 44100 / 250);
+    const auto capturedFrames = static_cast<std::size_t>((periods - warmup - 100) * 44100 / 500);
     if (profile == 7)
         for (int t = 0; t < base::kDecks; ++t)
         {

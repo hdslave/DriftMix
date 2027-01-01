@@ -37,6 +37,28 @@ TEST_CASE("SpscQueue: FIFO order across threads, bounded")
     REQUIRE_FALSE(q.pop(v));
 }
 
+TEST_CASE("SpscQueue: inspecting the head never consumes or frees a slot")
+{
+    SpscQueue<int, 2> q;
+    int v = 0;
+    CHECK_FALSE(q.peek(v));
+    REQUIRE(q.push(1));
+    REQUIRE(q.push(2));
+    REQUIRE(q.peek(v));
+    CHECK(v == 1);
+    CHECK_FALSE(q.push(3));
+    REQUIRE(q.pop(v));
+    CHECK(v == 1);
+    REQUIRE(q.push(3));
+    REQUIRE(q.peek(v));
+    CHECK(v == 2);
+    REQUIRE(q.pop(v));
+    REQUIRE(q.peek(v));
+    CHECK(v == 3);
+    REQUIRE(q.pop(v));
+    CHECK_FALSE(q.peek(v));
+}
+
 TEST_CASE("SpscQueue: full queue refuses")
 {
     SpscQueue<int, 4> q;

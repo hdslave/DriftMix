@@ -27,6 +27,7 @@ EDITIONS = {True: "with-bootloader", False: "without-bootloader"}
 MANUAL = "docs/manual/DriftMix User Manual.pdf"
 APP_FILES = ("driftmix", "app.ini", "MIDI/presets.tsv", "Chords/MIDI.tsv", "LICENSES.txt", "THIRD_PARTY.md")
 package = runpy.run_path(str(ROOT / "tools/stick-package.py"))
+package["NOTICES"]["FFmpeg (LGPL-2.1-or-later)"] = "third_party/ffmpeg/COPYING.LGPLv2.1"
 Refused = package["Refused"]
 
 
@@ -84,16 +85,18 @@ WHICH DOWNLOAD?
     For a new or empty stick, and for a stick with DriftOS 0.0.7 or earlier, EMBER16 or another start menu.
 {zips[False]}
     For a stick that already has the new bootloader. Its menu says "Choose a program" and has a row "Settings".
+    With the bootloader of DriftMix 0.1.0-alpha, put the ZIP with bootloader in updates instead. That updates both.
 
-Not sure? The one with bootloader works on every stick.
+Not sure? Choose the version with bootloader.
 
 
 A NEW STICK
 
-It has to be FAT32. Formatting erases everything on the drive, so check that you chose the right one. Do not format a stick
-that is in use.
+It has to be FAT32, with one partition. Formatting erases everything on the drive, so check that you chose the right one. Do
+not format a stick that is in use.
 Windows: right-click the stick in This PC, choose Format, File system FAT32, Quick Format.
-Mac:     Disk Utility, View > Show All Devices, the stick's top line, Erase. Scheme Master Boot Record, Format MS-DOS (FAT).
+Mac:     Disk Utility, View > Show All Devices, the stick's top line, Erase. Scheme Master Boot Record (not GUID),
+         Format MS-DOS (FAT).
 Linux:   Disks, Format Partition, For use with Windows (FAT).
 
 
@@ -121,6 +124,7 @@ START
 3. Turn SELECT to {name} and press it. Alone on the stick, it starts by itself after 8 seconds.
 
 Keep the stick in while {name} runs. Next time you can leave it in when you switch the SP-16 on.
+If the usual home screen comes up with the stick in, pull the stick, wait three seconds and put it back in.
 Back to the menu: hold SHIFT + BACK for 2 seconds. BACK twice then starts the SP-16's own software.
 Switch off: save your set, use the rear POWER switch, wait until the unit is off, and only then remove the stick.
 Nothing is installed on the SP-16. Without the stick it starts as it always did.
@@ -128,7 +132,8 @@ Nothing is installed on the SP-16. Without the stick it starts as it always did.
 
 SONGS
 
-Make a folder named Tracks at the top of the stick, next to Plugins, and copy your WAV, AIFF, FLAC or MP3 files into it.
+Make a folder named Tracks at the top of the stick and copy your songs into it. DriftMix plays WAV, AIFF, FLAC and MP3.
+It also reads unprotected mono and stereo M4A (AAC or ALAC), AAC (ADTS), WMA and Ogg (Vorbis or Opus).
 BROWSE shows them under TRACKS.
 
 
@@ -143,6 +148,8 @@ To return to your earlier menu, copy your old autoexec.bin back.
 IF IT DOES NOT START
 
 The SP-16's own software stays: autoexec.bin has to be at the top of the stick with exactly that name, and the stick FAT32.
+The menu comes up only at some starts: the stick may have a second, hidden partition, as a Mac makes it with GUID Partition Map.
+{package['REPOSITORY']}#check-that-the-stick-has-one-partition says how to look and what to do.
 Your old menu comes up, or a ZIP stays in updates without a message: use the version with bootloader.
 A ZIP stays in updates with a message: the menu says why.
 Still stuck? Report it at {package['REPOSITORY']}/issues with the file data/bootmenu/log.txt from your stick.

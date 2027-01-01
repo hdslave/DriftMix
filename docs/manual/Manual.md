@@ -13,7 +13,7 @@ DriftMix turns the TORAIZ SP-16 into a four-deck DJ player and mixer. It plays s
 
 ![HOME in the SP-16 CLASSIC theme. Deck 1 is selected, decks 1 to 3 play and deck 4 is paused.](images/home.png)
 
-> Version 0.1.0-alpha is a test version. Try every feature you plan to use on your own SP-16 before you play in public.
+> Before playing live with version 0.1.1, try your songs, controller and audio outputs on your own SP-16.
 
 ## Choose your download {download}
 
@@ -25,11 +25,11 @@ DriftMix runs from a USB stick, and nothing is installed on the SP-16 itself. Th
 | **With bootloader** | A new stick, or one with DriftOS 0.0.7 or earlier, EMBER16 or another start menu. The file ends in `-with-bootloader.zip` |
 | **Without bootloader** | A stick that already has the new bootloader. The file ends in `-without-bootloader.zip` |
 
-> Not sure? The version with bootloader works on every stick. Both are at [github.com/hdslave/DriftMix](https://github.com/hdslave/DriftMix/releases).
+> Not sure? Choose the version with bootloader. Both are at [github.com/hdslave/DriftMix](https://github.com/hdslave/DriftMix/releases).
 
 ## Prepare a new stick {format}
 
-A new stick has to be FAT32. Do not format a stick that is in use: formatting erases everything on it.
+A new stick has to be FAT32, with one partition. Do not format a stick that is in use: formatting erases everything on it.
 
 ### Windows
 
@@ -39,7 +39,7 @@ A new stick has to be FAT32. Do not format a stick that is in use: formatting er
 ### Mac
 
 1. Open **Disk Utility** and choose **View > Show All Devices**. Select the stick's top line in the sidebar.
-2. Click **Erase**. Set **Scheme** to **Master Boot Record** and **Format** to **MS-DOS (FAT)**. Click **Erase** again.
+2. Click **Erase**. Set **Scheme** to **Master Boot Record**, not GUID Partition Map, and **Format** to **MS-DOS (FAT)**. Click **Erase** again.
 
 ### Linux
 
@@ -48,14 +48,18 @@ A new stick has to be FAT32. Do not format a stick that is in use: formatting er
 
 > Check twice that you chose the right drive. A stick of 32 GB or less is easiest, because some versions of Windows do not offer FAT32 for bigger ones.
 
+### One partition
+
+A Mac adds a small, hidden partition with **GUID Partition Map**, and **Format** in Windows leaves it there. The SP-16 can then open the wrong one, and the menu comes up only at some starts. The [project page](https://github.com/hdslave/DriftMix#check-that-the-stick-has-one-partition) shows how to look for it on each computer, and how to format such a stick.
+
 ## Install with bootloader {stick}
 
 For a new stick, and for one with an older start menu.
 
 1. Is the stick in use? Copy all of it to your computer first. Keep the old `autoexec.bin`: with it you can go back.
-2. Unpack `driftmix-0.1.0-alpha-with-bootloader.zip` on the computer.
+2. Unpack `driftmix-0.1.1-with-bootloader.zip` on the computer.
 3. Drag `autoexec.bin`, `package.txt` and `app` to the top of the stick. Choose **Replace** if you are asked about `autoexec.bin`.
-4. Make a folder named `Tracks` at the top of the stick, next to `Plugins`, and copy your songs into it. Eject the stick.
+4. Make a folder named `Tracks` at the top of the stick and copy your songs into it. Eject the stick.
 
 ![The three items go to the top of the stick. Everything else on it stays.](images/setup-with.png)
 
@@ -66,7 +70,7 @@ For a new stick, and for one with an older start menu.
 For a stick with the new bootloader. Every later update works like this too, and so does adding another program.
 
 1. Copy the whole stick to your computer as a backup.
-2. Put `driftmix-0.1.0-alpha-without-bootloader.zip` in the folder `updates` on the stick. **Do not unpack it.** If Safari unpacked it, use the folder it made.
+2. Put `driftmix-0.1.1-without-bootloader.zip` in the folder `updates` on the stick. **Do not unpack it.** If Safari unpacked it, use the folder it made.
 3. Eject the stick and start the SP-16 with it.
 
 ![The unopened ZIP goes in the folder updates.](images/setup-without.png)
@@ -110,6 +114,7 @@ With **RESUME** on, the next start opens the last set as you left it. **AUTOSAVE
 
 | What you see | What to do |
 | **The SP-16's own software stays** | `autoexec.bin` has to be at the top of the stick with exactly that name, and the stick has to be FAT32. Windows can show the name as `autoexec`. Take the stick out, wait for the home screen and insert it again |
+| **The menu comes up only at some starts** | The stick may have a second, hidden partition: see [[format]] |
 | **Your old menu comes up** | The old `autoexec.bin` is still there. Copy the one from the version with bootloader over it |
 | **The menu has no DriftMix row** | The bottom line says why. Copy the files again, or put the ZIP in `updates` |
 | **The ZIP stays in updates** | The menu says why: a damaged download, or no room. If it says nothing, the stick has an older menu. Use the version with bootloader |
@@ -144,8 +149,8 @@ Tap a waveform on HOME, or a loaded number at the top, to open the large player.
 ![The player with deck 1 playing. The large wave moves under the centre line and the small one shows the whole song.](images/player.png)
 
 | Control | What it does |
-| **Large wave** | Drag to scratch, or to nudge the song a little. The **JOG** key shows which |
-| **Small wave** | Touch a place in the song. The deck jumps when you let go |
+| **Large wave** | Drag or hold for 0.16 seconds to scratch or nudge, as shown by **JOG**. A quick tap leaves playback alone |
+| **Small wave** | Tap to jump to the first point you touched. Slide to choose another point before lifting |
 | **−4 BEATS** and **+4 BEATS** | Jump one bar. With **SHIFT** held, 16 beats |
 | **RESTART** | Play again from the start |
 | **SYNC** | Follow the tempo source and its beat |
@@ -167,6 +172,10 @@ While the deck plays, **CUE** stops it and returns to the cue point.
 ### Hot cues
 
 Tap **HOT CUES** in the player. The loop keys change into sixteen slots. Tap an empty slot to store the position and a filled one to jump there. Hold **SHIFT** and tap a slot to clear it. **LOOPS** brings the loop keys back.
+
+DriftMix offers **1** at the first audible downbeat and **2** when the full beat enters after an intro. Check them in headphones. If the beat starts immediately or the change is unclear, **2** can stay empty.
+
+Your cues take priority. Clearing a default keeps it empty. Saved projects keep their own cues.
 
 In **SLICE** pad mode, the sixteen pads store and recall the sixteen hot cues of the selected deck.
 
@@ -423,7 +432,7 @@ Playing decks come first when the stick is busy. Preview gives up after about th
 
 ## Analyse songs {analyse}
 
-The analysis finds the waveform, the beat grid, the BPM and the key. A deck starts it when you load a song. Do it before a set and everything is there at once.
+Analysis finds the waveform, beat grid, BPM and key. It can also set hot cues **1** and **2**. Load a song to start, or prepare it before a set in BROWSE.
 
 1. In BROWSE, highlight a song and tap **ANALYZE**. The key fills from left to right.
 2. Keep working. You can scroll, sort, mix or load meanwhile. The song's row shows **ANALYZING**.
@@ -459,7 +468,7 @@ Turn knob 4, **HARMONIC FILTER**, to a key. Only songs whose key fits stay in th
 
 ## Files that work {files}
 
-DriftMix plays WAV, AIFF, FLAC and MP3 files in stereo. Use 44.1 kHz files for the least work.
+DriftMix plays WAV, AIFF, FLAC and MP3. It also reads unprotected mono and stereo M4A (AAC or ALAC), raw AAC (ADTS), WMA and Ogg (Vorbis or Opus). Use 44.1 kHz files for the least work.
 
 | Folder on the stick | Shown in BROWSE as |
 | `Tracks` at the top of the stick, for your songs | **TRACKS** |
@@ -473,7 +482,7 @@ BPM and key tags in the file are used first. Notes, Camelot and Open Key are all
 
 Each deck keeps a window of the song in memory and reads ahead from the stick. Cue points keep their first moment ready. A long jump to a new place can need a short read, so listen for it in headphones before you rely on it.
 
-An MP3 may be read through once when you load it, to find its positions. It plays meanwhile.
+MP3 and raw AAC can need an indexing pass on load.
 
 > A damaged file leaves the deck's old song in place. Damage later in a song can stop that deck.
 
@@ -627,7 +636,7 @@ Tap the gear. The top row has shortcuts, the eight tiles below hold everything e
 
 ![DJ SETTINGS with its shortcuts and eight pages.](images/settings.png)
 
-Tap a value or push the selector to change it. Turn, then push again to keep it. **BACK** leaves it as it was.
+Tap a value or push the selector to change it. Turn, then push again to keep it. **BACK** leaves it as it was. To try Cloud Pop, choose **DISPLAY → THEME → CLOUD POP**.
 
 | Page | Look here for |
 | **DECKS** | Load lock, preview level, song data, bar mode, metronome |

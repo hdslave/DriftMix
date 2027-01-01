@@ -9,6 +9,7 @@
 #include "gui/theme/Theme.h"
 #include "gui/theme/ThemeArt.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 
@@ -59,6 +60,18 @@ inline bool flatFaces(const tk::Palette& p) noexcept
     return ! p.classic && ! p.outlined;
 }
 
+// Cloud Pop's solid keys can be brighter than the same hues used for small text
+// and plots. Keep transition opacity and the neutral inks supplied by mutedDeckPalette.
+inline std::uint32_t selectedKey(const tk::Palette& p) noexcept
+{
+    return p.cloudPop && p.accent != p.text1 ? (p.accent & 0xff000000u) | 0x0074b8u : p.accent;
+}
+
+inline std::uint32_t playKey(const tk::Palette& p) noexcept
+{
+    return p.cloudPop && p.play != p.text1 ? (p.play & 0xff000000u) | 0x008536u : p.play;
+}
+
 // Key geometry is shared with hit testing. A rounded edge stays inside those same bounds.
 void controlFace(DrawList&, const tk::Palette&, RectF, std::uint32_t fill, float radius, bool selected = false);
 
@@ -78,6 +91,26 @@ void selectedRow(DrawList&, const tk::Palette&, RectF);
 // The white Classic cursor uses a diagonal at the lower-right corner.
 void classicFocusRing(DrawList&, RectF, std::uint32_t ink);
 
+inline float cloudRadius(RectF r, float minimum)
+{
+    const bool large = r.w >= tk::sizeHitMin && r.h >= tk::sizeHitMin;
+    const float round = large ? std::max(minimum, std::min(20.0f, 0.28f * r.h)) : minimum;
+    return std::min({round, r.w / 2, r.h / 2});
+}
+
+// A pane on a pre-rendered sheet needs only its state tint.
+inline void panelFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill, float radius,
+                      bool selected = false)
+{
+    if (! p.cloudPop)
+    {
+        controlFace(dl, p, r, fill, radius, selected);
+        return;
+    }
+    const float opacity = fill == p.surface1 ? 0.62f : selected ? 0.50f : 0.14f;
+    dl.fill(r, theme::withOpacity(selected ? p.accentWeak : p.surface1, opacity), cloudRadius(r, radius));
+}
+
 // Keep focus inside the touch target. SP-16 CLASSIC keeps its diagonal cursor.
 inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRadius)
 {
@@ -86,6 +119,8 @@ inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRad
         classicFocusRing(dl, r, p.text1);
         return;
     }
+    if (p.cloudPop)
+        itemRadius = cloudRadius(r, itemRadius);
     constexpr float inset = 1.6f;
     dl.stroke({r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset}, p.accent, 2 * inset,
               p.noir ? 0.0f : std::max(0.0f, itemRadius - inset));

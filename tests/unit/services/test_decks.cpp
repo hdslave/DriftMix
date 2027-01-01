@@ -7,6 +7,7 @@
 #include "services/decks/SongScan.h"
 
 #include "CompressedFixtures.h"
+#include "FileAudioFixtures.h"
 #include "LibraryTestAudio.h"
 
 #include "base/threads/ThreadMap.h"
@@ -151,6 +152,63 @@ TEST_CASE("deck song: WAV and AIFF in every coding are 16-bit stereo at the file
         CHECK(worst <= c.tolerance + 1);
         const auto tail = readAll(*song, 4321, 100);
         CHECK(std::equal(tail.begin(), tail.end(), all.begin() + 2 * 4321, all.end()));
+    }
+}
+
+TEST_CASE("deck song: M4A, raw AAC, WMA and Ogg open, seek and decode in pieces", "[services][deck][compressed]")
+{
+    using namespace file_audio_test;
+    using C = library::AudioContainer;
+    struct Clip
+    {
+        C type;
+        std::vector<unsigned char> bytes;
+    };
+    for (const Clip& clip : {Clip {C::M4a, fixture(m4a)}, Clip {C::M4a, fixture(alac)}, Clip {C::Aac, fixture(aac)},
+                             Clip {C::Wma, fixture(wma)}, Clip {C::Ogg, fixture(ogg)}, Clip {C::Ogg, fixture(opus)}})
+    {
+        const auto& bytes = clip.bytes;
+        CAPTURE(bytes.size());
+        library::MemorySource whole(bytes.data(), bytes.size());
+        auto probe = library::probeAnalysisAudio(whole);
+        REQUIRE(probe.ok());
+        CHECK(probe->container == clip.type);
+        CHECK_FALSE(probe->adts);
+        auto song = reader(bytes);
+        const auto frames = song->frames();
+        CHECK(song->info().channels == 1);
+        CHECK(song->info().seconds() > 1.4);
+        CHECK(song->info().seconds() < 1.9);
+        CHECK(static_cast<bool>(song->info().adts) == (clip.type == C::Aac));
+        const auto all = readAll(*song, 0, 317);
+        REQUIRE(static_cast<std::int64_t>(all.size()) == 2 * frames);
+        CHECK_FALSE(song->broken());
+        CHECK(std::ranges::any_of(all, [](int v) { return std::abs(v) > 1000; }));
+        auto cue = song->cueReader();
+        REQUIRE(cue);
+        CHECK(cue->info().adts == song->info().adts);
+        for (auto from : {frames * 2 / 3, frames / 5, frames - 701, std::int64_t {0}, frames - 1000})
+        {
+            CAPTURE(from);
+            REQUIRE(cue->seek(from));
+            std::array<std::int16_t, 1024> block {};
+            REQUIRE(cue->read(512, block.data()) == 512);
+            double error = 0;
+            for (std::size_t i = 0; i < block.size(); i += 2)
+            {
+                const auto delta = block[i] - all[static_cast<std::size_t>(2 * from) + i];
+                error += static_cast<double>(delta) * delta;
+            }
+            // AAC perceptual noise substitution can vary after a seek.
+            CHECK(std::sqrt(error / 512) < 200);
+        }
+        CHECK(song->atEnd());
+        library::DecodeReport report;
+        auto decoded = library::Decoder::decode(whole, song->sampleRate(), report, {});
+        REQUIRE(decoded.ok());
+        CHECK(decoded->buffer->frames == frames);
+        library::MemorySource truncated(bytes.data(), 16);
+        CHECK_FALSE(library::probeAudio(truncated).ok());
     }
 }
 

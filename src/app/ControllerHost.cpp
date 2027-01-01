@@ -274,6 +274,9 @@ bool ControllerHost::startLearn(const std::string& port)
     const bool connected = std::any_of(in.begin(), in.end(), [&](const auto& p) { return p.second == port; });
     if (! connected || ! isController(port))
         return false; // only a connected controller port's input is tapped
+    for (const auto& [slot, name] : in)
+        if (name == port)
+            midi_->ports().motion(slot).enable(false);
     learn_ = Learn::Waiting;
     learnPort_ = port;
     midi_->setLearningPort(port);
@@ -311,8 +314,32 @@ bool ControllerHost::assignLearned(hal::Control c)
     return true;
 }
 
+bool ControllerHost::waitForPlatter(std::int64_t timeoutNs)
+{
+    return platterSlot_ >= 0 && midi_->ports().waitSurfacePress(timeoutNs);
+}
+
+bool ControllerHost::takePlatter()
+{
+    // MidiHost rescans *after* frame(). A second deck session (even one retrying its
+    // connection) or a change of role must go through normal ownership arbitration.
+    if (platterSlot_ < 0 || configured_ != changes_ || learnPort_ == ddj_->name() ||
+        midi_->tapped() != (1u << platterSlot_))
+        return false;
+    const auto& slots = midi_->slots();
+    const auto& port = slots[static_cast<std::size_t>(platterSlot_)];
+    if (! port || ! port->deckSession || port->name != ddj_->name() || port->mode != MidiHost::Mode::Decks ||
+        midi_->modeFor(port->name) != port->mode)
+        return false;
+    for (const auto& other : slots)
+        if (&other != &port && other && other->deckSession)
+            return false;
+    return ddj_->takePlatter(*decks_, midi_->ports(), platterSlot_, port->attachment);
+}
+
 void ControllerHost::frame(const Sink& sink)
 {
+    platterSlot_ = -1;
     ddjConnected_ = false;
     if (midi_ == nullptr)
         return;
@@ -379,11 +406,20 @@ void ControllerHost::frame(const Sink& sink)
             configure(name, it->second);
         auto& m = it->second;
         Ddj1000* ddj = nullptr;
+        const engine::midi_rt::SurfaceMotion* motion = nullptr;
         if (isDeckPort(slot))
         {
             if (! ddj_)
                 ddj_ = std::make_unique<Ddj1000>(engine_, name);
             ddj = ddj_.get();
+            // Only the unmodified DDJ mapping can accept the next wheel
+            // count without first checking learned controls on the UI.
+            const auto savedPort = saved_.find(name);
+            const bool direct = learnPort_ != name && (savedPort == saved_.end() || savedPort->second.learned.empty());
+            auto& history = midi_->ports().motion(slot);
+            history.enable(direct);
+            if (direct)
+                motion = &history;
         }
         const auto dispatch = [&](const midi::TapMessage& msg) {
             controllers::Learned l;
@@ -394,7 +430,7 @@ void ControllerHost::frame(const Sink& sink)
                 return;
             }
             if (! m.map(msg, static_cast<std::uint8_t>(hal::kSourceMidi + slot), events) && ddj)
-                ddj->receive(*decks_, msg);
+                ddj->receive(*decks_, msg, motion);
         };
         if (ddj)
         {
@@ -410,6 +446,8 @@ void ControllerHost::frame(const Sink& sink)
             for (const auto& msg : ddj->takeInput(*decks_, midi_->ports(), slot, before.dropped))
                 dispatch(msg);
             ddjConnected_ = ddj->finish(*decks_, midi_->ports(), slot, base::os::monotonicNs());
+            if (ddjConnected_ && motion && tapped == (1u << slot))
+                platterSlot_ = slot;
         }
         else
             for (std::size_t n; (n = midi_->ports().takeTapped(slot, buf)) > 0;)

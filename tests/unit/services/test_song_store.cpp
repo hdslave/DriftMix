@@ -174,6 +174,63 @@ TEST_CASE("song store: files that a power cut left half written go with the firs
     CHECK(store.read(kSong));
 }
 
+TEST_CASE("song store: old grids refresh without losing manual or cleared cues", "[services][deck][store]")
+{
+    const auto dir = folder("intro");
+    fs::create_directories(dir);
+    std::ofstream(dir / "00ab34.song") << "driftos-song 2\nframes 441000\nrate 44100\nanalysed 1\nbeats 22050 123\n"
+                                          "column 367\nbeat-one 29200\ncue 456\nhotcue 0 999\nhotcue 7 12345\n";
+    SongStore store(dir);
+    const auto old = store.read(kSong);
+    REQUIRE(old);
+    CHECK_FALSE(old->analysed);
+    CHECK(old->beatOne == 29200);
+    auto scan = made();
+    scan.markers = {5000, 201000};
+    scan.hotCues.fill(SongData::kNoCue);
+    dsp::SongPeaks peaks(441000, 367);
+    paint(peaks);
+    const auto analyze = [&] { return store.write(kSong, scan, &peaks, store.turn(), SongStore::Save::Analysis); };
+    REQUIRE(analyze());
+    auto saved = store.read(kSong);
+    REQUIRE(saved);
+    CHECK(saved->markers == scan.markers);
+    CHECK(saved->cue == 456);
+    CHECK(saved->beatOne == 29200);
+    CHECK(saved->hotCues[0] == 999);
+    CHECK(saved->hotCues[1] == scan.markers.full);
+    CHECK(saved->hotCues[7] == 12345);
+    saved->setHotCue(1, SongData::kNoCue);
+    REQUIRE(store.write(kSong, *saved, nullptr, store.turn()));
+    REQUIRE(analyze());
+    const auto back = store.read(kSong);
+    REQUIRE(back);
+    CHECK(back->hotCues == saved->hotCues);
+    CHECK(back->markers == scan.markers);
+}
+
+TEST_CASE("song store: a pending deck edit keeps its slot when analysis arrives", "[services][deck][store]")
+{
+    SongStore store(folder("pending-cue"));
+    auto scan = made();
+    scan.markers = {100, 123000};
+    scan.hotCues.fill(SongData::kNoCue);
+    auto deck = scan;
+    deck.analysed = false;
+    deck.markers = {};
+    deck.setHotCue(0, 555);
+    const auto turn = store.turn();
+    dsp::SongPeaks peaks(441000, 367);
+    paint(peaks);
+    REQUIRE(store.write(kSong, scan, &peaks, store.turn(), SongStore::Save::Analysis));
+    REQUIRE(store.write(kSong, deck, nullptr, turn));
+    const auto saved = store.read(kSong);
+    REQUIRE(saved);
+    CHECK(saved->markers == scan.markers);
+    CHECK(saved->hotCues[0] == 555);
+    CHECK(saved->hotCues[1] == scan.markers.full);
+}
+
 TEST_CASE("song store: a write that was on its way does not bring back a removed song", "[services][deck][store]")
 {
     SongStore store(folder("removed"));

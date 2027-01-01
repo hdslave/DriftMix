@@ -155,6 +155,10 @@ class PackageTest(unittest.TestCase):
         self.assertIn(b"animation=vhs", both[False]["app/app.ini"].splitlines())
         docs = self.zip_files(DOCS_NAME)
         self.assertCountEqual(docs, ["INSTALL.txt", "LICENSES.txt", f"{DISPLAY} User Manual.pdf"])
+        self.assertEqual(docs["LICENSES.txt"], both[False]["app/LICENSES.txt"])
+        self.assertIn((ROOT / "third_party/ffmpeg/COPYING.LGPLv2.1").read_bytes().strip(), docs["LICENSES.txt"])
+        for term in (b"one partition", b"M4A", b"ALAC", b"ADTS", b"WMA", b"Vorbis", b"Opus"):
+            self.assertIn(term, docs["INSTALL.txt"])
         for name in EDITIONS.values():
             self.assertIn(name, docs["INSTALL.txt"].decode())
         first = {path.name: path.read_bytes() for path in self.output.iterdir()}
@@ -390,6 +394,7 @@ class PackageTest(unittest.TestCase):
                        "resources/midi-guide/LICENSE.txt", "resources/midi-guide/NOTICE.txt", "licenses/FDLIBM-LICENSE.txt",
                        "licenses/BOOTMENU-LICENSE.txt", "licenses/VMPC2000XL-LICENSE.txt",
                        "resources/fonts/DEJAVU-LICENSE.txt", "resources/fonts/INTER-LICENSE.txt",
+                       "resources/fonts/NUNITO-LICENSE.txt",
                        "resources/fonts/JETBRAINSMONO-LICENSE.txt"):
             with self.subTest(license=source):
                 self.assertEqual(licenses.count((ROOT / source).read_text(encoding="utf-8").strip("\n")), 1)

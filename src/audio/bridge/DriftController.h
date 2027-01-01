@@ -102,6 +102,12 @@ public:
     // (SecondaryBridge::pullCapture). Before the loop runs only, as the burst it learned.
     // The optional acquisition reserve increases the target only, never the reported USB burst.
     void raiseBurst(double frames, double reserve = 0.0) noexcept;
+    // Output only, once between observing the burst and the first update. Keep the
+    // normal acquisition and lock checks even when the device measured its clock.
+    void seedPlayback(double ppm) noexcept
+    {
+        calmRef_ = u_ = integral_ = std::clamp(ppm * 1e-6, -t_.integralClamp, t_.integralClamp);
+    }
     bool learned() const noexcept { return observed_ >= learnPeriods_; }
     double target() const noexcept { return target_; }
     double burst() const noexcept { return burst_; }

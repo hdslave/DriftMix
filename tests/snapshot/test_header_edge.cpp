@@ -78,7 +78,7 @@ TEST_CASE("snapshot.header: BPM and CLOCK stay centred in equal columns for each
     using gui::theme::Skin;
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
-    state.skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir);
+    state.skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir, Skin::CloudPop);
     state.bpm.format("128.0");
     constexpr auto px = gui::touch::kToCanvas;
     for (const std::string_view badge : {"INT", "MIDI", "LINK", "AUDIO", "ABLETON LINK", "LOST"})
@@ -95,6 +95,9 @@ TEST_CASE("snapshot.header: BPM and CLOCK stay centred in equal columns for each
                 {
                     CHECK(c.align == gui::Align::Centre);
                     CHECK(c.rect.x == Catch::Approx(x * px));
+                    const bool caption = label == "BPM" || label == "CLOCK";
+                    const float mid = caption ? 55 * px - 19 : 61 * px;
+                    CHECK(c.rect.y == Catch::Approx(mid + gui::capMidAboveCentre(gui::baseTextStyle(c.style))));
                     CHECK(snapshot::measure(c.style, label) <= 59 * px);
                     return;
                 }
@@ -157,7 +160,7 @@ TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and relea
 {
     using gui::theme::Skin;
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir, Skin::CloudPop);
     for (const bool onRelease : {false, true})
     {
         fx.values.set("ui.touchRelease", 0, onRelease ? 1.0f : 0.0f);
@@ -249,7 +252,7 @@ TEST_CASE("snapshot.header: the tempo and swing steppers respond at their drawn 
 {
     using gui::theme::Skin;
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir, Skin::CloudPop);
     REQUIRE(fx.shell->open("bpmQuantize"));
     const auto tapMark = [&](std::string_view mark)
     {

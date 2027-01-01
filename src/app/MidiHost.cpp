@@ -290,6 +290,8 @@ void MidiHost::attachSlot(int slot, bool retry)
     s->attachment = ++attachment_;
     o.tap = s->mode != Mode::Instrument;
     o.surface = s->mode == Mode::Decks;
+    if (o.surface)
+        o.wakeNote = controllers::kDdjTouch;
     o.cc = ccRoute(*s);
     if (auto r = ports_->attach(slot, std::move(opened.value()), o); ! r)
     {

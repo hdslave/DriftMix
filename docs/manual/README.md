@@ -36,7 +36,7 @@ python3 docs/manual/layout.py
 python3 docs/manual/verify.py
 ```
 
-For an alpha, put `SP16_RELEASE_SUFFIX=-alpha` in front of both, and write that version in [Manual.md](Manual.md) too.
+For an alpha, put `SP16_RELEASE_SUFFIX=-alpha` in front of both commands and `tools/setup-pictures.py`. Write that version in [Manual.md](Manual.md) too.
 
 `layout.py` stops when a page is too full: shorten it or split it. `verify.py` checks the titles, version, links, index and
 pictures of the finished PDF. Look at the pages too. This edition was built with ReportLab 4.4.10, Pillow 13.0.0 and

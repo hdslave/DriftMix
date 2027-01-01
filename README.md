@@ -1,9 +1,9 @@
 # DriftMix
 
 DriftMix is a four-deck DJ application for the TORAIZ SP-16. It branches from [DriftOS](https://github.com/hdslave/DriftOS/commit/3dd33a7ece871b69d619fc15d7bdf4464eb430f2).
-Reliable, uninterrupted four-deck playback is a primary design goal. This 0.1.0-alpha needs a physical SP-16 check before live use.
+Before playing live with DriftMix 0.1.1, check your songs, controller and audio outputs on your SP-16.
 
-[![DriftMix HOME with four decks in the themes DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)](docs/manual/images/home.png)
+[![DriftMix HOME with four decks in the themes DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP](.github/screenshots/home-themes.gif)](docs/manual/images/home.png)
 
 [View the four-deck HOME screen in SP-16 CLASSIC](docs/manual/images/home.png)
 
@@ -25,22 +25,24 @@ The **bootloader** is the file `autoexec.bin`. It shows the menu in which you ch
 | --- | --- | --- |
 | New or empty | `driftmix-<version>-with-bootloader.zip` | [Prepare it](#prepare-a-new-stick), then [install with bootloader](#install-with-bootloader) |
 | Has DriftOS 0.0.7 or earlier, EMBER16, or another start menu | `driftmix-<version>-with-bootloader.zip` | [Install with bootloader](#install-with-bootloader). **Do not format it** |
+| Has the bootloader of DriftMix 0.1.0-alpha | `driftmix-<version>-with-bootloader.zip` | Put it in the folder `updates`, unopened. That updates both. **Do not format it** |
 | Already has the new bootloader | `driftmix-<version>-without-bootloader.zip` | [Install without bootloader](#install-without-bootloader). **Do not format it** |
 
 **Which bootloader do I have?** The new one shows **Choose a program** at the top, and its last row is **Settings**. The stick then has
-the folders `apps` and `updates` too. If you are not sure, take the version with bootloader. It works on every stick.
+the folders `apps` and `updates` too. If you are not sure, take the version with bootloader. It includes the menu needed for future updates.
 
 The file that ends in `-docs.zip` has the manual, for the computer. **Source code** and `-source.tar.gz` are for developers.
 
 ### Prepare a new stick
 
 Skip this for a stick that is in use. **Formatting erases everything on the drive**, so check twice that you chose the right one. A
-drive of 32 GB or less is easiest, because some versions of Windows do not offer FAT32 for bigger ones.
+drive of 32 GB or less is easiest, because some versions of Windows do not offer FAT32 for bigger ones. The stick has to have
+[one partition](#check-that-the-stick-has-one-partition).
 
 - **Windows:** In File Explorer open **This PC**, right-click the stick and choose **Format**. Set **File system** to **FAT32** (not
   exFAT or NTFS), leave **Quick Format** on and press **Start**.
 - **Mac:** Open **Disk Utility** and choose **View › Show All Devices**. Select the stick's top line in the sidebar and click **Erase**.
-  Set **Scheme** to **Master Boot Record** and **Format** to **MS-DOS (FAT)**, then click **Erase**.
+  Set **Scheme** to **Master Boot Record**, not GUID Partition Map, and **Format** to **MS-DOS (FAT)**, then click **Erase**.
 - **Linux:** Open **Disks**, select the stick and choose **Format Partition** with the type **For use with Windows (FAT)**.
 
 ### Install with bootloader
@@ -81,12 +83,13 @@ This is also how you update DriftMix later, and how you add other programs.
 | --- | --- |
 | ![The bootloader's screen "Setting up DriftMix 0.1.0-alpha" with a full bar](.github/screenshots/launcher/driftmix-setup.png) | ![The menu "Choose a program" with DriftMix, DriftOS, EMBER16, the Pioneer DJ software and Settings](docs/manual/images/setup-menu.png) |
 
-*Pictures of the bootloader running on a PC. Your menu lists what is on your stick.*
+*These PC bootloader pictures show an earlier version. Check for 0.1.1 in DJ SETTINGS after installing this update.*
 
 - **What starts by itself:** With DriftMix alone on the stick, it starts after 8 seconds. With more programs the menu waits the first
   time. Later the one you used last starts after 8 seconds. Turn or press any control to stop the countdown, or change this in
   **Settings**, the last row.
-- **Next time** you can leave the stick in and switch the SP-16 on. The menu comes up by itself.
+- **Next time** you can leave the stick in and switch the SP-16 on. The menu prepared the stick for that when it came up the first time.
+  If the stock home screen comes up all the same, pull the stick, wait three seconds and put it back in.
 - **Back to the menu:** Hold **SHIFT + BACK** for 2 seconds. **BACK** twice then starts the stock software.
 - **Switch off:** Save your set, use the rear **POWER** switch and wait until the unit is off before you take the stick out. Keep the
   stick in for as long as DriftMix runs.
@@ -128,11 +131,26 @@ USB stick/
 
 A folder that is not needed yet is not there. You only ever put things in `updates`, `Tracks` and `PIONEER DJ SAMPLER`.
 
+### Check that the stick has one partition
+
+A stick can have two partitions although your computer shows only one drive. The SP-16 can then open the wrong one, and the menu comes
+up at some starts and not at others. A Mac makes such a stick with **GUID Partition Map**: it adds a small, hidden partition. **Format**
+in Windows leaves that one where it is.
+
+| | One partition looks like this | If there are more |
+| --- | --- | --- |
+| **Windows** | Right-click the Start button and open **Disk Management**. The stick's row has one block | Use a program that formats the whole stick, such as the free [Rufus](https://rufus.ie): **Non bootable**, **MBR** and **FAT32** |
+| **Mac** | In **Disk Utility** choose **View › Show All Devices** and select the stick's top line. **Partition Map** says **Master Boot Record** | [Format it](#prepare-a-new-stick) |
+| **Linux** | `lsblk` shows one line under the stick | In **Disks** choose **Format Disk** with **MBR / DOS**, then add one partition of the type **FAT** |
+
+This erases the whole stick too. Copy everything off it first, and back onto it afterwards.
+
 ### If it does not start
 
 | What you see | What to do |
 | --- | --- |
 | The stock software stays on the screen | `autoexec.bin` must be at the top of the stick, with exactly that name, and the stick must be FAT32. Windows can show the name as `autoexec`. Take the stick out, wait for the stock home screen and insert it again |
+| The menu comes up at some starts, and at others the stock software stays | Pull the stick, wait three seconds and put it back in. With the bootloader of 0.1.0-alpha, put the version with bootloader in `updates`. Then [check that the stick has one partition](#check-that-the-stick-has-one-partition) |
 | Your old menu comes up | The old `autoexec.bin` is still there. Copy the one from the version with bootloader over it |
 | The menu has no DriftMix row | The bottom line says why. Copy the files again, or put the ZIP in `updates` |
 | The ZIP is still in `updates` | The menu says why: a damaged download, or no room. If it says nothing about the ZIP, the stick has an older menu. Use the version with bootloader |
@@ -146,7 +164,7 @@ no such file, the SP-16 never read `autoexec.bin`: try another stick.
 
 1. On **HOME**, tap **LOAD** on a deck or tap an empty player number at the top. Pick a local song. Repeat for up to four independent players. The header shows the song title beside its cover. If a song has no artwork, its title gets the full space up to **LOAD**. Select a deck to scroll a long title. Turn off **DJ SETTINGS → DISPLAY → SCROLL NAMES** to keep titles still. Each card also shows its assigned side or output pair, song overview, beat lights, remaining song time, playback BPM and stereo level. The last 30 seconds turn amber.
 2. In **PLAY** pad mode, press pads **1–4** to play or pause the corresponding decks. The top **1–4** keys and the HOME and MIXER strips show each loaded deck’s state. Green **▶** means playing, **Ⅱ** means paused or stopped, and amber **▶** marks cueing or buffering. Tap the waveform or a loaded player number in the top row to open the large player. The four numbered keys switch players without stopping the music. The physical **PLAY** starts or resumes the selected deck. Press it again to keep playing. **STOP** exits a loop and returns just that deck to its cue point, or the beginning if no cue was set. The panel lights and status arrow follow the selected player. Empty decks and live inputs ignore both keys. Tap the selected card’s title for the deck menu.
-3. In the player, hold **CUE** to preview from the cue point. Press play during the preview to keep it running. Tap **HOT CUES** to switch the loop keys to sixteen cue slots. Tap one to store or recall it. Hold **SHIFT** while tapping to clear it. The large wave scratches or nudges. The song overview seeks on release. **−4 BEATS** and **+4 BEATS** jump a bar on the analysed grid. Hold **SHIFT** to move 16 beats. Jump buttons wait for a grid.
+3. In the player, hold **CUE** to preview from the cue point. Press play during the preview to keep it running. Tap **HOT CUES** to switch the loop keys to sixteen cue slots. Tap one to store or recall it. Hold **SHIFT** while tapping to clear it. A quick tap on the large wave leaves playback alone. Drag about 16 screen pixels or hold for 0.16 seconds to engage **SCRATCH** or **NUDGE**. On the song overview, a tap seeks to the first point touched. Slide to adjust the target before lifting. **−4 BEATS** and **+4 BEATS** jump a bar on the analysed grid. Hold **SHIFT** to move 16 beats. Jump buttons wait for a grid.
 4. Use the header to reach **BPM**, **CLOCK** and **HP / LINK CUE**. The circular arrows beside the settings gear open **SYNC I/O**. Preset controls replace the deck, sync and settings keys while editing a preset. **CLOCK** shows the source and warns if sync is lost.
 5. On **HOME**, tap anywhere on a fader to set that channel’s level immediately. Drag to ride the level. Tap a channel’s **FX** to edit its insert chain. The knobs on HOME, MIXER and both wave views control **Volume · EQ Low · EQ Mid · EQ High · Tempo · Master**. Hold **SHIFT** for **Pan · Send A · Send B · Return A · Return B · Headphones**. On the project and settings screens, SHIFT knobs 4 and 5 select the send tap and return routing.
 6. Cue a deck before bringing it in. Lower the deck fader, press **HP CUE** next to **FILTER** on its strip, then play. **HP CUE** can sum several decks with a line input or a [LINK CUE](#link-cue) preview. Drag the blend or turn the selector from cue to master. **SPLIT** puts mono cue on the left and mono master on the right. **CLEAR CUE** restores the normal headphones. The deck cue taps precede inserts, mute, crossfade and level. Local browser previews play only in headphones.
@@ -192,6 +210,15 @@ Tap a deck name to select its knobs or tap its waveform to open the full player.
 
 In DEVICE CHAIN, choose an effect under **STOCK**. Drag the graph left or right for X and up or down for Y. The arrows above the encoder readouts show which two controls move. On DELAY, tap TONE. Drag the dot sideways for high cut, or swipe the DRY and WET bars vertically for mix. On COMPRESSOR, tap TIMING and drag A or R sideways to adjust attack or release on its own. On LO-FI, drag left on CRUSH for wider steps and down for fewer levels. The faint line shows the original test wave. Tap FILTER for cutoff and resonance. Turn a hardware knob or swipe one readout vertically for individual edits. On MULTI MODE FILTER and 2 BAND EQ you can grab the points directly. On 2 BAND EQ the Q slider follows the last band you tapped or grabbed. Slide it sideways to adjust Q without moving the band. The B1 and B2 menus select the filter types.
 
+## Finding the first beat
+
+Load a song and let the waveform finish, or use **ANALYZE** in BROWSE before loading it. Open **HOT CUES** to try the numbered markers on the wave.
+
+- **1** marks the first audible downbeat on the automatic four-beat grid. It skips leading silence.
+- **2** marks where the full beat enters after an intro. DriftMix looks for a stronger bass pulse or a new backbeat over the kick that lasts at least two bars. If the beat starts immediately or the change is unclear, this slot can stay empty.
+
+These are starting points. Check them in headphones. Hold **SHIFT** and tap a cue to clear it, then tap the empty slot to set your own. Analysis leaves your main cue, occupied slots and cleared defaults alone. A saved project keeps its own cues.
+
 ## Correcting beat one
 
 Tap **SET 1** above the four beat lights on the large player as you hear the first beat of a bar. It marks the closest detected beat. You can also pause and position the playhead before tapping. Hold **SHIFT** and tap **RESET 1** to restore the automatic count. The bar lines, player lights and sync use the same correction. It follows that song on reload and on other decks playing the same file. The tempo, cue points and sound file stay unchanged. Check the count in headphones before engaging sync. DriftMix refreshes older grids in the background the next time you load each song and keeps your saved cues.
@@ -233,7 +260,7 @@ Tap **SORT** or turn knob 3 to order songs by **BPM** or **KEY** in either direc
 
 Use **PREVIEW SEEK** on knob 6 to choose a starting point. Each click moves 2.5% of the song. Hold **SHIFT** for 0.2% steps. While stopped or paused, turn the knob and press **PREVIEW** when ready. During preview, rapid turns produce one jump when you stop turning. Selecting a different song resets the start. Seeking never moves a loaded deck.
 
-Select a song and tap **ANALYZE** for a full pass without loading a deck. The whole button fills from left to right and shows **CANCEL** with the percentage while the scan runs. The song’s row shows **ANALYZING** or **SCAN PAUSED** even when you select a different song. Scroll, sort, load a deck or open the mixer at any time. Return to BROWSE and tap **CANCEL** to stop the scan. DriftMix stops headphone preview and grays out the preview button until analysis finishes or you cancel. Press **PREVIEW** to listen again. The fill pauses while live playback needs the reader. Both preview and analysis read audio in chunks of up to 32 KiB and give deck refills priority. Repeated seeks reuse the last MP3’s seek table in RAM after checking the song identity. If playback stays busy, preview stops trying after about three quarters of a second. Press **PREVIEW** to retry. The waveform, beat grid and detected BPM and key are saved with the song data. BROWSE and FILES read the BPM and key back after a restart, even if you renamed or moved the song. Existing cues, the marked first beat and the original file stay intact. Preview reads the song without writing any files. Analysis skips unchanged results and checks for room to save before writing. Wait for the scan to finish or cancel it before using **USB STOP**. Embedded BPM and key tags keep priority in BROWSE.
+Select a song and tap **ANALYZE** for a full pass without loading a deck. The whole button fills from left to right and shows **CANCEL** with the percentage while the scan runs. The song’s row shows **ANALYZING** or **SCAN PAUSED** even when you select a different song. Scroll, sort, load a deck or open the mixer at any time. Return to BROWSE and tap **CANCEL** to stop the scan. DriftMix stops headphone preview and grays out the preview button until analysis finishes or you cancel. Press **PREVIEW** to listen again. The fill pauses while live playback needs the reader. Both preview and analysis read audio in chunks of up to 32 KiB and give deck refills priority. Repeated seeks reuse the last MP3’s seek table in RAM after checking the song identity. If playback stays busy, preview stops trying after about three quarters of a second. Press **PREVIEW** to retry. DriftMix saves the waveform, beat grid, BPM, key and [detected cue points](#finding-the-first-beat) with the song data. BROWSE and FILES read the BPM and key back after a restart, even if you renamed or moved the song. Existing cues, the marked first beat and the original file stay intact. Preview reads the song without writing any files. Analysis skips unchanged results and checks for room to save before writing. Wait for the scan to finish or cancel it before using **USB STOP**. Embedded BPM and key tags keep priority in BROWSE.
 
 Turn knob 4 to step through **HARMONIC FILTER** keys or back to **OFF**. Tap its label to match the selected song, a loaded song whose key is in the current list, or a key you pick. The reference stays fixed while you browse. Folders remain accessible and songs without a key stay hidden. Choose **SHOW ALL SONGS** to clear the filter.
 
@@ -242,6 +269,17 @@ DriftMix reads embedded BPM and key tags first. It accepts note names, Camelot a
 A **~** marks a background estimate. A dash means there is no confident result yet. For common MP3s the browser listens in mono at half rate. It finishes early when successive tempo and key readings agree. If the intro is ambiguous, it can check a later section of a long song. It analyzes at most 24 seconds in total. A drum intro, silence or a tempo change can give an uncertain or missing result. BROWSE checks the selected song and visible rows first, then works through the list when you sort. **SCAN PAUSED** means a refill, a preview read or high audio load has priority. BROWSE closes the file and saves one song’s progress in memory. It resumes automatically when playback has room. If you choose another song for analysis or change the file, the interrupted scan starts fresh next time. In FILES, choose **FINISH SONG SORT** to retry an interrupted folder sort. The selection follows the song when analysis finishes. Results are cached in memory for the session and leave your files and deck grids unchanged.
 
 **DJ SETTINGS → DECKS → LOCK PLAYING DECKS** defaults to **ON**. Preview stays available while locked. Pause the destination before replacing or ejecting its song. **FILE ACTIONS → EJECT SONG** clears just that deck and keeps the file. If you turn the lock off, a load can interrupt live playback. Use knob 5 to adjust the headphone preview level. Local previews stay out of master, deck outputs and resampling. DriftMix preserves existing master routing preferences, including the preview destination saved by older builds. That saved destination has no effect on headphone preview. If no headphone output is available, they stay silent. When USB headphones share a pair with MAIN, MAIN takes priority. Choose a separate pair for the headphones. **LINK SEND** explicitly targets the linked mixer’s headphone cue.
+
+DriftMix reads WAV, AIFF, FLAC and MP3, plus unprotected mono and stereo songs in these formats.
+
+| File | Audio |
+| --- | --- |
+| .m4a | AAC or Apple Lossless (ALAC) |
+| .aac | AAC with ADTS headers |
+| .wma | Windows Media Audio in ASF |
+| .ogg, .oga, .opus | Vorbis or Opus in Ogg |
+
+The extra formats use the [bundled FFmpeg libraries](THIRD_PARTY.md) for local files. The build needs GNU Make as well as CMake and Ninja. Playback works without a separate FFmpeg installation. Raw AAC needs a pass over the frame headers on load to support seeking. A preview from the beginning and the short browser scan skip that pass. DRM-protected files are unsupported.
 
 Use local stereo files at 44.1 kHz for the first hardware test. An MP3 may be read through once on a loader to make its seek index. The deck can play while the waveform and beat grid fill in. Let a song finish analysing ahead of a set so its waveform and grid can be recalled. A prepared cue can start from RAM while playback catches up. A long seek to an uncached position may need to buffer. Check it in headphones first.
 

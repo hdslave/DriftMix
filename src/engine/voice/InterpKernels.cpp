@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <iterator>
 
 
 namespace engine::voice::kernels
@@ -601,15 +602,27 @@ void linearChecked(const float* const* src, int channels, std::int64_t srcFrames
 namespace
 {
 // Windowed-sinc tables, one per cutoff band, built once at start-up (static initialisation on the main thread, long
-// before the audio thread runs; 5 × 257 × 16 floats = 82 KB). Band b serves |rate| <= kBandRate[b] with cutoff
+// before the audio thread runs; 472 KiB including the deck bands). Band b serves |rate| <= kBandRate[b] with cutoff
 // 0.92 / kBandRate[b] of Nyquist; faster rates use the last band.
 constexpr int kSincPhases = 256;
 constexpr int kSincBands = 5;
 constexpr double kBandRate[kSincBands] = {1.0, 1.4142135623730951, 2.0, 2.8284271247461903, 4.0};
 
+// Extra deck cutoffs between normal and double speed. A small nudge must not
+// switch straight from the full band to the next half-octave. Keep the same
+// 16-tap stereo inner loop, interpolating 64 phases in these narrower bands.
+constexpr int kDeckBands = 40, kDeckBits = 6;
+// Store the slope beside its phase. This saves four vector subtractions for
+// every fractional stereo frame. The ARMv7 reader loads all 32 floats in order.
+struct alignas(64) SincPhase
+{
+    float taps[kSincTaps], delta[kSincTaps];
+};
+static_assert(offsetof(SincPhase, delta) == sizeof(float) * kSincTaps);
 struct SincTables
 {
-    alignas(16) float coef[kSincBands][kSincPhases + 1][kSincTaps];
+    SincPhase coef[kSincBands][kSincPhases];
+    SincPhase deck[kDeckBands - 1][1 << kDeckBits];
 
     static double besselI0(double x) noexcept
     {
@@ -626,12 +639,11 @@ struct SincTables
     {
         constexpr double beta = 7.0, half = kSincTaps / 2.0, pi = 3.14159265358979323846;
         const double i0beta = besselI0(beta);
-        for (int b = 0; b < kSincBands; ++b)
-        {
-            const double fc = 0.92 / kBandRate[b];
-            for (int ph = 0; ph <= kSincPhases; ++ph)
+        const auto fill = [&](auto& table, double fc) {
+            const int phases = static_cast<int>(std::size(table));
+            for (int ph = 0; ph <= phases; ++ph)
             {
-                const double x = static_cast<double>(ph) / kSincPhases;
+                const double x = static_cast<double>(ph) / phases;
                 double h[kSincTaps], sum = 0.0;
                 for (int j = 0; j < kSincTaps; ++j)
                 {
@@ -644,9 +656,20 @@ struct SincTables
                     sum += h[j];
                 }
                 for (int j = 0; j < kSincTaps; ++j)
-                    coef[b][ph][j] = static_cast<float>(h[j] / sum); // unity gain at DC for every phase
+                {
+                    // Round both endpoints to float before subtracting, just as in the reader.
+                    const float tap = static_cast<float>(h[j] / sum);
+                    if (ph > 0)
+                        table[ph - 1].delta[j] = tap - table[ph - 1].taps[j];
+                    if (ph < phases)
+                        table[ph].taps[j] = tap;
+                }
             }
-        }
+        };
+        for (int b = 0; b < kSincBands; ++b)
+            fill(coef[b], 0.92 / kBandRate[b]);
+        for (int b = 1; b < kDeckBands; ++b)
+            fill(deck[b - 1], 0.92 - 0.46 * b / kDeckBands);
     }
 };
 const SincTables gSinc;
@@ -665,15 +688,15 @@ int sincBand(Fixed step) noexcept
 constexpr int kSincQuads = kSincTaps / 4;
 static_assert(kSincQuads == 4 && kSincQuads * 4 == kSincTaps);
 
-APP_ALWAYS_INLINE void sincWeights(const float* c0, const float* c1, base::simd::F32x4 f,
+APP_ALWAYS_INLINE void sincWeights(const SincPhase& phase, base::simd::F32x4 f,
                                    base::simd::F32x4 (&w)[kSincQuads]) noexcept
 {
     using base::simd::F32x4;
     for (int q = 0; q < kSincQuads; ++q)
     {
-        const F32x4 a = F32x4::load(c0 + 4 * q);
-        const F32x4 b = F32x4::load(c1 + 4 * q);
-        w[q] = vector::accumulateTap(a, b - a, f);
+        const F32x4 a = F32x4::load(phase.taps + 4 * q);
+        const F32x4 delta = F32x4::load(phase.delta + 4 * q);
+        w[q] = vector::accumulateTap(a, delta, f);
     }
 }
 
@@ -702,9 +725,10 @@ APP_ALWAYS_INLINE base::simd::F32x4 sincFraction(std::uint32_t low) noexcept
 // drop it where nothing uses the pointers after it.
 // Exact selects a single row at assembly time. The stereo dot products are the same in both loops.
 template <bool Exact>
-APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, const float* left, const float* right,
+APP_ALWAYS_INLINE void sincFrame(const SincPhase& phase, std::uint32_t fraction, const float* left, const float* right,
                                  float*& l, float*& r) noexcept
 {
+    const SincPhase* row = &phase;
     asm volatile("vld1.32 {d0-d3}, [%[c]]!\n\t"
         ".if %c[exact]\n\t"
         "vld1.32 {d4-d7}, [%[c]]\n\t"
@@ -713,11 +737,7 @@ APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, con
         "vld1.32 {d4-d7}, [%[c]]!\n\t"
         "vcvt.f32.u32 q15, q15, #32\n\t"
         "vld1.32 {d16-d19}, [%[c]]!\n\t"
-        "vsub.f32 q8, q8, q0\n\t"
         "vld1.32 {d20-d23}, [%[c]]\n\t"
-        "vsub.f32 q9, q9, q1\n\t"
-        "vsub.f32 q10, q10, q2\n\t"
-        "vsub.f32 q11, q11, q3\n\t"
         "vmla.f32 q0, q8, q15\n\t"
         "vmla.f32 q2, q10, q15\n\t"
         "vmla.f32 q1, q9, q15\n\t"
@@ -744,21 +764,21 @@ APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, con
         "vpadd.f32 d16, d16, d24\n\t"
         "vst1.32 {d16[0]}, [%[l]]!\n\t"
         "vst1.32 {d16[1]}, [%[r]]!"
-        : [c] "+&r"(phase), [a] "+&r"(left), [b] "+&r"(right), [l] "+&r"(l), [r] "+&r"(r)
+        : [c] "+&r"(row), [a] "+&r"(left), [b] "+&r"(right), [l] "+&r"(l), [r] "+&r"(r)
         : [f] "r"(Exact ? 0 : fraction), [exact] "i"(Exact)
         : "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15", "memory");
 }
 #else
 template <bool Exact>
-APP_ALWAYS_INLINE void sincFrame(const float* phase, std::uint32_t fraction, const float* left, const float* right,
+APP_ALWAYS_INLINE void sincFrame(const SincPhase& phase, std::uint32_t fraction, const float* left, const float* right,
                                  float*& l, float*& r) noexcept
 {
     base::simd::F32x4 w[kSincQuads];
     if constexpr (Exact)
         for (int q = 0; q < kSincQuads; ++q)
-            w[q] = base::simd::F32x4::load(phase + 4 * q);
+            w[q] = base::simd::F32x4::load(phase.taps + 4 * q);
     else
-        sincWeights(phase, phase + kSincTaps, sincFraction(fraction >> 8), w);
+        sincWeights(phase, sincFraction(fraction >> 8), w);
 #if APP_SIMD_NEON_64
     // Add adjacent pairs in each channel, then finish both sums in the same vector.
     // This preserves the two rounding steps in storeSum.
@@ -786,8 +806,8 @@ APP_ALWAYS_INLINE Fixed advanceSinc(Fixed pos, Fixed step) noexcept
 }
 
 // The checked reader and the deck both provide positive runs divisible by Group.
-template <bool Exact, int Group>
-APP_ALWAYS_INLINE void sincFixed(const float (*table)[kSincTaps], const float* left, const float* right, Fixed pos,
+template <bool Exact, int Group, int Bits = 8>
+APP_ALWAYS_INLINE void sincFixed(const SincPhase* table, const float* left, const float* right, Fixed pos,
                                 Fixed step, float* l, float* r, int frames) noexcept
 {
     // Fold the float stride into each ARMv7 address. Sharing a separate shift costs an instruction
@@ -808,7 +828,7 @@ APP_ALWAYS_INLINE void sincFixed(const float (*table)[kSincTaps], const float* l
         {
             const auto low = static_cast<std::uint32_t>(pos);
             const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
-            sincFrame<Exact>(table[low >> 24], low << 8, taps(left, at), taps(right, at), l, r);
+            sincFrame<Exact>(table[low >> (32 - Bits)], low << Bits, taps(left, at), taps(right, at), l, r);
             pos = advanceSinc(pos, step);
         }
     } while (l != end);
@@ -816,8 +836,8 @@ APP_ALWAYS_INLINE void sincFixed(const float (*table)[kSincTaps], const float* l
 
 // Two channels with every tap readable, apart from its callers: on ARMv7 their other variables would take the
 // registers of its places and pointers. The step grows by `bend` a frame.
-template <bool Bends>
-APP_HOT APP_NOINLINE void sincStereo(const float (*table)[kSincTaps], const float* left, const float* right, Fixed pos,
+template <bool Bends, int Bits = 8>
+APP_HOT APP_NOINLINE void sincStereo(const SincPhase* table, const float* left, const float* right, Fixed pos,
                                      Fixed step, [[maybe_unused]] Fixed bend, float* l, float* r, int frames) noexcept
 {
     constexpr int before = kSincTaps / 2 - 1;
@@ -829,7 +849,7 @@ APP_HOT APP_NOINLINE void sincStereo(const float (*table)[kSincTaps], const floa
         {
             const auto low = static_cast<std::uint32_t>(pos);
             base::simd::F32x4 w[kSincQuads];
-            sincWeights(table[low >> 24], table[(low >> 24) + 1], sincFraction(low), w);
+            sincWeights(table[low >> (32 - Bits)], sincFraction((low << Bits) >> 8), w);
             auto at = static_cast<std::ptrdiff_t>(indexOf(pos)) - before;
             const int stride = step > 0 ? 1 : -1;
             for (int i = 0; i < frames; ++i, at += stride)
@@ -844,27 +864,37 @@ APP_HOT APP_NOINLINE void sincStereo(const float (*table)[kSincTaps], const floa
     pos -= before * kOne;
     if constexpr (! Bends)
     {
-        // A row is 1/256 of a frame. Both the initial position and the step must have all
-        // 24 lower bits clear, so the interpolation factor stays exactly zero for the whole run.
-        if ((static_cast<std::uint32_t>(pos | step) << 8) == 0)
-            return sincFixed<true, 1>(table, left, right, pos, step, l, r, frames);
-#if APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA)
+        // Skip interpolation if both the initial position and the step fall exactly on rows.
+        if ((static_cast<std::uint32_t>(pos | step) << Bits) == 0)
+            return sincFixed<true, 1, Bits>(table, left, right, pos, step, l, r, frames);
+#if APP_SIMD_NEON_64 || (APP_SIMD_NEON && defined(__ARM_ARCH_7A__) && ! defined(__ARM_FEATURE_FMA))
         // Most blocks have 64 frames. Group four cursor advances per loop branch.
         // An odd or split run uses the one-frame loop without any extra reads.
         if ((frames & 3) == 0)
-            return sincFixed<false, 4>(table, left, right, pos, step, l, r, frames);
+            return sincFixed<false, 4, Bits>(table, left, right, pos, step, l, r, frames);
 #endif
-        return sincFixed<false, 1>(table, left, right, pos, step, l, r, frames);
+        return sincFixed<false, 1, Bits>(table, left, right, pos, step, l, r, frames);
     }
     const float* const end = l + frames;
-    while (l != end)
-    {
+    const auto one = [&] {
         const auto low = static_cast<std::uint32_t>(pos);
         const auto at = static_cast<std::ptrdiff_t>(indexOf(pos));
-        sincFrame<false>(table[low >> 24], low << 8, left + at, right + at, l, r);
+        sincFrame<false>(table[low >> (32 - Bits)], low << Bits, left + at, right + at, l, r);
         pos += step;
         step += bend;
+    };
+#if APP_SIMD_NEON_64
+    // Group the changing steps too. Split pieces can still use the one-frame loop.
+    if ((frames & 3) == 0)
+    {
+        while (l != end)
+            for (int i = 0; i < 4; ++i)
+                one();
+        return;
     }
+#endif
+    while (l != end)
+        one();
 }
 } // namespace
 
@@ -877,7 +907,7 @@ void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames
     constexpr int lo = -(kSincTaps / 2 - 1), hi = kSincTaps / 2;
     const auto weightsAt = [&](Fixed p, base::simd::F32x4 (&w)[kSincQuads]) noexcept {
         const auto low = static_cast<std::uint32_t>(p);
-        sincWeights(table[low >> 24], table[(low >> 24) + 1], sincFraction(low), w);
+        sincWeights(table[low >> 24], sincFraction(low), w);
     };
     splitRuns(
         srcFrames, pad, lo, hi, pos, step, frames,
@@ -917,6 +947,29 @@ void sinc16Glide(const float* const* src, double rate, Fixed pos, Fixed step, Fi
                  int frames) noexcept
 {
     sincStereo<true>(gSinc.coef[sincBand(toFixed(rate))], src[0], src[1], pos, step, bend, dst[0], dst[1], frames);
+}
+
+void sinc16Deck(const float* left, const float* right, double rate, Fixed pos, Fixed step, Fixed bend,
+                float* l, float* r, int frames) noexcept
+{
+    // Reach the half-band cutoff by the original half-octave boundary.
+    // This leaves room for the roll-off of the scratch half-band filters.
+    if (frames <= 0)
+        return;
+    constexpr double bandsPerRate = kDeckBands / (kBandRate[1] - 1.0);
+    const int band = static_cast<int>((rate - 1.0) * bandsPerRate + 0.5);
+    if (band > 0 && band < kDeckBands)
+    {
+        const auto& table = gSinc.deck[band - 1];
+        if (bend == 0)
+            return sincStereo<false, kDeckBits>(table, left, right, pos, step, 0, l, r, frames);
+        return sincStereo<true, kDeckBits>(table, left, right, pos, step, bend, l, r, frames);
+    }
+    const int coarse = band <= 0 ? 0 : std::max(2, sincBand(toFixed(rate)));
+    const auto& table = gSinc.coef[coarse];
+    if (bend == 0)
+        return sincStereo<false>(table, left, right, pos, step, 0, l, r, frames);
+    return sincStereo<true>(table, left, right, pos, step, bend, l, r, frames);
 }
 
 int halve(float* x, int frames) noexcept

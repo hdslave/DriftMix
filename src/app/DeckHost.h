@@ -134,6 +134,7 @@ public:
     void hotCue(int scene, int track, int i); // plays from it, or sets it here
     bool markBeatOne(int scene, int track, bool reset);
     void loop(int scene, int track, base::LoopAction action, int eighths);
+    void jumpBeats(int scene, int track, int beats); // back below 0; the song keeps its place in the beat
     void holdHotCue(int scene, int track, int i, bool down);
     void clearHotCue(int scene, int track, int i);
     void setKey(int scene, int track, int semitones);
@@ -230,6 +231,7 @@ private:
         std::uint64_t ticket = 0; // of the job that opens it
         std::shared_ptr<Opened> opening; // discard a cancelled result before the completion queue drains
         int scene = -1; // whose track the player follows
+        int cueScene = -1; // only a fresh browser load may add cues to a track
         Cues cues; // what it was told
         std::vector<model::DeckPadValue> padValues;
         bool padTouched = false; // by a finger
@@ -258,6 +260,7 @@ private:
     void latestCues(std::string_view song, services::decks::SongData& data) const; // as another deck has them
     void followTrack(Deck& deck);
     void takeMarks(Deck& deck);
+    void finishAnalysis(Deck& deck);
     void keep(Deck& deck); // its data, in the store
     std::unique_ptr<XyPad> makePad(Deck& deck);
     void followLoad();

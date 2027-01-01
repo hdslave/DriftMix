@@ -8,7 +8,7 @@
 # The platform implies the operating system (APP_OS) whose base/os implementation is compiled.
 cmake_minimum_required(VERSION 3.25)
 
-project(driftmix VERSION 0.1.0 LANGUAGES C CXX)
+project(driftmix VERSION 0.1.1 LANGUAGES C CXX)
 set(app_release_suffix "$ENV{SP16_RELEASE_SUFFIX}")
 if(NOT app_release_suffix MATCHES "^(-alpha|-experimental)?$")
     message(FATAL_ERROR "SP16_RELEASE_SUFFIX must be empty, -alpha or -experimental")
@@ -43,6 +43,7 @@ include(cmake/Deliverables.cmake) # app_deliverable(): the programs copied to de
 
 add_subdirectory(third_party/zlib) # stock project import/export
 add_subdirectory(third_party/dr_libs) # FLAC and MP3 samples
+add_subdirectory(third_party/ffmpeg)
 include(third_party/ableton-link/cmake_include/ConfigureAbletonLink.cmake)
 ConfigureAbletonLink(${CMAKE_CURRENT_SOURCE_DIR}/third_party/ableton-link)
 if(APP_PLATFORM STREQUAL "imx6" OR DEFINED SP16_ARCH_FLAGS)

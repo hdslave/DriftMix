@@ -43,7 +43,10 @@ constexpr std::int64_t kConvertChunkFrames = 4096;
 
 bool compressed(const fs::path& path)
 {
-    return projects::extensionIs(path, ".flac") || projects::extensionIs(path, ".mp3");
+    return projects::extensionIs(path, ".flac") || projects::extensionIs(path, ".mp3") ||
+           projects::extensionIs(path, ".m4a") || projects::extensionIs(path, ".aac") ||
+           projects::extensionIs(path, ".wma") || projects::extensionIs(path, ".ogg") ||
+           projects::extensionIs(path, ".oga") || projects::extensionIs(path, ".opus");
 }
 
 std::array<std::byte, kWavHeaderBytes> pcm16WavHeader(int channels, double rate, std::uint32_t dataBytes)
@@ -118,7 +121,7 @@ base::Result<std::uint64_t> convertedWavSize(const fs::path& file)
     return static_cast<std::uint64_t>(kWavHeaderBytes) + static_cast<std::uint64_t>(outFrames) * frameBytes;
 }
 
-// Stream-decodes a compressed file (.flac/.mp3) directly into a 16-bit PCM WAV zip entry using < 1 MiB scratch.
+// Stream-decodes a compressed file directly into a 16-bit PCM WAV zip entry using < 1 MiB scratch.
 base::Result<void> writeConvertedWavEntry(const fs::path& file, sp::ZipFileWriter& writer, std::string_view entryName,
                                           int level)
 {

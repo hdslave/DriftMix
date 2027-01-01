@@ -18,7 +18,74 @@ namespace services::library::detail
 using PitchClasses = std::array<double, 12>;
 using OpeningBands = std::array<const PitchClasses*, 12>;
 
-inline std::uint8_t openingKey(const OpeningBands& bands) noexcept
+// Compare pitch classes heard in both bass octaves. Omit the sixth,
+// which can be raised in minor. Require a tonic and a seventh in
+// addition to a clear lead over the original and opposite shifts.
+inline std::uint8_t bassChange(int root, const PitchClasses& low, const PitchClasses& high) noexcept
+{
+    if (root < 0 || root >= 12)
+        return 0;
+    PitchClasses shared {};
+    for (std::size_t i = 0; i < shared.size(); ++i)
+        shared[i] = std::sqrt(low[i] * high[i]);
+    const double total = std::accumulate(shared.begin(), shared.end(), 0.0);
+    const auto support = [&](int tonic) {
+        double sum = 0;
+        for (int interval : {0, 2, 3, 5, 7, 10})
+            sum += shared[(tonic + interval) % 12];
+        return sum;
+    };
+    const int down = (root + 11) % 12, up = (root + 1) % 12;
+    const auto below = support(down), above = support(up);
+    const int best = below > above ? down : up;
+    const auto lead = std::max(below, above) - std::max(support(root), std::min(below, above));
+    if (! (lead > 0.04 * total && shared[best] > 0.08 * total && shared[(best + 10) % 12] > 0.05 * total))
+        return 0;
+    return base::SongTags::camelot(best, true);
+}
+
+struct OpeningVote
+{
+    std::uint8_t key = 0;
+    enum Support { Weak, ClearPeak, Strong, Decisive };
+    Support support = Weak;
+};
+
+// Compare against the strongest rival separately. Several weak
+// alternatives spread across different keys are less ambiguous than
+// one competing tonic with the same total energy.
+inline OpeningVote openingWinner(const std::array<float, 24>& scores, float norm) noexcept
+{
+    const auto best = std::max_element(scores.begin(), scores.end());
+    const float peak = *best;
+    if (! (norm > 0 && peak >= 0.60f * norm))
+        return {};
+    float rest = 0;
+    for (auto it = scores.begin(); it != scores.end(); ++it)
+    {
+        if (it == best)
+            continue;
+        const float score = *it;
+        if (2 * score > peak)
+            return {};
+        rest += score * score;
+    }
+    // Bound the squared error relative to a unit vote in the winning
+    // key. Negative responses also count towards this error.
+    const float delta = peak - norm;
+    const float error = rest + delta * delta;
+    if (! (3 * error <= norm * norm))
+        return {};
+    const auto index = static_cast<int>(best - scores.begin());
+    // A strong response can settle a tie after the independent tonic
+    // checks. Only the most concentrated votes skip those checks.
+    auto support = peak >= 0.65f * norm ? OpeningVote::ClearPeak : OpeningVote::Weak;
+    if (6 * error <= norm * norm)
+        support = 8 * error <= norm * norm ? OpeningVote::Decisive : OpeningVote::Strong;
+    return {base::SongTags::camelot(index / 2, index % 2 != 0), support};
+}
+
+inline OpeningVote openingKey(const OpeningBands& bands) noexcept
 {
     // Centre each histogram and limit the gain of quiet or flat bands.
     // Duplicate each octave to score all transpositions without wrapping.
@@ -59,21 +126,7 @@ inline std::uint8_t openingKey(const OpeningBands& bands) noexcept
         }
     }
 
-    // A soft vote can still be decisive. Require the winning key to
-    // have at least six times the energy of all alternatives combined,
-    // and the normalized vector to lie within 0.5 of a one-hot vote.
-    // Responses are squared so we can normalize after the filter bank.
-    const auto best = std::max_element(scores.begin(), scores.end());
-    const float peak = *best;
-    *best = 0;
-    const float rest = std::inner_product(scores.begin(), scores.end(), scores.begin(), 0.0f);
-    const float norm = static_cast<float>(std::max(energy, 1.0));
-    const float delta = peak - norm;
-    if (6.0f * rest <= peak * peak && rest + delta * delta <= 0.25f * norm * norm)
-    {
-        const auto index = static_cast<int>(best - scores.begin());
-        return base::SongTags::camelot(index / 2, index % 2 != 0);
-    }
-    return 0;
+    // The filter response is quadratic, so normalize just once.
+    return openingWinner(scores, static_cast<float>(std::max(energy, 1.0)));
 }
 }

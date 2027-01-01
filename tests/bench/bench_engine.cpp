@@ -643,6 +643,125 @@ BENCH(driftmix_plugin_sync, 48000)
     deck->release();
 }
 
+// Jog reports in batches, then a reversal, with a second deck changing key.
+BENCH(deck_block_scratch_and_key, 60000)
+{
+    auto* hand = playingDeck(44100, 0);
+    auto* key = playingDeck(48000, 4);
+    engine::BlockContext ctx;
+    engine::StereoBlock block;
+    hand->seek(kDeckFrames / 2);
+    renderDeckBlock(*hand, ctx, block);
+    hand->grab(true);
+    int tick = 0;
+    std::int64_t clock = 1'000'000'000;
+    state.run([&] {
+        ctx.timeNs = clock;
+        if (tick % 12 == 0)
+            for (int i = 5; i >= 0; --i)
+            {
+                const int phase = (tick + 120 - 2 * i) % 120;
+                hand->drag(192.0 * std::min(phase, 120 - phase), clock - i * 2'902'494);
+            }
+        if (tick % 60 == 0)
+            key->setKey(tick == 0 ? -3 : 7);
+        renderDeckBlock(*hand, ctx, block);
+        renderDeckBlock(*key, ctx, block);
+        tick = (tick + 1) % 120;
+        clock += 1'451'247;
+    });
+    hand->release();
+    key->release();
+}
+
+// A touched wheel. Count the reader's publication as well as the UI's
+// batched confirmation and the 64-frame render, including short reversals.
+BENCH(deck_block_platter, 30000)
+{
+    using engine::sources::DeckSource;
+    using engine::midi_rt::SurfaceMotion;
+    auto* deck = playingDeck(44100, 0);
+    deck->seek(kDeckFrames / 2);
+    engine::BlockContext ctx;
+    engine::StereoBlock block;
+    renderDeckBlock(*deck, ctx, block);
+    SurfaceMotion motion;
+    motion.enable(true);
+    std::int64_t clock = 1'000'000'000;
+    const auto touch = motion.append(clock, {0x90, 54, 127});
+    motion.publish();
+    deck->grab(true, DeckSource::Grip::Platter);
+    deck->drag(0, clock, {&motion, touch, 0xb022, 0x8036, 39.69});
+    constexpr std::array steps {1, 3, 5, 7, 9, 10, 11, 11, 10, 9, 7, 5, 3, 1, 0};
+    const auto position = [&](std::size_t phase) {
+        return steps[phase % steps.size()] * (phase < steps.size() ? 1 : -1);
+    };
+    int tick = 0, last = 0;
+    bool first = true;
+    state.run([&] {
+        ctx.timeNs = clock;
+        if (tick % 2 == 0)
+        {
+            const auto phase = static_cast<std::size_t>(tick / 2);
+            const int count = position(phase);
+            const auto serial = motion.append(clock, {0xb0, 34, static_cast<std::uint8_t>(64 + count - last)});
+            motion.publish();
+            last = count;
+            if (tick % 12 == 0)
+                for (int i = first ? 0 : 5; i >= 0; --i)
+                {
+                    const auto ago = static_cast<std::uint32_t>(i);
+                    deck->drag(39.69 * position((phase + 30 - ago) % 30), clock - i * 2'902'494,
+                               {&motion, serial - ago, 0xb022, 0x8036, 39.69});
+                }
+        }
+        renderDeckBlock(*deck, ctx, block);
+        first = false;
+        tick = (tick + 1) % 60;
+        clock += 1'451'247;
+    });
+    deck->release();
+}
+
+// Repeat the first push, including the sparse opening counts on each grab.
+// A single grab would only exercise this path during the harness warmup.
+BENCH(deck_block_platter_start, 30000)
+{
+    using engine::sources::DeckSource;
+    auto* deck = playingDeck(44100, 0);
+    deck->seek(kDeckFrames / 2);
+    engine::BlockContext ctx;
+    engine::StereoBlock block;
+    renderDeckBlock(*deck, ctx, block);
+    engine::midi_rt::SurfaceMotion motion;
+    motion.enable(true);
+    constexpr std::array counts {0, 1, 1, 2, 4, 6, 9, 12, 16, 20, 24, 27, 29, 30, 31, 31,
+                                 30, 28, 25, 22, 18, 14, 10, 6, 3, 1, 0, 0};
+    std::size_t phase = 0;
+    ctx.timeNs = 1'000'000'000;
+    state.run([&] {
+        const auto i = phase / 2;
+        if (phase == 0)
+        {
+            deck->grab(true, DeckSource::Grip::Platter);
+            const auto touch = motion.append(ctx.timeNs, {0x90, 54, 127});
+            motion.publish();
+            deck->drag(0, ctx.timeNs, {&motion, touch, 0xb022, 0x8036, 39.69});
+        }
+        else if (phase % 2 == 0 && counts[i] != counts[i - 1])
+        {
+            const auto value = static_cast<std::uint8_t>(64 + counts[i] - counts[i - 1]);
+            const auto serial = motion.append(ctx.timeNs, {0xb0, 34, value});
+            motion.publish();
+            deck->drag(39.69 * counts[i], ctx.timeNs, {&motion, serial, 0xb022, 0x8036, 39.69});
+        }
+        renderDeckBlock(*deck, ctx, block);
+        phase = (phase + 1) % (2 * counts.size());
+        ctx.timeNs += 1'451'247;
+    });
+    deck->release();
+}
+
 BENCH(engine_empty, 15000)
 {
     auto e = std::make_unique<Engine>();

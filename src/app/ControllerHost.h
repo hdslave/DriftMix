@@ -59,6 +59,9 @@ public:
 
     // The UI frame: the controller ports' taps, their messages → `sink`. Call before MidiHost::frame.
     void frame(const Sink& sink);
+    // UI thread, between frames. Only the unmodified single DDJ can accept a leading platter touch.
+    bool waitForPlatter(std::int64_t timeoutNs);
+    bool takePlatter();
     // One usable DDJ input. The mix can outlive its physical controller.
     bool ddjConnected() const noexcept { return ddjConnected_; }
 
@@ -101,6 +104,7 @@ private:
     EngineHost* engine_;
     // There is one live mix. Its owner can return in a different MIDI slot.
     std::unique_ptr<Ddj1000> ddj_;
+    int platterSlot_ = -1;
     bool ambiguousDdj_ = false;
     bool ddjConnected_ = false;
     SettingsValues& settings_;

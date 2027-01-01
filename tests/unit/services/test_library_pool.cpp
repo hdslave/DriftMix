@@ -821,6 +821,14 @@ TEST_CASE("lib.audiofile: the header probe reads a file; audio file names", "[li
     CHECK(isAudioFileName("x.wave"));
     CHECK(isAudioFileName("x.FLAC"));
     CHECK(isAudioFileName("x.mp3"));
+    CHECK(isAudioFileName("x.M4A"));
+    CHECK(isAudioFileName("x.aAc"));
+    CHECK(isAudioFileName("x.WMA"));
+    CHECK(isAudioFileName("x.Ogg"));
+    CHECK(isAudioFileName("x.oga"));
+    CHECK(isAudioFileName("x.opus"));
+    CHECK_FALSE(isAudioFileName("x.m4p"));
+    CHECK_FALSE(isAudioFileName("x.wma.bak"));
     CHECK_FALSE(isAudioFileName("wav"));
     CHECK_FALSE(isAudioFileName(""));
 }
