@@ -8,6 +8,8 @@
 #include "gui/widgets/ListTable.h"
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -26,7 +28,6 @@ struct BrowseView
     std::span<const BrowseRowInfo> info {}; // same length as rows
     std::string_view title {};              // the list title: empty = FOLDER; TEXT results: `TEXT: "kick"`
     std::string_view query {};
-    bool checkingSelected = false;
     std::string_view onlyTypes {};          // choosing for a plug-in: what a file of another type answers
     std::string_view freeSpace {};          // "1.0 GB FREE" of the focused row's location (LIB-004)
     std::function<std::string_view(int)> folderCount {};
@@ -36,7 +37,8 @@ struct BrowseView
     std::string_view analysisName {}, analysisAlias {};
     bool analysing = false, analysisHeld = false;
     std::uint8_t harmonicKey = 0; // Camelot reference, zero shows every song
-    const base::SongTags* assignedMusic = nullptr;
+    std::function<std::optional<base::SongTags>()> deckMusic; // queried on opening the harmonic picker
+    bool matchDeck = false; // follow the selected deck, including while its key is pending
     bool canTrash = false;
     bool canRename = false;
     bool assignedEmpty = true;              // the selected track has no sample (ASSIGNED SAMPLE, UNLOAD disabled)

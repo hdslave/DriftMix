@@ -15,8 +15,8 @@
 - `browse.seek` moves the active preview on row a to b thousandths of the song. Knob 6 stages the position locally when silent or paused.
 - `browse.analyze` runs offline analysis on the selected row a, stopping and blocking previews until completion or cancellation.
 - `browse.cancelAnalysis` cancels the background pass on the original song regardless of the current selection or folder. Progress appears on the ANALYZE button.
-- `browse.match.<alias>` matches SELECTED TRACK by its stable alias. It waits for a pending key measurement before applying the filter.
-- `browse.harmonic` sets the reference to a (1–24) or clears it with 0. Browser commands refer to visible rows.
+- `browse.matchDeck` follows the original key of the selected deck's loaded song across folder and deck changes. While the key is pending it shows all songs. An empty deck, live input or unavailable key ends matching.
+- `browse.harmonic` stops following the deck and sets the reference to a (1–24) or clears it with 0. Browser commands refer to visible rows.
 - `browse.setting` takes a setting in a (0 SEARCH, 1 SORT, 3 PREVIEW VOLUME, 4 LOAD TO) and its value in b. The control order in deck BROWSE is LOAD DECK, SEARCH, SORT, HARMONIC FILTER, PREVIEW VOLUME, PREVIEW SEEK. The transport and seek positions are transient.
 
 - `browse.pick` — a = 1 when the screen `plugin.browse` opens (before its `browse.resume`), 0 when it closes: the tree chooses a file for the selected track's plug-in (`track/SamplePick.h`). Its file is the assigned one, types it cannot read are disabled and `BrowseView::onlyTypes` says which load.
