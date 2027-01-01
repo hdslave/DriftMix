@@ -1322,11 +1322,13 @@ bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
 {
     if (! playing_ || cueing_)
         return false;
-    if (! clock || (! synced_ && ! includeFree) || ! grid_.known())
+    if (! clock || (! synced_ && ! includeFree))
+        return true;
+    clock->started = started_; // an existing clock can pass to a song still being analysed
+    if (! grid_.known())
         return true;
     const bool sync = locked();
     clock->synced = synced_ && sync;
-    clock->started = started_;
     // A free song uses the same conversion for its rate, position and loop distance.
     const double perFrame = synced_ ? 0.0 : 1.0 / grid_.beat;
     if (! synced_)

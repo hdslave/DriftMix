@@ -688,6 +688,47 @@ BENCH(driftmix_plugin_sync, 48000)
     deck->release();
 }
 
+// Repeated handoffs between two free songs at different rates. Include
+// both decks' fades and the plug-in sequencer in the measured callback.
+BENCH(driftmix_plugin_handoff, 12000)
+{
+    ProbeInstrument instrument;
+    auto grid = std::make_shared<dsp::SongGrid>();
+    grid->publish({21000.0, 0.0});
+    auto* first = playingDeck(44100, 0, grid);
+    auto* next = playingDeck(44100, -5, grid);
+    next->transport(false);
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->sources().setType(0, engine::notes::TrackType::Deck);
+    e->sources().setType(1, engine::notes::TrackType::Plugin);
+    e->sources().setType(2, engine::notes::TrackType::Deck);
+    e->setInstrument(0, 0, first);
+    e->setInstrument(0, 1, &instrument);
+    e->setInstrument(0, 2, next);
+    e->setPluginSync(2);
+    Io io;
+    e->process(io.io);
+    int phase = 0;
+    state.run([&] {
+        if (phase == 0)
+            next->transport(true);
+        if (phase == 8)
+            first->transport(false);
+        e->process(io.io);
+        bench::doNotOptimize(e->transport().ppq());
+        if (++phase == 16)
+        {
+            std::swap(first, next);
+            phase = 0;
+        }
+    });
+    e->setInstrument(0, 0, nullptr);
+    e->setInstrument(0, 2, nullptr);
+    first->release();
+    next->release();
+}
+
 // Jog reports in batches, then a reversal, with a second deck changing key.
 BENCH(deck_block_scratch_and_key, 60000)
 {

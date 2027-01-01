@@ -168,7 +168,7 @@ struct UiFeed
     std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
     std::uint32_t publishes = 0;            // the whole snapshot's number (a clock alone keeps it)
     float bpm = 0.0f;                       // the stored tempo, or the free song tempo during plug-in SYNC
-    int pluginLeader = -1;                  // free song driving the plug-in sequences, zero-based
+    int pluginLeader = -1;                  // free song leading the plug-in sequences, zero-based
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)
     std::int8_t pendingScene = -1, pendingPattern = -1; // the switch the switcher has queued (−1 none)
@@ -555,7 +555,7 @@ private:
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
     void followDeckTransport() noexcept;
-    void followFreeSong(int track, const sources::DeckClock& clock, std::uint16_t followers) noexcept;
+    void followFreeSong(const sources::DeckClock& clock) noexcept;
     void stepTransport() noexcept;
     // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
     // the first STOP with FIRST PRESS CUTS LOOPS, and the PLAY key's pause.
@@ -593,8 +593,9 @@ private:
 
     // Stages (declaration order = construction order; the router and the sinks before their users).
     transport::TransportStage transport_;
-    bool deckStarted_ = false, deckWaitForStop_ = false;
-    int pluginLeader_ = -1;
+    bool pluginOnly_ = false, deckWaitForStop_ = false;
+    int deckLeader_ = -1; // song which owns this run, -1 for a manual or stopped sequencer
+    std::uint64_t leaderStart_ = 0; // a rapid restart can replace the leader on the same strip
     double songOffset_ = 0; // unwrapped sequencer PPQ minus the song grid position
     std::uint16_t previousSync_ = 0;
     seq::ScenePatternSwitcher switcher_;
