@@ -303,7 +303,7 @@ private:
         double unit = 1;  // … within half of so many
     };
     bool beatLoop() const noexcept { return loop_.active && loopBeats_ > 0; }
-    bool waitForBar(const BlockContext&, int at, int& count) noexcept;
+    void matchBar(const BlockContext&, int at) noexcept;
     void alignLoop(const Lock&) noexcept;
     Lock lockAt(const BlockContext&, int at) const noexcept;
     void pickOctave(double bpm, bool afresh) noexcept;
@@ -383,8 +383,11 @@ private:
     bool cueActive_ = false; // playing from dsp::CueCache while SongWindow refills
     bool ended_ = false;  // it stopped by itself, at the last decoded frame
     bool align_ = false;  // SYNC: move to the beat as soon as it is silent
-    enum class Launch : std::uint8_t { Off, Play, Waiting };
-    Launch launch_ = Launch::Off; // only PLAY can wait for the bar, never a seek, CUE or recovery
+    enum class Launch : std::uint8_t { Off, Play, Match, Loading };
+    Launch launch_ = Launch::Off; // only PLAY matches the bar, never a seek, CUE or recovery
+    int launchBars_ = 0;
+    std::int64_t launchFrom_ = 0; // before a cold start, in case the clock stops while loading
+    std::uint64_t started_ = 0; // one-based block of the current run, excluding CUE
     bool synced_ = false; // … was on in the last block
     bool refining_ = false; // applying a small phase change from a revised grid
     double lean_ = 0;     // … beats a nudge has left the song ahead

@@ -639,24 +639,8 @@ BENCH(deck_block_four_tempos, 48000)
         deck->release();
 }
 
-// Keep a cued deck parked a beat away from the next bar. Measure waiting alone.
-BENCH(deck_block_bar_wait, 3000)
-{
-    auto grid = std::make_shared<dsp::SongGrid>();
-    grid->publish({21000, 0});
-    auto* deck = playingDeck(44100, 0, grid);
-    deck->setSync(true);
-    engine::StereoBlock block {};
-    engine::BlockContext ctx;
-    ctx.internalDeckClock = ctx.playing = true;
-    ctx.ppqStart = 3.0;
-    renderDeckBlock(*deck, ctx, block);
-    state.run([&] { renderDeckBlock(*deck, ctx, block); });
-    deck->release();
-}
-
-// Quantized PLAY on a running internal clock. Include a waiting block, the
-// split at the downbeat and the return to cue after the fade.
+// A quantized PLAY joins a running bar in the decoded window. Include the
+// return to the saved cue after the fade, ready for the next start.
 BENCH(deck_block_bar_start, 12000)
 {
     auto grid = std::make_shared<dsp::SongGrid>();
