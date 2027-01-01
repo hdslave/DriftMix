@@ -1208,7 +1208,7 @@ void Engine::followDeckTransport() noexcept
         mixer_.setInactiveSteps(0);
     };
     ctx_.internalDeckClock = midi_.syncSource() == midi_rt::SyncSource::Internal && ! transport_.preCount();
-    ctx_.deckBarStart = deckBarStart();
+    ctx_.deckStartBars = deckStartBars_.load(std::memory_order_relaxed);
     if (! ctx_.internalDeckClock)
     {
         // Do not turn the plug-in-only run into a start for every track on a clock change.
@@ -1264,53 +1264,50 @@ void Engine::followDeckTransport() noexcept
     bool playing = false;
     int leader = -1;
     sources::DeckClock song;
-    double ppq = -1;
     for (int t = 0; t < base::kDecks; ++t)
     {
         if (sources_.type(t) != notes::TrackType::Deck || b_->lineAt(t + 1))
             continue;
         const auto* deck = sources_.instrument(t);
         sources::DeckClock clock;
-        // Once a free song qualifies, only the existing leader or a synced song can outrank it.
-        const bool candidate = follow && (leader < 0 || t == pluginLeader_);
-        if (! deck || ! deck->deckPlaying(needClock ? &clock : nullptr, candidate))
+        if (! deck || ! deck->deckPlaying(needClock ? &clock : nullptr, follow))
             continue;
         playing = true;
         if (! needClock)
             break;
-        if (clock.synced)
-        {
-            // A scratch or seek on a synced deck must not hand the running project to a free song.
-            if (running && ! wasFree)
-                return;
-            if (clock.ppq < 0)
-                continue;
-            ppq = clock.ppq;
+        // A synced deck already running the project keeps its uninterrupted count,
+        // even with a hand on the deck or while a loop wraps.
+        if (clock.synced && running && ! wasFree)
+            return;
+        if (! clock.synced && clock.bpm <= 0)
+            continue;
+        // Keep a free song in charge through a seek and when a synced deck joins.
+        // Otherwise choose the earliest playable source, using deck order only for ties.
+        if (t != pluginLeader_ && (clock.ppq < 0 || (leader >= 0 && clock.started >= song.started)))
+            continue;
+        if (clock.synced && clock.ppq < 0)
+            continue;
+        leader = t;
+        song = clock;
+        if (t == pluginLeader_)
             break;
-        }
-        if (clock.bpm > 0 && (clock.ppq >= 0 || t == pluginLeader_))
-        {
-            leader = t;
-            song = clock;
-        }
     }
-    if (ppq < 0 && leader >= 0)
+    if (leader >= 0 && ! song.synced)
     {
         followFreeSong(leader, song, followers);
         return;
     }
     releaseSong();
-    if (! playing || (wasFree && ppq < 0))
+    if (! playing || (wasFree && leader < 0))
     {
         if (deckStarted_)
             transport_.command({TransportCmd::Stop, 1.0});
         deckStarted_ = deckWaitForStop_ = false;
     }
-    if (ppq >= 0 && (arm || wasFree))
+    if (leader >= 0 && arm)
     {
-        if (! running)
-            transport_.command({TransportCmd::Play, 0.0});
-        transport_.command({TransportCmd::Locate, ppq});
+        transport_.command({TransportCmd::Play, 0.0});
+        transport_.command({TransportCmd::Locate, song.ppq});
         deckStarted_ = true;
     }
     ctx_.deckClockArmed = ! transport_.playing() && ! deckWaitForStop_;

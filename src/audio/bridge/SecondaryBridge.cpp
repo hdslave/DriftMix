@@ -3,6 +3,7 @@
 #include "base/IntMath.h"
 #include "base/os/Fpu.h"
 #include "dsp/BlockOps.h"
+#include "dsp/Vec.h"
 
 #include <algorithm>
 #include <bit>
@@ -613,6 +614,17 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
         const bool on = (mask >> c & 1u) != 0;
         in[c] = on ? playRing_.at(c, playBase_) : nullptr;
         out[c] = on ? io.outputs[static_cast<std::size_t>(c)] : nullptr;
+    }
+    // Both DDJ pairs stay routed while idle. Only skip a pair when the entire
+    // filter window is silent, including the last tail and the next attack.
+    // Leave short reads alone. The converter still advances with no outputs.
+    if (retained_ && channels == 4 && need <= avail && config_.quality != dsp::AsrcQuality::LowCpu)
+    {
+        const int history = asrcOut_.history();
+        for (int c : {0, 2})
+            if (out[c] && out[c + 1] && in[c][need - 1] == 0.0f && in[c + 1][need - 1] == 0.0f &&
+                dsp::vec::silent(in[c] - history, in[c + 1] - history, history + need))
+                out[c] = out[c + 1] = nullptr;
     }
     // Only search for a partial period when the complete conversion cannot fit.
     const int made = need <= avail ? n : fitting(asrcOut_, n, avail, step);

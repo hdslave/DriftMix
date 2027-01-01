@@ -58,12 +58,13 @@ For a new stick, and for one with an older start menu.
 
 1. Is the stick in use? Copy all of it to your computer first. Keep the old `autoexec.bin`: with it you can go back.
 2. Unpack `driftmix-0.1.1-with-bootloader.zip` on the computer.
-3. Drag `autoexec.bin`, `package.txt` and `app` to the top of the stick. Choose **Replace** if you are asked about `autoexec.bin`.
-4. Make a folder named `Tracks` at the top of the stick and copy your songs into it. Eject the stick.
+3. **Empty stick** — drag `autoexec.bin`, `package.txt`, `app` and `plugins` to the top. Older ZIPs have only the first three.
+4. **Stick in use** — copy only `autoexec.bin` to the top. Put the unopened ZIP in the folder `updates`. Make that folder if needed.
+5. Make a folder named `Tracks` for your songs if needed. Eject the stick.
 
-![The three items go to the top of the stick. Everything else on it stays.](images/setup-with.png)
+![The four items go to the top of an empty stick.](images/setup-with.png)
 
-> This is safe on a stick with DriftOS or EMBER16. No folder in the ZIP has the name of one that holds your projects, songs, plug-ins or settings.
+> Never replace the Plugins folder. You could lose your own plug-ins.
 
 ## Install without bootloader {update}
 
@@ -583,13 +584,13 @@ DriftMix can follow MIDI clock and send its own. Each part has its own switch in
 2. Set steps with the sixteen step keys.
 3. For external equipment, switch on **NOTE / CC** in SYNC I/O and **STEP OUT** in the sequencer. Set note, velocity and length.
 
-The sequencer starts at the first synced deck's bar and beat. It stops when the last deck stops. After **SHIFT + STOP**, **SHIFT + PLAY** rejoins a running synced song without moving it.
+Start the drums first and the songs follow their count. Start a synced song first and the drums join at its bar and beat. After **SHIFT + STOP**, **SHIFT + PLAY** rejoins a running synced song without moving it.
 
 ### Start another synced song
 
 With **INTERNAL**, choose **DJ SETTINGS > DECKS > MIDI SEQUENCER > SYNC START**. DriftMix remembers your choice.
 
-**BAR** (default) with **QUANTIZE** on waits for the cue's place in the bar. Press **PLAY** during beat two for a beat-one cue and it enters on the next beat one. A press up to 25 ms late catches up. **STOP** cancels the wait.
+**BAR** (default) with **QUANTIZE** on moves the incoming song to the nearest matching bar and beat. If the drums are halfway through beat two of bar three, the song joins there. The saved cue stays put.
 
 **BEAT** starts immediately on the closest beat. Turning **QUANTIZE** off does the same.
 
@@ -681,11 +682,11 @@ A channel does not have to be a deck. It can play a sample or a plug-in instrume
 
 With **INTERNAL** selected, play a song with its **SYNC** off. Tap **SYNC** beside **FX** on each plug-in strip you want to join. **SYNC ARMED** waits for a beat grid. **SYNC DECK 2** means the pattern follows deck 2 at its playing speed. Use **MIDI SEQ** or the plug-in's own pattern mode.
 
-A synced song runs the whole sequencer as usual. Opening a set clears the plug-in switches.
+The first eligible song keeps the clock until it stops or pauses. Later synced songs follow it. Opening a set clears the plug-in switches.
 
 **DECK** recalls the song. A source change clears the channel's knob movements. Undo restores them.
 
-Plug-ins are shared by every program on the stick, in the folder `Plugins`. DriftMix has none of its own.
+Anvil, Foundry and Slink share the `Plugins` folder with DriftOS. With Foundry 0.8.0-sp16.5 or later, select a drum and tap a step key to add or remove just that drum.
 
 ![The track menu of deck 1, with its device chain, mixer, LFO and XY pad.](images/deck-menu.png)
 

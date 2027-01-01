@@ -475,8 +475,9 @@ void SongBeats::lay() noexcept
     }
 }
 
-// How far each place in such a bar looks like the bar's first beat; the most into `best`, its bin into `at`.
-void SongBeats::judge(const Bar& bar, float& best, int& at) noexcept
+// Retain the winning bin and the other three possible downbeats so we
+// can locate the bar without scoring the selected tempo a second time.
+SongBeats::BarScore SongBeats::judge(const Bar& bar) noexcept
 {
     const auto around = [](std::size_t i) {
         return std::pair {i > 0 ? i - 1 : index(kBarBins - 1), i + 1 < index(kBarBins) ? i + 1 : 0};
@@ -508,7 +509,6 @@ void SongBeats::judge(const Bar& bar, float& best, int& at) noexcept
         of[s] = F32x4::load(w.data());
     }
     constexpr auto kStep = static_cast<std::size_t>(kBarBins) / kBarOf.size();
-    best = -1e9f;
     for (std::size_t i = 0; i < hits_.size(); ++i)
     {
         auto sum = F32x4::zero();
@@ -520,19 +520,40 @@ void SongBeats::judge(const Bar& bar, float& best, int& at) noexcept
             bin -= bin >= hits_.size() ? hits_.size() : 0;
         }
         looks_[i] = horizontalSum(sum);
-        // A persistent kick on all four beats is stronger evidence for this
-        // pulse than a loud offbeat. A breakbeat can still win on the template.
-        if (mode_ == Mode::Grid)
-        {
-            constexpr auto step = kBarBins / dsp::BeatGrid::kBar;
-            const float kick = std::min({hits_[i][0], hits_[(i + step) % kBarBins][0],
-                                         hits_[(i + 2 * step) % kBarBins][0], hits_[(i + 3 * step) % kBarBins][0]});
-            looks_[i] += 28.0f * std::max(0.0f, kick - 1.25f);
-        }
-        if (looks_[i] > best)
-            best = looks_[i], at = static_cast<int>(i);
     }
+
+    BarScore score;
+    if (mode_ == Mode::Grid)
+    {
+        // Rotating by a whole beat leaves the weakest kick and attack
+        // unchanged. Measure them once for all four possible downbeats.
+        for (std::size_t i = 0; i < kPerBeat; ++i)
+        {
+            const auto weakest = [&](std::size_t band) {
+                return std::min({hits_[i][band], hits_[i + kPerBeat][band],
+                                 hits_[i + 2 * kPerBeat][band], hits_[i + 3 * kPerBeat][band]});
+            };
+            const float kick = weakest(0);
+            const float bass = 28.0f * std::max(0.0f, kick - 1.25f);
+            // A rival pulse can line up with a kick or two and fill the
+            // rest with hats. Look for a midrange attack on every kick.
+            const float attack = over_ && kick > 1.0f ? 14.0f * std::clamp(weakest(1) - 1.0f, 0.0f, 1.0f) : 0.0f;
+            for (auto j = i; j < looks_.size(); j += kPerBeat)
+            {
+                looks_[j] += bass;
+                score.rhythm = std::max(score.rhythm, looks_[j]);
+                looks_[j] += attack;
+            }
+        }
+    }
+    const auto best = std::max_element(looks_.begin(), looks_.end());
+    score.best = *best;
+    score.bin = static_cast<int>(best - looks_.begin());
+    if (mode_ == Mode::Grid)
+        for (int k = 0; k < dsp::BeatGrid::kBar; ++k)
+            score.looks[index(k)] = looks_[index((score.bin + k * kPerBeat) % kBarBins)];
     store::Pace::step();
+    return score;
 }
 
 SongBeats::Found SongBeats::barOf(double beat) noexcept
@@ -549,38 +570,45 @@ SongBeats::Found SongBeats::barOf(double beat) noexcept
         bars_[index(tried_++)].beat = 60.0 * perSecond_ / (std::abs(bpm - round) * minutes < kMeant ? round : bpm);
     }
     lay();
-    int which = 0, bin = 0;
-    float most = -1e9f;
+    std::array<BarScore, kMostTried> scores;
+    int which = 0, pulse = 0;
     for (int k = 0; k < tried_; ++k)
     {
-        float best = 0;
-        int at = 0;
-        judge(bars_[index(k)], best, at);
+        auto& score = scores[index(k)];
+        score = judge(bars_[index(k)]);
         if (std::abs(bars_[index(k)].beat / latest_ - 1.0) < 0.01) // latest_ = 0: never
-            best += kSaidSo;
-        if (best > most)
-            most = best, which = k, bin = at;
+        {
+            score.best += kSaidSo;
+            score.rhythm += kSaidSo;
+        }
+        if (score.rhythm > scores[index(pulse)].rhythm)
+            pulse = k;
+        if (score.best > scores[index(which)].best)
+            which = k;
+    }
+    if (mode_ == Mode::TempoOnly)
+        return Found {.beat = bars_[index(which)].beat};
+    // Every other kick can carry the same midrange attack. Use the
+    // underlying rhythm to decide between half and double tempo.
+    if (which != pulse)
+    {
+        const double ratio = bars_[index(which)].beat / bars_[index(pulse)].beat;
+        if (std::abs(ratio - 2.0) < 0.01 || std::abs(ratio - 0.5) < 0.01)
+            which = pulse;
     }
     const auto& bar = bars_[index(which)];
-    if (mode_ == Mode::TempoOnly)
-        return Found {.beat = bar.beat};
-    if (which + 1 < tried_)
-        judge(bar, most, bin); // looks_ is the last one's
+    const auto& score = scores[index(which)];
     Found out;
     out.beat = bar.beat;
-    // Which beat of the song it is, and how well the others would do.
-    constexpr int kPerBeat = kBarBins / dsp::BeatGrid::kBar;
-    out.first = bin / kPerBeat;
-    for (int k = 0; k < dsp::BeatGrid::kBar; ++k)
-        out.looks[index(k)] = looks_[index((bin + k * kPerBeat) % kBarBins)];
-    out.first += place(bar, bin % kPerBeat);
+    out.looks = score.looks;
+    out.first = score.bin / kPerBeat + place(bar, score.bin % kPerBeat);
     return out;
 }
 
 // The beat's exact place near a bin of it, in beats: the middle of the hits there, all of the bar's beats together.
 double SongBeats::place(const Bar& bar, int near) const noexcept
 {
-    constexpr int kPerBeat = kBarBins / dsp::BeatGrid::kBar, kFar = 5;
+    constexpr int kFar = 5;
     std::array<std::array<float, 3>, static_cast<std::size_t>(2 * kFar + 1)> bins {};
     std::array<float, 3> most {};
     for (int i = -kFar; i <= kFar; ++i)
@@ -719,6 +747,74 @@ int SongBeats::partsBegin(const Found& bar) noexcept
     return best;
 }
 
+// A steady wash can make every bar audible. Only trim a broadband
+// lead-in before a confirmed entrance. Keep pads and vocals that
+// change in level or occupy only part of the spectrum.
+int SongBeats::introStart(int start, int full, double first, double beat) const noexcept
+{
+    constexpr int bar = dsp::BeatGrid::kBar;
+    const auto onset = [&](double at) {
+        const int col = std::max(0, static_cast<int>(at));
+        Squares energy;
+        for (int j = 0; j < 3; ++j)
+            energy.add(columns_[index(col + j)].level.v.data());
+        return energy.values(kCode / 3);
+    };
+    // A quiet tick can fall below the hit threshold. Compare the
+    // offbeat's treble to the local average, with a smaller vote for
+    // the contrast between on- and offbeats in the mids.
+    // Leave room for three columns after each half-beat.
+    const int limit = beat >= 8 ? std::min(start + 8 * bar, full) : start;
+    int boundary = start, ticks = 0;
+    const auto selected = [&] {
+        // For short intros, require two distinct attacks or a quiet
+        // tick at the same phase on at least three beats of the first bar.
+        if (full <= boundary + 2 * bar && ticks < 3)
+        {
+            const auto distinct = [](const Beat& b) { return b.attackAbove(0.6f); };
+            if (std::count_if(beats_.begin() + boundary, beats_.begin() + full, distinct) < 2)
+                return full;
+        }
+        return boundary;
+    };
+    float balance = 0, lowest = 0;
+    for (int from = start; from < limit; from += bar)
+    {
+        const auto& floor = beats_[index(from)].level;
+        int attacks = 0;
+        for (int i = from; i < from + bar; ++i)
+        {
+            const auto& b = beats_[index(i)];
+            for (std::size_t band = 0; band < 3; ++band)
+            {
+                if (b.level[band] < 0.01f || std::abs(b.level[band] - floor[band]) > 0.12f * floor[band])
+                    return selected();
+            }
+            if (b.attackAbove(0.6f) && ++attacks >= 2)
+                return selected();
+            const auto on = onset(first + i * beat);
+            const auto off = onset(first + (i + 0.5) * beat);
+            const float contrast = off[2] / b.level[2] - 1.03f + 0.25f * (on[1] - off[1]) / b.level[1];
+            balance += contrast;
+            // A random spike can lift the average. Count a tick only
+            // when the mids lead on the beat and the treble between beats.
+            if (from == boundary && contrast > 0 && on[1] > off[1] && off[2] > on[2])
+                ++ticks;
+        }
+        // Choose a bar boundary using the accumulated contrast. One
+        // stray hit need not end the search, nor one weak beat extend it.
+        if (balance < lowest)
+        {
+            lowest = balance;
+            boundary = from + bar;
+            ticks = 0;
+        }
+    }
+    if (boundary == limit && limit < full)
+        boundary = start;
+    return selected();
+}
+
 void SongBeats::findMarkers(int downbeat, double first, double beat) noexcept
 {
     constexpr int bar = dsp::BeatGrid::kBar;
@@ -731,13 +827,7 @@ void SongBeats::findMarkers(int downbeat, double first, double beat) noexcept
     // one with support in the bar. A pad or vocal intro can also sustain
     // through the bar without a single sharp attack.
     const auto audible = [](const Beat& b) { return b.level[0] + b.level[1] + b.level[2] > 0.001f; };
-    const auto attackAbove = [](const Beat& b, float fraction) {
-        for (std::size_t k = 0; k < 3; ++k)
-            if (b.rise[k] > fraction * b.level[k] + 0.0001f)
-                return true;
-        return false;
-    };
-    const auto hit = [&](const Beat& b) { return attackAbove(b, 0.25f); };
+    const auto hit = [](const Beat& b) { return b.attackAbove(0.25f); };
     int start = downbeat;
     for (; start + bar <= count; start += bar)
     {
@@ -807,18 +897,9 @@ void SongBeats::findMarkers(int downbeat, double first, double beat) noexcept
     }
     if (full < 0)
         return;
-    // A short, unmetered lead-in can be hiss or crowd noise. With only
-    // one or two bars before the kick, require distinct rhythmic attacks
-    // before offering two separate cues.
-    if (full <= start + 2 * bar)
-    {
-        const auto distinct = [&](const Beat& b) { return attackAbove(b, 0.6f); };
-        if (std::count_if(beats_.begin() + start, beats_.begin() + full, distinct) < 2)
-        {
-            markers_.first = frame(full);
-            return;
-        }
-    }
-    markers_.full = frame(full);
+    start = introStart(start, full, first, beat);
+    markers_.first = frame(start);
+    if (start < full)
+        markers_.full = frame(full);
 }
 } // namespace services::decks

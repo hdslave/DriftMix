@@ -17,6 +17,7 @@ unit on, and the stock software starts as before. You need a computer (Windows, 
 ### Choose your download
 
 There are two versions on the [releases page](https://github.com/hdslave/DriftMix/releases). DriftMix itself is the same in both.
+Builds from this branch include **Anvil**, **Foundry** and **Slink**. The 0.1.1 downloads have no bundled instruments.
 The **bootloader** is the file `autoexec.bin`. It shows the menu in which you choose a program.
 
 ![Without the new bootloader on your stick, get the version with bootloader. With it, get the one without.](docs/manual/images/setup-choose.png)
@@ -50,15 +51,13 @@ drive of 32 GB or less is easiest, because some versions of Windows do not offer
 1. **Is the stick in use? Copy all of it to a folder on your computer first.** Do not format a stick that is in use. Keep the old
    `autoexec.bin` from this copy: with it you can go back to your earlier menu.
 2. Unpack `driftmix-<version>-with-bootloader.zip` on the computer and open the folder until you see `autoexec.bin`.
-3. Select `autoexec.bin`, `package.txt` and `app`, and drag them to the top of the stick, not into a folder on it. If the computer asks
-   about `autoexec.bin`, choose **Replace**.
-4. Make a folder named `Tracks` at the top of the stick, next to `Plugins` if you have that one. Copy your songs into it.
+3. **Empty stick** — drag `autoexec.bin`, `package.txt`, `app` and `plugins` to the top of the stick. Older ZIPs may have only the first three.
+   **Stick in use** — copy only `autoexec.bin` to the top, then put the unopened ZIP in the folder `updates`. Create it if needed.
+   **Never replace the Plugins folder.** Finder can erase your own instruments when it replaces a folder.
+4. Make a folder named `Tracks` at the top of the stick if needed. Copy your songs into it.
 5. Eject the stick on the computer. Then [start the SP-16 with it](#start-the-sp-16).
 
-![autoexec.bin, package.txt and app go to the top of the stick. Folders that are already there stay.](docs/manual/images/setup-with.png)
-
-This is safe on a stick with DriftOS or EMBER16 on it. No folder in the ZIP has the name of a folder that holds your projects, songs,
-plug-ins or settings.
+![The four items go to the top of a new stick.](docs/manual/images/setup-with.png)
 
 ### Install without bootloader
 
@@ -125,7 +124,7 @@ USB stick/
 ├── data/                   their settings
 ├── updates/                put new ZIPs here
 ├── Tracks/                 your songs for DriftMix
-├── Plugins/                plug-ins, if you use DriftOS
+├── Plugins/                instruments shared with DriftOS
 └── PIONEER DJ SAMPLER/     the stock software's projects and samples
 ```
 
@@ -423,14 +422,14 @@ For live qualification on an SP-16, compare the same four-song set with diagnost
 
 DriftMix defaults to **4 BARS**. The four blue markers under **BPM / CLOCK** and the blue BAR keys count bars 1–4, then start again. To use all eight bars, choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → BAR MODE → 8 BARS**. The green position lamps then show bars 1–4 and the blue keys show bars 5–8. DriftMix remembers your choice. Switching to four bars keeps steps 65–128 stored for when you switch back. At reduced panel brightness only the current lamp lights. Pattern and length editing retain their own lamp feedback. The clock keeps counting through deck loops and while the sequencer is stopped.
 
-With **INTERNAL** selected, start any deck with **SYNC** on and a beat grid. The MIDI sequencer starts at that song’s bar, beat and fraction of a beat, keeping the project BPM. Starting another deck or wrapping a loop keeps the count going. Pausing or stopping the last playing deck stops the sequencer and lets the next synced deck lead. Holding **CUE** alone leaves it stopped. If you stop or pause just the sequencer, **SHIFT + PLAY** rejoins the running synced deck without moving the song.
+With **INTERNAL** selected, the first source sets the count. Start the drum pattern first and synced songs follow its bar and beat. Start a song with **SYNC** and a beat grid first and the sequencer starts at that song’s bar, beat and fraction of a beat, keeping the project BPM. Later starts and loop wraps leave the count running. A sequencer started by a song stops when the last deck stops. Holding **CUE** alone leaves it stopped. After stopping or pausing just the sequencer, **SHIFT + PLAY** rejoins the running synced song without moving it.
 
 Choose **DJ SETTINGS → DECKS → MIDI SEQUENCER → SYNC START** for a synced song joining a running **INTERNAL** clock. DriftMix remembers the setting for all decks.
 
-- **BAR** (default) with **QUANTIZE** on keeps the cue and waits for its place in the bar. Press **PLAY** during beat two with a cue on beat one and the song enters on the next beat one. A beat-three cue enters on beat three. A press up to 25 ms late catches up immediately. **STOP** cancels a waiting start.
-- **BEAT** starts immediately on the nearest beat, even if it falls on a different beat of the bar. Turning **QUANTIZE** off also gives this response. An external clock keeps its existing timing.
+- **BAR** (default) with **QUANTIZE** on moves the incoming song to the nearest matching position in the four-bar count. In **8 BARS** it matches all eight bars. If the drums are halfway through beat two of bar three, the song joins there as soon as its audio is ready. The saved cue stays put. A short song or beat loop may only have room to match the beat.
+- **BEAT** starts immediately on the nearest beat, even on a different bar. Turning **QUANTIZE** off also gives this response. External clocks keep their existing timing.
 
-The setting affects the next start. It leaves a queued start and songs already playing alone. Check **SET 1** on each song if the downbeats disagree.
+The setting affects the next start. Check **SET 1** on each song if the downbeats disagree.
 
 On a plug-in deck, a compatible instrument page can read and edit the pattern's steps. Open **Foundry** and tap a drum.
 The step keys show that drum in its own colour, with the playing step in white. Tap a step key to add or remove
@@ -439,7 +438,7 @@ kit. Older plug-ins keep the whole-track view.
 
 To play a plug-in along with a song at its own speed, choose **INTERNAL** and leave the song’s **SYNC** off. Tap **SYNC** beside **FX** on the plug-in strip on HOME or MIXER, or on the plug-in row in either wave view. **SYNC ARMED** waits for a playing song with a beat grid. **SYNC DECK 2**, for example, means deck 2 is leading. You can join mid-song. The plug-in receives the song’s tempo and beat position. Use its own pattern mode if it has one, or enter steps in **MIDI SEQ**.
 
-Arm each plug-in strip you want to hear. The first eligible song leads until it pauses or stops. If several are already playing, the lowest deck number leads. The count continues through loops. Turning off the last plug-in’s **SYNC** leaves the song playing and restores the project tempo. These switches reset when you open a set. A song with **SYNC** on takes priority and runs the whole sequencer as usual. Manual transport and external clocks also keep control.
+Arm each plug-in strip you want to hear. The first eligible song leads until it pauses or stops, even when you arm plug-in **SYNC** after starting several songs. For simultaneous starts the lower deck number leads. A later synced song follows the running clock. The count continues through loops. Turning off the last plug-in’s **SYNC** leaves the song playing and restores the project tempo. The switches reset when you open a set.
 
 On **HOME**, tap the circular arrows beside the settings gear to open **SYNC I/O**. You can also tap **CLOCK** in the header. Select the tempo source, then turn **SYNC** on for each deck that should follow it. With the internal clock, hold **SHIFT** and tap **BPM** to copy a deck’s current playback tempo into the project. Beat sync needs a usable song grid. Check the grid and phase in headphones.
 
@@ -456,12 +455,12 @@ The instrument binary is `driftmix`, application ID `io.github.hdslave.driftmix`
 Use the project's [build instructions](README-DriftOS.md#build) for the toolchain. The unit build uses `scripts/unit-build.sh`. After it,
 `python3 -B tools/driftmix-app.py` checks the ARM application and writes four files to `deliverables/package/`:
 
-- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/` and `autoexec.bin`, for the top of any stick
-- `driftmix-<version>-without-bootloader.zip`: `package.txt` and `app/`, for the `updates` folder of a stick with the [new bootloader](docs/release-zip.md)
+- `driftmix-<version>-with-bootloader.zip`: `package.txt`, `app/`, `plugins/` and `autoexec.bin`, for a new stick or an older menu
+- `driftmix-<version>-without-bootloader.zip`: `package.txt`, `app/` and `plugins/`, for the `updates` folder of a stick with the [new bootloader](docs/release-zip.md)
 - `driftmix-<version>-docs.zip`: the manual, `INSTALL.txt` and the licenses, for reading on a computer
 - `driftmix-<version>.sha256`: the checksums
 
-The program is the same in both ZIPs. Neither has firmware, plug-ins, user settings or songs. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
+Both ZIPs include the same program and [three instruments](tools/driftmix-plugins.tsv). The launcher updates known older copies and keeps custom builds. The docs ZIP includes their guides and checksums. [Releasing](CONTRIBUTING.md#releasing) describes how a tag becomes a draft release.
 
 The `driftmix-check` preset includes `tests_driftmix` for the player and `tests_snapshot` for deck headers, themes, touch targets and knob labels. Run the focused filters in the [DriftMix workflow](.github/workflows/ci.yml). `tests_snapshot '[driftmix-pictures]'` draws the pictures of this page and the manual, and `tools/driftmix-pictures.py` puts them in place. `tools/setup-pictures.py` draws those of the setup guide.
 

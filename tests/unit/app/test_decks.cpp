@@ -2304,6 +2304,30 @@ TEST_CASE("DriftMix estimates all 24 keys under a loud bass and rejects ambiguou
     CHECK(index.read(file, true).key == 0);
 }
 
+TEST_CASE("DriftMix recognizes a sustained triad with a prominent third or a low bass octave", "[driftmix][music]")
+{
+    const auto file = folder("driftmix-key-inversions") / "Samples" / "inversion.wav";
+    for (const int root : {0, 5, 9})
+        for (const bool minor : {false, true})
+            for (const bool bass : {false, true})
+            {
+                CAPTURE(root, minor, bass);
+                const double step = 6.283185307179586 / 44100 * 220 * std::exp2((root - 9) / 12.0);
+                const double third = std::exp2((minor ? 3.0 : 4.0) / 12);
+                const double fifth = std::exp2(7.0 / 12);
+                writeSignal(file, 4 * 44100, [=](int i) {
+                    const double a = step * i;
+                    if (bass)
+                        return 6100 * std::sin(0.5 * a) + 4600 * std::sin(2 * a) +
+                               3900 * std::sin(2 * a * third) + 3000 * std::sin(a * fifth);
+                    return 1650 * std::sin(a) + 10800 * std::sin(a * third) + 3000 * std::sin(a * fifth);
+                });
+                const auto tags = services::library::SongIndex().read(file, true);
+                CHECK(tags.estimatedKey);
+                CHECK(tags.key == base::SongTags::camelot(root, minor));
+            }
+}
+
 TEST_CASE("DriftMix separates a quiet third from the harmonics of a loud bass", "[driftmix][music]")
 {
     const auto file = folder("dj-key-bass") / "Samples" / "bass.wav";
@@ -2325,8 +2349,8 @@ TEST_CASE("DriftMix separates a quiet third from the harmonics of a loud bass", 
             CHECK(tags.estimatedKey);
             CHECK(tags.key == base::SongTags::camelot(root, minor));
         }
-    // Neither an open fifth nor a bass with a fifth harmonic establishes the mode.
-    for (const double ratio : {std::exp2(7.0 / 12), 5.0})
+    // A partial below the fifth harmonic is not the tempered major third above it.
+    for (const double ratio : {std::exp2(7.0 / 12), 4.96, 5.0, 5.012})
     {
         writeSignal(file, 3 * 44100, [=](int i) {
             const double a = i * 6.283185307179586 * 82.41 / 44100;
@@ -2424,6 +2448,24 @@ TEST_CASE("DriftMix favors the sustained minor chord after a relative major intr
         return 5000 * (std::sin(a * 261.63) + std::sin(a * 329.63) + std::sin(a * voice));
     });
     CHECK(index.read(file, true).keyName() == "8A");
+}
+
+TEST_CASE("DriftMix checks a long song past a held opening chord during full analysis", "[driftmix][music]")
+{
+    const auto file = folder("driftmix-full-intro") / "Samples" / "long.wav";
+    writeSignal(file, 96 * 44100, [](int i) {
+        const double a = i * 6.283185307179586 / 44100;
+        if (i < 16 * 44100)
+            return 5000 * (std::sin(a * 261.63) + std::sin(a * 329.63) + std::sin(a * 392.0));
+        return 5000 * (std::sin(a * 220.0) + std::sin(a * 261.63) + std::sin(a * 329.63));
+    });
+    services::library::SongIndex index;
+    std::atomic<float> progress {0};
+    const auto tags = index.analyze(file, "$Lib/Samples/long.wav", nullptr, progress, {});
+    REQUIRE(tags);
+    CHECK(tags.value().estimatedKey);
+    CHECK(tags.value().keyName() == "8A");
+    CHECK(progress.load() == 1.0f);
 }
 
 TEST_CASE("DriftMix checks beyond a sparse opening and keeps the intro if the next section is silent", "[driftmix][music]")
