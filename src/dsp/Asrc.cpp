@@ -90,7 +90,9 @@ std::uint64_t sincFrames(const AsrcTable& t, const float* const* src, float* con
     const int count = Channels > 0 ? Channels : channels;
     constexpr int phaseBits = kSincPhaseBits;
     const float* table = t.phase(0);
-    for (int i = 0; i < n; ++i)
+    // process() passes at least one frame. Count down to the last sample and apply the exact end step
+    // once outside the loop. This keeps the choice between two 64-bit steps out of the ARMv7 inner loop.
+    for (int i = 0;; ++i)
     {
         const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
         const auto frac = static_cast<std::uint32_t>(pos);
@@ -104,17 +106,19 @@ std::uint64_t sincFrames(const AsrcTable& t, const float* const* src, float* con
         const auto a = F32x4::splat(static_cast<float>(blend) * (1.0f / 4294967296.0f));
 #endif
         const float* h0 = table + static_cast<std::ptrdiff_t>(p) * Taps;
+        // ARMv7 can round the product and the sum separately in one instruction.
+        // Keep that order for both the coefficient blend and each lane of the dot product.
         F32x4 h[kVectors];
         for (int j = 0; j < kVectors; ++j, h0 += 4)
         {
             const F32x4 c0 = F32x4::load(h0);
-            h[j] = c0 + a * (F32x4::load(h0 + Taps) - c0);
+            h[j] = addProduct(c0, a, F32x4::load(h0 + Taps) - c0);
         }
         const auto convolve = [&](int c) {
             const float* x = src[c] + k;
             F32x4 acc = F32x4::zero();
             for (int j = 0; j < kVectors; ++j, x += 4)
-                acc = acc + h[j] * F32x4::load(x);
+                acc = addProduct(acc, h[j], F32x4::load(x));
             return acc;
         };
 #if APP_SIMD_NEON_64
@@ -143,10 +147,12 @@ std::uint64_t sincFrames(const AsrcTable& t, const float* const* src, float* con
 #endif
             storeSum(dst[c] + i, acc);
         }
+        if (--n == 0)
+            break;
         s += delta;
-        pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
+        pos += static_cast<std::uint64_t>(s);
     }
-    return pos;
+    return pos + s1;
 }
 } // namespace
 
@@ -246,11 +252,6 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
     if (n <= 0)
         return 0;
     channels = channels > kMaxChannels ? kMaxChannels : channels;
-    const std::uint64_t s1 = toFixed(stepEnd);
-    const auto s0 = static_cast<std::int64_t>(step_);
-    const std::int64_t delta = perFrame(static_cast<std::int64_t>(s1) - s0, n);
-    std::int64_t s = s0;
-    std::uint64_t pos = pos_;
     const AsrcTable& t = *table_;
     const int taps = t.taps();
     const int centre = t.history();
@@ -267,6 +268,13 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
             dst[active] = out[c];
             ++active;
         }
+
+    // Start the rate ramp after compaction so its 64-bit state need not stay live across that loop.
+    const std::uint64_t s1 = toFixed(stepEnd);
+    const auto s0 = static_cast<std::int64_t>(step_);
+    const std::int64_t delta = perFrame(static_cast<std::int64_t>(s1) - s0, n);
+    std::int64_t s = s0;
+    std::uint64_t pos = pos_;
     if (active == 0)
         pos = walk(n, s1).next;
     else if (t.quality() == AsrcQuality::LowCpu)

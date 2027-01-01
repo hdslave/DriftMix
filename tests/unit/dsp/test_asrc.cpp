@@ -260,6 +260,9 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
     // of more than 0.5 needs the 64-bit division (perFrame), in both directions.
     const double steps[] = {1.0, 1.0003, 0.9998, 1.0884, 0.9187, 0.5, 2.0, 1.25, 0.7, 1.0, 3.9, 0.26, 1.0};
     const int lengths[] = {1, 2, 3, 7, 16, 37, 64, 128, 256};
+    // Also sweep the DDJ feedback range, starting just before the phase wraps.
+    const bool ddj = GENERATE(false, true);
+    const std::uint64_t start = ddj ? 0xffffffffu : (1u << 30);
     int bad = 0, frames = 0, adv = 0;
     for (const auto q : {dsp::AsrcQuality::Standard, dsp::AsrcQuality::High})
         for (const int channels : {1, 2, 4, 5})
@@ -269,8 +272,8 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
                 t.build(q);
                 dsp::Asrc a;
                 a.prepare(t, 1.0);
-                a.reset(1.0, 0.25);
-                std::uint64_t pos = std::uint64_t {1} << 30, step = std::uint64_t {1} << 32;
+                a.reset(1.0, static_cast<double>(start) * 0x1p-32);
+                std::uint64_t pos = start, step = std::uint64_t {1} << 32;
                 std::size_t base = 64;
                 std::vector<float> got[5], want[5];
                 for (int c = 0; c < 5; ++c)
@@ -280,7 +283,7 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
                 }
                 for (int call = 0; call < 60; ++call)
                 {
-                    const int n = lengths[static_cast<std::size_t>(call) % std::size(lengths)];
+                    const int n = ddj ? 80 + call % 17 : lengths[static_cast<std::size_t>(call) % std::size(lengths)];
                     const double target = steps[static_cast<std::size_t>(call) % std::size(steps)];
                     const auto s1 = static_cast<std::uint64_t>(std::llround(target * 4294967296.0)) + (rng() % 9) - 4;
                     const double stepEnd = static_cast<double>(s1) * (1.0 / 4294967296.0);
