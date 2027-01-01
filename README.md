@@ -25,6 +25,7 @@ The **bootloader** is the file `autoexec.bin`. It shows the menu in which you ch
 | --- | --- | --- |
 | New or empty | `driftmix-<version>-with-bootloader.zip` | [Prepare it](#prepare-a-new-stick), then [install with bootloader](#install-with-bootloader) |
 | Has DriftOS 0.0.7 or earlier, EMBER16, or another start menu | `driftmix-<version>-with-bootloader.zip` | [Install with bootloader](#install-with-bootloader). **Do not format it** |
+| Has the bootloader of DriftMix 0.1.0-alpha | `driftmix-<version>-with-bootloader.zip` | Put it in the folder `updates`, unopened. That updates both. **Do not format it** |
 | Already has the new bootloader | `driftmix-<version>-without-bootloader.zip` | [Install without bootloader](#install-without-bootloader). **Do not format it** |
 
 **Which bootloader do I have?** The new one shows **Choose a program** at the top, and its last row is **Settings**. The stick then has
@@ -87,7 +88,8 @@ This is also how you update DriftMix later, and how you add other programs.
 - **What starts by itself:** With DriftMix alone on the stick, it starts after 8 seconds. With more programs the menu waits the first
   time. Later the one you used last starts after 8 seconds. Turn or press any control to stop the countdown, or change this in
   **Settings**, the last row.
-- **Next time** you can leave the stick in and switch the SP-16 on. The menu comes up by itself.
+- **Next time** you can leave the stick in and switch the SP-16 on. The menu prepared the stick for that when it came up the first time.
+  If the stock home screen comes up all the same, pull the stick, wait three seconds and put it back in.
 - **Back to the menu:** Hold **SHIFT + BACK** for 2 seconds. **BACK** twice then starts the stock software.
 - **Switch off:** Save your set, use the rear **POWER** switch and wait until the unit is off before you take the stick out. Keep the
   stick in for as long as DriftMix runs.
@@ -148,7 +150,7 @@ This erases the whole stick too. Copy everything off it first, and back onto it 
 | What you see | What to do |
 | --- | --- |
 | The stock software stays on the screen | `autoexec.bin` must be at the top of the stick, with exactly that name, and the stick must be FAT32. Windows can show the name as `autoexec`. Take the stick out, wait for the stock home screen and insert it again |
-| The menu comes up at some starts, and at others the stock software stays | [Check that the stick has one partition](#check-that-the-stick-has-one-partition) |
+| The menu comes up at some starts, and at others the stock software stays | Pull the stick, wait three seconds and put it back in. With the bootloader of 0.1.0-alpha, put the version with bootloader in `updates`. Then [check that the stick has one partition](#check-that-the-stick-has-one-partition) |
 | Your old menu comes up | The old `autoexec.bin` is still there. Copy the one from the version with bootloader over it |
 | The menu has no DriftMix row | The bottom line says why. Copy the files again, or put the ZIP in `updates` |
 | The ZIP is still in `updates` | The menu says why: a damaged download, or no room. If it says nothing about the ZIP, the stick has an older menu. Use the version with bootloader |

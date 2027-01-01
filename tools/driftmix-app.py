@@ -85,6 +85,7 @@ WHICH DOWNLOAD?
     For a new or empty stick, and for a stick with DriftOS 0.0.7 or earlier, EMBER16 or another start menu.
 {zips[False]}
     For a stick that already has the new bootloader. Its menu says "Choose a program" and has a row "Settings".
+    With the bootloader of DriftMix 0.1.0-alpha, put the ZIP with bootloader in updates instead. That updates both.
 
 Not sure? Choose the version with bootloader.
 
@@ -123,6 +124,7 @@ START
 3. Turn SELECT to {name} and press it. Alone on the stick, it starts by itself after 8 seconds.
 
 Keep the stick in while {name} runs. Next time you can leave it in when you switch the SP-16 on.
+If the usual home screen comes up with the stick in, pull the stick, wait three seconds and put it back in.
 Back to the menu: hold SHIFT + BACK for 2 seconds. BACK twice then starts the SP-16's own software.
 Switch off: save your set, use the rear POWER switch, wait until the unit is off, and only then remove the stick.
 Nothing is installed on the SP-16. Without the stick it starts as it always did.
