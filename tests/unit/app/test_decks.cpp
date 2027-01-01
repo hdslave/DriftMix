@@ -7424,14 +7424,13 @@ struct DdjMonitor final : hal::AudioSystem
         return std::unique_ptr<hal::AudioDevice>(std::make_unique<Device>(*this));
     }
 };
-} // namespace
 
-// Two decks play one song and only the first one jumps, so the other one tells where the beat is.
-TEST_CASE("DriftMix jumps by beats without moving the beat, from the page and the controller", "[driftmix][ddj][beat-jump]")
+constexpr double kLongBeat = 20671.3; // 128 BPM
+
+// One song on decks 1 and 2. Only the first one leaves its place, so the other one tells where the beat is.
+void loadTwice(Rig& rig)
 {
-    Rig rig("decks-beat-jump");
     constexpr int frames = 44100 * 100; // longer than the 48 s that a deck keeps in memory
-    constexpr double beat = 20671.3;    // 128 BPM
     const auto path = rig.lib / "Samples" / "long.wav";
     writeSignal(path, frames, [](int i) { return (i % 200) * 80 - 8000; });
     const auto file = services::library::FileSource::open(path);
@@ -7444,7 +7443,7 @@ TEST_CASE("DriftMix jumps by beats without moving the beat, from the page and th
     data.sampleRate = 44100;
     data.framesPerColumn = services::decks::SongScan::framesPerColumn(frames, 44100);
     data.analysed = true;
-    data.grid = {beat, 1000.0};
+    data.grid = {kLongBeat, 1000.0};
     dsp::SongPeaks peaks(frames, data.framesPerColumn);
     auto store = rig.decks->songs();
     REQUIRE(store->write(id.value(), data, &peaks, store->turn()));
@@ -7454,6 +7453,47 @@ TEST_CASE("DriftMix jumps by beats without moving the beat, from the page and th
         REQUIRE(rig.ready(t));
         REQUIRE(rig.status(t).grid == data.grid);
     }
+}
+} // namespace
+
+TEST_CASE("DriftMix comes back from a far hot cue in SLIP where the song would be", "[driftmix][slip-return]")
+{
+    Rig rig("decks-slip-return");
+    loadTwice(rig);
+    rig.decks->seek(0, 0, 44100 * 80);
+    rig.run(4);
+    rig.decks->hotCue(0, 0, 2); // an empty one: set here
+    REQUIRE(rig.wait([&] { return rig.track(0, 0).deck.hotCues.size() == 1; }));
+    rig.decks->seek(0, 0, 0);
+    REQUIRE(rig.wait([&] { return ! rig.status(0).waiting && rig.status(0).position == 0; }));
+    rig.decks->loop(0, 0, base::LoopAction::Slip, 0);
+    rig.decks->setPlaying(0, 0, true);
+    rig.decks->setPlaying(0, 1, true);
+    rig.play(300);
+    const auto apart = [&] { return static_cast<double>(rig.status(0).position - rig.status(1).position); };
+    REQUIRE(apart() == 0);
+    for (int round = 1; round <= 4; ++round)
+    {
+        rig.decks->holdHotCue(0, 0, 2, true);
+        rig.play(200);
+        REQUIRE(apart() > 44100 * 60);
+        rig.decks->holdHotCue(0, 0, 2, false);
+        rig.play(8);
+        REQUIRE(rig.wait([&] { return ! rig.status(0).waiting; }));
+        rig.play(8);
+        CHECK(rig.status(0).playing);
+        CHECK_FALSE(rig.status(1).waiting);
+        const double late = -apart();
+        CAPTURE(round, late / 44.1); // ms
+        CHECK(std::abs(late) <= 1.0);
+    }
+}
+
+TEST_CASE("DriftMix jumps by beats without moving the beat, from the page and the controller", "[driftmix][ddj][beat-jump]")
+{
+    Rig rig("decks-beat-jump");
+    constexpr double beat = kLongBeat;
+    loadTwice(rig);
 
     app::AppContext context;
     context.samples = &rig.samples;

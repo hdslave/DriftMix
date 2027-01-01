@@ -348,6 +348,8 @@ void DeckSource::returnFrom(Slip reason) noexcept
         return;
     }
     relocate(target);
+    if (waiting_ && playing_)
+        arrive_ = target; // it goes on unheard while it is read
 }
 
 // A decoded loop boundary keeps its sub-frame phase and gain. Only a cold
@@ -672,7 +674,6 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
         gain_ = 0.0f;
         jump();
     }
-    arrive_ = -1;
     if (loop_.active)
     {
         loop_.active = false;
@@ -680,6 +681,7 @@ void DeckSource::takeGrab(bool on, bool nudge) noexcept
     }
     if (playing_)
         divert(Slip::Scratch);
+    arrive_ = -1;
     const bool moving = ! hand_.on && gain_ > 0.0f;
     keyLeaves_ = moving && shifted_ > 0.0f;
     if (! hand_.on)
