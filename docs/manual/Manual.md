@@ -580,13 +580,13 @@ DriftMix can follow MIDI clock and send its own. Each part has its own switch in
 2. Set steps with the sixteen step keys.
 3. For external equipment, switch on **NOTE / CC** in SYNC I/O and **STEP OUT** in the sequencer. Set note, velocity and length.
 
-The sequencer starts at the first synced deck's bar and beat. It stops when the last deck stops. After **SHIFT + STOP**, **SHIFT + PLAY** rejoins a running synced song without moving it.
+Start the drums first and the songs follow their count. Start a synced song first and the drums join at its bar and beat. After **SHIFT + STOP**, **SHIFT + PLAY** rejoins a running synced song without moving it.
 
 ### Start another synced song
 
 With **INTERNAL**, choose **DJ SETTINGS > DECKS > MIDI SEQUENCER > SYNC START**. DriftMix remembers your choice.
 
-**BAR** (default) with **QUANTIZE** on waits for the cue's place in the bar. Press **PLAY** during beat two for a beat-one cue and it enters on the next beat one. A press up to 25 ms late catches up. **STOP** cancels the wait.
+**BAR** (default) with **QUANTIZE** on moves the incoming song to the nearest matching bar and beat. If the drums are halfway through beat two of bar three, the song joins there. The saved cue stays put.
 
 **BEAT** starts immediately on the closest beat. Turning **QUANTIZE** off does the same.
 
@@ -678,7 +678,7 @@ A channel does not have to be a deck. It can play a sample or a plug-in instrume
 
 With **INTERNAL** selected, play a song with its **SYNC** off. Tap **SYNC** beside **FX** on each plug-in strip you want to join. **SYNC ARMED** waits for a beat grid. **SYNC DECK 2** means the pattern follows deck 2 at its playing speed. Use **MIDI SEQ** or the plug-in's own pattern mode.
 
-A synced song runs the whole sequencer as usual. Opening a set clears the plug-in switches.
+The first eligible song keeps the clock until it stops or pauses. Later synced songs follow it. Opening a set clears the plug-in switches.
 
 **DECK** recalls the song. A source change clears the channel's knob movements. Undo restores them.
 

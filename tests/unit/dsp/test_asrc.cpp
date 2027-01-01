@@ -262,7 +262,7 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
     const int lengths[] = {1, 2, 3, 7, 16, 37, 64, 128, 256};
     int bad = 0, frames = 0, adv = 0;
     for (const auto q : {dsp::AsrcQuality::Standard, dsp::AsrcQuality::High})
-        for (const int channels : {1, 2, 5})
+        for (const int channels : {1, 2, 4, 5})
             for (const bool skipOne : {false, true})
             {
                 dsp::AsrcTable t;
@@ -315,7 +315,7 @@ TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit 
 TEST_CASE("asrc: framesNeeded and advance agree with process across many slewed calls", "[dsp][asrc]")
 {
     dsp::AsrcTable t;
-    t.build(dsp::AsrcQuality::Standard);
+    t.build(GENERATE(dsp::AsrcQuality::Standard, dsp::AsrcQuality::High, dsp::AsrcQuality::LowCpu));
     dsp::Asrc a;
     a.prepare(t, 1.0);
     std::vector<float> in(1 << 16, 0.0f), out(300);
@@ -425,6 +425,8 @@ TEST_CASE("asrc: the polyphase paths give the bits of the documented lane order 
 TEST_CASE("asrc: four outputs match two stereo pairs through packet size and rate changes", "[dsp][asrc]")
 {
     const base::os::ScopedDenormalsOff ftz;
+    // Include the last 0.32 fraction, which rounds up when converted to float.
+    const double start = GENERATE(0.0, 0.5 + 0x1p-25, 1.0 - 0x1p-32);
     std::array<std::array<float, 160>, 4> input {};
     std::array<std::array<float, 96>, 4> joined {}, split {};
     const float* src[4];
@@ -445,7 +447,10 @@ TEST_CASE("asrc: four outputs match two stereo pairs through packet size and rat
         table.build(q);
         dsp::Asrc all, master, cue;
         for (auto* converter : {&all, &master, &cue})
+        {
             converter->prepare(table, 1.0);
+            converter->reset(1.0, start);
+        }
         for (int i = 0; i < 40; ++i)
         {
             const int n = i % 5 == 4 ? 89 : 88;

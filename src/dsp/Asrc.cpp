@@ -40,14 +40,14 @@ inline std::int64_t perFrame(std::int64_t d, int n) noexcept
 }
 
 // The windowed-sinc lengths: Asrc::process instantiates sincFrames for these two.
-constexpr int kStandardTaps = 16, kHighTaps = 32;
+constexpr int kStandardTaps = 16, kHighTaps = 32, kSincPhaseBits = 7;
 
 constexpr Design designOf(AsrcQuality q) noexcept
 {
     switch (q)
     {
-    case AsrcQuality::High: return {kHighTaps, 7, 10.0};
-    case AsrcQuality::Standard: return {kStandardTaps, 7, 10.0};
+    case AsrcQuality::High: return {kHighTaps, kSincPhaseBits, 10.0};
+    case AsrcQuality::Standard: return {kStandardTaps, kSincPhaseBits, 10.0};
     case AsrcQuality::LowCpu: break;
     }
     return {4, 0, 0.0};
@@ -81,16 +81,28 @@ std::uint64_t sincFrames(const AsrcTable& t, const float* const* src, float* con
     constexpr int kVectors = Taps / 4;
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
     const bool paired = neonMatchesVfp();
+    // Keep the four-channel loop on NEON. For other rounding modes or
+    // unflushed subnormals use the general loop with its scalar reduction.
+    if constexpr (Channels == 4)
+        if (! paired)
+            return sincFrames<Taps, 0>(t, src, dst, channels, n, pos, s, delta, s1);
 #endif
     const int count = Channels > 0 ? Channels : channels;
-    const int phaseBits = t.phaseBits();
+    constexpr int phaseBits = kSincPhaseBits;
     const float* table = t.phase(0);
     for (int i = 0; i < n; ++i)
     {
         const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
         const auto frac = static_cast<std::uint32_t>(pos);
         const auto p = static_cast<int>(frac >> (32 - phaseBits));
-        const F32x4 a = F32x4::splat(static_cast<float>(frac << phaseBits) * (1.0f / 4294967296.0f));
+        const auto blend = frac << phaseBits;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        // Convert the unsigned 0.32 fraction directly in the vector register.
+        const auto a = paired ? F32x4 {vcvtq_n_f32_u32(vdupq_n_u32(blend), 32)}
+                              : F32x4::splat(static_cast<float>(blend) * (1.0f / 4294967296.0f));
+#else
+        const auto a = F32x4::splat(static_cast<float>(blend) * (1.0f / 4294967296.0f));
+#endif
         const float* h0 = table + static_cast<std::ptrdiff_t>(p) * Taps;
         F32x4 h[kVectors];
         for (int j = 0; j < kVectors; ++j, h0 += 4)
@@ -267,9 +279,14 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
         for (int i = 0; i < n; ++i)
         {
             const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
-            const float f = static_cast<float>(static_cast<std::uint32_t>(pos)) * (1.0f / 4294967296.0f);
+            const auto fraction = static_cast<std::uint32_t>(pos);
             if (four)
             {
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+                const F32x4 f {vcvtq_n_f32_u32(vdupq_n_u32(fraction), 32)};
+#else
+                const float f = static_cast<float>(fraction) * (1.0f / 4294967296.0f);
+#endif
                 // One Hermite interpolator per lane, sharing the same phase.
                 auto m = F32x4::load(src[0] + k), a = F32x4::load(src[1] + k);
                 auto b = F32x4::load(src[2] + k), c = F32x4::load(src[3] + k);
@@ -278,15 +295,26 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
                 const auto c2 = (m - a * 2.5f) + (b * 2.0f - c * 0.5f);
                 const auto c3 = (c - m) * 0.5f + (a - b) * 1.5f;
                 const auto y = ((c3 * f + c2) * f + c1) * f + a;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+                // Constant lane stores keep all four samples off the stack on ARMv7.
+                vst1q_lane_f32(dst[0] + i, y.v, 0);
+                vst1q_lane_f32(dst[1] + i, y.v, 1);
+                vst1q_lane_f32(dst[2] + i, y.v, 2);
+                vst1q_lane_f32(dst[3] + i, y.v, 3);
+#else
                 for (int channel = 0; channel < 4; ++channel)
                     dst[channel][i] = y.lane(channel);
+#endif
             }
             else
+            {
+                const float f = static_cast<float>(fraction) * (1.0f / 4294967296.0f);
                 for (int c = 0; c < active; ++c)
                 {
                     const float* x = src[c] + k;
                     dst[c][i] = interp::hermite(x[0], x[1], x[2], x[3], f);
                 }
+            }
             s += delta;
             pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
         }

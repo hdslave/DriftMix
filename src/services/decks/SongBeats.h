@@ -55,6 +55,7 @@ public:
 private:
     static constexpr int kLags = 512;
     static constexpr int kBarBins = 192; // a bar's: 48 a beat, 12 a sixteenth
+    static constexpr int kPerBeat = kBarBins / dsp::BeatGrid::kBar;
     static constexpr int kMostTried = 5;  // tempos
     static constexpr std::size_t kParts = 3; // of the spectrum: at the beat, its half and its quarter
     static constexpr std::size_t kBlock = 128, kMostBlocks = 640; // columns added up for the spectrum
@@ -75,6 +76,13 @@ private:
     struct alignas(16) Beat
     {
         std::array<float, 4> rise {}, level {};
+        bool attackAbove(float fraction) const noexcept
+        {
+            for (std::size_t k = 0; k < 3; ++k)
+                if (rise[k] > fraction * level[k] + 0.0001f)
+                    return true;
+            return false;
+        }
     };
 
     void answer() noexcept;
@@ -98,9 +106,16 @@ private:
     };
     Found barOf(double beat) noexcept; // of that beat's length and its multiples the one that makes a bar
     void lay() noexcept;               // the song over the first tried_ of bars_
-    void judge(const Bar& bar, float& best, int& at) noexcept;
+    struct BarScore
+    {
+        float rhythm = -1e9f, best = -1e9f; // before and after rewarding repeated midrange attacks
+        int bin = 0;
+        std::array<float, 4> looks {};
+    };
+    BarScore judge(const Bar& bar) noexcept;
     double place(const Bar& bar, int near) const noexcept;
     int partsBegin(const Found& bar) noexcept; // whole beats from there to the chosen bar origin
+    int introStart(int start, int full, double first, double beat) const noexcept;
     void findMarkers(int downbeat, double first, double beat) noexcept;
 
     dsp::SongGrid& grid_;

@@ -465,6 +465,40 @@ TEST_CASE("song beats: cue the first audible bar and a sustained full beat", "[s
         CHECK(std::abs(std::remainder(h.grid.beatsAt(static_cast<double>(frame)), 4.0)) < 0.0001);
 }
 
+TEST_CASE("song beats: a quiet rhythmic intro can start after several bars of hiss", "[services][deck][beats][driftmix]")
+{
+    constexpr int width = 368, columns = 5400;
+    constexpr double start = 7.31;
+    for (const int intro : {0, 4, 8, 24})
+    {
+        CAPTURE(intro);
+        dsp::SongGrid grid;
+        SongBeats beats(grid, columns, width, kRate);
+        std::mt19937 gen(77);
+        const auto noise = [&] { return 0.008f * static_cast<float>(gen()) / static_cast<float>(gen.max()) - 0.004f; };
+        for (int i = 0; i < columns; ++i)
+        {
+            const double at = (i * width / kRate - start) * 2;
+            const int n = static_cast<int>(std::floor(at));
+            const double phase = at - n;
+            const auto tick = n < 0 ? 0.0f : 0.035f * static_cast<float>(std::exp(-18 * phase));
+            const auto hat = n < 0 ? 0.0f : 0.04f * static_cast<float>(std::exp(-32 * std::fmod(phase + 0.5, 1.0)));
+            const auto kick = n < intro ? 0.0f : (n % 4 == 0 ? 0.52f : 0.37f) * static_cast<float>(std::exp(-9 * phase));
+            beats.add({0.07f + kick + noise(), 0.25f + tick + noise(), 0.3f + hat + noise()});
+        }
+        beats.finish();
+        dsp::BeatGrid g;
+        std::uint32_t seen = 0;
+        REQUIRE(grid.read(g, seen));
+        REQUIRE(g.bpm(kRate) == Catch::Approx(120).margin(0.03));
+        CHECK(beats.markers().first / kRate == Catch::Approx(start).margin(0.02));
+        if (intro)
+            CHECK(beats.markers().full / kRate == Catch::Approx(start + intro * 0.5).margin(0.02));
+        else
+            CHECK(beats.markers().full == -1);
+    }
+}
+
 TEST_CASE("song beats: the full beat can enter over a kick already playing", "[services][deck][beats][driftmix]")
 {
     Music m(36);
@@ -503,11 +537,43 @@ TEST_CASE("song beats: a single accent and a breakdown do not create a second cu
     CHECK(listen(Music(8)).markers == services::decks::SongMarkers {});
 }
 
+TEST_CASE("song beats: a noisy backbeat preserves the tempo and the first kick", "[services][deck][beats][driftmix]")
+{
+    constexpr int width = 368, columns = static_cast<int>(55 * kRate / width);
+    const auto checkBeat = [](double start, double bpm, unsigned seed) {
+        CAPTURE(start, bpm, seed);
+        dsp::SongGrid grid;
+        SongBeats beats(grid, columns, width, kRate);
+        std::mt19937 gen(seed);
+        const auto noise = [&] { return static_cast<float>(gen()) * (2.0f / 4294967296.0f) - 1.0f; };
+        for (int i = 0; i < columns; ++i)
+        {
+            const double at = (i * width / kRate - start) * bpm / 60;
+            const int n = static_cast<int>(std::floor(at));
+            const auto kick = n < 0 ? 0.0f : (n % 4 == 0 ? 1.0f : 0.74f) * static_cast<float>(std::exp(-14 * (at - n)));
+            const auto clap = n % 2 == 1 ? static_cast<float>(std::exp(-19 * (at - n))) : 0.0f;
+            const auto hat = n < 0 ? 0.0f : static_cast<float>(std::exp(-24 * std::fmod(at + 0.5, 1.0)));
+            beats.add({0.16f + 0.12f * kick + 0.022f * noise(), 0.36f + 0.065f * clap + 0.051f * noise(),
+                       0.33f + 0.085f * hat + 0.055f * noise()});
+        }
+        beats.finish();
+        dsp::BeatGrid g;
+        std::uint32_t seen = 0;
+        REQUIRE(grid.read(g, seen));
+        CHECK(g.bpm(kRate) == Catch::Approx(bpm).margin(0.03));
+        CHECK(std::abs(std::remainder(g.beatsAt(start * kRate), 4.0)) * g.beat / kRate < 0.012);
+        CHECK(beats.markers().first / kRate == Catch::Approx(start).margin(0.012));
+        CHECK(beats.markers().full == -1);
+    };
+    checkBeat(0.315, 146.0, 2); // a backbeat can suggest half tempo
+    checkBeat(4.35, 120.0, 4);  // a bar of hiss must not become an intro
+}
+
 TEST_CASE("song beats: loud mids and noisy offbeats leave the kick and its accent intact", "[services][deck][beats][driftmix]")
 {
     constexpr int columns = 7200, width = 368;
     constexpr double start = 1.42;
-    for (double bpm : {102.0, 120.0, 128.0, 146.0})
+    for (double bpm : {94.0, 98.0, 102.0, 120.0, 128.0, 134.0, 146.0})
     {
         CAPTURE(bpm);
         dsp::SongGrid grid;
