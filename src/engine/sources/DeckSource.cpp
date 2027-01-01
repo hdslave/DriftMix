@@ -23,6 +23,7 @@ constexpr double kMostOff = 0.1;     // beats: more is a jump, less is pulled in
 constexpr double kMostAtFirst = 0.02; // … when SYNC comes on: whoever presses it wants it on the beat now
 constexpr double kPullSeconds = 1.0; // … in about so long
 constexpr double kMostPull = 0.01;   // of the speed (a sixth of a semitone)
+constexpr double kGridPull = 0.0005; // under one cent while settling a small change to the beat estimate
 // The hand, per output frame
 constexpr double kFollow = 320.0 / base::kEngineRate, kFollowSlow = 70.0 / base::kEngineRate; // without overshoot
 constexpr double kSlowPace = 0.25, kPace = 0.85; // of the song's own speed: the one below, the other above
@@ -160,6 +161,21 @@ DeckSource::State DeckSource::state() const noexcept
     s.padY = padY_.load(kNow);
     s.marbleSteps = marbleSteps_.load(kNow);
     return s;
+}
+
+dsp::BeatGrid DeckSource::beatGrid() const noexcept
+{
+    dsp::BeatGrid grid;
+    std::uint32_t seen = 0;
+    if (shownPlaying_.load(std::memory_order_relaxed) && sync_.load(std::memory_order_relaxed) &&
+        shownGrid_.read(grid, seen) && grid.known())
+        return grid;
+    if (shared_)
+    {
+        seen = 0;
+        shared_->read(grid, seen);
+    }
+    return grid;
 }
 
 void DeckSource::setPlaying(bool on) noexcept
@@ -508,6 +524,12 @@ void DeckSource::loopCommand(base::LoopAction action, int eighths) noexcept
         length = kernels::toFixed(grid_.beat * beats);
     if (! validLoop(first, length))
         return;
+    // The clock does not loop. A dotted length such as 1.5 beats must come back in phase
+    // every half beat, including when HALVE or DOUBLE changes its length.
+    if (action == Action::Auto)
+        loopUnit_ = (eighths & -eighths) / 8.0;
+    else if (beats > 0 && (action == Action::Half || action == Action::Double))
+        loopUnit_ *= action == Action::Half ? 0.5 : 2.0;
     loopBeats_ = beats;
     loop_.in = first;
     loop_.out = first + length;
@@ -1232,10 +1254,15 @@ void DeckSource::takeCommands(const BlockContext& ctx) noexcept
     if (shared_ != nullptr)
     {
         const auto mark = beatOne_.load(std::memory_order_relaxed);
-        if (shared_->read(analysis_, gridSeen_) || mark != beatOneSeen_)
+        // Keep the first usable grid through playback. Chasing each partial scan bends sustained
+        // notes, even with an exact clock. Pausing or explicitly marking beat one takes the latest.
+        const bool hold = playing_ && synced_ && mark == beatOneSeen_;
+        if (shared_->read(analysis_, gridSeen_, hold) || mark != beatOneSeen_)
         {
             const auto previous = grid_;
             grid_ = analysis_.anchored(mark);
+            shownGrid_.publish(analysis_);
+            refining_ = hold && grid_.known() && grid_ != previous;
             beatOneSeen_ = mark;
             // A provisional grid can change after many repeats. Keep the IN point and the beat count.
             if (beatLoop() && grid_.known() && grid_.beat != previous.beat)
@@ -1344,7 +1371,7 @@ DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexc
     const double at0 = (ctx.playing ? ctx.ppqStart : ctx.beats) + at * perFrame;
     lock.unit = std::min(1.0, beats_);
     if (beatLoop())
-        lock.unit = std::min(lock.unit, loopBeats_); // HALVE can repeat a subdivision of a beat
+        lock.unit = std::min(lock.unit, loopUnit_);
     const double off = grid_.beatsAt(kernels::fromFixed(pos_)) - at0 * beats_ - lean_;
     lock.off = off - lock.unit * std::round(off / lock.unit);
     return lock;
@@ -1393,6 +1420,8 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
     const bool nudged = nudged_.held || extra != 0.0;
     const bool synced = locked();
     const bool first = ! std::exchange(synced_, synced) && synced;
+    if (! synced || first || ! playing_ || align_ || nudged || ctx.locatedThisBlock)
+        refining_ = false;
     if (first)
     {
         lean_ = 0.0;
@@ -1419,7 +1448,11 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
                     if (align_)
                         jump_ = kernels::indexOf(pos_); // silent for a moment, then piece() moves it
                     const double pull = lock.off * grid_.beat / (kPullSeconds * sampleRate_);
-                    extra -= step * std::clamp(pull, -kMostPull, kMostPull);
+                    // Keep the normal response to a large error, a locate or a deliberate re-sync.
+                    if (refining_ && (std::abs(pull) > kMostPull || std::abs(pull) * sampleRate_ < 1.0))
+                        refining_ = false;
+                    const double limit = refining_ ? kGridPull : kMostPull;
+                    extra -= step * std::clamp(pull, -limit, limit);
                 }
             }
         }

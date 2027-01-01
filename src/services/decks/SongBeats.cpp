@@ -257,7 +257,7 @@ void SongBeats::answer() noexcept
             grid.downbeat = first * bar.beat * frames;
         }
     }
-    grid_.publish(grid);
+    grid_.publish(grid, over_ ? dsp::SongGrid::Stage::Final : dsp::SongGrid::Stage::Estimate);
 }
 
 double SongBeats::coarse(double shortest, double longest) const noexcept

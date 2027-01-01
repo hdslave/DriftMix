@@ -795,10 +795,8 @@ DeckStatus DeckHost::status(int scene, int track) const
         out.key = state.key;
         out.peaks = &deck->feed->peaks();
         out.analysed = deck->feed->analysed() || deck->feed->cutOff();
-        std::uint32_t seen = 0;
-        (void) deck->feed->grid()->read(out.grid, seen);
         out.markedBar = deck->data.beatOne >= 0;
-        out.grid = out.grid.anchored(deck->data.beatOne);
+        out.grid = deck->player->beatGrid().anchored(deck->data.beatOne);
         if (deck->feed->failed())
             out.error = "The song's file cannot be read any more";
     }

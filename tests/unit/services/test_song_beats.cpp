@@ -283,6 +283,24 @@ TEST_CASE("song beats: tempo, beats and downbeats of a whole song", "[services][
     }
 }
 
+TEST_CASE("song beats: the playing deck can wait for the end of the scan", "[services][deck][beats][driftmix]")
+{
+    dsp::SongGrid grid;
+    SongBeats beats(grid, 6000, 441, kRate);
+    for (int i = 0; i < 6000; ++i)
+        beats.add({i % 50 == 0 ? 1.0f : 0.0f, 0, 0});
+
+    std::uint32_t seen = 0;
+    dsp::BeatGrid g;
+    CHECK_FALSE(grid.read(g, seen, true));
+    REQUIRE(grid.read(g, seen));
+    REQUIRE(g.known());
+    beats.finish();
+    REQUIRE(grid.read(g, seen, true));
+    CHECK(g.bpm(kRate) == Catch::Approx(120.0).margin(0.02));
+    CHECK_FALSE(grid.read(g, seen));
+}
+
 TEST_CASE("song beats: a song cut a little late, and one with a damaged frame", "[services][deck][beats]")
 {
     // The first kick is half over when the song begins: the first beat lies before it.

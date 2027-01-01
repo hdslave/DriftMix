@@ -3344,6 +3344,124 @@ TEST_CASE("deck: auto loops and straight playback hold 16 beats for five minutes
     CHECK(looped.restarts == seeks);
 }
 
+TEST_CASE("deck: a synced loop keeps its pitch as the beat estimate settles", "[engine][deck][driftmix][sync]")
+{
+    Song song(3000000, 44100, tone(440), 20);
+    Player player(song);
+    auto& deck = *song.deck;
+    const dsp::BeatGrid initial {22050, 1200};
+    song.grid->publish(initial, dsp::SongGrid::Stage::Estimate);
+    player.ctx.playing = true;
+    player.ctx.bpm = 120;
+    deck.setSync(true);
+    deck.setPlaying(true);
+    player.run(700);
+    deck.loop(base::LoopAction::Auto, 128);
+    player.run(12000); // already twice around the loop
+    REQUIRE(deck.state().loop.active);
+    const auto start = deck.state().loop.in;
+
+    // A fixed clock and a steady tone, while the estimated kick times and beat length vary.
+    for (const double move : {220.0, -255.0, 130.0, -191.0})
+    {
+        song.grid->publish({initial.beat + move / 10.0, initial.downbeat + move}, dsp::SongGrid::Stage::Estimate);
+        const auto out = player.run(120);
+        CAPTURE(move);
+        CHECK(deck.beatGrid() == initial);
+        CHECK(frequency(out, 0) == Catch::Approx(440.0).margin(0.5));
+        CHECK(std::abs(deck.state().bend) < 0.001);
+        player.run(560);
+    }
+    const dsp::BeatGrid final {22052.5, 1320};
+    song.grid->publish(final);
+    player.run(120);
+    CHECK(std::abs(deck.state().bend) < 0.00051);
+    player.run(6900);
+    const auto state = deck.state();
+    CHECK(state.loop.in == start);
+    CHECK(deck.beatGrid() == final);
+    CHECK(state.loop.out - start == std::llround(16 * final.beat));
+    CHECK(std::abs(off(player, final, player.ctx.ppqStart)) < 0.001);
+    CHECK_FALSE(state.waiting);
+}
+
+TEST_CASE("deck: only continuous synced playback holds an unfinished grid", "[engine][deck][driftmix][sync]")
+{
+    using Stage = dsp::SongGrid::Stage;
+    Song song(500000, 44100, tone(440), 18);
+    Player player(song);
+    auto& deck = *song.deck;
+    player.ctx.bpm = 120;
+    deck.setTempo(-10);
+    deck.setSync(true);
+    deck.setPlaying(true);
+    player.run(100);
+    CHECK(deck.state().speed == Catch::Approx(0.9));
+    song.grid->publish({22050, 0}, Stage::Estimate);
+    player.run(200);
+    REQUIRE(deck.state().speed == Catch::Approx(1.0));
+    song.grid->publish({}, Stage::Estimate); // a scan with no answer must not drop to the manual tempo
+    player.run(120);
+    CHECK(deck.state().speed == Catch::Approx(1.0));
+    song.grid->publish({21000, 0}, Stage::Estimate);
+    player.run(120);
+    CHECK(deck.state().speed == Catch::Approx(1.0));
+    SECTION("pause")
+    {
+        deck.setPlaying(false);
+        player.run(20);
+        deck.setPlaying(true);
+    }
+    SECTION("sync off and back on")
+    {
+        deck.setSync(false);
+        player.run(120);
+        CHECK(deck.state().speed == Catch::Approx(0.9));
+        deck.setSync(true);
+    }
+    SECTION("mark beat one")
+    {
+        deck.setBeatOne(21000);
+    }
+    player.run(200);
+    CHECK(deck.beatGrid().beat == 21000);
+    CHECK(deck.state().speed == Catch::Approx(120.0 / 126.0));
+    song.grid->publish({}); // a final rejection still counts
+    player.run(120);
+    CHECK(deck.state().speed == Catch::Approx(0.9));
+}
+
+TEST_CASE("deck: a dotted beat loop never fights the internal clock on a wrap", "[engine][deck][driftmix][sync]")
+{
+    using Action = base::LoopAction;
+    Song song(300000, 44100, tone(440), 18);
+    Player player(song);
+    auto& deck = *song.deck;
+    song.grid->publish({24000, 0});
+    player.ctx.playing = true;
+    player.ctx.bpm = 110.25; // 24000 frames per beat, including an integral half-loop
+    deck.setSync(true);
+    deck.setPlaying(true);
+    deck.loop(Action::Auto, 12); // 1.5 beats
+    const auto check = [&](int length) {
+        for (int i = 1; i <= 6; ++i)
+        {
+            player.run(375); // one clock beat, back at the start after all six
+            const auto state = deck.state();
+            CAPTURE(length, i);
+            REQUIRE(state.loop.active);
+            CHECK(state.loop.out - state.loop.in == length);
+            CHECK(state.position == (i * 24000) % length);
+            CHECK(std::abs(state.bend) < 1e-6);
+        }
+    };
+    check(36000);
+    deck.loop(Action::Half);
+    check(18000);
+    deck.loop(Action::Double);
+    check(36000);
+}
+
 TEST_CASE("deck: four 32-beat loops wrap in the normal song windows at 44.1 and 48 kHz", "[engine][deck][driftmix][sync]")
 {
     using A = base::LoopAction;
