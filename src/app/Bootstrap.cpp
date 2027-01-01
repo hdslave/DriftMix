@@ -655,6 +655,7 @@ int run(hal::PlatformSettings settings)
         [p = plugins.get()](int scene, int track) { return p != nullptr && p->tracks().mounted(scene, track); },
         std::filesystem::path(paths.data) / "System" / "Songs", &samples.scheduler());
     samples.songCards().index()->setStore(decks->songStore());
+    decks->setSongIndex(samples.songCards().index());
 
     ControllerHost controllers(midi.get(), utility, decks.get(), engine.get());
     if (midi)

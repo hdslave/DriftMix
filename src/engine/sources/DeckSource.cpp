@@ -308,6 +308,7 @@ void DeckSource::switchTo(bool on) noexcept
         jump_ = frames_ - kernels::indexOf(pos_) < static_cast<std::int64_t>(sampleRate_) ? 0 : kernels::indexOf(pos_);
     if (on && ! playing_)
     {
+        started_ = 0; // a STOP and new PLAY can share a block
         if (hand_.held && hand_.share < 1.0) // NUDGE has placed it: from here on the finger bends its speed
         {
             nudged_ = {true, finger_.target, 0.0};
@@ -315,7 +316,9 @@ void DeckSource::switchTo(bool on) noexcept
         }
         align_ = true;
         lean_ = 0.0;
-        launch_ = ! cueing_ && gain_ == 0.0f && diversion_ != Slip::Pause ? Launch::Play : Launch::Off;
+        // A STOP still fading to its cue can receive PLAY before the fade has ended.
+        const bool fromCue = gain_ == 0.0f || jump_ != kNoCue;
+        launch_ = ! cueing_ && fromCue && diversion_ != Slip::Pause ? Launch::Play : Launch::Off;
     }
     playing_ = on;
     if (! on)
@@ -1246,8 +1249,13 @@ double DeckSource::bend(double own) noexcept
 void DeckSource::takeCommands(const BlockContext& ctx) noexcept
 {
     // Stopping the clock must not make an unheard, queued deck suddenly audible.
-    if (launch_ == Launch::Waiting && ! ctx.playing)
+    if ((launch_ == Launch::Match || launch_ == Launch::Loading) && ! ctx.playing)
     {
+        if (launch_ == Launch::Loading)
+        {
+            jump_ = launchFrom_;
+            arrive_ = -1;
+        }
         launch_ = Launch::Off;
         playing_ = false;
     }
@@ -1318,6 +1326,7 @@ bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
         return true;
     const bool sync = locked();
     clock->synced = synced_ && sync;
+    clock->started = started_;
     // A free song uses the same conversion for its rate, position and loop distance.
     const double perFrame = synced_ ? 0.0 : 1.0 / grid_.beat;
     if (! synced_)
@@ -1329,7 +1338,7 @@ bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
     }
     // A seek or a hand on the deck temporarily hides its position. The current leader
     // can keep time, but a new follower must wait for a playable position.
-    if (waiting_ || launch_ == Launch::Waiting || hand_.on || jump_ != kNoCue || synced_ != sync)
+    if (waiting_ || launch_ == Launch::Match || hand_.on || jump_ != kNoCue || synced_ != sync)
         return true;
     const double position = kernels::fromFixed(pos_);
     const double quarters = synced_ ? grid_.beatsAt(position) / beats_ : (position - grid_.downbeat) * perFrame;
@@ -1345,29 +1354,54 @@ bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
     return true;
 }
 
-// Keep the selected cue. Count in project quarters, including at half or double tempo.
-// Re-evaluate each block so a tempo change does not move the launch off the grid.
-int DeckSource::framesToStart(const BlockContext& ctx, int at, int count) const noexcept
+// Match the counter at the actual PLAY frame. The first deck has already
+// supplied this position to the transport. Only an incoming deck needs to move.
+void DeckSource::matchBar(const BlockContext& ctx, int at) noexcept
 {
-    constexpr double bar = dsp::BeatGrid::kBar;
-    constexpr double lateSeconds = 0.025; // same grace as live quantize
-    const double perFrame = ctx.bpm / (60.0 * base::kEngineRate);
-    const double song = grid_.beatsAt(kernels::fromFixed(pos_)) / beats_;
-    const double distance = song - (ctx.ppqStart + at * perFrame);
-    const double grace = lateSeconds * base::kEngineRate * perFrame;
-    const double until = distance - bar * std::floor((distance + grace) / bar);
-    // An exact frame can be a few ulps either side of the boundary.
-    constexpr double epsilon = 1e-6; // frames
-    if (until <= epsilon * perFrame)
-        return 0;
-    return until >= count * perFrame ? count : static_cast<int>(std::ceil(until / perFrame - epsilon));
+    const double master = ctx.ppqStart + at * ctx.bpm / (60.0 * base::kEngineRate);
+    const double from = kernels::fromFixed(place());
+    const double song = grid_.beatsAt(from) / beats_;
+    const double quarter = grid_.beat * beats_;
+    const double first = beatLoop() ? kernels::fromFixed(loop_.in) : 0.0;
+    const double end = beatLoop() ? kernels::fromFixed(loop_.out) : base::toDouble(frames_);
+    // Pick the nearest occurrence. At the file edges the adjacent phrase
+    // may be the only playable one. Preserve the fraction of the beat.
+    const auto nearest = [&](double period) {
+        const double delta = master - song;
+        const double length = period * quarter;
+        double frame = from + (delta - period * std::round(delta / period)) * quarter;
+        if (frame < first && first - frame < 1e-5)
+            frame = first;
+        if (frame < first)
+            frame += length;
+        else if (frame >= end)
+            frame -= length;
+        return frame;
+    };
+    double frame = nearest(launchBars_ * dsp::BeatGrid::kBar);
+    // A short file or a beat loop may have no such bar. Prefer the same
+    // beat in any bar, then the same beat phase within the available audio.
+    if (frame < first || frame >= end)
+        frame = nearest(dsp::BeatGrid::kBar);
+    if (frame < first || frame >= end)
+        frame = nearest(std::min(beatLoop() ? loopUnit_ : 1.0, std::min(1.0, beats_)) / beats_);
+    if (frame < first || frame >= end)
+        return;
+    align_ = false;
+    if (std::abs(frame - from) < 1e-5)
+        return;
+    // Use the existing asynchronous seek. The target advances at the deck
+    // rate during a cold read, so the first audible sample still lines up.
+    launchFrom_ = here();
+    launch_ = Launch::Loading;
+    arrive_ = kernels::toFixed(frame);
+    jump_ = kernels::indexOf(arrive_);
 }
 
 DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexcept
 {
     Lock lock;
     const double perFrame = ctx.bpm / (60.0 * base::kEngineRate);
-    lock.step = perFrame * grid_.beat * beats_;
     const double at0 = (ctx.playing ? ctx.ppqStart : ctx.beats) + at * perFrame;
     lock.unit = std::min(1.0, beats_);
     if (beatLoop())
@@ -1430,12 +1464,13 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
     if (synced)
     {
         pickOctave(ctx.bpm, first);
-        const auto lock = lockAt(ctx, 0);
-        step = lock.step;
+        step = ctx.bpm / (60.0 * base::kEngineRate) * grid_.beat * beats_;
         const bool inLoop = beatLoop() && pos_ >= loop_.in && (diversion_ == Slip::Off || diversion_ == Slip::Loop);
         const bool straight = ! loop_.active && diversion_ == Slip::Off;
         if (! ctx.deckClockArmed && playing_ && (straight || inLoop) && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
         {
+            // A parked or buffering deck needs its rate, but has no audible phase to correct.
+            const auto lock = lockAt(ctx, 0);
             if (nudged && ! align_)
                 lean_ += lock.off; // it stays where the finger leaves it
             else
@@ -1921,6 +1956,17 @@ bool DeckSource::soundOf(const Motion& m, float* l, float* r) noexcept
 
 bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int& n) noexcept
 {
+    // Capture BAR MODE and SYNC START before a decoder wait or a STOP fade.
+    if (launch_ == Launch::Play && ctx.playing)
+    {
+        launchBars_ = ctx.deckStartBars;
+        const bool bar = ctx.internalDeckClock && launchBars_ > 0 && sync_.load(std::memory_order_relaxed) &&
+                         quantize_.load(std::memory_order_relaxed) && (! loop_.active || beatLoop());
+        launch_ = bar ? Launch::Match : Launch::Off;
+    }
+    if (gain_ == 0.0f && launch_ == Launch::Match && playing_ && synced_ && ctx.internalDeckClock &&
+        quantize_.load(std::memory_order_relaxed) && (! loop_.active || beatLoop()) && here() < frames_)
+        matchBar(ctx, at);
     if (gain_ == 0.0f && jump_ != kNoCue)
         jump();
     const bool late = arrive_ >= 0 && gain_ == 0.0f;
@@ -1961,21 +2007,7 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
             (synced_ || (ctx.pluginClockArmed && grid_.known())))
             return false;
         if (launch_ != Launch::Off)
-        {
-            if (playing_ && ctx.internalDeckClock && ctx.playing && synced_ && index < frames_ &&
-                (ctx.deckBarStart || launch_ == Launch::Waiting) && quantize_.load(std::memory_order_relaxed) &&
-                (! loop_.active || beatLoop()))
-            {
-                const int waitFrames = framesToStart(ctx, at, n);
-                if (waitFrames > 0)
-                {
-                    launch_ = Launch::Waiting;
-                    n = waitFrames; // render the remainder from the cue in this very block
-                    return false;
-                }
-            }
             launch_ = Launch::Off;
-        }
         // Leave auto-loop alignment for steer() once the buffer is ready and the deck is audible.
         if (! beatLoop() && std::exchange(align_, align_ && ! playing_) && playing_ && ! loop_.active &&
             diversion_ == Slip::Off && locked())
@@ -2140,6 +2172,10 @@ bool DeckSource::render(const BlockContext& ctx, float* l, float* r) noexcept
     while (next < hitCount_) // (a block shorter than their frames)
         act(hits_[static_cast<std::size_t>(next++)]);
     hitCount_ = 0;
+    if (! playing_ || cueing_)
+        started_ = 0;
+    else if (! started_)
+        started_ = ctx.blockIndex + 1;
     sounds = playPad(ctx, from, l, r, sounds);
     publish();
     // The adaptive split can assign the next block to a different worker after the join.
@@ -2213,7 +2249,7 @@ void DeckSource::publish() noexcept
     shownError_.store(loop_.error, kNow);
     shownPlaying_.store(playing_, kNow);
     shownCueing_.store(cueing_, kNow);
-    shownWaiting_.store(hand_.on ? ! window_->ready() : waiting_ || (playing_ && launch_ == Launch::Waiting), kNow);
+    shownWaiting_.store(hand_.on ? ! window_->ready() : waiting_ || (playing_ && launch_ == Launch::Match), kNow);
     shownHeld_.store(hand_.on, kNow);
     const auto speed = [this](Fixed step) { return static_cast<float>(base::toDouble(step) * perStep_); };
     shownSpeed_.store(speed(step_), kNow);

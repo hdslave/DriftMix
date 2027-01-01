@@ -558,7 +558,7 @@ void SurfaceHost::readSettings()
     recorder_.setMaxPatternSteps(model::maxSteps(barMode));
     if (engine_ != nullptr)
     {
-        engine_->engine().setDeckBarStart(get("deck.syncStart") == 0);
+        engine_->engine().setDeckBarStart(get("deck.syncStart") == 0, model::maxBars(barMode));
         engine_->sync().setMaxPatternSteps(perf_.bus().project(), model::maxSteps(barMode));
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
     }

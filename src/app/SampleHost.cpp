@@ -467,7 +467,12 @@ void SampleHost::frame()
     const bool offline = preview_->suspended();
     scheduler_->analysisLoad()->preview.store(! offline && preview_->loading(), std::memory_order_relaxed);
     if (! offline)
-        songCards_.frame(*workers_, static_cast<double>(base::os::monotonicNs()) / 1.0e6);
+    {
+        const double nowMs = static_cast<double>(base::os::monotonicNs()) / 1.0e6;
+        songCards_.frame(*workers_, nowMs);
+        if (! scheduler_->analysisLoad()->active())
+            songCards_.indexFolders(*workers_, *browser_, nowMs);
+    }
     pool_->collect();
 }
 } // namespace app

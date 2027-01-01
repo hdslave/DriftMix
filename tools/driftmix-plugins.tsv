@@ -1,0 +1,6 @@
+# Official SP-16 releases included by default. Verify all hashes when changing a pin.
+# An optional final hash pins PluginDocs/<docs_folder>/LICENSES.txt instead of the hdslave Plug-in License.
+# plugin	version	repository	tag	asset	zip_sha256	clap_sha256	docs_folder	licenses_sha256
+Anvil	0.11.12	hdslave/hdslave-Anvil-Synth	sp16-v0.11.12	Anvil-0.11.12-SP-16.zip	654078fdd37ea117b463434c7659e116baa4bde4a649f8ee98b3e66d33718fef	28289f6b859857f27534fcdaa7f3fb213dd5e3a7f2b4e27f655bb7d355a870dd	Anvil-docs
+Foundry	0.8.0-sp16.5	hdslave/hdslave-Foundry-Drum-Machine	sp16-v0.8.0-sp16.5	Foundry-0.8.0-sp16.5-SP-16.zip	7d8bf6fbae72a84b3b33338e7cc3fa509f69c1e67ec6133c43c8652eafe15161	d411e0ee223ad7c11325577a1359d7dd5faae48b6f3fc2b5076eb0e21085c89d	Foundry-docs
+Slink	0.9.34	hdslave/hdslave-Slink-Synth	sp16-v0.9.34	Slink-0.9.34-SP-16.zip	564bf27cdd2abca2047bf1434abb3ed5a26ec58fc6ce162a9ee435ad1740442f	a95a462006b35da3a15318b68640f7ddd2c7792356bd214926b6e6b147d8d1e6	Slink-docs

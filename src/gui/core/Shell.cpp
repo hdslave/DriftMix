@@ -1216,8 +1216,11 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     buildPopups(dl, base, ctx, nowMs);
     // The longest visible label sets the cycle. Shorter labels hold at their own end until it restarts.
     const int visibleTravel = dl.maxTextScrollTravel();
-    if (! modal && trackTextTravelPixels_ != visibleTravel)
+    // BROWSE can receive a new selection while building this frame, even
+    // when its name needs exactly the same travel as the previous one.
+    if (! modal && (restartTrackText_ || trackTextTravelPixels_ != visibleTravel))
     {
+        restartTrackText_ = false;
         trackTextTravelPixels_ = visibleTravel;
         trackTextStep_ = 0;
     }

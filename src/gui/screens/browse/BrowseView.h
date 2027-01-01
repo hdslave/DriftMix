@@ -25,6 +25,8 @@ struct BrowseView
     std::span<const TreeRowModel> rows {};  // the tree, flattened (an empty folder holds one "Empty" row)
     std::span<const BrowseRowInfo> info {}; // same length as rows
     std::string_view title {};              // the list title: empty = FOLDER; TEXT results: `TEXT: "kick"`
+    std::string_view query {};
+    bool checkingSelected = false;
     std::string_view onlyTypes {};          // choosing for a plug-in: what a file of another type answers
     std::string_view freeSpace {};          // "1.0 GB FREE" of the focused row's location (LIB-004)
     std::function<std::string_view(int)> folderCount {};

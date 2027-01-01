@@ -150,7 +150,9 @@ For an app without a list, the launcher also skips documents in `LICENSES/` and 
 ## DriftMix's two ZIPs
 
 DriftMix comes as `driftmix-<version>-with-bootloader.zip` and `driftmix-<version>-without-bootloader.zip`. Both have
-`package.txt` and `app/`, and only the first has `autoexec.bin` and a `launcher=` line. It has no `plugins/`, so its files can
-be dragged onto a stick in use too: no folder in it has the name of one with the user's files. That is how a stick with an
-older start menu, which does not know `updates`, gets the bootloader and DriftMix in one step.
-[`tools/driftmix-app.py`](../tools/driftmix-app.py) makes and checks both.
+`package.txt`, `app/` and `plugins/`. Only the first has `autoexec.bin` and a `launcher=` line. Both carry Anvil, Foundry
+and Slink, plus `old` entries for the launcher to recognize earlier releases, including those installed by DriftOS.
+
+On an empty stick, copy all four items from the ZIP with bootloader. On a stick with an older menu, back it up,
+copy just `autoexec.bin` to the root and put the unopened ZIP in `updates`. Never replace the shared `Plugins` folder.
+[`tools/driftmix-app.py`](../tools/driftmix-app.py) makes and checks both ZIPs.

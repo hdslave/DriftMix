@@ -4,10 +4,10 @@
   tools/driftmix-app.py                 after scripts/unit-build.sh; writes deliverables/package/
   tools/driftmix-app.py --check ZIP     check a finished program ZIP
 
-driftmix-<version>-with-bootloader.zip     package.txt, app/ and autoexec.bin, the bootloader. For an empty stick, and for
+driftmix-<version>-with-bootloader.zip     package.txt, app/, plugins/ and autoexec.bin, the bootloader. For an empty stick, and for
                                            one whose bootloader does not know the folder updates
 driftmix-<version>-without-bootloader.zip  the same without autoexec.bin, for the folder updates
-driftmix-<version>-docs.zip                the manual, INSTALL.txt and the licenses, for reading on a computer
+driftmix-<version>-docs.zip                the manuals, PLUGINS.txt, INSTALL.txt and the licenses, for reading on a computer
 driftmix-<version>.sha256                  the checksums of the three
 docs/release-zip.md has the format. PACKAGE_DIR overrides deliverables/package/.
 """
@@ -41,27 +41,46 @@ def header(ident, bootloader):
     return lines + [f"launcher={package['LAUNCHER_NAME']} {package['launcher_version']()}"] * bootloader
 
 
-def package_list(ident, files):
+def file_lines(files, earlier):
+    for path, body in sorted(files.items()):
+        if path == LIST:
+            continue
+        yield f"file {digest(body)} {len(body)} {path}"
+        for sha, old in earlier.get(path, []):
+            yield f"old {sha} {old}"
+
+
+def package_list(ident, files, earlier):
     """package.txt: what the bootloader shows and checks (docs/release-zip.md)."""
     bootloader = BOOTLOADER in files
-    use = ["# Unpack the ZIP and drag autoexec.bin, package.txt and app to the top of the stick (FAT32)."] if bootloader else \
+    use = ["# Empty FAT32 stick: unpack everything at the top. On a used stick copy only autoexec.bin",
+           "# to the top and put the unopened ZIP in updates. Never replace your Plugins folder."] if bootloader else \
         ["# Put the ZIP in the folder updates on a stick with the new bootloader, as it is. Do not unpack it."]
     return "\n".join([
         f"# {ident['DISPLAY_NAME']} {ident['VERSION']} for the Pioneer DJ TORAIZ SP-16, {EDITIONS[bootloader].replace('-', ' ')}",
         *use, f"# Every step, with pictures: {package['REPOSITORY']}#run-on-the-sp-16",
         *header(ident, bootloader),
-        *(f"file {digest(body)} {len(body)} {path}" for path, (body, _) in sorted(files.items())),
+        *file_lines({path: body for path, (body, _) in files.items()}, earlier),
         "end", ""])
 
 
 def check(files, ident):
-    """The ZIP has the program, its list and perhaps the bootloader, nothing else, and the list is right."""
+    """Check the three pinned instruments and the updater's replacement list offline."""
     bootloader = BOOTLOADER in files
     wanted = {LIST, *(FOLDER + name for name in APP_FILES)} | ({BOOTLOADER} if bootloader else set())
+    pins = package["plugin_pins"]()
+    expected = {f"plugins/{pin['plugin']}.clap": pin["clap_sha256"] for pin in pins}
+    wanted.update(expected)
     if set(files) != wanted:
         raise Refused("program ZIP: " + ", ".join(sorted(set(files) ^ wanted)) + " missing or not allowed")
     lines = [line for line in files[LIST].decode("utf-8").splitlines() if not line.startswith("#")]
-    listed = [f"file {digest(body)} {len(body)} {path}" for path, body in sorted(files.items()) if path != LIST]
+    for path, sha in expected.items():
+        if digest(files[path]) != sha:
+            raise Refused(f"program ZIP: {path} differs from the pinned release")
+    tools = package["ROOT"] / "tools"
+    retired = package["read_table"](tools / "retired-plugins.tsv", package["RETIRED_COLUMNS"])
+    earlier = package["plugin_history"](pins, {p: (files[p], 0o755) for p in expected}, retired)
+    listed = file_lines(files, earlier)
     if lines != [*header(ident, bootloader), *listed, "end"]:
         raise Refused(f"program ZIP: {LIST} does not fit {ident['DISPLAY_NAME']} {ident['VERSION']} and its files")
     if bootloader and files[BOOTLOADER] != package["launcher_image"]():
@@ -104,8 +123,9 @@ INSTALL WITH BOOTLOADER
 
 1. Is the stick in use? Copy all of it to your computer first. Keep the old autoexec.bin: with it you can go back.
 2. Unpack {zips[True]} on the computer.
-3. Drag autoexec.bin, package.txt and app to the top of the stick. Choose Replace if you are asked about autoexec.bin.
-   No folder in this ZIP has the name of one that holds your projects, songs, plug-ins or settings.
+3. Empty stick: drag autoexec.bin, package.txt, app and plugins to the top of the stick.
+   Stick in use: copy only autoexec.bin to the top, then put the unopened ZIP in the folder updates.
+   Make that folder if needed. Never replace the Plugins folder. This can erase your own plug-ins.
 4. Eject the stick.
 
 
@@ -128,6 +148,12 @@ If the usual home screen comes up with the stick in, pull the stick, wait three 
 Back to the menu: hold SHIFT + BACK for 2 seconds. BACK twice then starts the SP-16's own software.
 Switch off: save your set, use the rear POWER switch, wait until the unit is off, and only then remove the stick.
 Nothing is installed on the SP-16. Without the stick it starts as it always did.
+
+
+PLUG-INS
+
+Both versions include Anvil, Foundry and Slink. The bootloader installs them in Plugins, shared with DriftOS.
+It updates known older copies and keeps your own builds. See PLUGINS.txt and the guides in plug-ins.
 
 
 SONGS
@@ -165,19 +191,22 @@ def build(directory, ident):
     ini = (unit / "app.ini").read_bytes()
     if ini != (ROOT / "packaging/driftmix/app.ini").read_bytes():
         raise Refused("rebuild the unit target to update app.ini")
-    licenses = package["licenses_text"](ident, {}).encode()
+    plugins, guides, table, earlier = package["plugin_bundle"]()
+    licenses = package["licenses_text"](ident, guides).encode()
     bodies = {"driftmix": binary, "app.ini": ini,
               "MIDI/presets.tsv": (ROOT / "resources/midi-guide/presets.tsv").read_bytes(),
               "Chords/MIDI.tsv": package["chord_bank"](), "LICENSES.txt": licenses,
               "THIRD_PARTY.md": (ROOT / "THIRD_PARTY.md").read_bytes()}
     files = {FOLDER + name: (body, 0o755 if name == "driftmix" else 0o644) for name, body in bodies.items()}
-    docs = {"INSTALL.txt": (install_text(ident).encode(), 0o644), "LICENSES.txt": (licenses, 0o644),
+    files.update(plugins)
+    docs = {**guides, "PLUGINS.txt": (table.encode(), 0o644),
+            "INSTALL.txt": (install_text(ident).encode(), 0o644), "LICENSES.txt": (licenses, 0o644),
             Path(MANUAL).name: ((ROOT / MANUAL).read_bytes(), 0o644)}
     stem = f"{ident['NAME']}-{ident['VERSION']}"
     outputs = {}
     for bootloader, edition in EDITIONS.items():
         contents = files | ({BOOTLOADER: (package["launcher_image"](), 0o644)} if bootloader else {})
-        outputs[f"{stem}-{edition}.zip"] = contents | {LIST: (package_list(ident, contents).encode(), 0o644)}
+        outputs[f"{stem}-{edition}.zip"] = contents | {LIST: (package_list(ident, contents, earlier).encode(), 0o644)}
     directory.mkdir(parents=True, exist_ok=True)
     for name, contents in outputs.items():
         package["write_zip"](directory / name, contents)

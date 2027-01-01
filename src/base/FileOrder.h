@@ -6,16 +6,18 @@
 
 namespace base
 {
-enum class FileOrder { AToZ, ZToA, Smallest, Largest, Sequence, BpmUp, BpmDown, KeyUp, KeyDown };
-inline constexpr FileOrder kLastFileOrder = FileOrder::KeyDown;
-inline bool musicOrder(FileOrder order) noexcept { return order >= FileOrder::BpmUp; }
+enum class FileOrder { AToZ, ZToA, Smallest, Largest, Sequence, BpmUp, BpmDown, KeyUp, KeyDown, PlaysUp, PlaysDown };
+inline constexpr FileOrder kLastFileOrder = FileOrder::PlaysDown;
+inline bool playOrder(FileOrder order) noexcept { return order == FileOrder::PlaysUp || order == FileOrder::PlaysDown; }
+inline bool musicOrder(FileOrder order) noexcept { return order >= FileOrder::BpmUp && order <= FileOrder::KeyDown; }
 inline bool tempoOrder(FileOrder order) noexcept { return order == FileOrder::BpmUp || order == FileOrder::BpmDown; }
 inline constexpr std::string_view kFileOrderLabels[] = {"A→Z", "Z→A", "SMALLEST", "LARGEST", "TIME",
-                                                        "BPM ↑", "BPM ↓", "KEY ↑", "KEY ↓"};
+                                                        "BPM ↑", "BPM ↓", "KEY ↑", "KEY ↓", "PLAYS ↑", "PLAYS ↓"};
 inline constexpr std::string_view kFileOrderChoices[] = {"NAME   A → Z", "NAME   Z → A", "SIZE   SMALLEST FIRST",
                                                         "SIZE   LARGEST FIRST", "TIME",
                                                         "BPM   LOW TO HIGH", "BPM   HIGH TO LOW",
-                                                        "KEY   1A → 12B", "KEY   12B → 1A"};
+                                                        "KEY   1A → 12B", "KEY   12B → 1A",
+                                                        "PLAYS   FEWEST FIRST", "PLAYS   MOST FIRST"};
 static_assert(std::size(kFileOrderLabels) == std::size(kFileOrderChoices));
 static_assert(std::size(kFileOrderChoices) == static_cast<int>(kLastFileOrder) + 1);
 

@@ -790,3 +790,70 @@ TEST_CASE("DDJ playback: extend a sustained cycle through a gap without repeatin
         CHECK((st.extendedFrames > 0) == (gapMs > 0));
     }
 }
+
+TEST_CASE("DDJ playback: idle pairs keep their filter tails and the next tap in phase",
+          "[audio][bridge][ddj-recovery]")
+{
+    using namespace audio::bridge;
+    BridgeConfig cfg;
+    cfg.devicePeriod = 96;
+    cfg.deviceOutputs = 4;
+    cfg.masterPeriod = 64;
+    cfg.fixedPlaybackHz = 500;
+    cfg.playbackAcquireSeconds = 0.0009;
+    cfg.quality = GENERATE(dsp::AsrcQuality::Standard, dsp::AsrcQuality::High, dsp::AsrcQuality::LowCpu);
+    cfg.seeded = true;
+    cfg.seedPpm = 150.0;
+    SecondaryBridge test, reference;
+    BridgeRoute route;
+    for (int c = 0; c < 4; ++c)
+        route.setOutput(c, c);
+    for (auto* bridge : {&test, &reference})
+    {
+        bridge->prepare(cfg);
+        bridge->setRoute(route);
+    }
+
+    // A steady signal on the other side of each reference pair forces full conversion.
+    // Space the taps so that they walk through the 88/89-frame boundary and ring wraps.
+    std::array<float, 64> tap {}, steady {}, mute {};
+    steady.fill(0.25f);
+    const float* sparse[] = {tap.data(), mute.data(), mute.data(), tap.data()};
+    const float* full[] = {tap.data(), steady.data(), steady.data(), tap.data()};
+    std::array<std::array<float, 96>, 4> a {}, b {};
+    float* actual[] = {a[0].data(), a[1].data(), a[2].data(), a[3].data()};
+    float* expected[] = {b[0].data(), b[1].data(), b[2].data(), b[3].data()};
+    int frame = 0, hits = 0;
+    bool same = true;
+    for (int p = 0; p < 1100; ++p)
+    {
+        const auto wake = (p + 1) * 2'000'000LL;
+        while ((frame + 64) * 1'000'000'000LL / 44100 <= wake)
+        {
+            for (int i = 0; i < 64; ++i)
+                tap[i] = (frame + i) % 307 == 0 ? 0.75f : 0.0f;
+            const auto due = (frame + 64) * 1'000'000'000LL / 44100;
+            for (auto* bridge : {&test, &reference})
+                bridge->beginPeriod(64, static_cast<std::uint64_t>(frame / 64), due);
+            test.endPeriod(sparse, 4, 64);
+            reference.endPeriod(full, 4, 64);
+            frame += 64;
+        }
+        for (auto& channel : a)
+            channel.fill(1.0f); // An unwritten output must fail even inside a silent interval.
+        const int n = p % 5 == 4 ? 89 : 88;
+        const auto index = static_cast<std::uint64_t>(p);
+        test.process({{}, actual, n, index, wake});
+        reference.process({{}, expected, n, index, wake});
+        for (int i = 0; i < n; ++i)
+        {
+            same &= actual[0][i] == expected[0][i] && actual[3][i] == expected[3][i] &&
+                    actual[1][i] == 0.0f && actual[2][i] == 0.0f;
+            hits += actual[0][i] > 0.3f;
+        }
+    }
+    CHECK(hits > 50);
+    CHECK(same);
+    CHECK(test.stats().playDrops == 0);
+    CHECK(test.stats().playFill == reference.stats().playFill);
+}

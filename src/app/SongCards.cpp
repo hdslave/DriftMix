@@ -4,6 +4,8 @@
 #include "services/library/SongArtwork.h"
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <utility>
 
 namespace app
@@ -119,9 +121,90 @@ void SongCards::frame(services::library::Workers& workers, double nowMs)
     });
 }
 
+void SongCards::indexFolders(services::library::Workers& workers, const services::library::SampleLibrary& library,
+                             double nowMs)
+{
+    namespace lib = services::library;
+    if (nowMs < nextFolder_ || ! indexing_.empty() || ! reading_.empty() || ! pending_.empty() ||
+        ! next_.tags.expired() || ! workers.threads() || ! workers.idle() || index_->held())
+        return;
+    if (revision_ == library.revision() && folders_.empty())
+        return;
+    auto disk = index_->drive();
+    if (! disk)
+        return;
+    const auto roots = library.locations();
+    if (revision_ != library.revision())
+    {
+        folders_.clear();
+        revision_ = library.revision();
+        for (const auto& root : roots)
+        {
+            if (root.root.empty())
+                continue;
+            if (root.alias == lib::kLibPrefix)
+            {
+                for (const char* sub : lib::SampleLibrary::kAudioFolders)
+                {
+                    folders_.push_back({root.root / sub});
+                    for (const auto& older : root.olderRoots)
+                        folders_.push_back({older / sub});
+                }
+            }
+            else
+                folders_.push_back({root.root});
+        }
+        nextFolder_ = nowMs + 1000; // let the first deck and screen start first
+        return;
+    }
+    const auto current = folders_.front();
+    indexing_ = current.path;
+    nextFolder_ = nowMs + 150;
+    const auto children = std::make_shared<std::vector<std::filesystem::path>>();
+    auto stop = std::make_shared<std::stop_source>();
+    workers.run([disk, children, stop, current, index = index_, token = cancel_.get_token(),
+                 locations = std::vector<lib::Location>(roots.begin(), roots.end())] {
+        try
+        {
+            std::stop_callback cancel(token, [stop] { stop->request_stop(); });
+            unsigned count = 0;
+            const auto pace = [&] {
+                if (index->held())
+                    stop->request_stop();
+                else if (++count % 32 == 0)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            };
+            disk->prepare();
+            if (! stop->stop_requested())
+                *children = lib::SampleLibrary::indexFolder(locations, current.path, stop->get_token(),
+                                                            {true, pace, disk.get()});
+        }
+        catch (const std::exception&)
+        {
+            // An optional cache miss falls back to the normal on-demand folder scan.
+        }
+    }, [this, alive = std::weak_ptr(alive_), stop, current, children] {
+        if (alive.expired())
+            return;
+        indexing_.clear();
+        if (stop->stop_requested() || folders_.empty())
+            return;
+        folders_.pop_front();
+        if (current.depth < lib::SampleLibrary::kMaxSearchDepth)
+            for (auto& child : *children)
+            {
+                if (folders_.size() >= 4096)
+                    break; // wider trees are indexed on demand
+                folders_.push_back({std::move(child), current.depth + 1});
+            }
+    });
+}
+
 void SongCards::clear()
 {
     next_ = {};
+    revision_ = 0;
+    folders_.clear();
     cancel_.request_stop();
     cancel_ = {};
     index_->clear();
@@ -133,6 +216,8 @@ void SongCards::clear()
 
 bool SongCards::loadingFrom(std::string_view root) const
 {
-    return ! reading_.empty() && services::library::sampleUnderRoot(reading_.native(), root);
+    return (! reading_.empty() && services::library::sampleUnderRoot(reading_.native(), root)) ||
+           (! indexing_.empty() && (indexing_.native() == root ||
+                                     services::library::sampleUnderRoot(indexing_.native(), root)));
 }
 } // namespace app
