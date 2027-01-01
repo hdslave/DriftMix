@@ -26,7 +26,7 @@ python3 tools/driftmix-pictures.py build/driftmix-check/artifacts
 ```
 
 The drawings of the setup pages, `images/setup-*.png`, come from `tools/setup-pictures.py`. Their menu is a screen of the
-bootloader's build for a PC ([boot/README.md](https://github.com/hdslave/sp16-bootloader#test-it-on-a-pc)).
+bootloader's build for a PC ([boot/README.md](https://github.com/PimpMySP16/sp16-bootloader#test-it-on-a-pc)).
 
 ## Build and check the PDF
 

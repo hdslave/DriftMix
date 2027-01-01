@@ -84,7 +84,7 @@ struct Bus
     std::array<usbdevfs_urb*, 16> queue {};
     int count = 0, feedback = 0, maxAhead = 0;
     int refills = 0;
-    bool masterReady = false, waiting = false;
+    bool masterReady = false, waiting = false, staleInGap = false;
     static inline Bus* bus = nullptr;
     base::threads::ThreadMap map = base::threads::desktopThreadMap();
 
@@ -197,7 +197,7 @@ struct Bus
                 errno = EAGAIN;
                 return -1;
             }
-            if (fault == Stale || fault == Stop || (fault == Interrupted && retries < 2))
+            if (fault == Stale || fault == Stop || (staleInGap && waiting) || (fault == Interrupted && retries < 2))
             {
                 errno = ++retries == 1 ? EINTR : EAGAIN;
                 return -1;
@@ -260,12 +260,15 @@ struct Bus
                 }
                 if ((fault == Quiet || fault == Resume) && feedback > packets)
                 {
-                    // Suppress POLLOUT after the paired completions. Only
-                    // a timed check can rescue the transfer in this gap.
+                    // Only a timed check can rescue the transfer in this gap.
+                    // Either suppress POLLOUT or leave it set with nothing to reap.
                     waiting = true;
-                    std::array<char, 1024> block {};
-                    while (::send(worker, block.data(), block.size(), MSG_DONTWAIT) > 0) {}
-                    ok &= errno == EAGAIN;
+                    if (! staleInGap)
+                    {
+                        std::array<char, 1024> block {};
+                        while (::send(worker, block.data(), block.size(), MSG_DONTWAIT) > 0) {}
+                        ok &= errno == EAGAIN;
+                    }
                 }
                 for (int p = 0; p < 8; ++p)
                     u->iso_frame_desc[p].actual_length = u->iso_frame_desc[p].length;
@@ -447,19 +450,42 @@ TEST_CASE("DDJ: refill checks stay on the feedback clock", "[ddj-audio]")
     constexpr std::int64_t wake = 8'000'000'000;
     refill.start(wake);
     CHECK(refill.nextNs() - (wake + 750'000) == 250'000);
-    refill.expired(wake + 1'200'000);
+    CHECK_FALSE(refill.takeDue(wake + 999'999));
+    CHECK(refill.takeDue(wake + 1'200'000));
     CHECK(refill.nextNs() == wake + 1'500'000);
-    refill.expired(wake + 1'500'000);
+    CHECK_FALSE(refill.takeDue(wake + 1'200'000));
+    CHECK(refill.takeDue(wake + 1'500'000));
     CHECK(refill.nextNs() == 0);
     CHECK(refill.wakeNs() == wake);
 
     // A delayed first check already covers the second. Never replay it.
     refill.start(wake + 2'000'000);
     CHECK(refill.nextNs() == wake + 3'000'000);
-    refill.expired(wake + 3'700'000);
+    CHECK(refill.takeDue(wake + 3'700'000));
     CHECK(refill.nextNs() == 0);
-    refill.expired(wake + 4'000'000);
+    CHECK_FALSE(refill.takeDue(wake + 4'000'000));
     CHECK(refill.nextNs() == 0);
+}
+
+TEST_CASE("DDJ: a stale wake yields only until the next refill check", "[ddj-audio]")
+{
+    io::DdjRefill refill;
+    constexpr std::int64_t wake = 8'000'000'000;
+    refill.start(wake);
+    CHECK(refill.retryDelayNs(wake + 700'000, false) == 0);
+    CHECK(refill.retryDelayNs(wake + 720'000, true) == 105'000);
+    CHECK(refill.retryDelayNs(wake + 825'000, true) == 0);
+    CHECK(refill.retryDelayNs(wake + 950'000, true) == 0);
+    CHECK(refill.retryDelayNs(wake + 990'000, true) == 10'000);
+    CHECK(refill.retryDelayNs(wake + 1'000'000, true) == 0);
+    CHECK(refill.nextNs() == wake + 1'500'000);
+    CHECK(refill.retryDelayNs(wake + 1'010'000, true) == 115'000);
+    CHECK(refill.retryDelayNs(wake + 1'450'000, false) == 0);
+    CHECK(refill.retryDelayNs(wake + 1'460'000, true) == 40'000);
+    CHECK(refill.retryDelayNs(wake + 1'520'000, true) == 0);
+    CHECK(refill.nextNs() == 0);
+    CHECK(refill.retryDelayNs(wake + 1'530'000, true) == 0);
+    CHECK(refill.wakeNs() == wake);
 }
 
 TEST_CASE("DDJ: refill between completions without hiding a lost device", "[ddj-audio]")
@@ -470,6 +496,12 @@ TEST_CASE("DDJ: refill between completions without hiding a lost device", "[ddj-
     audio.hold = true;
     SECTION("master finishes after both completions") { audio.recoverInGap = true; }
     SECTION("master remains short") {}
+    SECTION("ready notifications without a completion")
+    {
+        b.staleInGap = true;
+        SECTION("master finishes") { audio.recoverInGap = true; }
+        SECTION("master remains short") {}
+    }
     auto d = b.open();
     REQUIRE(d);
     auto& device = *d.value();
@@ -480,11 +512,14 @@ TEST_CASE("DDJ: refill between completions without hiding a lost device", "[ddj-
     REQUIRE(audio.ended.load());
     CHECK(device.lost());
     CHECK(device.stats().xruns == 1);
-    // IN, OUT and one or two timed checks. A late first wake can cover both.
+    // Stale wakes also check the master, but only during the first 1.5 ms.
+    // At most two attempts per microframe, plus IN, OUT and two deadlines.
     CHECK(audio.checks >= 3);
-    CHECK(audio.checks <= (audio.recoverInGap ? 3 : 4));
+    CHECK(audio.checks <= (audio.recoverInGap ? 3 : b.staleInGap ? 28 : 4));
     CHECK(audio.orderOk);
     CHECK(b.ok);
+    if (b.staleInGap)
+        CHECK((b.retries > 0 && b.retries < 200));
     CHECK(b.feedback == 99 * 8);
     CHECK(b.packets == (audio.recoverInGap ? 99 : 98) * 8);
     CHECK(b.checkedFrames == audio.frames);
