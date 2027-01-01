@@ -30,6 +30,11 @@ struct Screen1Introspect
     std::atomic<std::uint32_t> menuTarget = 0;
     std::atomic<bool> menuRefuses = false; // load() answers false, "Too long"
     char menuPath[1024] = {};              // the last load's path
+    // org.sixteen.steps/1: the host's side as the newest instance finds it (sixteen_host_steps_t), and how often it
+    // heard that the steps changed.
+    const void* (*hostSteps)(const void** host) = nullptr;
+    std::atomic<int> stepChanges = 0;
+    int focusKey = -1, focusColour = 0, aliasOffset = 16; // main thread only
 
     void resetValues() noexcept;
     void reset() noexcept
@@ -37,8 +42,11 @@ struct Screen1Introspect
         for (auto& v : valueEvents)
             v = 0;
         for (auto* a : {&flushes, &processes, &opens, &closes, &renders, &fullRenders, &touches, &knobReads, &width,
-                        &height, &stride, &renders2, &menuLoads, &menuCloses})
+                        &height, &stride, &renders2, &menuLoads, &menuCloses, &stepChanges})
             *a = 0;
+        focusKey = -1;
+        focusColour = 0;
+        aliasOffset = 16;
         nowMs = 0;
         animate = false;
         small2 = false;
