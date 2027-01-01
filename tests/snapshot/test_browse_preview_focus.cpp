@@ -418,7 +418,7 @@ TEST_CASE("browse: stopping a flick before its last frame never picks a song", "
     CHECK(selections == 1);
 }
 
-TEST_CASE("Browse touch scrolling stays silent and SORT includes key", "[file-workflows]")
+TEST_CASE("Browse touch scrolling stays silent and SORT includes plays", "[file-workflows]")
 {
     BrowseRig r;
     r.list({"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}, 4);
@@ -438,7 +438,7 @@ TEST_CASE("Browse touch scrolling stays silent and SORT includes key", "[file-wo
     REQUIRE(r.shell->topPopup());
     REQUIRE(r.shell->textKey(gui::TextKey::End));
     REQUIRE(r.shell->textKey(gui::TextKey::Return));
-    CHECK(r.order == static_cast<int>(base::FileOrder::KeyDown));
+    CHECK(r.order == static_cast<int>(base::FileOrder::PlaysDown));
 }
 
 TEST_CASE("browse: the context bar's BACK leaves to the TRACK MENU while the BACK key goes up a folder", "[browse][nav]")

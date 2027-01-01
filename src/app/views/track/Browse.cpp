@@ -2,7 +2,7 @@
 // the preview through the SampleHost's PreviewService (installed into the engine's preview voice), loads through
 // TrackSamples::loadFile and domain/SampleEdits (one undo step), unload.
 // Directory reads publish names first. The visible rows then get the rest of their data on a worker.
-// FILTER TYPE = TEXT lists matches across locations for "browse.search.<text>" (the search dialog's
+// SEARCH lists matches across locations for "browse.search.<text>" (the search dialog's
 // GO). The browse.* preferences are a parameter layer (no catalogue rows), so the screen, its strip and the SETTING
 // popup read and write the same values.
 // Opened for a plug-in (the screen "plugin.browse", SamplePick.h) the same tree shows the plug-in's file as the
@@ -62,7 +62,7 @@ constexpr int kSettings = 6;
 constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType", "browse.sort", {},
                                                             "browse.previewVolume", "browse.loadTo", {}}};
 constexpr std::array<float, kSettings> kDefaults = {{0, 0, 0, 50, 0, 0}};
-constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
+constexpr std::string_view kFilterLabels[] = {"FOLDER", "RESULTS"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
 
 // Ordinary hits should stay at their original speed. For untagged loops use the same whole-file
@@ -126,7 +126,7 @@ gui::ColumnSpec column(std::string_view label, gui::ColumnSpec::Kind kind, float
     return c;
 }
 const std::array<gui::ColumnSpec, kSettings> kColumns = {
-    {column("FILTER TYPE", gui::ColumnSpec::Kind::Enum, 1, &formatFilter),
+    {column("SEARCH", gui::ColumnSpec::Kind::Enum, 1, &formatFilter),
      column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::kLastFileOrder), &formatSort),
      gui::ColumnSpec {}, // The DJ strip owns its harmonic filter.
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
@@ -165,10 +165,14 @@ void readDetails(SongDetails& result, lib::SongIndex& index, const lib::SongInde
 {
     if (cancelled())
         return;
+    const auto disk = index.drive();
+    const auto stamp = disk ? lib::DriveIndex::key(result.file.file) : 0;
     lib::SampleLibrary::readDetails(result.file, true);
     if (! result.file.readable || cancelled())
         return;
     result.tags = index.read(result.file.file, false, cancelled);
+    if (stamp && ! cancelled() && lengthOf(result.file) > 0 && lib::DriveIndex::key(result.file.file) == stamp)
+        disk->update(stamp, {0, result.tags, 0, lengthOf(result.file)});
     if (! result.tags.tempo)
         result.tags.tempo = base::SongTags::bpm(result.file.bpm);
 }
@@ -187,6 +191,8 @@ struct Node : FileOrderKey
         bool ready = false, readable = true;
         float seconds = 0;
     };
+    lib::DriveIndex::Key stamp = 0;
+    bool played = false, identified = false;
     std::shared_ptr<Header> header; // UI only, shared with the directory snapshot
     FolderCounts::Cell count {};
 };
@@ -203,6 +209,10 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             if (! n.readable || ! n.music)
                 return {};
             requestDetails(n);
+            // Fully tagged files skip the normal excerpt and its content lookup.
+            // Resolve visible copies and renames too, even in name order.
+            if (n.details && n.music->complete() && ! n.identified && n.stamp && sh.ctx.decks && sh.ctx.decks->songs())
+                identify(n);
             auto redraw = [weak = weak_from_this()] {
                 if (auto part = weak.lock(); part && part->sh.ctx.host)
                     part->sh.ctx.host->requestRedraw();
@@ -245,7 +255,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     }
     Shared& sh;
     FolderCounts counts;
-    std::uint64_t revision = 0;
+    std::uint64_t revision = 0, history = 0;
     std::uint32_t navigation = 0;
     int lastTrack = -1;
     bool readingDetails = false;
@@ -287,7 +297,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     };
     std::array<float, kSettings> values = kDefaults;
     bool gainPending = false;
-    std::string query, title; // FILTER TYPE = TEXT: the last search ("" = FOLDER)
+    std::string query, title; // SEARCH: the last search ("" = FOLDER)
 
     struct TreeState
     {
@@ -463,7 +473,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     // The worker copies immutable names and sort keys. Tags, counts and late
     // header results are shared handles that only the UI thread dereferences.
-    using Stamp = std::vector<fs::file_time_type>;
+    using Stamp = std::vector<lib::DriveIndex::Key>;
     struct Folder
     {
         std::string alias;
@@ -474,18 +484,42 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     using Folders = std::list<std::shared_ptr<const Folder>>;
     Folders recent;
 
+    static bool historyOf(Node& n, const lib::DriveIndex& disk)
+    {
+        if (! n.music || ! n.stamp)
+            return false;
+        const auto track = disk.find(n.stamp);
+        const auto before = *n.music;
+        if (track.tags.tempo && (! before.tempo || before.estimatedTempo))
+        {
+            n.music->tempo = track.tags.tempo;
+            n.music->estimatedTempo = track.tags.estimatedTempo;
+        }
+        if (track.tags.key && (! before.key || before.estimatedKey))
+        {
+            n.music->key = track.tags.key;
+            n.music->estimatedKey = track.tags.estimatedKey;
+        }
+        const bool changed = n.plays != track.plays || n.played != track.played || before != *n.music;
+        n.identified |= track.song != 0;
+        n.plays = track.plays;
+        n.played = track.played;
+        return changed;
+    }
+
     struct Scan
     {
         std::vector<lib::Location> locations;
         std::map<std::string, std::vector<Node>> listings;
         std::stop_source stop;
         std::shared_ptr<lib::SongIndex> index;
+        std::shared_ptr<lib::DriveIndex> disk;
         std::shared_ptr<const lib::AnalysisLoad> load;
         Folders recent;
         std::uint64_t revision = 0;
         std::string_view status;
         std::string folder;
-        bool failed = false;
+        bool failed = false, changed = false, allCached = true;
         unsigned entriesSincePause = 0;
 
         void checkpoint()
@@ -511,17 +545,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             const fs::path suffix = slash == std::string::npos ? "" : alias.substr(slash + 1);
             if (suffix.is_absolute() || std::ranges::find(suffix, "..") != suffix.end())
                 return {};
-            Stamp stamp;
-            const auto add = [&](const fs::path& root) {
-                std::error_code ec;
-                stamp.push_back(fs::last_write_time(root / suffix, ec));
-                return ! ec || ec == std::errc::no_such_file_or_directory;
+            const auto folderStamp = [&](const fs::path& root) {
+                return disk ? disk->folderKey(root / suffix, stop.get_token()) : lib::DriveIndex::key(root / suffix);
             };
-            if (! add(loc->root))
-                return {};
+            Stamp stamp {folderStamp(loc->root)};
             for (const auto& root : loc->olderRoots)
-                if (! add(root))
-                    return {};
+                stamp.push_back(folderStamp(root));
             return stamp;
         }
 
@@ -559,16 +588,27 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 const auto hit = std::ranges::find(recent, alias, &Folder::alias);
                 if (hit != recent.end())
                 {
-                    if ((*hit)->stamp == *stamp)
+                    const auto current = [&](const Node& n) {
+                        if (stop.stop_requested())
+                            return false;
+                        // A file may have been edited without touching its directory.
+                        if (! n.folder && load && load->active())
+                            checkpoint();
+                        return n.folder || (n.stamp && lib::DriveIndex::key(n.file) == n.stamp);
+                    };
+                    if ((*hit)->stamp == *stamp && std::ranges::all_of((*hit)->rows, current))
                     {
                         listings[alias] = (*hit)->rows;
                         recent.splice(recent.begin(), recent, hit);
                         return;
                     }
+                    changed = true;
                     recent.erase(hit);
                 }
             }
-            const lib::DirectoryRead options {index != nullptr, [this] { checkpoint(); }};
+            if (! alias.empty())
+                allCached = false;
+            const lib::DirectoryRead options {index != nullptr, [this] { checkpoint(); }, disk.get()};
             const auto entries = search ?
                 lib::SampleLibrary::searchIn(locations, alias, lib::SampleLibrary::kMaxSearchResults, stop.get_token(), options) :
                 lib::SampleLibrary::listIn(locations, alias, lib::SortOrder::AToZ, stop.get_token(), options);
@@ -584,14 +624,36 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                     return;
                 auto& n = result.emplace_back(nodeOf(entry, 0));
                 if (! alias.empty())
-                    n.prepare(n.file);
+                {
+                    if (const auto st = base::os::fileStamp(n.file.string()))
+                    {
+                        n.stamp = lib::DriveIndex::key(n.file, st.value());
+                        n.written = fs::file_time_type::clock::from_sys(
+                            std::chrono::sys_time<std::chrono::nanoseconds>(std::chrono::nanoseconds(st->modifiedNs)));
+                        if (! n.folder)
+                            n.bytes = st->bytes;
+                    }
+                }
                 if (! n.folder && index)
                 {
                     n.music = std::make_shared<base::SongTags>();
+                    if (disk && n.stamp)
+                    {
+                        const auto track = disk->find(n.stamp);
+                        *n.music = track.tags;
+                        n.identified = track.song != 0;
+                        n.plays = track.plays;
+                        n.played = track.played;
+                        if (track.seconds > 0 && ! n.mayHaveSidecar)
+                        {
+                            n.seconds = track.seconds;
+                            n.details = true;
+                        }
+                    }
                     if (stamp)
                         n.header = std::make_shared<Node::Header>();
                     const auto cancelled = [this] { return stop.stop_requested() || (load && load->hold()); };
-                    if (seedDetails && ! cancelled())
+                    if (! n.details && seedDetails && ! cancelled())
                     {
                         std::this_thread::sleep_for(std::chrono::milliseconds(2));
                         SongDetails details {entry, {}};
@@ -631,10 +693,16 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             task->recent = recent;
         task->folder = std::move(folder);
         if (! picking)
+        {
             task->index = host()->songCards().index();
+            if (sh.ctx.decks && sh.ctx.decks->songs())
+                task->disk = sh.ctx.decks->songs()->index();
+        }
         auto work = [task, read = std::move(read)] {
             try
             {
+                if (task->disk)
+                    task->disk->prepare();
                 read(*task);
             }
             catch (...)
@@ -663,6 +731,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             }
             const auto loading = self->validRow(self->loadingRow) ?
                 self->nodes[static_cast<std::size_t>(self->loadingRow)].alias : std::string {};
+            if (task->changed && ! self->manual)
+                self->host()->songCards().clear();
             self->revision = task->revision;
             self->recent = std::move(task->recent);
             apply(*task);
@@ -772,7 +842,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     void search(std::string text, std::string selected = {})
     {
         scan("SEARCHING", {}, [text](Scan& task) { task.read(text, true); },
-             [this, text, selected](Scan& task) {
+             [this, text, selected, before = navigation](Scan& task) {
+            const auto target = before != navigation && validRow(focus) ?
+                nodes[static_cast<std::size_t>(focus)].alias : selected;
             if (query.empty())
                 folderTree = treeState();
             rowsDirty = true;
@@ -789,7 +861,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 nodes.push_back(std::move(none));
             }
             title = "TEXT: \"" + query + "\"";
-            view.focusRow = selected.empty() ? 0 : std::max(0, find(selected));
+            view.focusRow = target.empty() ? 0 : std::max(0, find(target));
             focusRow(view.focusRow);
             ++view.focusSerial;
         });
@@ -847,6 +919,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         for (auto& child : children)
         {
             child.level = n.level + 1;
+            if (task.disk)
+                historyOf(child, *task.disk);
             if (child.header && child.header->ready)
             {
                 child.details = true;
@@ -901,11 +975,11 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     // The roots listed afresh, `t`'s folders reopened where they still exist; the focus on its row, else on `fallback`
     // (clamped). The screen is asked to focus it.
-    void restore(TreeState t, int fallback = 0, std::string path = {})
+    void restore(TreeState t, int fallback = 0, std::string path = {}, bool quiet = false)
     {
         // Resolve the assigned path first. Only read the previous tree if that sample has gone.
         auto state = std::make_shared<TreeState>(std::move(t));
-        scan("UPDATING FOLDERS", {}, [state, path](Scan& task) {
+        scan(quiet ? "" : "UPDATING FOLDERS", {}, [state, path](Scan& task) {
             task.read("");
             if (! path.empty())
             {
@@ -930,7 +1004,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             }
             for (const auto& alias : state->open)
                 task.read(alias);
-        }, [this, state, fallback, before = navigation](Scan& task) {
+        }, [this, state, fallback, quiet, before = navigation](Scan& task) {
+            if (quiet && task.allCached)
+                return;
             if (navigation != before && validRow(focus))
                 state->focus = nodes[static_cast<std::size_t>(focus)].alias;
             query.clear();
@@ -965,17 +1041,29 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             return restore(folderTree, 0, assignedRow(sh.scene(), track & (base::kTracks - 1)));
         if (! query.empty() && revision == library().revision())
         {
-            view.focusRow = std::max(0, focus);
+            view.focusRow = std::max(0, displayed(focus));
             ++view.focusSerial;
+            if (! active && host()->workers().threads())
+                search(query, validRow(focus) ? nodes[static_cast<std::size_t>(focus)].alias : std::string {});
             return;
         }
         if (! picking && lastTrack == track && ! nodes.empty() && revision == library().revision())
         {
             view.focusRow = displayed(focus);
             ++view.focusSerial;
+            validateOpenFolders();
             return;
         }
         open(track);
+    }
+
+    void validateOpenFolders()
+    {
+        if (active || manual || picking || ! host()->workers().threads())
+            return;
+        auto tree = treeState();
+        if (! tree.open.empty())
+            restore(std::move(tree), focus, {}, true);
     }
 
     int find(std::string_view alias) const noexcept
@@ -1029,6 +1117,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 focusRow(path.empty() ? std::max(0, focus) : assigned);
                 view.focusRow = displayed(focus);
                 ++view.focusSerial;
+                validateOpenFolders();
                 return;
             }
         }
@@ -1125,6 +1214,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         switch (k)
         {
         case kFilterType:
+            if (v == 0 && active && active->status == "SEARCHING")
+                cancelScan();
             if (v == 0 && ! query.empty()) // back to FOLDER: the tree again
             {
                 restore(folderTree);
@@ -1478,10 +1569,57 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return it == visible.end() || *it != node ? -1 : static_cast<int>(it - visible.begin());
     }
 
+    std::string matchAlias;
+    bool matchSelected(std::string_view alias)
+    {
+        const int at = find(alias);
+        if (picking || ! validRow(at))
+            return false;
+        const auto& selected = nodes[static_cast<std::size_t>(at)];
+        if (! selected.music || ! selected.readable)
+            return false;
+        matchAlias = selected.alias;
+        followMatch();
+        return true;
+    }
+
+    void followMatch()
+    {
+        view.checkingSelected = false;
+        if (matchAlias.empty())
+            return;
+        const int at = find(matchAlias);
+        if (! validRow(at) || picking)
+        {
+            matchAlias.clear();
+            return;
+        }
+        const auto& n = nodes[static_cast<std::size_t>(at)];
+        if (n.music && n.music->key)
+        {
+            harmonic(n.music->key);
+            return;
+        }
+        if (! n.music || n.music->checked || ! n.readable || ! host()->workers().threads())
+        {
+            matchAlias.clear();
+            if (sh.ctx.host)
+                sh.ctx.host->showToast("No reliable key. Try ANALYZE.");
+            return;
+        }
+        view.checkingSelected = true;
+        host()->songCards().measure(n.file, n.music, SongCards::Priority::Focus, [weak = weak_from_this()] {
+            if (auto self = weak.lock(); self && self->sh.ctx.host)
+                self->sh.ctx.host->requestRedraw();
+        });
+    }
+
     bool harmonic(int key)
     {
         if (key < 0 || key > 24 || (key && picking))
             return false;
+        matchAlias.clear();
+        view.checkingSelected = false;
         if (view.harmonicKey != key)
         {
             view.harmonicKey = static_cast<std::uint8_t>(key);
@@ -1525,7 +1663,11 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             r.alias = n.alias;
             r.seconds = n.seconds;
             if (! picking)
+            {
                 r.music = n.music.get();
+                r.plays = n.plays;
+                r.played = n.played;
+            }
             if (! query.empty() && ! n.message)
                 r.value = std::string_view(n.alias).substr(0, n.alias.rfind('/'));
             const bool internal = n.alias.starts_with(kInternalAlias); // the unit's disk: not a USB volume
@@ -1562,11 +1704,40 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     // commit one final ordering so a scrolling target does not jump on every completion.
     std::size_t cursor = 0;
     bool waitingForSort = false;
+    void identify(const Node& node)
+    {
+        if (active || readingDetails || ! host()->workers().threads() || ! host()->workers().idle() ||
+            host()->songCards().analysisHeld() ||
+            host()->preview().suspended())
+            return;
+        readingDetails = true;
+        const auto done = std::make_shared<bool>(false);
+        const std::weak_ptr<base::SongTags> row = node.music;
+        host()->workers().run([index = host()->songCards().index(), file = node.file, stamp = node.stamp, done, row] {
+            *done = index->restoreHistory(file, stamp, [&] { return row.expired(); });
+        }, [weak = weak_from_this(), alias = node.alias, done, row] {
+            if (auto self = weak.lock())
+            {
+                self->readingDetails = false;
+                const int at = self->find(alias);
+                if (*done && self->validRow(at))
+                {
+                    auto& n = self->nodes[static_cast<std::size_t>(at)];
+                    if (n.music == row.lock())
+                        n.identified = true;
+                }
+                if (self->sh.ctx.host)
+                    self->sh.ctx.host->requestRedraw();
+            }
+        });
+    }
+
     void followSort()
     {
         view.analysing = false;
         view.analysisHeld = false;
-        const bool needed = base::musicOrder(sort) || view.harmonicKey;
+        const bool byPlays = base::playOrder(sort) && sh.ctx.decks && sh.ctx.decks->songs();
+        const bool needed = base::musicOrder(sort) || view.harmonicKey || byPlays;
         if (rowsDirty || ! needed || picking)
             cursor = 0;
         if (! needed || picking)
@@ -1577,7 +1748,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         while (cursor < nodes.size())
         {
             const auto& n = nodes[cursor];
-            if (n.readable && n.music && ! n.music->complete() &&
+            if (byPlays && n.readable && n.music && ! n.identified && n.stamp)
+            {
+                identify(n);
+                return;
+            }
+            if ((! byPlays || view.harmonicKey) && n.readable && n.music && ! n.music->complete() &&
                 ((byTempo && ! n.music->tempo) || ((! byTempo || view.harmonicKey) && ! n.music->key)))
             {
                 view.analysing = waitingForSort = true;
@@ -1625,7 +1801,23 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             harmonic(0);
         if (validRow(focus) && ! picking)
             requestDetails(nodes[static_cast<std::size_t>(focus)]);
+        if (! picking && sh.ctx.decks && sh.ctx.decks->songs())
+        {
+            const auto disk = sh.ctx.decks->songs()->index();
+            if (const auto now = disk->revision(); now != history)
+            {
+                history = now;
+                bool changed = false;
+                for (auto& n : nodes)
+                    changed |= historyOf(n, *disk);
+                if (changed && (base::playOrder(sort) || base::musicOrder(sort)))
+                    reorder();
+                rowsDirty |= changed;
+            }
+        }
+        followMatch();
         followSort();
+        view.query = query;
         const auto assigned = assignedPath(sh.scene(), sh.track());
         if (rowsDirty || assigned != rowAssignment)
             rebuildRows(assigned);
@@ -1749,6 +1941,9 @@ void registerBrowse(UiRouter& r, Shared& sh)
         p.harmonic(0); // LOADED FILE must be able to reveal an incompatible song.
         p.open(c.a);
         return true;
+    });
+    on("browse.match.", [](BrowsePart& p, const gui::UiCommand& c) {
+        return p.matchSelected(c.id.substr(std::string_view("browse.match.").size()));
     });
     on("browse.harmonic", [](BrowsePart& p, const gui::UiCommand& c) { return p.harmonic(c.a); });
     auto onRow = [&on](std::string_view id, auto fn) {

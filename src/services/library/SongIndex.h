@@ -3,6 +3,7 @@
 #include "base/Result.h"
 #include "base/SongTags.h"
 #include "services/library/AnalysisLoad.h"
+#include "services/library/DriveIndex.h"
 
 #include <atomic>
 #include <filesystem>
@@ -27,8 +28,11 @@ public:
     // Where analyze() keeps its results. read() asks here before it listens to a song.
     void setStore(std::shared_ptr<const decks::SongStore>);
 
+    std::shared_ptr<DriveIndex> drive() const;
     using Cancel = std::function<bool()>;
     base::SongTags read(const std::filesystem::path&, bool analyse, const Cancel& cancelled = {});
+    // Recover plays for a new path or a rebuilt index, without decoding a song.
+    bool restoreHistory(const std::filesystem::path&, DriveIndex::Key, const Cancel&);
     // Explicit full-song pass. Only the job worker may call this, never the audio thread.
     base::Result<base::SongTags> analyze(const std::filesystem::path&, const std::string& alias,
                                         decks::SongStore*, std::atomic<float>& progress, const Cancel&);
@@ -36,7 +40,7 @@ public:
     void clear();
 
 private:
-    base::SongTags remember(const std::filesystem::path&, std::filesystem::file_time_type, std::uintmax_t,
+    base::SongTags remember(const std::filesystem::path&, DriveIndex::Key,
                             base::SongTags, bool full);
     std::shared_ptr<const AnalysisLoad> load_;
     std::shared_ptr<const decks::SongStore> store_; // under mutex_
@@ -48,13 +52,12 @@ private:
     Recency recent_;
     struct Entry
     {
-        std::filesystem::file_time_type modified;
-        std::uintmax_t bytes;
+        DriveIndex::Key stamp;
         base::SongTags tags;
         Recency::iterator use;
     };
     std::map<std::filesystem::path, Entry> cache_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::atomic<std::uint32_t> generation_ {0};
 };
 } // namespace services::library

@@ -88,6 +88,19 @@ TEST_CASE("song store: only a song's id names a file, and a damaged one reads as
     REQUIRE(store.write(kSong, made(), &peaks, store.turn())); // … and is written again
     CHECK(store.readWave(kSong, picture));
 
+    // An intact file length does not prove all the peak data survived.
+    {
+        std::fstream wave(path / "00ab34.wave", std::ios::binary | std::ios::in | std::ios::out);
+        wave.seekp(6);
+        wave.put('x');
+    }
+    dsp::SongPeaks repaired(441000, 367);
+    CHECK_FALSE(store.readWave(kSong, repaired));
+    CHECK(repaired.known() == 0);
+    REQUIRE(store.write(kSong, made(), &peaks, store.turn()));
+    REQUIRE(store.readWave(kSong, repaired));
+    CHECK(repaired.columns()[0].load() == peaks.columns()[0].load());
+
     const auto put = [&](const std::string& text) { std::ofstream(path / "00ab34.song", std::ios::binary) << text; };
     put("something else\nframes 100\nrate 44100\n");
     CHECK_FALSE(store.read(kSong));
@@ -241,4 +254,30 @@ TEST_CASE("song store: a write that was on its way does not bring back a removed
     CHECK_FALSE(store.read(kSong));
     REQUIRE(store.write(kSong, made(), nullptr, store.turn())); // loaded once more, it is kept again
     CHECK(store.read(kSong));
+}
+
+TEST_CASE("song store: a late waveform preserves newer cues, analysis and play counts", "[services][deck][store]")
+{
+    SongStore store(folder("wave-after-edit"));
+    dsp::SongPeaks peaks(441000, 367);
+    paint(peaks);
+    const auto first = store.turn();
+    auto edited = made();
+    edited.analysed = false;
+    edited.cue = 6042;
+    edited.plays = 7;
+    edited.music = {12500, 14, true, true, true};
+    REQUIRE(store.write(kSong, edited, nullptr, store.turn()));
+    REQUIRE(store.write(kSong, made(), &peaks, first, SongStore::Save::Playback));
+    const auto saved = store.read(kSong);
+    REQUIRE(saved);
+    CHECK(saved->cue == 6042);
+    CHECK(saved->plays == 7);
+    CHECK(saved->music == edited.music);
+    CHECK(saved->analysed);
+    dsp::SongPeaks picture(441000, 367);
+    CHECK(store.readWave(kSong, picture));
+    store.remove(kSong);
+    REQUIRE(store.write(kSong, made(), &peaks, first, SongStore::Save::Playback));
+    CHECK_FALSE(store.read(kSong));
 }

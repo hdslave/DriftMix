@@ -22,6 +22,7 @@
 #include "app/XyPad.h"
 #include "app/views/Areas.h"
 #include "app/views/FileOrder.h"
+#include "gui/core/Popup.h"
 #include "services/library/SongIndex.h"
 #include "platform/shared/display/MemorySurface.h"
 #include "platform/shared/input/QueuedPanel.h"
@@ -236,13 +237,14 @@ void checkConsoleEdges(const platform::shared::MemorySurface& screen)
 
 struct Rig
 {
-    explicit Rig(const char* name, int inputs = 0, bool unitAudio = false)
+    explicit Rig(const char* name, int inputs = 0, bool unitAudio = false,
+                 services::library::StreamScheduler* scheduler = nullptr)
         : lib(folder(name)), samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; }),
           engine(unitAudio ? 10 : 2, inputs, 44100, unitAudio ? app::EngineHost::ChannelMap::UnitCodecs
                                                          : app::EngineHost::ChannelMap::Desktop),
           decks(std::make_unique<app::DeckHost>(bus, engine.bridge(), samples.workers(), base::threads::ThreadMap {},
                                                 [this] { return samples.tracks().roots(); }, app::DeckHost::Occupied {},
-                                                lib / "Songs", &samples.scheduler()))
+                                                lib / "Songs", scheduler ? scheduler : &samples.scheduler()))
     {
         samples.attach(engine);
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
@@ -905,7 +907,11 @@ TEST_CASE("app: SONG DATA lists what is kept and deletes it for good", "[app][de
     REQUIRE(view().songs.size() == 1);
     CHECK(rig.decks->songs()->list().size() == 1);
     CHECK(rig.decks->songs()->list()[0].data.frames == 220500);
-    CHECK(std::distance(fs::directory_iterator(rig.lib / "Songs"), fs::directory_iterator {}) == 2); // .song and .wave
+    const auto remaining = rig.decks->songs()->list().front().song.substr(5);
+    CHECK(fs::exists(rig.lib / "Songs" / (remaining + ".song")));
+    CHECK(fs::exists(rig.lib / "Songs" / (remaining + ".wave")));
+    CHECK(fs::is_directory(rig.lib / "Songs" / "Index"));
+    CHECK(std::distance(fs::directory_iterator(rig.lib / "Songs"), fs::directory_iterator {}) == 3);
 }
 
 namespace
@@ -3261,10 +3267,301 @@ TEST_CASE("DriftMix can park a song, play a sample and switch the channel back",
     CHECK(rig.run(12) < 0.0001f);
 }
 
+TEST_CASE("DriftMix keeps automatic measurements across launches and rejects a changed file",
+          "[driftmix][music][browse-index]")
+{
+    namespace lib = services::library;
+    const auto root = folder("saved-browse-estimates");
+    const auto song = root / "Samples" / "chord.wav";
+    writeSignal(song, 16 * 44100, [](int i) {
+        const double a = i * 6.283185307179586 / 44100;
+        return (i % 22050 < 16000 ? 4800 : 0) *
+               (std::sin(a * 261.63) + std::sin(a * 329.63) + std::sin(a * 392.0));
+    });
+    base::SongTags heard;
+    {
+        lib::SongIndex first;
+        first.setStore(std::make_shared<services::decks::SongStore>(root / "Songs"));
+        heard = first.read(song, true);
+        REQUIRE(heard.tempo);
+        REQUIRE(heard.key);
+    }
+    // Simulate an incomplete last record. A new index must keep the valid prefix.
+    std::ofstream(root / "Songs/Index/tracks.idx", std::ios::app) << "partial";
+    lib::SongIndex next;
+    next.setStore(std::make_shared<services::decks::SongStore>(root / "Songs"));
+    CHECK(next.read(song, false) == heard);
+    const auto time = fs::last_write_time(song);
+    writeTone(song, 16 * 44100, 0);
+    fs::last_write_time(song, time + std::chrono::seconds(4));
+    CHECK_FALSE(next.read(song, false).complete());
+    CHECK_FALSE(next.read(song, true).key);
+}
+
+TEST_CASE("DriftMix restores partial measurements and retries just the missing fields", "[driftmix][browse-index]")
+{
+    namespace lib = services::library;
+    const auto root = folder("partial-browse-estimates");
+    const auto file = root / "Samples" / "one.wav";
+    const auto stamp = lib::DriveIndex::key(file);
+    {
+        lib::DriveIndex disk(root / "Songs" / "Index");
+        disk.update(stamp, {0, {12650, 0, true, false, true}});
+    }
+    lib::SongIndex index;
+    index.setStore(std::make_shared<services::decks::SongStore>(root / "Songs"));
+    const auto tempo = index.read(file, false);
+    CHECK(tempo.tempo == 12650);
+    CHECK_FALSE(tempo.complete());
+    CHECK(index.read(file, true).tempo == 12650);
+    {
+        lib::DriveIndex disk(root / "Songs" / "Index");
+        disk.update(stamp, {0, {0, 17, false, true, true}}, true);
+    }
+    lib::SongIndex restored;
+    restored.setStore(std::make_shared<services::decks::SongStore>(root / "Songs"));
+    const auto both = restored.read(file, false);
+    CHECK(both.tempo == 12650);
+    CHECK(both.key == 17);
+}
+
+TEST_CASE("DriftMix saves nested directory listings and rechecks edits after restart", "[driftmix][browse-index]")
+{
+    namespace lib = services::library;
+    const auto root = folder("saved-directory");
+    const auto sub = root / "Samples" / "nested";
+    fs::create_directories(sub);
+    writeTone(sub / "loop.wav", 44100, 0);
+    std::vector<lib::Location> locations {{"$Lib", root, "Library"}};
+    auto disk = std::make_unique<lib::DriveIndex>(root / "Index");
+    unsigned visits = 0;
+    const auto list = [&] {
+        return lib::SampleLibrary::listIn(locations, "$Lib/Samples/nested", lib::SortOrder::AToZ, {},
+                                         {true, [&] { ++visits; }, disk.get()});
+    };
+    REQUIRE(list().size() == 1);
+    REQUIRE(visits > 0);
+    visits = 0;
+    disk = std::make_unique<lib::DriveIndex>(root / "Index");
+    REQUIRE(list().size() == 1);
+    CHECK(visits == 0);
+    const auto coarse = std::chrono::floor<std::chrono::seconds>(fs::last_write_time(sub));
+    fs::last_write_time(sub, coarse);
+    REQUIRE(list().size() == 1);
+    visits = 0;
+    fs::rename(sub / "loop.wav", sub / "replacement.wav");
+    fs::last_write_time(sub, coarse);
+    const auto renamed = list();
+    REQUIRE(renamed.size() == 1);
+    CHECK(renamed.front().name == "replacement.wav");
+    CHECK(visits > 0);
+    // Once a coarse timestamp is outside its two-second window, a repeat
+    // search should not even enumerate raw names. Recheck after remount.
+    fs::last_write_time(sub, coarse - std::chrono::seconds(10));
+    REQUIRE(list().size() == 1);
+    visits = 0;
+    REQUIRE(list().size() == 1);
+    CHECK(visits == 0);
+    disk->resetFolders();
+    REQUIRE(list().size() == 1);
+    CHECK(visits == 1); // one raw name, no second pass for the saved listing
+    visits = 0;
+    for (const auto& file : fs::directory_iterator(root / "Index"))
+        std::ofstream(file.path()) << "damaged";
+    disk = std::make_unique<lib::DriveIndex>(root / "Index");
+    visits = 0;
+    REQUIRE(list().size() == 1);
+    CHECK(visits > 0);
+}
+
+TEST_CASE("DriftMix indexes a nested song folder before BROWSE opens and yields to preview",
+          "[driftmix][browse-index]")
+{
+    namespace lib = services::library;
+    Rig rig("idle-library-index");
+    const auto nested = rig.lib / "Samples" / "set" / "extra";
+    fs::create_directories(nested);
+    writeTone(nested / "one.wav", 44100, 220);
+    auto& workers = rig.samples.workers();
+    auto pressure = std::make_shared<lib::AnalysisLoad>();
+    app::SongCards idle(pressure);
+    idle.index()->setStore(rig.decks->songStore());
+    const auto disk = idle.index()->drive();
+    const auto tick = [&](double ms) {
+        idle.indexFolders(workers, rig.samples.library(), ms);
+        workers.drain();
+    };
+    workers.drain();
+    tick(0);
+    pressure->preview = true;
+    tick(2000);
+    CHECK_FALSE(disk->directory(rig.lib / "Samples", disk->folderKey(rig.lib / "Samples")));
+    pressure->preview = false;
+    for (int i = 0; i < 12; ++i)
+        tick(4000 + 200 * i);
+    const auto saved = disk->directory(nested, disk->folderKey(nested));
+    REQUIRE(saved);
+    REQUIRE(saved->size() == 1);
+    CHECK(saved->front().name == "one.wav");
+    // An indexed USB search visits no directory entries, even after a restart.
+    const std::vector<lib::Location> usb {{"$Ext:Test", rig.lib / "Samples", "USB", true}};
+    auto restarted = std::make_shared<lib::DriveIndex>(rig.lib / "Songs" / "Index");
+    unsigned visits = 0;
+    const auto search = [&](std::string_view text) {
+        return lib::SampleLibrary::searchIn(usb, text, 100, {}, {true, [&] { ++visits; }, restarted.get()});
+    };
+    const auto hits = search("OnE");
+    CHECK(visits == 0);
+    REQUIRE(hits.size() == 2);
+    CHECK(std::ranges::any_of(hits, [&](const auto& hit) { return hit.file == nested / "one.wav"; }));
+    CHECK(search("missing").empty());
+    CHECK(visits == 0);
+    fs::rename(nested / "one.wav", nested / "other.wav");
+    fs::last_write_time(nested, fs::last_write_time(nested) + std::chrono::seconds(4));
+    CHECK(search("one").size() == 1);
+    CHECK(search("OTHER").size() == 1);
+    CHECK(visits > 0);
+}
+
+TEST_CASE("DriftMix keeps a waveform completed between the last frame and a deck change", "[driftmix][browse-index]")
+{
+    services::library::StreamScheduler stream(base::threads::ThreadMap {}, {.thread = false});
+    Rig rig("last-deck-frame", 0, false, &stream);
+    twoDecks(rig);
+    rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+    REQUIRE(rig.wait([&] { return rig.status(2).load == Load::Ready; }));
+    const auto song = rig.track(0, 2).deck.song;
+    const auto store = rig.decks->songStore();
+    // Drive just the stream thread to completion, without another follow().
+    for (int i = 0; i < 128; ++i)
+        stream.cycle(i);
+    const auto deck = rig.status(2);
+    REQUIRE(deck.peaks);
+    REQUIRE(deck.peaks->known() == deck.peaks->count());
+    CHECK_FALSE(deck.analysed);
+    CHECK_FALSE(store->read(song));
+    SECTION("unload")
+    {
+        REQUIRE(rig.decks->unload(0, 2));
+        rig.run(1);
+        rig.samples.workers().drain();
+    }
+    SECTION("shutdown") { rig.decks.reset(); }
+    const auto saved = store->read(song);
+    REQUIRE(saved);
+    REQUIRE(saved->analysed);
+    dsp::SongPeaks restored(saved->frames, saved->framesPerColumn);
+    REQUIRE(store->readWave(song, restored));
+    CHECK(restored.known() == restored.count());
+}
+
+TEST_CASE("DriftMix counts actual deck plays across loads and marks only this session", "[driftmix][browse-index]")
+{
+    namespace lib = services::library;
+    Rig rig("played-songs");
+    twoDecks(rig);
+    const auto song = rig.lib / "Samples" / "one.wav";
+    tagTone(song, 1);
+    auto index = rig.samples.songCards().index();
+    index->setStore(rig.decks->songStore());
+    rig.decks->setSongIndex(index);
+    const auto stamp = lib::DriveIndex::key(song);
+    const auto disk = index->drive();
+    rig.decks->load(0, 2, song, {});
+    REQUIRE(rig.ready(2));
+    // The browser's key lookup and the deck waveform run on separate workers.
+    REQUIRE(rig.wait([&] { return rig.status(2).analysed && disk->find(stamp).tags.key != 0; }));
+    rig.samples.workers().drain();
+    const auto id = rig.track(0, 2).deck.song;
+    const auto before = rig.decks->songs()->read(id);
+    REQUIRE(before);
+    REQUIRE(before->analysed);
+    CHECK(before->music.tempo == 12400);
+    CHECK(before->music.key != 0);
+    rig.decks->cue(0, 2, true);
+    rig.run(10);
+    rig.decks->cue(0, 2, false);
+    rig.run(10);
+    CHECK_FALSE(disk->find(stamp).played);
+    CHECK(disk->find(stamp).plays == 0);
+    const auto play = [&](int t) {
+        rig.decks->setPlaying(0, t, true);
+        REQUIRE(rig.wait([&] { return rig.status(t).playing && ! rig.status(t).waiting; }));
+        rig.run(8);
+        rig.samples.workers().drain();
+    };
+    play(2);
+    CHECK(disk->find(stamp).played);
+    CHECK(disk->find(stamp).plays == 1);
+    rig.decks->setPlaying(0, 2, false);
+    rig.run(8);
+    play(2);
+    CHECK(disk->find(stamp).plays == 1);
+    rig.decks->load(0, 3, song, {});
+    REQUIRE(rig.ready(3));
+    REQUIRE(rig.status(3).analysed);
+    CHECK(rig.status(3).peaks->known() == rig.status(3).peaks->count());
+    play(3);
+    REQUIRE(disk->find(stamp).plays == 2);
+    auto restarted = std::make_shared<services::decks::SongStore>(rig.lib / "Songs");
+    restarted->index()->prepare();
+    REQUIRE(restarted->read(id));
+    CHECK(restarted->read(id)->plays == 2);
+    CHECK(restarted->index()->find(stamp).plays == 2);
+    CHECK_FALSE(restarted->index()->find(stamp).played);
+    app::FileOrderKey low, high;
+    high.plays = 2;
+    CHECK(low.compare(high, base::FileOrder::PlaysUp) < 0);
+    CHECK(low.compare(high, base::FileOrder::PlaysDown) > 0);
+    CHECK_FALSE(base::musicOrder(base::FileOrder::PlaysUp));
+
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    auto gui = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = gui->shell();
+    REQUIRE(shell.open("track.browse"));
+    REQUIRE(shell.command({"browse.resume", 2}));
+    rig.samples.workers().drain();
+    const auto view = [&] { return shell.viewAs<gui::screens::BrowseView>("browse"); };
+    const auto row = [&](std::string_view name) {
+        const auto rows = view()->rows;
+        const auto hit = std::ranges::find(rows, name, &gui::TreeRowModel::name);
+        REQUIRE(hit != rows.end());
+        return static_cast<int>(hit - rows.begin());
+    };
+    REQUIRE(shell.command({"browse.setting", 1, static_cast<int>(base::FileOrder::PlaysDown)}));
+    CHECK(row("one.wav") < row("two.wav"));
+    const auto selected = row("one.wav");
+    CHECK(view()->rows[static_cast<std::size_t>(selected)].played);
+    CHECK(view()->rows[static_cast<std::size_t>(selected)].plays == 2);
+    REQUIRE(shell.command({"browse.focus", selected}));
+    REQUIRE(shell.command({"browse.setting", 1, static_cast<int>(base::FileOrder::PlaysUp)}));
+    CHECK(row("one.wav") > row("two.wav"));
+    CHECK(view()->focusRow == row("one.wav"));
+
+    const auto moved = rig.lib / "Samples" / "copy.wav";
+    {
+        std::ifstream source(song, std::ios::binary);
+        std::ofstream target(moved, std::ios::binary);
+        REQUIRE(source);
+        target << source.rdbuf();
+        target.close();
+        REQUIRE(target);
+    }
+    lib::SongIndex afterMove;
+    afterMove.setStore(restarted);
+    const auto copy = lib::DriveIndex::key(moved);
+    REQUIRE(afterMove.restoreHistory(moved, copy, {}));
+    CHECK(restarted->index()->find(copy).plays == 2);
+    CHECK_FALSE(restarted->index()->find(copy).played);
+}
+
 TEST_CASE("DriftMix publishes names before headers, retains recent folders and drops stale listings", "[driftmix][browse-index]")
 {
     Rig rig("driftmix-index");
     const auto songs = rig.lib / "Samples";
+    tagTone(songs / "two.wav", 1);
     for (int i = 0; i < 64; ++i)
         std::ofstream(songs / ("bad" + std::to_string(i) + ".mp3")) << "bad";
     app::AppContext context;
@@ -3297,6 +3594,18 @@ TEST_CASE("DriftMix publishes names before headers, retains recent folders and d
     REQUIRE(song > folder);
     REQUIRE(row("bad63.mp3") >= 0);
     CHECK(view()->focusRow == 0);
+    // The key has not reached this row yet. Choose the reference now, then
+    // let the worker resolve it independently of the current cursor.
+    REQUIRE(shell.command({"browse.match.$Lib/Samples/two.wav"}));
+    CHECK(view()->checkingSelected);
+    rig.samples.songCards().frame(workers, 1000);
+    workers.drain();
+    CHECK(view()->harmonicKey == 17);
+    CHECK_FALSE(view()->checkingSelected);
+    CHECK(row("two.wav") >= 0);
+    CHECK(row("one.wav") < 0);
+    REQUIRE(shell.command({"browse.harmonic", 0}));
+    CHECK(row("one.wav") == song);
     const int broken = row("broken.wav");
     REQUIRE(broken >= 0);
     REQUIRE(shell.command({"browse.focus", broken}));
@@ -3327,6 +3636,14 @@ TEST_CASE("DriftMix publishes names before headers, retains recent folders and d
     REQUIRE(row("one.wav") == song);
     CHECK(view()->rows[static_cast<std::size_t>(song)].music == tags);
     CHECK(view()->rows[static_cast<std::size_t>(song)].seconds == seconds);
+    // An edit to a song need not change the containing folder's timestamp.
+    writeTone(songs / "one.wav", 2 * 44100, 220);
+    REQUIRE(shell.command({"browse.resume", 0}));
+    workers.drain();
+    REQUIRE(shell.command({"browse.focus", song}));
+    view();
+    workers.drain();
+    CHECK(view()->rows[static_cast<std::size_t>(song)].seconds == 2);
     std::ofstream(songs / "added.wav") << "unreadable";
     fs::last_write_time(songs, fs::last_write_time(songs) + std::chrono::seconds(4));
     reopen();
@@ -3579,6 +3896,25 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     REQUIRE(shell.command({"browse.toggle", row("Samples")}));
     REQUIRE(rig.wait([&] { return row("one.wav") >= 0; }));
     turn(hal::Control::Selector, -100);
+    // Both SEARCH controls go straight to the keyboard. Cancel leaves the
+    // folder open, and turning back from results restores the same tree.
+    tap(100, 184);
+    REQUIRE(shell.topPopup());
+    REQUIRE(drew("Search filenames"));
+    shell.back();
+    draw();
+    CHECK(row("one.wav") >= 0);
+    turn(hal::Control::Knob2, 1);
+    REQUIRE(shell.topPopup());
+    REQUIRE(shell.topPopup()->text("  TwO  "));
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++now);
+    host.control({hal::ControlEvent::Kind::Release, hal::Control::SelectorPush, 0}, ++now);
+    REQUIRE(rig.wait([&] { return row("two.wav") >= 0 && row("one.wav") < 0; }));
+    CHECK(shell.viewAs<gui::screens::BrowseView>("browse")->query == "TwO");
+    turn(hal::Control::Knob2, -1);
+    REQUIRE(rig.wait([&] { return row("one.wav") >= 0 && row("Samples") >= 0; }));
+    draw();
+    turn(hal::Control::Selector, -100);
     // An open FILE ACTIONS popup must survive a background reorder. Record
     // the request without performing a filesystem operation.
     const auto previousTrash = host.context().trashSample;
@@ -3607,7 +3943,7 @@ TEST_CASE("DriftMix DJ settings and browser protect the live deck", "[driftmix]"
     turn(hal::Control::Knob6, 10);
     CHECK(drew("2.50 s"));
     tap(748, 713);
-    REQUIRE(drew("MATCH SELECTED SONG"));
+    REQUIRE(drew("SELECTED TRACK"));
     host.frame(screen, now += 50);
     REQUIRE(host.writeScreenshot(APP_ARTIFACT_DIR "/driftmix-harmonic-picker.ppm"));
     turn(hal::Control::Selector, 1);

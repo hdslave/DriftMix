@@ -3,7 +3,7 @@
 // (SongReader.h songIdOf: its content, not its place or name).
 //
 //   <id>.song   text: its name and last place, length, beats and cues, a line each
-//   <id>.wave   the picture: "DWV1", then 3 bytes a column (dsp/SongPeaks.h)
+//   <id>.wave   the picture: "DWV2", 3 bytes a column and a checksum (dsp/SongPeaks.h)
 //
 // About 25 KB a minute of music. Nothing is ever deleted here but by remove() (UTILITY's SONG DATA page).
 //
@@ -17,6 +17,7 @@
 #include "dsp/SongGrid.h"
 #include "dsp/SongPeaks.h"
 #include "services/decks/SongMarkers.h"
+#include "services/library/DriveIndex.h"
 
 #include <array>
 #include <atomic>
@@ -24,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -50,7 +52,8 @@ struct SongData
         return none;
     }();
     unsigned cleared = 0; // bits 0 and 1: the DJ cleared a slot, including during a scan
-    base::SongTags music {}; // full manual analysis, independent of the DJ’s cues
+    std::uint32_t plays = 0;
+    base::SongTags music {}; // saved BPM and key, independent of the DJ’s cues
     void setHotCue(std::size_t pad, std::int64_t frame) noexcept;
     void offerMarkers() noexcept;
     bool hasCues() const noexcept;
@@ -62,6 +65,7 @@ class SongStore
 public:
     explicit SongStore(std::filesystem::path folder) : folder_(std::move(folder)) {}
 
+    std::shared_ptr<library::DriveIndex> index() const { return index_; }
     std::optional<SongData> read(std::string_view song) const;
     // Its picture. False: there is none that fits; `peaks` may be filled in part, with the right columns.
     bool readWave(std::string_view song, dsp::SongPeaks& peaks) const;
@@ -70,9 +74,9 @@ public:
     std::uint64_t turn() noexcept { return ++turns_; }
     // `peaks`: written once, with the first data that is `analysed`. Data that is not leaves what is known of the song's
     // picture and beats as it is: the song may be in two decks.
-    enum class Save { Deck, Analysis };
+    enum class Save { Deck, Analysis, Playback };
     base::Result<void> write(std::string_view song, const SongData& data, const dsp::SongPeaks* peaks,
-                             std::uint64_t turn, Save save = Save::Deck);
+                             std::uint64_t turn, Save save = Save::Deck, library::DriveIndex::Key stamp = 0);
 
     struct Entry
     {
@@ -87,6 +91,8 @@ private:
     std::filesystem::path file(std::string_view song, std::string_view extension) const; // empty: not a song's id
 
     const std::filesystem::path folder_;
+    const std::shared_ptr<library::DriveIndex> index_ =
+        std::make_shared<library::DriveIndex>(folder_.empty() ? folder_ : folder_ / "Index");
     mutable std::mutex mutex_;
     std::atomic<std::uint64_t> turns_ {0}; // (no lock: whoever writes holds it as long as the stick takes)
     bool tidied_ = false; // files that a power cut left half written are gone

@@ -28,6 +28,7 @@
 #include "services/decks/SongStore.h"
 #include "model/Track.h"
 #include "services/library/Locations.h"
+#include "services/library/SongIndex.h"
 
 #include <array>
 #include <cstdint>
@@ -172,6 +173,7 @@ public:
     std::shared_ptr<services::decks::SongStore> songStore() const noexcept { return songs_; }
     // Says it on the screen when a song's grid and cues cannot be saved: once, until a save succeeds again.
     using Notice = std::function<void(const std::string&)>;
+    void setSongIndex(std::shared_ptr<services::library::SongIndex> index) { index_ = std::move(index); }
     void setNotice(Notice n) { notice_ = std::move(n); }
     // The songs something is kept of, read on a worker.
     struct KnownSong
@@ -206,6 +208,7 @@ private:
         std::unique_ptr<Player, Release> player;
         services::decks::SongData data; // what was known about the song
         bool known = false;
+        services::library::DriveIndex::Key stamp = 0;
         base::Error error;
         std::string id; // the song's
     };
@@ -235,6 +238,9 @@ private:
         Cues cues; // what it was told
         std::vector<model::DeckPadValue> padValues;
         bool padTouched = false; // by a finger
+        services::library::DriveIndex::Key stamp = 0;
+        bool counted = false, measured = false, newPicture = false;
+        std::uint64_t saving = 0;
         bool again = false; // its file is back: it is opened anew once the song stops
         services::decks::SongData data; // as the store has it, or will in …
         int unsaved = 0;                // … so many UI frames (0: it has)
@@ -260,6 +266,8 @@ private:
     void latestCues(std::string_view song, services::decks::SongData& data) const; // as another deck has them
     void followTrack(Deck& deck);
     void takeMarks(Deck& deck);
+    void followSong(Deck&);
+    static void captureAnalysis(Deck& deck);
     void finishAnalysis(Deck& deck);
     void keep(Deck& deck); // its data, in the store
     std::unique_ptr<XyPad> makePad(Deck& deck);
@@ -285,6 +293,8 @@ private:
     services::library::StreamScheduler* sharedScheduler_ = nullptr; // non-owning when shared with SampleHost
     std::unique_ptr<services::decks::DeckStreamer> streamer_;
     std::shared_ptr<services::decks::SongStore> songs_;
+    std::shared_ptr<services::library::SongIndex> index_;
+    bool measuring_ = false;
     Notice notice_;
     bool noticed_ = false; // the last save failed, and it was said
     std::vector<std::unique_ptr<Deck>> decks_;

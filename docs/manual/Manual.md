@@ -402,14 +402,16 @@ A turntable preamp, a phone or another player can use IN 1-2. Start with the lev
 
 **BROWSE** shows the songs on the stick. Open it with **LOAD** on a deck. Scrolling and selecting are silent, so you can look for the next song while one plays.
 
-![BROWSE for deck 1. The tick marks the song that is loaded.](images/browse.png)
+![BROWSE for deck 1. The tick marks the loaded song. PLAYED marks a song heard this session.](images/browse.png)
 
 | Control | What it does |
 | Tap a song | Highlight it |
 | Tap it again, or push the selector | Load it on the deck shown at the top |
 | Knob 1, **LOAD DECK** | Choose another deck |
-| Knob 2, **FILTER TYPE** | Change how the list is grouped |
+| **SEARCH** or knob 2 | Turn right to search filenames, left for folders |
 | **FILE ACTIONS** | Eject the deck's song and other file work. The file stays |
+
+Tap **SEARCH**, type part of a filename and push the selector. DriftMix searches the saved USB index, including subfolders. Press **BACK** to return.
 
 A playing deck refuses a new song while **LOCK PLAYING DECKS** is on. Pause it first. The setting is in **DJ SETTINGS > DECKS**.
 
@@ -440,7 +442,7 @@ Analysis finds the waveform, beat grid, BPM and key. It can also set hot cues **
 
 **SCAN PAUSED** means that playing decks need the stick or the processor. The scan goes on by itself.
 
-The result is saved as song data beside your settings. Your cues, a corrected beat one and the sound file stay as they are. **DJ SETTINGS > DECKS > SONG DATA** manages it.
+DriftMix saves the waveform and grid with your cues and beat one. The browser saves BPM, key and folder listings and checks for changes when you return. Removing a song’s data in **DJ SETTINGS > DECKS > SONG DATA** also clears its play count.
 
 | In the list | Meaning |
 | **124** | BPM or key from the file's own tags |
@@ -451,13 +453,15 @@ The result is saved as song data beside your settings. Your cues, a corrected be
 
 ## Sort and match keys {sort}
 
-Tap **SORT** or turn knob 3 to order the list by name, **BPM** or **KEY**. Folders stay on top and songs without a value go to the end.
+Tap **SORT** or turn knob 3 to order by name, **PLAYS**, **BPM** or **KEY**. Folders stay first. Choose **FEWEST FIRST** to find songs you rarely play.
+
+**PLAYED** marks songs played since you started DriftMix. The number counts plays across sessions, once per deck load. Preview, holding CUE and resuming a paused song do not add plays.
 
 Keys use the Camelot wheel: a number from 1 to 12 with **A** for minor and **B** for major. A minor is **8A** and C major is **8B**.
 
 ### Find songs that fit
 
-Turn knob 4, **HARMONIC FILTER**, to a key. Only songs whose key fits stay in the list. Tap its label to use the key of the selected song or of a loaded deck. **SHOW ALL SONGS** clears it.
+Highlight a song. Tap **HARMONIC FILTER** above knob 4 and choose **SELECTED TRACK**. The list keeps songs that fit its key. You can also turn knob 4 to choose a key. **SHOW ALL SONGS** clears the filter.
 
 | From 8A, try | Why |
 | **8A** | The same key |

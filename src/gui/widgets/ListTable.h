@@ -27,6 +27,8 @@ struct TreeRowModel
     bool usb = false, assigned = false, disabled = false;
     float seconds = 0;
     const base::SongTags* music = nullptr;
+    std::uint32_t plays = 0;
+    bool played = false;
     std::string_view alias {}; // stable across a sort, unique even for duplicate names
 };
 

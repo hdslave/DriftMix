@@ -450,6 +450,18 @@ Result<void> OutputFile::sync()
     return {};
 }
 
+Result<FileStamp> fileStamp(const std::string& path)
+{
+    struct stat64 info {};
+    if (::stat64(path.c_str(), &info) != 0)
+        return Result<FileStamp>::failure("Could not inspect file", path);
+    const auto ns = [](const auto& t) -> std::int64_t {
+        return static_cast<std::int64_t>(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
+    };
+    return FileStamp {static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_size),
+                      ns(info.st_mtim), ns(info.st_ctim)};
+}
+
 Result<std::uint64_t> volumeId(const std::string& path)
 {
     struct stat64 info{};

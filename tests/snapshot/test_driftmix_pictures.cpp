@@ -284,7 +284,9 @@ struct Set : snapshot::ShellFixture // decks 1 and 2 in the mix, 3 cued in the h
             tags.key = static_cast<std::uint8_t>(f.key);
             music.push_back(tags);
             rows.push_back({.level = 2, .name = f.name, .usb = true, .assigned = f.name.find("Harbour") != f.name.npos,
-                            .seconds = f.seconds, .music = &music.back(), .alias = f.name});
+                            .seconds = f.seconds, .music = &music.back(),
+                            .plays = static_cast<std::uint32_t>(music.size() * 3 % 9), .played = music.size() == 2,
+                            .alias = f.name});
             info.push_back({.loadable = true, .seconds = f.seconds});
         }
         browse.rows = rows;
@@ -300,7 +302,21 @@ struct Set : snapshot::ShellFixture // decks 1 and 2 in the mix, 3 cued in the h
     void picture(const std::string& name)
     {
         const auto file = std::string(APP_ARTIFACT_DIR) + "/driftmix-" + name + ".ppm";
-        snapshot::writePpm(snapshot::render(settle(), 800, 480), file);
+        const auto& frame = settle();
+        if (name == "browse" || name == "cloud-browse")
+        {
+            const auto column = [&](std::string_view label) {
+                for (const auto& cmd : frame.commands())
+                    if (cmd.op == gui::DrawCmd::Op::Text && frame.textOf(cmd) == label)
+                        return cmd.rect.x;
+                return -1.0f;
+            };
+            REQUIRE(column("KEY") > 0);
+            CHECK(column("KEY") < column("PLAYS"));
+            CHECK(column("PLAYS") == column("PLAYED"));
+            CHECK(column("PLAYED") < column("5:41"));
+        }
+        snapshot::writePpm(snapshot::render(frame, 800, 480), file);
     }
     gui::screens::DeckOverview decks;
     gui::screens::MixerView mixer;
@@ -336,6 +352,11 @@ TEST_CASE("snapshot.driftmix: the pictures of the README and the manual", "[.][d
         Set set(Skin::Classic);
         REQUIRE(set.shell->open(id));
         set.picture(name);
+        if (id == "track.browse")
+        {
+            REQUIRE(set.shell->open("browse.filterType"));
+            set.picture("search");
+        }
         Set cloud(Skin::CloudPop);
         REQUIRE(cloud.shell->open(id));
         cloud.picture(std::string("cloud-") + name);

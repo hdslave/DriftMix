@@ -462,6 +462,24 @@ private:
                 }
                 if (ec)
                     return base::Result<FolderListing>::failure("Could not read the folder. Check storage.");
+                if (index && base::playOrder(order))
+                    if (const auto disk = index->drive())
+                    {
+                        disk->prepare();
+                        for (auto& key : listing.files)
+                        {
+                            if (progress.cancelled.load(std::memory_order_relaxed))
+                                return base::Result<FolderListing>::failure("Cancelled");
+                            if (key.music)
+                            {
+                                const auto file = path / key.name;
+                                const auto stamp = lib::DriveIndex::key(file);
+                                const auto stop = [&progress] { return progress.cancelled.load(std::memory_order_relaxed); };
+                                listing.deferred |= ! index->restoreHistory(file, stamp, stop);
+                                key.plays = disk->find(stamp).plays;
+                            }
+                        }
+                    }
                 if (index && base::musicOrder(order))
                 {
                     const auto stop = [&progress] { return progress.cancelled.load(std::memory_order_relaxed); };

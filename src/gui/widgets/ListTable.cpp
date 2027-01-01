@@ -20,7 +20,7 @@ constexpr float kCoverX = kX + 4, kLabelX = kCoverX + ListTable::kRowH + 12;
 
 // One physical pixel at the panel scale. Keep a full gap before the first music field.
 constexpr float kDivider = 712.0f, kTitleEnd = kDivider - 20;
-constexpr float kBpmCentre = 814, kKeyCentre = 988;
+constexpr float kBpmCentre = 796, kKeyCentre = 936, kPlaysCentre = 1050;
 
 float textW(const UiContext& ctx, TextStyleId s, std::string_view t)
 {
@@ -155,6 +155,15 @@ void ListTable::drawRow(DrawList& dl, const UiContext& ctx, float ry, int zebra,
                 dl.text(centre, CapMid{cy + 12}, Align::Centre, TextStyleId::Value,
                         value.empty() ? p.text3 : colour, value.empty() ? missing : value);
             };
+            FixedText<12> plays;
+            plays.format("%u", static_cast<unsigned>(r.plays));
+            const auto color = r.played ? p.play : p.text2;
+            if (r.played)
+                dl.fill({kPlaysCentre - 49, cy - 30, 98, 26}, p.play, tk::radiusXs);
+            dl.text(kPlaysCentre, CapMid{cy - 17}, Align::Centre, TextStyleId::Label,
+                    r.played ? p.bg : p.text2, r.played ? "PLAYED" : "PLAYS");
+            dl.text(kPlaysCentre, CapMid{cy + 12}, Align::Centre,
+                    r.plays > 99999 ? TextStyleId::Caption : TextStyleId::ValueS, color, plays.view());
             const auto bpm = music.bpmLabel();
             const std::string_view tempo(bpm.data());
             field(kBpmCentre, "BPM", tempo.substr(0, tempo.find(' ')), p.accent);

@@ -3,18 +3,18 @@
 // (virtualised, 6 rows); push on a folder expands / collapses, push on a file loads it onto the selected track (inline
 // progress, never blocking, UID-686); SHIFT + turn jumps folder to folder, a screenful of them at a time where they
 // follow each other (LIB-017, gui/core/FastScroll.h); PREVIEW auditions the selected song; the assigned file is
-// accent with ✓; USB marks removable files; UNLOAD acts at once with a toast, undoable (UID-683). FILTER TYPE = TEXT
+// accent with ✓; USB marks removable files; UNLOAD acts at once with a toast, undoable (UID-683). SEARCH
 // opens the search dialog. The BACK key goes up a folder (closes the focused row's folder, or the open folder under
 // the focus; a search goes back to FOLDER) and leaves the screen only from the closed roots; the context bar's BACK
 // button leaves to the TRACK MENU at once.
-// The compact rail is the shell's; every item runs this screen's action (RailOwner: FILTER TYPE list, PREVIEW,
+// The compact rail is the shell's; every item runs this screen's action (RailOwner: SEARCH, PREVIEW,
 // SETTING popup, ASSIGNED SAMPLE, UNLOAD) and its state (value, on, disabled).
 // The same body is "plugin.browse": the selected track's plug-in asked for a file (org.sixteen.sample-menu/1). A push
 // loads the file into the plug-in, LOAD TO and UNLOAD TRACK are gone, pads keep the selected track, and BACK returns
 // to the PLUGIN page.
 // v1 drove the library itself (m1::BrowseSource, async lists); here the domain's library adapter keeps the tree in the
 // "browse" view (BrowseView.h) and the screen asks with UiCommands (browse/Commands.md).
-// The browse.* preferences (FILTER TYPE, SORT, PREVIEW, PREVIEW VOLUME, LOAD TO, PREVIEW SEEK) have no catalogue
+// The browse.* preferences (SEARCH, SORT, PREVIEW, PREVIEW VOLUME, LOAD TO, PREVIEW SEEK) have no catalogue
 // row: screen-local columns, read through the ParamSource when it knows the key, else kept here with v1's defaults.
 #include "gui/screens/browse/BrowseView.h"
 #include "base/Limits.h"
@@ -85,7 +85,7 @@ constexpr std::array<std::string_view, kSettings> kSettingKeys = {
     {"browse.filterType", "browse.sort", "browse.preview", "browse.previewVolume", "browse.loadTo", "browse.seek"}};
 constexpr std::array<float, kSettings> kSettingDefaults = {{0, 0, 0, 50, 0, 0}};
 
-constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
+constexpr std::string_view kFilterLabels[] = {"FOLDER", "RESULTS"};
 constexpr std::string_view kPreviewLabels[] = {"PAUSED", "PLAYING"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
 
@@ -132,7 +132,7 @@ ColumnSpec column(std::string_view label, ColumnSpec::Kind kind, float maxValue,
     return c;
 }
 const std::array<ColumnSpec, kSettings> kColumns = {{
-    column("FILTER TYPE", ColumnSpec::Kind::Enum, 1, &formatFilter),
+    column("SEARCH", ColumnSpec::Kind::Enum, 1, &formatFilter),
     column("SORT", ColumnSpec::Kind::Enum, static_cast<float>(base::kLastFileOrder), &formatSort),
     column("PREVIEW", ColumnSpec::Kind::Enum, 1, &formatPreview),
     column("PREVIEW VOLUME", ColumnSpec::Kind::Integer, 127, &formatInteger),
@@ -357,7 +357,7 @@ public:
         switch (index)
         {
         case kRailFilter:
-            st.value = kFilterLabels[filterText() ? 1 : 0];
+            st.on = filterText();
             break;
         case kRailPreview:
             st.disabled = ! selectionVisible() || ! loadable(focus_) || (v && v->offline);
@@ -383,6 +383,11 @@ public:
     // --- StripOwner: the browse.* columns ---
     void stripTap(std::string_view id) override
     {
+        if (id == "browse.filterType" && host_)
+        {
+            host_->open("browse.filterType");
+            return;
+        }
         if (id != "browse.harmonic" || forPlugin_ || ! host_)
             return;
         const auto* v = view();
@@ -398,7 +403,9 @@ public:
             if (tags && tags->key)
                 request.items.push_back({label, {}, {}, tags->key, true, tags->keyName()});
         };
-        addMatch("MATCH SELECTED SONG", selected);
+        const std::string reference = selected ? std::string(v->rows[static_cast<std::size_t>(focus_)].alias) : "";
+        request.items.push_back({"SELECTED TRACK", {}, {}, -1, selected != nullptr,
+                                 ! selected ? "PICK A SONG" : selected->key ? selected->keyName() : "CHECK KEY"});
         if (v->deck && ! v->line)
             addMatch("MATCH LOADED DECK", v->assignedMusic);
         // Pitch names are ordered like the wheel, starting with 1A and 1B.
@@ -414,8 +421,11 @@ public:
                 request.current = static_cast<int>(request.items.size());
             request.items.push_back({base::SongTags{0, key}.keyName(), {}, {}, key, true, names[key - 1]});
         }
-        request.onChoose = [host = host_](int, const ListItem& item) {
-            host->command({"browse.harmonic", item.value});
+        request.onChoose = [host = host_, reference](int, const ListItem& item) {
+            if (item.value == -1)
+                host->command({"browse.match." + reference});
+            else
+                host->command({"browse.harmonic", item.value});
         };
         host_->showList(std::move(request));
     }
@@ -442,7 +452,8 @@ public:
         {
             const auto* v = view();
             c.value = v ? static_cast<float>(v->harmonicKey) : 0;
-            c.valueText = v && v->harmonicKey ? base::SongTags{0, v->harmonicKey}.keyName() : "OFF";
+            c.valueText = v && v->checkingSelected ? "CHECKING" :
+                v && v->harmonicKey ? base::SongTags{0, v->harmonicKey}.keyName() : "OFF";
             return;
         }
         const int column0 = stripSetting(knob);
@@ -528,6 +539,14 @@ public:
             }
         if (column0 < 0 || column0 >= kSettings || &spec != &kColumns[static_cast<std::size_t>(column0)])
             return false;
+        if (column0 == kFilterType && host_)
+        {
+            if (detents > 0)
+                host_->open("browse.filterType");
+            else if (detents < 0)
+                host_->command({"browse.search."});
+            return true;
+        }
         if (column0 == kPreview)
         {
             if (detents)
@@ -772,7 +791,7 @@ private:
         const int t0 = host_->state().selectedTrack - 1;
         switch (i)
         {
-        case kRailFilter: // FILTER TYPE: FOLDER / TEXT (TEXT opens the search dialog `browse.search`)
+        case kRailFilter:
             host_->open("browse.filterType");
             break;
         case kRailPreview:
@@ -865,7 +884,7 @@ std::unique_ptr<Widget> makeListTable(const ScreenSpec& spec, const BodyArgs& a)
     return std::make_unique<BrowseBody>(a, spec.id == kPluginBrowse);
 }
 
-constexpr RailItemSpec kBrowseRail[] = {{RailItemSpec::Kind::Option, "FILTER TYPE"},
+constexpr RailItemSpec kBrowseRail[] = {{RailItemSpec::Kind::Button, "SEARCH"},
                                         {RailItemSpec::Kind::Button, "PREVIEW"},
                                         {RailItemSpec::Kind::Button, "ANALYZE"},
                                         {RailItemSpec::Kind::Button, "LOADED FILE"},

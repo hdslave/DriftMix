@@ -2,6 +2,7 @@
 
 #include "base/os/File.h"
 #include "services/decks/SongReader.h"
+#include "services/library/Hash.h"
 #include "services/store/AtomicWriter.h"
 
 #include <algorithm>
@@ -9,6 +10,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -22,9 +25,10 @@ namespace
 {
 constexpr std::string_view kFirstLine = "driftos-song 3"; // another analysis is another number
 constexpr std::string_view kAnyVersion = "driftos-song ";
-constexpr std::string_view kWave = "DWV1";
+constexpr std::string_view kWave = "DWV2";
+constexpr std::string_view kLegacyWave = "DWV1";
 constexpr std::size_t kMostText = 64 * 1024;
-constexpr std::string_view kKeyVersion = "key-version 5";
+constexpr auto kKeyVersion = library::DriveIndex::kKeyVersion;
 
 std::string slurp(const fs::path& file, std::size_t most)
 {
@@ -37,6 +41,17 @@ std::string slurp(const fs::path& file, std::size_t most)
         text.resize(static_cast<std::size_t>(in.gcount()));
     }
     return text.size() > most ? std::string() : text;
+}
+
+bool validWave(std::string_view bytes, std::size_t length)
+{
+    if (bytes.size() == length && bytes.starts_with(kLegacyWave))
+        return true;
+    if (bytes.size() != length + sizeof(std::uint64_t) || ! bytes.starts_with(kWave))
+        return false;
+    std::uint64_t stored;
+    std::memcpy(&stored, bytes.data() + length, sizeof(stored));
+    return stored == library::Xxh64::of(bytes.data(), length);
 }
 
 std::string oneLine(std::string_view text)
@@ -146,6 +161,9 @@ std::optional<SongData> SongStore::read(std::string_view song) const
             d.analysed = one[0] != 0;
         else if (key == "beats" && numbers(value, reals))
             d.grid = {reals[0], reals[1]};
+        else if (key == "plays" && numbers(value, one) && one[0] > 0 &&
+                 one[0] <= std::numeric_limits<std::uint32_t>::max())
+            d.plays = static_cast<std::uint32_t>(one[0]);
         else if (key == "music" && numbers(value, two) && two[0] >= 0 && two[0] <= 50000 &&
                  two[1] >= 0 && two[1] <= 24)
             d.music = {static_cast<std::uint16_t>(two[0]), static_cast<std::uint8_t>(two[1]),
@@ -203,8 +221,8 @@ bool SongStore::readWave(std::string_view song, dsp::SongPeaks& peaks) const
     if (path.empty())
         return false;
     const auto size = kWave.size() + static_cast<std::size_t>(3 * peaks.count());
-    const auto bytes = slurp(path, size);
-    if (bytes.size() != size || ! bytes.starts_with(kWave))
+    const auto bytes = slurp(path, size + sizeof(std::uint64_t));
+    if (! validWave(bytes, size))
         return false;
     const auto at = [&bytes](std::size_t i) { return static_cast<std::uint8_t>(bytes[i]); };
     for (std::int64_t c = 0; c < peaks.count(); ++c)
@@ -216,21 +234,25 @@ bool SongStore::readWave(std::string_view song, dsp::SongPeaks& peaks) const
 }
 
 base::Result<void> SongStore::write(std::string_view song, const SongData& given, const dsp::SongPeaks* peaks,
-                                    std::uint64_t turn, Save save)
+                                    std::uint64_t turn, Save save, library::DriveIndex::Key stamp)
 {
     const auto path = file(song, ".song"), wave = file(song, ".wave");
     if (path.empty())
         return {};
     std::lock_guard lock(mutex_);
     auto& last = written_[path.stem().string()];
-    if (turn < last)
+    const auto latePicture = turn < last;
+    if (latePicture)
     {
         if (save == Save::Analysis)
             return base::Result<void>::failure("Song edits changed. Try analysis again.");
-        return {};
+        // A later cue save may have beaten a just-finished waveform to disk.
+        // Keep the newer edits, and never revive an explicitly removed song.
+        if (save != Save::Playback || ! given.analysed || ! peaks)
+            return {};
     }
     // An in-flight deck save still owns its cues even if analysis finishes first.
-    if (save == Save::Deck)
+    if (! latePicture && save != Save::Analysis)
         last = turn;
     std::error_code ec;
     fs::create_directories(folder_, ec);
@@ -244,6 +266,16 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         }
     const auto now = read(song);
     auto data = given;
+    if (latePicture)
+    {
+        if (! now || now->frames != given.frames)
+            return {};
+        data = *now;
+        data.analysed = true;
+        data.framesPerColumn = given.framesPerColumn;
+        data.grid = given.grid;
+        data.markers = given.markers;
+    }
     if (save == Save::Analysis)
     {
         // Merge under the write lock. An unreadable existing record may still contain cues.
@@ -257,8 +289,21 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         else if (fs::exists(path, ec) || ec)
             return base::Result<void>::failure("Cannot read saved cues. Song data left unchanged.");
     }
-    if (! data.music.checked && now && now->frames == data.frames)
-        data.music = now->music;
+    if (now)
+    {
+        data.plays = std::max(data.plays, now->plays);
+        // A deck opened before ANALYZE may hold an older key. Its cue and play
+        // saves must never undo a later measurement.
+        if (now->frames == data.frames && (save == Save::Playback || ! data.music.checked))
+            data.music = now->music;
+        if (now->frames == data.frames && save == Save::Analysis)
+        {
+            if (! data.music.tempo && now->music.tempo)
+                data.music.tempo = now->music.tempo, data.music.estimatedTempo = true;
+            if (! data.music.key && now->music.key)
+                data.music.key = now->music.key, data.music.estimatedKey = true;
+        }
+    }
     if (! data.analysed && now && now->analysed && now->frames == data.frames)
     {
         data.analysed = true;
@@ -267,12 +312,23 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         data.framesPerColumn = now->framesPerColumn;
         peaks = nullptr;
     }
+    if (save == Save::Playback)
+    {
+        const auto cached = index_->find(stamp).tags;
+        if (! data.music.key && cached.key)
+            data.music.key = cached.key;
+        if (! data.music.tempo)
+            data.music.tempo = cached.tempo;
+        if (! data.music.tempo && data.analysed)
+            data.music.tempo = base::SongTags::bpm(std::round(data.grid.bpm(data.sampleRate) * 10) / 10);
+        data.music.checked |= data.music.key != 0;
+    }
     // Apply after merging edits under the lock, including a deck save that
     // started before the browser finished scanning the same song.
     data.offerMarkers();
     const auto size = kWave.size() + static_cast<std::size_t>(peaks != nullptr ? 3 * peaks->count() : 0);
     const bool same = now && now->analysed && now->framesPerColumn == data.framesPerColumn &&
-                      fs::file_size(wave, ec) == size && ! ec;
+                      peaks && validWave(slurp(wave, size + sizeof(std::uint64_t)), size);
     if (save == Save::Analysis)
     {
         if (same && *now == data)
@@ -295,6 +351,8 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
             for (const int shift : {0, 8, 16})
                 bytes.push_back(static_cast<char>(word >> shift & 0xffu));
         }
+        const auto checksum = library::Xxh64::of(bytes.data(), bytes.size());
+        bytes.append(reinterpret_cast<const char*>(&checksum), sizeof(checksum));
         if (auto r = store::AtomicWriter::writeFileAtomically(wave, bytes); ! r)
             return r;
     }
@@ -305,6 +363,8 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
                   data.grid.downbeat, static_cast<long long>(data.framesPerColumn), static_cast<long long>(data.cue));
     std::string text = std::string(kFirstLine) + "\nname " + oneLine(data.name) + "\npath " + oneLine(data.path) +
                        "\n" + numbers;
+    if (data.plays)
+        text += "plays " + std::to_string(data.plays) + "\n";
     if (data.music.checked)
         text.append(kKeyVersion).push_back('\n');
     if (data.music.checked || data.music.tempo)
@@ -318,7 +378,19 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
     for (std::size_t i = 0; i < data.hotCues.size(); ++i)
         if (data.hotCues[i] != SongData::kNoCue)
             text += "hotcue " + std::to_string(i) + " " + std::to_string(data.hotCues[i]) + "\n";
-    return store::AtomicWriter::writeFileAtomically(path, std::string_view(text));
+    auto result = store::AtomicWriter::writeFileAtomically(path, std::string_view(text));
+    if (result && save == Save::Deck && ! stamp)
+        index_->invalidate(library::DriveIndex::content(song), false);
+    if (result && stamp)
+    {
+        auto tags = data.music;
+        tags.estimatedTempo = tags.tempo != 0;
+        tags.estimatedKey = tags.key != 0;
+        tags.checked = tags.key && tags.tempo;
+        const auto seconds = static_cast<float>(static_cast<double>(data.frames) / data.sampleRate);
+        index_->update(stamp, {library::DriveIndex::content(song), tags, data.plays, seconds});
+    }
+    return result;
 }
 
 std::vector<SongStore::Entry> SongStore::list() const
@@ -357,7 +429,10 @@ void SongStore::remove(std::string_view song)
     std::lock_guard lock(mutex_);
     std::error_code ec;
     if (const auto path = file(song, ".song"); ! path.empty())
+    {
         written_[path.stem().string()] = now;
+        index_->invalidate(library::DriveIndex::content(song), true);
+    }
     for (const auto* extension : {".song", ".wave"})
         if (const auto path = file(song, extension); ! path.empty())
             fs::remove(path, ec);

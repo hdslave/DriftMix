@@ -1,6 +1,6 @@
 # BROWSE commands (UiCommand ids; the domain's library adapter keeps the "browse" view current)
 
-- `browse.resume` — a = track 0–15, sent on every entry (TRACK MENU › BROWSE, SHIFT + selector push on HOME, the `ext.browse` key): FILTER TYPE = TEXT keeps its hits and focus; otherwise as `browse.open`.
+- `browse.resume` — a = track 0–15, sent on every entry (TRACK MENU › BROWSE, SHIFT + selector push on HOME, the `ext.browse` key): SEARCH refreshes its results and keeps the focused file. Otherwise it behaves like `browse.open`.
 - `browse.open` — a = track 0–15: when the track's sample is a file that exists inside a location (its "$Lib/…" / "$Ext:<name>/…" path, or a "$Bundle/…" or absolute path that lies in one), (re)builds the tree from the locations (LIB-001/002), collapsed, then opens it down to that file and asks the screen to focus it (`BrowseView::focusRow` + `focusSerial`; LIB-018). An empty track, or a file that was moved, deleted or is outside every location, gets the tree as it was last left (its open folders and focused row, kept for the app's run, not across a power-off), or the collapsed roots on the first entry. Sent by ASSIGNED SAMPLE.
 - `browse.focus` — a = row: the focused row changed (the view's free space follows its location, LIB-004, and choosing another file resets the seek position).
 - `browse.preview` starts the file on row a. Passing −1 stops it and discards its position. Moving to another file or leaving stops the preview.
@@ -15,14 +15,15 @@
 - `browse.seek` moves the active preview on row a to b thousandths of the song. Knob 6 stages the position locally when silent or paused.
 - `browse.analyze` runs offline analysis on the selected row a, stopping and blocking previews until completion or cancellation.
 - `browse.cancelAnalysis` cancels the background pass on the original song regardless of the current selection or folder. Progress appears on the ANALYZE button.
+- `browse.match.<alias>` matches SELECTED TRACK by its stable alias. It waits for a pending key measurement before applying the filter.
 - `browse.harmonic` sets the reference to a (1–24) or clears it with 0. Browser commands refer to visible rows.
-- `browse.setting` takes a setting in a (0 FILTER TYPE, 1 SORT, 3 PREVIEW VOLUME, 4 LOAD TO) and its value in b. The control order in deck BROWSE is LOAD DECK, FILTER TYPE, SORT, HARMONIC FILTER, PREVIEW VOLUME, PREVIEW SEEK. The transport and seek positions are transient.
+- `browse.setting` takes a setting in a (0 SEARCH, 1 SORT, 3 PREVIEW VOLUME, 4 LOAD TO) and its value in b. The control order in deck BROWSE is LOAD DECK, SEARCH, SORT, HARMONIC FILTER, PREVIEW VOLUME, PREVIEW SEEK. The transport and seek positions are transient.
 
 - `browse.pick` — a = 1 when the screen `plugin.browse` opens (before its `browse.resume`), 0 when it closes: the tree chooses a file for the selected track's plug-in (`track/SamplePick.h`). Its file is the assigned one, types it cannot read are disabled and `BrowseView::onlyTypes` says which load.
 - `browse.loadPick` — a = row: hands the row's file to that plug-in. The screen stays. A refusal is the "Can't load" message with the plug-in's reason. The track, its sample and the undo history are untouched.
 
-- `browse.search.<text>` — the search dialog's GO: FILTER TYPE = TEXT, the hits of `<text>` over every location (the text rides on the id: UiCommand carries none; an empty text = back to FOLDER).
+- `browse.search.<text>` searches filenames across indexed locations. Empty text returns to the previous folder tree.
 
-Popup ids opened: `browse.filterType` (FILTER TYPE list FOLDER / TEXT; TEXT opens `browse.search`, the "Search samples" text dialog with CANCEL / GO whose result lists the hits with the title `TEXT: "<query>"`, or one row `No samples match "<query>"`).
+The SEARCH button and knob 2 open the `browse.filterType` keyboard directly. CANCEL preserves the current results. FOLDERS, BACK or turning knob 2 left restores the folder view.
 
 View read: `browse` (BrowseView.h).

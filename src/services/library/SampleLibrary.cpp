@@ -6,6 +6,7 @@
 #include "base/os/File.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/library/AudioFile.h"
+#include "services/library/DriveIndex.h"
 
 #include <algorithm>
 #include <cctype>
@@ -79,11 +80,7 @@ std::string_view trim(std::string_view s) noexcept
     return s;
 }
 
-struct DirItem
-{
-    std::string name;
-    bool folder;
-};
+using DirItem = DriveIndex::Item;
 
 // The visible files and folders of a folder; a linked folder is not followed, a linked file is.
 template<class Visit>
@@ -109,11 +106,30 @@ bool visitFolder(const fs::path& folder, Visit visit, std::stop_token stop = {},
     return ! ec;
 }
 
-std::vector<DirItem> readFolder(const fs::path& folder, std::stop_token stop, const DirectoryRead& read)
+// Both the idle walk and text searches use the same saved names. A warm search
+// needs only the directory stamps and can skip audio headers and directory files.
+DriveIndex::Names indexedNames(const fs::path& folder, std::stop_token stop, const DirectoryRead& read)
 {
-    std::vector<DirItem> out;
-    visitFolder(folder, [&](DirItem item) { out.push_back(std::move(item)); }, stop, read);
-    return out;
+    const auto stamp = read.index ? read.index->folderKey(folder, stop, read.checkpoint) : 0;
+    if (stamp)
+    {
+        if (auto hit = read.index->names(stamp))
+            return hit;
+        if (auto saved = read.index->directory(folder, stamp))
+        {
+            auto hit = std::make_shared<const DriveIndex::Items>(std::move(*saved));
+            read.index->remember(stamp, hit);
+            return hit;
+        }
+    }
+    auto items = std::make_shared<DriveIndex::Items>();
+    const bool complete = visitFolder(folder, [&](DirItem item) { items->push_back(std::move(item)); }, stop, read);
+    if (stamp && complete && ! stop.stop_requested())
+    {
+        read.index->saveDirectory(folder, stamp, *items);
+        read.index->remember(stamp, items);
+    }
+    return items;
 }
 
 Entry fileEntry(const fs::path& f, std::string aliasPath, bool removable, bool maySidecar, bool namesOnly)
@@ -146,12 +162,13 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
     std::vector<Entry> out;
     std::vector<std::string> audio;
     bool sidecars = false; // no lookup for the common no-sidecar folder
-    for (auto& item : readFolder(folder, stop, read))
+    const auto names = indexedNames(folder, stop, read);
+    for (const auto& item : *names)
     {
         if (item.folder)
             out.push_back(folderEntry(item.name, folder / item.name, aliasPath + "/" + item.name, removable));
         else if (isAudioFileName(item.name)) // LIB-010: non-audio files are not listed
-            audio.push_back(std::move(item.name));
+            audio.push_back(item.name);
         else if (endsWithNoCase(item.name, ".dat"))
             sidecars = true;
     }
@@ -168,29 +185,35 @@ std::vector<Entry> listFolder(const fs::path& folder, const std::string& aliasPa
 
 // A folder that is a location itself is searched there only, so a file is found once. A project's own copies are not
 // the library's: its folder is not searched.
+bool searchable(const std::vector<Location>& locations, const fs::path& folder, const std::string& name)
+{
+    return ! endsWithNoCase(name, ".sixteen") && std::ranges::none_of(locations, [&](const Location& l) {
+        return l.root == folder / name || (l.root == folder && std::ranges::any_of(l.notSearched, [&](auto skip) {
+            return base::sameName(skip, name);
+        }));
+    });
+}
+
 void searchFolder(const std::vector<Location>& locations, const fs::path& folder, const std::string& aliasPath,
                   bool removable, std::string_view text, std::vector<Entry>& out, std::size_t maxResults, int depth,
                   std::stop_token stop, const DirectoryRead& read)
 {
     if (depth > SampleLibrary::kMaxSearchDepth)
         return;
-    for (const auto& item : readFolder(folder, stop, read))
+    const auto names = indexedNames(folder, stop, read);
+    for (const auto& item : *names)
     {
         if (stop.stop_requested() || out.size() >= maxResults)
             return;
-        const auto path = folder / item.name;
         if (item.folder)
         {
-            if (! endsWithNoCase(item.name, ".sixteen") && std::ranges::none_of(locations, [&](const Location& l) {
-                    return l.root == path || (l.root == folder && std::ranges::any_of(l.notSearched, [&](auto name) {
-                                                  return base::sameName(name, item.name);
-                                              }));
-                }))
+            const auto path = folder / item.name;
+            if (searchable(locations, folder, item.name))
                 searchFolder(locations, path, aliasPath + "/" + item.name, removable, text, out, maxResults, depth + 1,
                              stop, read);
         }
         else if (isAudioFileName(item.name) && containsNoCase(item.name, text))
-            out.push_back(fileEntry(path, aliasPath + "/" + item.name, removable, true, read.namesOnly));
+            out.push_back(fileEntry(folder / item.name, aliasPath + "/" + item.name, removable, true, read.namesOnly));
     }
 }
 
@@ -230,6 +253,21 @@ Entry libraryEntry(std::string name, const std::vector<fs::path>& folders, std::
     return e;
 }
 } // namespace
+
+std::vector<fs::path> SampleLibrary::indexFolder(const std::vector<Location>& locations, const fs::path& folder,
+                                                  std::stop_token stop, const DirectoryRead& read)
+{
+    std::vector<fs::path> children;
+    const auto names = indexedNames(folder, stop, read);
+    for (const auto& item : *names)
+    {
+        if (stop.stop_requested())
+            break;
+        if (item.folder && searchable(locations, folder, item.name))
+            children.push_back(folder / item.name);
+    }
+    return children;
+}
 
 void SampleLibrary::readDetails(Entry& e, bool quick)
 {

@@ -2122,8 +2122,8 @@ private:
 struct SongIndex::Analysis
 {
     std::filesystem::path path;
-    std::filesystem::file_time_type modified;
-    std::uintmax_t bytes = 0;
+    DriveIndex::Key stamp = 0, song = 0;
+    std::uint32_t plays = 0;
     base::SongTags tags;
     std::unique_ptr<FileSource> file;
     ExcerptSource input {file};
@@ -2161,19 +2161,29 @@ struct SongIndex::Analysis
         input.paceBy(nullptr);
         const auto saved = id ? store.read(id.value()) : std::nullopt;
         asked = ! pace.interrupted;
-        if (! saved || ! saved->analysed)
+        if (id)
+            song = DriveIndex::content(id.value());
+        if (! saved)
             return false;
+        plays = saved->plays;
         if (! tags.tempo)
         {
             tags.tempo = saved->music.tempo;
             tags.estimatedTempo = saved->music.estimatedTempo;
+            if (! tags.tempo && saved->analysed)
+            {
+                tags.tempo = base::SongTags::bpm(std::round(saved->grid.bpm(saved->sampleRate) * 10) / 10);
+                tags.estimatedTempo = tags.tempo != 0;
+            }
         }
         if (! tags.key)
         {
             tags.key = saved->music.key;
             tags.estimatedKey = saved->music.estimatedKey;
         }
-        return saved->music.checked || tags.complete();
+        // A previous scan can have found just one field. Try the other detector
+        // on the excerpt before declaring the unknown field final.
+        return tags.tempo && tags.key;
     }
 
     bool begin(bool full = false)
@@ -2546,6 +2556,12 @@ void SongIndex::setStore(std::shared_ptr<const decks::SongStore> store)
     store_ = std::move(store);
 }
 
+std::shared_ptr<DriveIndex> SongIndex::drive() const
+{
+    std::lock_guard lock(mutex_);
+    return store_ ? store_->index() : nullptr;
+}
+
 base::SongTags SongIndex::parse(std::string_view bpm, std::string_view key)
 {
     base::SongTags out;
@@ -2564,6 +2580,8 @@ base::SongTags SongIndex::parse(std::string_view bpm, std::string_view key)
 void SongIndex::clear()
 {
     std::lock_guard lock(mutex_);
+    if (store_)
+        store_->index()->resetFolders();
     paused_.reset();
     recent_.clear();
     cache_.clear();
@@ -2577,13 +2595,15 @@ try
         return {};
     const base::SongTags unavailable {.checked = analyse};
     const auto generation = generation_.load(std::memory_order_relaxed);
-    std::error_code ec;
-    const auto stamp = std::filesystem::last_write_time(file, ec);
-    if (ec)
+    const auto stamp = DriveIndex::key(file);
+    if (! stamp)
         return unavailable;
-    const auto bytes = std::filesystem::file_size(file, ec);
-    if (ec)
-        return unavailable;
+    const auto disk = drive();
+    if (disk)
+        disk->prepare();
+    const auto prior = disk ? disk->find(stamp) : DriveIndex::Track {};
+    if (prior.tags.complete())
+        return prior.tags;
     base::SongTags tags;
     bool cached = false;
     std::unique_ptr<Analysis> scan;
@@ -2594,10 +2614,10 @@ try
         std::lock_guard lock(mutex_);
         if (generation != generation_)
             return {};
-        if (paused_ && paused_->path == file && (paused_->modified != stamp || paused_->bytes != bytes))
+        if (paused_ && paused_->path == file && paused_->stamp != stamp)
             paused_.reset();
         if (auto it = cache_.find(file); it != cache_.end() &&
-            it->second.modified == stamp && it->second.bytes == bytes)
+            it->second.stamp == stamp)
         {
             recent_.splice(recent_.begin(), recent_, it->second.use);
             tags = it->second.tags;
@@ -2624,6 +2644,10 @@ try
             return {};
         const auto info = readSongInfo(file, false);
         tags = parse(info.bpm, info.key);
+        if (! tags.tempo && prior.tags.tempo)
+            tags.tempo = prior.tags.tempo, tags.estimatedTempo = prior.tags.estimatedTempo;
+        if (! tags.key && prior.tags.key)
+            tags.key = prior.tags.key, tags.estimatedKey = prior.tags.estimatedKey;
     }
     if (analyse && ! tags.complete())
     {
@@ -2631,8 +2655,7 @@ try
         {
             scan = std::make_unique<Analysis>();
             scan->path = file;
-            scan->modified = stamp;
-            scan->bytes = bytes;
+            scan->stamp = stamp;
             scan->tags = tags;
         }
         AnalysisPace pace(load_.get(), stop, generation_, generation);
@@ -2663,15 +2686,56 @@ try
     }
     if (stop && stop())
         return {};
+    if (generation != generation_ || DriveIndex::key(file) != stamp)
+        return {};
+    if (disk && (tags.tempo || tags.key || (scan && scan->plays)))
+        disk->update(stamp, {scan ? scan->song : prior.song, tags, scan ? scan->plays : prior.plays});
     std::lock_guard lock(mutex_);
     if (generation != generation_)
         return {};
-    return remember(file, stamp, bytes, tags, false);
+    return remember(file, stamp, tags, false);
 }
 catch (const std::exception&)
 {
     // Finish the row so a bad file cannot keep the sort worker retrying forever.
     return {.checked = analyse};
+}
+
+bool SongIndex::restoreHistory(const std::filesystem::path& file, DriveIndex::Key stamp, const Cancel& stop)
+try
+{
+    const auto generation = generation_.load(std::memory_order_relaxed);
+    std::shared_ptr<const decks::SongStore> store;
+    {
+        std::lock_guard lock(mutex_);
+        store = store_;
+    }
+    if (! store || ! stamp)
+        return true;
+    auto disk = store->index();
+    disk->prepare();
+    const auto prior = disk->find(stamp);
+    if (prior.song)
+        return true;
+    AnalysisPace pace(load_.get(), stop, generation_, generation);
+    if (! pace.proceed())
+        return false;
+    auto opened = FileSource::open(file);
+    if (! opened)
+        return true;
+    Analysis work;
+    work.file = std::move(opened.value());
+    work.tags = prior.tags;
+    work.recall(*store, pace);
+    if (pace.interrupted || ! pace.proceed())
+        return false;
+    if (work.song && DriveIndex::key(file) == stamp)
+        disk->update(stamp, {work.song, work.tags, work.plays});
+    return true;
+}
+catch (const std::exception&)
+{
+    return true; // unreadable row, continue with the next one
 }
 
 base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& file, const std::string& alias,
@@ -2698,9 +2762,8 @@ base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& fil
     constexpr auto reserve = SamplePool::kUnitReserve + (16ull << 20);
     if (const auto free = base::os::availableMemory(); free && free < reserve)
         return Result::failure("Not enough memory for analysis");
-    std::error_code ec;
-    const auto stamp = std::filesystem::last_write_time(file, ec);
-    if (ec)
+    const auto stamp = DriveIndex::key(file);
+    if (! stamp)
         return Result::failure("Song not found");
     auto opened = FileSource::open(file);
     if (! opened)
@@ -2722,9 +2785,7 @@ base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& fil
     if (! work.pos || (work.mono ? work.mono->broken() : work.reader->broken()) ||
         work.frames - work.pos > static_cast<std::int64_t>(work.rate))
         return Result::failure("Could not read the entire song");
-    const auto bytes = static_cast<std::uintmax_t>(work.input.size());
-    if (std::filesystem::last_write_time(file, ec) != stamp || ec ||
-        std::filesystem::file_size(file, ec) != bytes || ec)
+    if (DriveIndex::key(file) != stamp)
         return Result::failure("Song changed during analysis");
 
     auto tags = work.tags;
@@ -2740,6 +2801,13 @@ base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& fil
         data.grid = work.found;
         data.markers = work.markers;
         data.music = tags;
+        auto disk = store->index();
+        disk->prepare();
+        const auto prior = disk->find(stamp);
+        if (! data.music.tempo && prior.tags.estimatedTempo)
+            data.music.tempo = prior.tags.tempo, data.music.estimatedTempo = true;
+        if (! data.music.key && prior.tags.estimatedKey)
+            data.music.key = prior.tags.key, data.music.estimatedKey = true;
         data.analysed = true;
         if (! pace.proceed())
             return Result::failure("Analysis canceled");
@@ -2757,15 +2825,22 @@ base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& fil
         tags.key = embedded.key;
         tags.estimatedKey = false;
     }
+    if (auto disk = drive(); store && disk == store->index() && generation == generation_)
+    {
+        const auto saved = store->read(id.value());
+        const auto seconds = static_cast<float>(static_cast<double>(work.frames) / work.rate);
+        disk->update(stamp, {DriveIndex::content(id.value()), tags, saved ? saved->plays : 0, seconds}, true);
+        tags = disk->find(stamp).tags;
+    }
     std::lock_guard lock(mutex_);
     if (generation_ != generation)
         return Result::failure("Library changed during analysis");
     progress.store(1, std::memory_order_relaxed);
-    return remember(file, stamp, bytes, tags, true);
+    return remember(file, stamp, tags, true);
 }
 
-base::SongTags SongIndex::remember(const std::filesystem::path& file, std::filesystem::file_time_type stamp,
-                                   std::uintmax_t bytes, base::SongTags tags, bool full)
+base::SongTags SongIndex::remember(const std::filesystem::path& file, DriveIndex::Key stamp,
+                                   base::SongTags tags, bool full)
 {
     // Updating the recency list also bounds the cost of eviction in large libraries.
     auto [it, inserted] = cache_.try_emplace(file);
@@ -2778,12 +2853,11 @@ base::SongTags SongIndex::remember(const std::filesystem::path& file, std::files
     else
     {
         // A tag-only lookup must not erase an estimate from a concurrent visible-row request.
-        if (! full && entry.modified == stamp && entry.bytes == bytes && entry.tags.complete())
+        if (! full && entry.stamp == stamp && entry.tags.complete())
             return entry.tags;
         recent_.splice(recent_.begin(), recent_, entry.use);
     }
-    entry.modified = stamp;
-    entry.bytes = bytes;
+    entry.stamp = stamp;
     entry.tags = tags;
     if (cache_.size() > 4096)
     {
