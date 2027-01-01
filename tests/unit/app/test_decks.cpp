@@ -7426,6 +7426,102 @@ struct DdjMonitor final : hal::AudioSystem
 };
 } // namespace
 
+// Two decks play one song and only the first one jumps, so the other one tells where the beat is.
+TEST_CASE("DriftMix jumps by beats without moving the beat, from the page and the controller", "[driftmix][ddj][beat-jump]")
+{
+    Rig rig("decks-beat-jump");
+    constexpr int frames = 44100 * 100; // longer than the 48 s that a deck keeps in memory
+    constexpr double beat = 20671.3;    // 128 BPM
+    const auto path = rig.lib / "Samples" / "long.wav";
+    writeSignal(path, frames, [](int i) { return (i % 200) * 80 - 8000; });
+    const auto file = services::library::FileSource::open(path);
+    REQUIRE(file);
+    const auto id = services::decks::songIdOf(*file.value());
+    REQUIRE(id);
+    services::decks::SongData data;
+    data.name = "long";
+    data.frames = frames;
+    data.sampleRate = 44100;
+    data.framesPerColumn = services::decks::SongScan::framesPerColumn(frames, 44100);
+    data.analysed = true;
+    data.grid = {beat, 1000.0};
+    dsp::SongPeaks peaks(frames, data.framesPerColumn);
+    auto store = rig.decks->songs();
+    REQUIRE(store->write(id.value(), data, &peaks, store->turn()));
+    for (const int t : {0, 1})
+    {
+        rig.decks->load(0, t, path, {});
+        REQUIRE(rig.ready(t));
+        REQUIRE(rig.status(t).grid == data.grid);
+    }
+
+    app::AppContext context;
+    context.samples = &rig.samples;
+    context.decks = rig.decks.get();
+    const auto interface = std::make_unique<app::GuiHost>(rig.bus, &rig.engine, "", fs::path {}, context);
+    auto& shell = interface->shell();
+    shell.state().selectedTrack = 1;
+    TestDdj system;
+    app::SettingsValues settings;
+    settings.attachProject(&rig.bus);
+    base::threads::ThreadMap map;
+    base::os::Event wake;
+    app::MidiHost midi(system, rig.engine, map, settings, &rig.bus, nullptr, &wake);
+    app::ControllerHost controller(&midi, settings, rig.decks.get(), &rig.engine);
+    double ms = 0;
+    const auto frame = [&] {
+        controller.frame([](const hal::ControlEvent&) {});
+        rig.engine.takeFeed();
+        midi.frame(ms += 16);
+    };
+    frame();
+    frame();
+    REQUIRE(controller.ddjConnected());
+
+    rig.decks->setPlaying(0, 0, true);
+    rig.decks->setPlaying(0, 1, true);
+    rig.play(300);
+    const auto apart = [&] { return static_cast<double>(rig.status(0).position - rig.status(1).position); };
+    REQUIRE(apart() == 0);
+    int beats = 0;
+    const auto landed = [&](int by) {
+        beats += by;
+        rig.play(8);
+        REQUIRE(rig.wait([&] { return ! rig.status(0).waiting; }));
+        rig.play(8);
+        CHECK(rig.status(0).playing);
+        CHECK_FALSE(rig.status(1).waiting);
+        const double late = beats * beat - apart();
+        CAPTURE(by, late / 44.1); // ms
+        CHECK(std::abs(late) <= 1.0);
+    };
+    SECTION("the page's keys")
+    {
+        for (const int by : {4, 16, -4, -16})
+        {
+            REQUIRE(shell.command({gui::screens::kDeckJump, by}));
+            landed(by);
+        }
+    }
+    SECTION("the BEAT JUMP pads, near and beyond what is in memory")
+    {
+        for (const int pad : {5, 7, 6, 15, 14, 1}) // 4 and 8 on, 8 back, 128 on, 128 back, 1 on
+        {
+            constexpr std::array kBeats {1, 2, 4, 8, 16, 32, 64, 128};
+            const int by = kBeats[static_cast<std::size_t>(pad / 2)] * (pad % 2 ? 1 : -1);
+            const auto before = apart();
+            const auto number = static_cast<std::uint8_t>(32 + pad);
+            const std::array<std::uint8_t, 6> tap {0x97, number, 127, 0x97, number, 0};
+            REQUIRE(system.keys->write(tap) == static_cast<int>(tap.size()));
+            REQUIRE(rig.wait([&] {
+                frame();
+                return std::abs(apart() - before) > beat / 2;
+            }));
+            landed(by);
+        }
+    }
+}
+
 TEST_CASE("DDJ audio: four players through the unit mix and clock bridge keep PFL private", "[driftmix][ddj-audio]")
 {
     // Dry, mute, serial EQ + FX, all open, UI sweeps, one and two hands, every-block stress.
