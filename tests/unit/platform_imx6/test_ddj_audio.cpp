@@ -39,7 +39,8 @@ struct Source final : hal::AudioCallback
     bool hold = false, orderOk = true;
     const bool* masterReady = nullptr;
     bool recoverInGap = false;
-    mutable int checks = 0;
+    mutable int checks = 0, waits = 0;
+    mutable std::int64_t deadline = 0;
     std::uint64_t next = 0;
     std::int64_t last = 0;
     bool deferPlayback(int) const noexcept override
@@ -48,6 +49,12 @@ struct Source final : hal::AudioCallback
             return false;
         ++checks;
         return (! masterReady || ! *masterReady) && (! recoverInGap || checks % 3 != 0);
+    }
+    bool waitForPlayback(int n, std::int64_t untilNs) const noexcept override
+    {
+        ++waits;
+        deadline = untilNs;
+        return hal::AudioCallback::waitForPlayback(n, untilNs);
     }
     std::atomic<bool> ended {false};
     void prepare(const hal::AudioFormat& f) override { channels = f.outputChannels; }
@@ -598,6 +605,9 @@ TEST_CASE("DDJ: refill between completions without hiding a lost device", "[ddj-
     CHECK(device.stats().xruns == 1);
     // Stale wakes also check the master, but only during the first 1.5 ms.
     // At most two attempts per microframe, plus IN, OUT and two deadlines.
+    CHECK(audio.waits <= (b.staleInGap ? 1 : 0));
+    if (audio.waits && audio.recoverInGap)
+        CHECK(audio.deadline == audio.last + 1'500'000);
     CHECK(audio.checks >= 3);
     CHECK(audio.checks <= (audio.recoverInGap ? 3 : b.staleInGap ? 28 : 4));
     CHECK(audio.orderOk);

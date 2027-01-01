@@ -23,6 +23,7 @@ public:
 
     std::int64_t wakeNs() const noexcept { return wakeNs_; }
     std::int64_t nextNs() const noexcept { return nextNs_; }
+    std::int64_t lastNs() const noexcept { return wakeNs_ + 3 * kPeriodNs / 4; }
 
     // Keep a final chance for a slow render, leaving two USB packets
     // before the next IN. A late wake covers both checks in one pass.
@@ -30,7 +31,7 @@ public:
     {
         if (! nextNs_ || now < nextNs_)
             return false;
-        const auto last = wakeNs_ + 3 * kPeriodNs / 4;
+        const auto last = lastNs();
         nextNs_ = now < last ? last : 0;
         return true;
     }

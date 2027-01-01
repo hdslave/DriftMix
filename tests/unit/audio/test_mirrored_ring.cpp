@@ -1,6 +1,7 @@
 // audio/bridge/MirroredRing: contiguous windows across the wrap, the writer's room bounded by what the reader still
 // needs, commit stamps and the burst statistics, and a two-thread run that sees every frame in order.
 #include "audio/bridge/MirroredRing.h"
+#include "base/os/Time.h"
 #include "base/rt/RealtimeContract.h"
 
 #include <catch_amalgamated.hpp>
@@ -134,6 +135,35 @@ TEST_CASE("ring: one writer and one reader thread see every frame in order", "[a
     }
     writer.join();
     CHECK_FALSE(bad.load());
+}
+
+TEST_CASE("ring: a playback reader can arm before or after publication", "[audio][ring][threads]")
+{
+    MirroredRing ring;
+    ring.allocate(1, 64);
+    const float sample = 0.375f;
+    // A timeout with no writer must leave the reader able to arm again.
+    ring.waitForCommit(0, base::os::monotonicNs() + 100'000);
+    CHECK(ring.written() == 0);
+
+    const auto start = base::os::monotonicNs();
+    const auto deadline = start + 2'000'000'000;
+    std::thread writer([&] {
+        base::os::sleepForNs(2'000'000);
+        base::rt::ScopedRealtimeThread rt;
+        ring.write(0, &sample, 1);
+        ring.commitPlayback(1, 1234);
+    });
+    while (! ring.written() && base::os::monotonicNs() < deadline)
+        ring.waitForCommit(0, deadline);
+    writer.join();
+    // The commit raced ahead of this arm. No second commit will follow.
+    ring.waitForCommit(0, deadline);
+    CHECK(base::os::monotonicNs() < deadline);
+    std::int64_t stamp = 0;
+    REQUIRE(ring.snapshot(stamp) == 1);
+    CHECK(stamp == 1234);
+    CHECK(ring.at(0, 0)[0] == sample);
 }
 
 TEST_CASE("ring: the history before a position is readable at the wrap", "[audio][ring]")

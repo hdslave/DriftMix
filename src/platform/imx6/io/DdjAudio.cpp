@@ -525,7 +525,18 @@ private:
         std::int64_t wait = repeated ? 1'000'000 : 0;
         if (held_ && refill_.nextNs())
         {
-            if (! callback.deferPlayback(heldFrames_))
+            // On the first empty wake let the writer interrupt the wait.
+            // Bound it by the existing final check. Signals and repeated
+            // stale events fall back to the normal USB retry schedule.
+            if (! repeated && now < refill_.lastNs())
+            {
+                const bool ready = callback.waitForPlayback(heldFrames_, refill_.lastNs());
+                if (quit_.load())
+                    return false;
+                if (ready)
+                    return submitHeld(callback);
+            }
+            else if (! callback.deferPlayback(heldFrames_))
                 return submitHeld(callback);
             wait = refill_.retryDelayNs(now, since);
         }
