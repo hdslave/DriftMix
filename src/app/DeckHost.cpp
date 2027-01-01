@@ -135,8 +135,11 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
         {
             out.data = std::move(*known);
             out.known = true;
-            if (out.data.analysed && out.data.framesPerColumn == feed.peaks().framesPerColumn() &&
-                songs->readWave(out.id, feed.peaksToRestore()))
+            // Read-ahead can finish all the columns before the beat scanner.
+            // Show those columns now and keep the scanner running if needed.
+            out.restoredPicture = out.data.framesPerColumn == feed.peaks().framesPerColumn() &&
+                                  songs->readWave(out.id, feed.peaksToRestore());
+            if (out.restoredPicture && out.data.analysed)
                 feed.restore(out.data.grid);
         }
         // Decode into the new deck's own ring before publishing it. A plausible header
@@ -177,7 +180,9 @@ void DeckHost::open(const std::filesystem::path& file, const decks::SongStore* s
                 if (embedded.key)
                     tags.key = embedded.key, tags.estimatedKey = false;
             }
-            if (out.known || cached.tags.complete())
+            // On coarse filesystems a same-size replacement can share a stamp.
+            // A verified new content ID supersedes even a partial old entry.
+            if (out.known || cached.tags.complete() || (cached.song && cached.song != song))
                 disk->update(out.stamp, {song, tags, out.data.plays});
         }
     }
@@ -263,6 +268,7 @@ void DeckHost::opened(Deck& deck, Opened result)
     deck.kept = std::move(result.id);
     deck.stamp = result.stamp;
     deck.measured = deck.newPicture = false;
+    deck.restoredPicture = result.restoredPicture;
     if (const auto* ref = bus_.project().sample(deck.song)) // now: its project may be gone when it is kept
     {
         if (result.known && deck.data.path != ref->path) // the file has moved
@@ -312,7 +318,7 @@ void DeckHost::captureAnalysis(Deck& deck)
     (void) deck.feed->grid()->read(data.grid, seen);
     data.markers = deck.feed->markers();
     data.analysed = true;
-    deck.newPicture = true;
+    deck.newPicture = ! deck.restoredPicture;
     data.offerMarkers();
     deck.unsaved = 1;
 }
@@ -331,6 +337,13 @@ void DeckHost::close(Deck& deck)
         streamer_->remove(deck.feed.get());
         if (! deck.data.analysed && deck.feed->analysed())
             captureAnalysis(deck);
+        else if (! deck.data.analysed && ! deck.restoredPicture &&
+                 deck.feed->peaks().known() == deck.feed->peaks().count())
+        {
+            // Save the complete display independently of the unfinished grid.
+            deck.newPicture = true;
+            deck.unsaved = 1;
+        }
         if (! alive_)
         {
             if ((deck.unsaved > 0 || deck.owed || deck.saving) && songs_)
@@ -438,9 +451,8 @@ void DeckHost::forgetSongs(std::vector<std::string> songs, std::function<void()>
 {
     workers_.run(
         [store = songs_, songs = std::move(songs)] {
-            for (const auto& s : songs)
-                if (store != nullptr)
-                    store->remove(s);
+            if (store)
+                store->removeMany(songs);
         },
         [alive = std::weak_ptr<int>(alive_), done = std::move(done)] {
             if (! alive.expired())

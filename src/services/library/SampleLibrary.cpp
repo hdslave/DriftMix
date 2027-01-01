@@ -198,9 +198,10 @@ void searchFolder(const std::vector<Location>& locations, const fs::path& folder
                   bool removable, std::string_view text, std::vector<Entry>& out, std::size_t maxResults, int depth,
                   std::stop_token stop, const DirectoryRead& read)
 {
-    if (depth > SampleLibrary::kMaxSearchDepth)
+    if (depth > SampleLibrary::kMaxSearchDepth || stop.stop_requested() || out.size() >= maxResults)
         return;
     const auto names = indexedNames(folder, stop, read);
+    std::optional<bool> sidecars;
     for (const auto& item : *names)
     {
         if (stop.stop_requested() || out.size() >= maxResults)
@@ -212,8 +213,17 @@ void searchFolder(const std::vector<Location>& locations, const fs::path& folder
                 searchFolder(locations, path, aliasPath + "/" + item.name, removable, text, out, maxResults, depth + 1,
                              stop, read);
         }
-        else if (isAudioFileName(item.name) && containsNoCase(item.name, text))
-            out.push_back(fileEntry(folder / item.name, aliasPath + "/" + item.name, removable, true, read.namesOnly));
+        else if (containsNoCase(item.name, text) && isAudioFileName(item.name))
+        {
+            // As in listFolder, a folder without .dat files can reuse saved
+            // durations. Check the cached names once, only if there is a hit.
+            if (! sidecars)
+                sidecars = std::ranges::any_of(*names, [](const DirItem& child) {
+                    return ! child.folder && endsWithNoCase(child.name, ".dat");
+                });
+            out.push_back(fileEntry(folder / item.name, aliasPath + "/" + item.name, removable, *sidecars,
+                                    read.namesOnly));
+        }
     }
 }
 

@@ -3193,6 +3193,27 @@ TEST_CASE("DriftMix keeps the BPM and key tags of a file over its saved analysis
     CHECK_FALSE(tags.estimatedTempo);
     CHECK(tags.key == 5);
     CHECK(tags.estimatedKey);
+
+    // A PLAYS sort can identify a moved song before the regular tag lookup.
+    const auto moved = root / "Samples" / "moved.wav";
+    fs::rename(song, moved);
+    const auto stamp = services::library::DriveIndex::key(moved);
+    REQUIRE(index.restoreHistory(moved, stamp, {}));
+    const auto sorted = index.read(moved, false);
+    CHECK(sorted.tempo == 12400);
+    CHECK_FALSE(sorted.estimatedTempo);
+    CHECK(sorted.key == 5);
+    CHECK(sorted.estimatedKey);
+
+    // A fresh full scan of the sustained tone can't measure a key.
+    // Keep the stored one in both the result and the new index entry.
+    const auto again = root / "Samples" / "again.wav";
+    fs::rename(moved, again);
+    const auto scanned = index.analyze(again, "$Lib/Samples/again.wav", store.get(), progress, {});
+    REQUIRE(scanned);
+    CHECK(scanned.value().tempo == 12400);
+    CHECK(scanned.value().key == 5);
+    CHECK(index.read(again, false).key == 5);
 }
 
 TEST_CASE("DriftMix can park a song, play a sample and switch the channel back", "[driftmix][channel-source]")
@@ -3416,6 +3437,13 @@ TEST_CASE("DriftMix indexes a nested song folder before BROWSE opens and yields 
     CHECK(std::ranges::any_of(hits, [&](const auto& hit) { return hit.file == nested / "one.wav"; }));
     CHECK(search("missing").empty());
     CHECK(visits == 0);
+    CHECK(std::ranges::none_of(hits, &lib::Entry::mayHaveSidecar));
+    std::ofstream(nested / "one.wav.DAT") << "sidecar";
+    fs::last_write_time(nested, fs::last_write_time(nested) + std::chrono::seconds(4));
+    const auto withData = search("one");
+    REQUIRE(withData.size() == 2);
+    CHECK(std::ranges::count_if(withData, &lib::Entry::mayHaveSidecar) == 1);
+    visits = 0;
     fs::rename(nested / "one.wav", nested / "other.wav");
     fs::last_write_time(nested, fs::last_write_time(nested) + std::chrono::seconds(4));
     CHECK(search("one").size() == 1);
@@ -3425,15 +3453,23 @@ TEST_CASE("DriftMix indexes a nested song folder before BROWSE opens and yields 
 
 TEST_CASE("DriftMix keeps a waveform completed between the last frame and a deck change", "[driftmix][browse-index]")
 {
-    services::library::StreamScheduler stream(base::threads::ThreadMap {}, {.thread = false});
+    const bool delayBeats = GENERATE(false, true);
+    CAPTURE(delayBeats);
+    services::library::StreamScheduler::Config config;
+    config.thread = false;
+    // One paced chunk per turn, independent of the host clock and CPU.
+    config.aheadRate = config.busyAheadRate = config.backgroundRate = {1, 0, 1};
+    services::library::StreamScheduler stream(base::threads::ThreadMap {}, config);
     Rig rig("last-deck-frame", 0, false, &stream);
     twoDecks(rig);
     rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
     REQUIRE(rig.wait([&] { return rig.status(2).load == Load::Ready; }));
     const auto song = rig.track(0, 2).deck.song;
     const auto store = rig.decks->songStore();
-    // Drive just the stream thread to completion, without another follow().
-    for (int i = 0; i < 128; ++i)
+    // An overloaded mix parks the background scanner but still fills the
+    // playback window. Allow both readers and cue prewarming their full turns.
+    stream.setAudioLoad(delayBeats ? 1.1f : 0.0f);
+    for (int i = 0; i < 512; ++i)
         stream.cycle(i);
     const auto deck = rig.status(2);
     REQUIRE(deck.peaks);
@@ -3449,10 +3485,26 @@ TEST_CASE("DriftMix keeps a waveform completed between the last frame and a deck
     SECTION("shutdown") { rig.decks.reset(); }
     const auto saved = store->read(song);
     REQUIRE(saved);
-    REQUIRE(saved->analysed);
+    CHECK(saved->analysed == ! delayBeats);
     dsp::SongPeaks restored(saved->frames, saved->framesPerColumn);
     REQUIRE(store->readWave(song, restored));
     CHECK(restored.known() == restored.count());
+    if (rig.decks && delayBeats)
+    {
+        rig.decks->load(0, 2, rig.lib / "Samples" / "one.wav", {});
+        REQUIRE(rig.wait([&] { return rig.status(2).load == Load::Ready; }));
+        const auto back = rig.status(2);
+        REQUIRE(back.peaks);
+        CHECK(back.peaks->known() == back.peaks->count());
+        CHECK_FALSE(back.analysed);
+        stream.setAudioLoad(0);
+        for (int i = 0; i < 512; ++i)
+            stream.cycle(i);
+        rig.run(1);
+        rig.samples.workers().drain();
+        REQUIRE(store->read(song));
+        CHECK(store->read(song)->analysed);
+    }
 }
 
 TEST_CASE("DriftMix counts actual deck plays across loads and marks only this session", "[driftmix][browse-index]")

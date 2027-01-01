@@ -207,7 +207,7 @@ private:
         Feed feed;
         std::unique_ptr<Player, Release> player;
         services::decks::SongData data; // what was known about the song
-        bool known = false;
+        bool known = false, restoredPicture = false;
         services::library::DriveIndex::Key stamp = 0;
         base::Error error;
         std::string id; // the song's
@@ -239,7 +239,7 @@ private:
         std::vector<model::DeckPadValue> padValues;
         bool padTouched = false; // by a finger
         services::library::DriveIndex::Key stamp = 0;
-        bool counted = false, measured = false, newPicture = false;
+        bool counted = false, measured = false, newPicture = false, restoredPicture = false;
         std::uint64_t saving = 0;
         bool again = false; // its file is back: it is opened anew once the song stops
         services::decks::SongData data; // as the store has it, or will in …

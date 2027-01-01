@@ -2729,6 +2729,20 @@ try
     work.recall(*store, pace);
     if (pace.interrupted || ! pace.proceed())
         return false;
+    // PLAYS can be the first lookup of a renamed song. Before publishing
+    // recalled estimates, give this file's own tags the same priority as read().
+    if (work.tags != prior.tags)
+    {
+        work.input.paceBy(&pace);
+        const auto info = readSongTags(work.input);
+        if (pace.interrupted || ! pace.proceed())
+            return false;
+        const auto embedded = parse(info.bpm, info.key);
+        if (embedded.tempo)
+            work.tags.tempo = embedded.tempo, work.tags.estimatedTempo = false;
+        if (embedded.key)
+            work.tags.key = embedded.key, work.tags.estimatedKey = false;
+    }
     if (work.song && DriveIndex::key(file) == stamp)
         disk->update(stamp, {work.song, work.tags, work.plays});
     return true;
@@ -2828,6 +2842,15 @@ base::Result<base::SongTags> SongIndex::analyze(const std::filesystem::path& fil
     if (auto disk = drive(); store && disk == store->index() && generation == generation_)
     {
         const auto saved = store->read(id.value());
+        // The write can have preserved one field from an older complete
+        // scan even when there was no index entry for this file yet.
+        if (saved && saved->frames == work.frames)
+        {
+            if (! tags.tempo && saved->music.tempo)
+                tags.tempo = saved->music.tempo, tags.estimatedTempo = true;
+            if (! tags.key && saved->music.key)
+                tags.key = saved->music.key, tags.estimatedKey = true;
+        }
         const auto seconds = static_cast<float>(static_cast<double>(work.frames) / work.rate);
         disk->update(stamp, {DriveIndex::content(id.value()), tags, saved ? saved->plays : 0, seconds}, true);
         tags = disk->find(stamp).tags;

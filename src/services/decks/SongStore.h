@@ -67,13 +67,13 @@ public:
 
     std::shared_ptr<library::DriveIndex> index() const { return index_; }
     std::optional<SongData> read(std::string_view song) const;
-    // Its picture. False: there is none that fits; `peaks` may be filled in part, with the right columns.
+    // Restore a matching waveform even if beat analysis is still pending.
     bool readWave(std::string_view song, dsp::SongPeaks& peaks) const;
 
     // Writes ask for their turn first, where they are ordered: one that comes after a later one's is left out.
     std::uint64_t turn() noexcept { return ++turns_; }
-    // `peaks`: written once, with the first data that is `analysed`. Data that is not leaves what is known of the song's
-    // picture and beats as it is: the song may be in two decks.
+    // A complete waveform can be saved before the grid is ready. A second deck
+    // with unfinished analysis preserves the other deck's saved results.
     enum class Save { Deck, Analysis, Playback };
     base::Result<void> write(std::string_view song, const SongData& data, const dsp::SongPeaks* peaks,
                              std::uint64_t turn, Save save = Save::Deck, library::DriveIndex::Key stamp = 0);
@@ -85,7 +85,8 @@ public:
         std::uint64_t bytes = 0;
     };
     std::vector<Entry> list() const; // by name
-    void remove(std::string_view song);
+    void remove(std::string_view song) { removeMany({std::string(song)}); }
+    void removeMany(const std::vector<std::string>& songs);
 
 private:
     std::filesystem::path file(std::string_view song, std::string_view extension) const; // empty: not a song's id

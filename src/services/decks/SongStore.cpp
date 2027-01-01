@@ -11,9 +11,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <limits>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <set>
 #include <system_error>
 #include <utility>
 
@@ -241,6 +242,7 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         return {};
     std::lock_guard lock(mutex_);
     auto& last = written_[path.stem().string()];
+    const bool completePicture = peaks && peaks->count() > 0 && peaks->known() == peaks->count();
     const auto latePicture = turn < last;
     if (latePicture)
     {
@@ -248,7 +250,7 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
             return base::Result<void>::failure("Song edits changed. Try analysis again.");
         // A later cue save may have beaten a just-finished waveform to disk.
         // Keep the newer edits, and never revive an explicitly removed song.
-        if (save != Save::Playback || ! given.analysed || ! peaks)
+        if (save != Save::Playback || ! peaks || (! given.analysed && ! completePicture))
             return {};
     }
     // An in-flight deck save still owns its cues even if analysis finishes first.
@@ -271,10 +273,16 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         if (! now || now->frames != given.frames)
             return {};
         data = *now;
-        data.analysed = true;
-        data.framesPerColumn = given.framesPerColumn;
-        data.grid = given.grid;
-        data.markers = given.markers;
+        if (! data.analysed)
+        {
+            data.framesPerColumn = given.framesPerColumn;
+            if (given.analysed)
+            {
+                data.analysed = true;
+                data.grid = given.grid;
+                data.markers = given.markers;
+            }
+        }
     }
     if (save == Save::Analysis)
     {
@@ -310,7 +318,8 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         data.grid = now->grid;
         data.markers = now->markers;
         data.framesPerColumn = now->framesPerColumn;
-        peaks = nullptr;
+        if (! completePicture || data.framesPerColumn != given.framesPerColumn)
+            peaks = nullptr;
     }
     if (save == Save::Playback)
     {
@@ -327,7 +336,7 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
     // started before the browser finished scanning the same song.
     data.offerMarkers();
     const auto size = kWave.size() + static_cast<std::size_t>(peaks != nullptr ? 3 * peaks->count() : 0);
-    const bool same = now && now->analysed && now->framesPerColumn == data.framesPerColumn &&
+    const bool same = now && now->frames == data.frames && now->framesPerColumn == data.framesPerColumn &&
                       peaks && validWave(slurp(wave, size + sizeof(std::uint64_t)), size);
     if (save == Save::Analysis)
     {
@@ -341,10 +350,10 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
         if (free.value() < reserve + (same ? 0 : size))
             return base::Result<void>::failure("Not enough free space to save analysis");
     }
-    if (data.analysed && peaks != nullptr && ! same) // before the text that says it is there
+    if (peaks && ! same && (data.analysed || (save == Save::Playback && completePicture)))
     {
         std::string bytes(kWave);
-        bytes.reserve(size);
+        bytes.reserve(size + sizeof(std::uint64_t));
         for (std::int64_t c = 0; c < peaks->count(); ++c)
         {
             const auto word = peaks->columns()[c].load(std::memory_order_relaxed);
@@ -380,7 +389,7 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
             text += "hotcue " + std::to_string(i) + " " + std::to_string(data.hotCues[i]) + "\n";
     auto result = store::AtomicWriter::writeFileAtomically(path, std::string_view(text));
     if (result && save == Save::Deck && ! stamp)
-        index_->invalidate(library::DriveIndex::content(song), false);
+        index_->invalidate({library::DriveIndex::content(song)}, false);
     if (result && stamp)
     {
         auto tags = data.music;
@@ -423,18 +432,24 @@ std::vector<SongStore::Entry> SongStore::list() const
     return out;
 }
 
-void SongStore::remove(std::string_view song)
+void SongStore::removeMany(const std::vector<std::string>& songs)
 {
-    const auto now = turn(); // a write that is still on its way is not to bring it back
-    std::lock_guard lock(mutex_);
-    std::error_code ec;
-    if (const auto path = file(song, ".song"); ! path.empty())
+    std::set<library::DriveIndex::Key> removed;
+    for (const auto& song : songs)
     {
-        written_[path.stem().string()] = now;
-        index_->invalidate(library::DriveIndex::content(song), true);
+        const auto path = file(song, ".song");
+        if (path.empty())
+            continue;
+        // Let other songs save between removals, even for a large selection.
+        std::lock_guard lock(mutex_);
+        std::error_code ec;
+        fs::remove(path, ec);
+        if (ec)
+            continue;
+        written_[path.stem().string()] = turn();
+        removed.insert(library::DriveIndex::content(song));
+        fs::remove(file(song, ".wave"), ec);
     }
-    for (const auto* extension : {".song", ".wave"})
-        if (const auto path = file(song, extension); ! path.empty())
-            fs::remove(path, ec);
+    index_->invalidate(removed, true);
 }
 } // namespace services::decks

@@ -1498,8 +1498,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                     node.file = target;
                     node.alias = *alias;
                     node.name = target.filename().string();
-                    // Renaming a file in place preserves its modification time.
+                    // The stamp includes the path. Keep the row visible while a
+                    // worker refreshes its identity for counts and later edits.
+                    node.stamp = 0;
+                    node.identified = false;
                     reorder();
+                    validateOpenFolders();
                 }
                 else
                     restore(treeState(), focus);

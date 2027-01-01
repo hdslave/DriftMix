@@ -8,7 +8,7 @@
 - `browse.linkSection` takes the highlighted row in `a` and a position in thousandths (0–999) in `b`. With LINK SEND on it requests a new section of the same file without loading a deck.
 - `browse.toggle` expands or collapses row a in the current sort order. An empty folder has one “Empty” row.
 - `browse.rename` opens RENAME FILE for row a through the same service as FILES. After a rename the selection follows the file in the open folder.
-- SORT uses 0 for A–Z, 1 for Z–A, 2 for smallest first, 3 for largest first, 4 for time order, 5 and 6 for BPM up and down, and 7 and 8 for key up and down. It reorders open folders and TEXT results in place.
+- SORT uses 0 for A–Z, 1 for Z–A, 2 for smallest first, 3 for largest first, 4 for time order, 5 and 6 for BPM up and down, 7 and 8 for key up and down, and 9 and 10 for PLAYS with fewest or most first. It reorders open folders and search results in place.
 - `browse.load` — a = track, b = row, c = LOAD TO (0 TRACK, 1 SLICES, 2 FOLDER → TRACKS): loads the row's file onto the track (undoable). In TEXT results, FOLDER → TRACKS loads matches from the selected folder only. Progress shows in `BrowseView::loading` / `loadingRow`; a failure is the domain's "Can't load" message (error glyph, OK).
 - `browse.unload` — a = track: removes the track's sample (undoable). The screen toasts "Unloaded" (UID-683).
 - `browse.trash` — a = row: SAMPLE ACTIONS → MOVE TO TRASH uses the same confirmation and project-reference checks as Utility → System → Files.

@@ -70,6 +70,7 @@ void DriveIndex::resetFolders()
     std::lock_guard lock(listings_);
     ++generation_;
     verified_.clear();
+    discardNames_ = true; // free large directory snapshots on the next worker read
 }
 
 DriveIndex::Key DriveIndex::folderKey(const fs::path& folder, std::stop_token stop,
@@ -169,7 +170,14 @@ void DriveIndex::saveDirectory(const fs::path& folder, Key expected, const Items
 
 DriveIndex::Names DriveIndex::names(Key id)
 {
+    // The old names are destroyed after unlocking, never on the UI thread.
+    decltype(names_) discarded;
     std::lock_guard lock(listings_);
+    if (std::exchange(discardNames_, false))
+    {
+        discarded.swap(names_);
+        nameBytes_ = 0;
+    }
     const auto it = names_.find(id);
     return it != names_.end() ? it->second : nullptr;
 }
@@ -187,18 +195,23 @@ void DriveIndex::remember(Key id, const Names& items)
 
 void DriveIndex::prepare()
 {
+    // Warm queries don't wait behind a flash write or compaction.
+    if (ready_.load(std::memory_order_acquire))
+        return;
     std::lock_guard diskLock(disk_);
     load();
 }
 
 void DriveIndex::load()
 {
-    if (ready_ || root_.empty())
+    if (ready_.load(std::memory_order_relaxed) || root_.empty())
         return;
-    ready_ = true;
     std::ifstream file(root_ / "tracks.idx", std::ios::binary);
     if (! file)
+    {
+        ready_.store(true, std::memory_order_release);
         return;
+    }
     Record row;
     std::map<Key, Track> loaded;
     while (records_ < 2 * kMostTracks && file.read(reinterpret_cast<char*>(row.data()), sizeof(row)))
@@ -230,6 +243,7 @@ void DriveIndex::load()
         std::lock_guard lock(data_);
         tracks_.swap(loaded);
     }
+    ready_.store(true, std::memory_order_release);
     if (file.gcount() || records_ >= 2 * kMostTracks)
         compact();
 }
@@ -310,7 +324,8 @@ void DriveIndex::update(Key id, Track next, bool full)
         }
         if (next == old)
             return;
-        if (next.plays != old.plays || (next.song != old.song && session_.contains(next.song)) ||
+        if (next.plays != old.plays ||
+            (next.song != old.song && (old.song || session_.contains(next.song))) ||
             (publishTags && next.tags != old.tags))
             ++revision_;
         old = next;
@@ -327,18 +342,22 @@ void DriveIndex::update(Key id, Track next, bool full)
     }
 }
 
-void DriveIndex::invalidate(Key song, bool removed)
+void DriveIndex::invalidate(const std::set<Key>& songs, bool removed)
 {
+    if (songs.empty())
+        return;
     std::lock_guard diskLock(disk_);
     load();
     {
         std::lock_guard lock(data_);
         if (removed)
-            session_.erase(song);
-        if (! std::erase_if(tracks_, [song](const auto& entry) { return entry.second.song == song; }))
+            for (auto song : songs)
+                session_.erase(song);
+        if (! std::erase_if(tracks_, [&songs](const auto& entry) { return songs.contains(entry.second.song); }))
             return;
         ++revision_;
     }
+    // One pass and one atomic rewrite for the entire SONG DATA selection.
     compact();
 }
 } // namespace services::library

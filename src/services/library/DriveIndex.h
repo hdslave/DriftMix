@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -60,7 +61,7 @@ public:
     // Workers only. The index can always be rebuilt, the song files are authoritative.
     void prepare();
     void update(Key, Track, bool full = false);
-    void invalidate(Key song, bool removed);
+    void invalidate(const std::set<Key>& songs, bool removed);
 
     // Message thread too. The data lock never spans storage I/O.
     Track find(Key) const;
@@ -76,8 +77,9 @@ private:
     std::map<Key, Key> verified_;
     std::uint64_t generation_ = 0;
     std::size_t nameBytes_ = 0;
+    bool discardNames_ = false;
     std::mutex disk_;
-    bool ready_ = false;
+    std::atomic<bool> ready_ {false};
     std::size_t records_ = 0;
     mutable std::mutex data_;
     std::map<Key, Track> tracks_;
