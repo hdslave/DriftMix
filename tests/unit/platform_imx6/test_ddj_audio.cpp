@@ -145,6 +145,16 @@ struct Bus
                 return -1;
             }
             ok &= u->type == USBDEVFS_URB_TYPE_ISO && u->flags == USBDEVFS_URB_ISO_ASAP && alt == 1;
+            // Reused transfers must not carry any previous completion into the next submission.
+            ok &= u->status == 0 && u->error_count == 0 && u->actual_length == 0;
+            int packetBytes = 0;
+            for (int p = 0; p < 8; ++p)
+            {
+                const auto& packet = u->iso_frame_desc[p];
+                ok &= packet.length != 0 && packet.actual_length == 0 && packet.status == 0;
+                packetBytes += static_cast<int>(packet.length);
+            }
+            ok &= u->buffer_length == packetBytes;
             for (int i = 0; i < count; ++i)
                 ok &= queue[i] != u;
             queue[count++] = u;

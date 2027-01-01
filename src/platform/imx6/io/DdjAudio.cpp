@@ -165,18 +165,16 @@ struct Transfer
         urb->number_of_packets = kPackets;
     }
 
-    void reset() noexcept
+    // Every submission supplies all eight packet lengths and the total.
+    // Clear each packet's completion fields when writing its new length.
+    void clearCompletion() noexcept
     {
-        urb->buffer_length = 0;
         urb->status = urb->error_count = urb->actual_length = 0;
-        for (int i = 0; i < kPackets; ++i)
-            urb->iso_frame_desc[i] = {};
     }
 
-    void packet(int i, unsigned length)
+    void packet(int i, unsigned length) noexcept
     {
-        urb->iso_frame_desc[i].length = length;
-        urb->buffer_length += static_cast<int>(length);
+        urb->iso_frame_desc[i] = {length, 0, 0};
     }
 };
 } // namespace
@@ -356,7 +354,8 @@ private:
 
     bool receive(Transfer& t) noexcept
     {
-        t.reset();
+        t.clearCompletion();
+        t.urb->buffer_length = kReadPacket * kPackets;
         for (int i = 0; i < kPackets; ++i)
             t.packet(i, kReadPacket);
         return submit(t);
@@ -365,9 +364,15 @@ private:
     bool silence(Transfer& t, int index) noexcept
     {
         // The buffers are zero until the first valid feedback block. 44100 / 4000 = 11 + 1/40.
-        t.reset();
+        t.clearCompletion();
+        int bytes = 0;
         for (int p = 0; p < kPackets; ++p)
-            t.packet(p, (11 + ((index * kPackets + p + 1) % 40 == 0)) * kOutBytes);
+        {
+            const int length = (11 + ((index * kPackets + p + 1) % 40 == 0)) * kOutBytes;
+            t.packet(p, length);
+            bytes += length;
+        }
+        t.urb->buffer_length = bytes;
         return submit(t);
     }
 
@@ -408,7 +413,10 @@ private:
             }
         if (! output)
             return fail("no free OUT transfer", 0);
-        output->reset();
+        output->clearCompletion();
+        // Keep the descriptor base local while accumulating the frame count.
+        // An empty warmup packet sends this transfer through silence() instead.
+        auto* const packets = output->urb->iso_frame_desc;
         bool empty = false;
         int frames = 0, errors = 0, received = 0;
         for (int i = 0; i < kPackets; ++i)
@@ -434,8 +442,9 @@ private:
                 n = 11 + ((windowPeriods_ * kPackets + i + 1) % 40 == 0);
             }
             frames += n;
-            output->packet(i, n * kOutBytes);
+            packets[i] = {static_cast<unsigned>(n * kOutBytes), 0, 0};
         }
+        output->urb->buffer_length = frames * kOutBytes;
         if (! errors && input.urb->actual_length != received)
             errors = 1;
         if (! packetsOk(true, std::max(errors, input.urb->error_count)))
