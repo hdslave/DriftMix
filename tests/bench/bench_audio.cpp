@@ -9,10 +9,11 @@
 // Allow 10% of those 4 ms for the bridge alone. No USB or deck synthesis.
 namespace
 {
-void ddjPair(bench::State& state, bool cue)
+void ddjPair(bench::State& state, bool cue, dsp::AsrcQuality quality = dsp::AsrcQuality::Standard)
 {
     using namespace audio::bridge;
     BridgeConfig config;
+    config.quality = quality;
     config.masterPeriod = 64;
     config.devicePeriod = 96;
     config.deviceOutputs = 4;
@@ -68,4 +69,9 @@ BENCH(ddj_bridge_pair, 400000)
 BENCH(ddj_bridge_idle_cue, 400000)
 {
     ddjPair(state, false);
+}
+
+BENCH(ddj_bridge_high_pair, 400000)
+{
+    ddjPair(state, true, dsp::AsrcQuality::High);
 }

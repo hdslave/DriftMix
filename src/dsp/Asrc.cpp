@@ -104,17 +104,19 @@ std::uint64_t sincFrames(const AsrcTable& t, const float* const* src, float* con
         const auto a = F32x4::splat(static_cast<float>(blend) * (1.0f / 4294967296.0f));
 #endif
         const float* h0 = table + static_cast<std::ptrdiff_t>(p) * Taps;
+        // ARMv7 can round the product and the sum separately in one instruction.
+        // Keep that order for both the coefficient blend and each lane of the dot product.
         F32x4 h[kVectors];
         for (int j = 0; j < kVectors; ++j, h0 += 4)
         {
             const F32x4 c0 = F32x4::load(h0);
-            h[j] = c0 + a * (F32x4::load(h0 + Taps) - c0);
+            h[j] = addProduct(c0, a, F32x4::load(h0 + Taps) - c0);
         }
         const auto convolve = [&](int c) {
             const float* x = src[c] + k;
             F32x4 acc = F32x4::zero();
             for (int j = 0; j < kVectors; ++j, x += 4)
-                acc = acc + h[j] * F32x4::load(x);
+                acc = addProduct(acc, h[j], F32x4::load(x));
             return acc;
         };
 #if APP_SIMD_NEON_64
