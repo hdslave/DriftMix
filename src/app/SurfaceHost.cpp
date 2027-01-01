@@ -126,6 +126,14 @@ public:
     {
         return shell_.state().heldPatternStep() > 0 || shell_.state().sequenceStepTouched;
     }
+    const surface::StepFocus* stepFocus() const override
+    {
+        if (shell_.current().id != "track.plugin" || shell_.state().scene != perf_.currentScene() + 1 ||
+            shell_.state().pattern != perf_.currentPattern() + 1)
+            return nullptr;
+        return shell_.viewAs<surface::StepFocus>("plugin.stepFocus");
+    }
+    void toggleFocusedStep(int step, int entry) override { shell_.command({"plugin.toggleStep", step, entry}); }
     int stepEntry() const override { return shell_.state().stepEntry; }
     domain::HeldSteps takeHeldSteps() override
     {
@@ -549,9 +557,11 @@ void SurfaceHost::readSettings()
     perf_.setBarMode(barMode);
     recorder_.setMaxPatternSteps(model::maxSteps(barMode));
     if (engine_ != nullptr)
+    {
+        engine_->engine().setDeckBarStart(get("deck.syncStart") == 0);
         engine_->sync().setMaxPatternSteps(perf_.bus().project(), model::maxSteps(barMode));
-    if (engine_ != nullptr)
         engine_->triggers().setFeel(o.feel); // the fast path's pad curve
+    }
 }
 
 void SurfaceHost::postLane(engine::bridge::ControlId id, int paramId, bool flag, int track, int scene, int b)

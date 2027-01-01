@@ -479,6 +479,8 @@ public:
     // Live plug-in SYNC buttons, one bit per strip. The UI is the only writer.
     void setPluginSync(std::uint16_t mask) noexcept { pluginSync_.store(mask & base::kDeckMask, std::memory_order_relaxed); }
     std::uint16_t pluginSync() const noexcept { return pluginSync_.load(std::memory_order_relaxed); }
+    void setDeckBarStart(bool on) noexcept { deckBarStart_.store(on, std::memory_order_relaxed); }
+    bool deckBarStart() const noexcept { return deckBarStart_.load(std::memory_order_relaxed); }
     void setCueSelection(base::CueSelection cue) noexcept { cue_.store(cue, std::memory_order_relaxed); }
     base::CueSelection cueSelection() const noexcept { return cue_.load(std::memory_order_relaxed); }
 
@@ -532,6 +534,7 @@ private:
     std::atomic<base::LineInput> line_ {};
     std::atomic<base::CueSelection> cue_ {};
     std::atomic<std::uint16_t> pluginSync_ {0};
+    std::atomic<bool> deckBarStart_ {true};
     std::atomic<std::uint32_t> peaksTaken_ {0};
     int carriedXy_ = 0, carriedSlot_ = -1; // what otherCarry_ holds peaks of
     bool peaksSettled_ = true; // all accumulated, carried and held mixer peaks are zero
@@ -649,6 +652,7 @@ private:
         std::uint32_t id = 0;
         std::int8_t semitones = 0;
         std::uint8_t track = 0;
+        notes::NoteSource source = notes::NoteSource::Pad;
     };
     static constexpr int kMidiFxPluginNotes = 256;
     std::array<MidiFxPluginNote, kMidiFxPluginNotes> mfxNotes_ {};

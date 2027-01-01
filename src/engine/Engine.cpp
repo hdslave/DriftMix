@@ -1207,7 +1207,9 @@ void Engine::followDeckTransport() noexcept
         transport_.transport().setDeckTempo(0);
         mixer_.setInactiveSteps(0);
     };
-    if (midi_.syncSource() != midi_rt::SyncSource::Internal || transport_.preCount())
+    ctx_.internalDeckClock = midi_.syncSource() == midi_rt::SyncSource::Internal && ! transport_.preCount();
+    ctx_.deckBarStart = deckBarStart();
+    if (! ctx_.internalDeckClock)
     {
         // Do not turn the plug-in-only run into a start for every track on a clock change.
         if (pluginLeader_ >= 0 && transport_.playing())
@@ -1218,7 +1220,25 @@ void Engine::followDeckTransport() noexcept
     }
     const bool running = transport_.playing();
     if (running && ! deckStarted_)
+    {
+        // PLAY resets PPQ and Continue recalls the pause position. A synced deck has
+        // kept counting meanwhile. Rejoin its uninterrupted clock once, so starting
+        // the drums cannot pull the song back to a different beat or restart a loop.
+        if (! ctx_.playing && deckWaitForStop_)
+            for (int t = 0; t < base::kDecks; ++t)
+            {
+                if (sources_.type(t) != notes::TrackType::Deck || b_->lineAt(t + 1))
+                    continue;
+                sources::DeckClock clock;
+                const auto* deck = sources_.instrument(t);
+                if (deck && deck->deckPlaying(&clock, false) && clock.synced)
+                {
+                    transport_.command({TransportCmd::Locate, ctx_.beats});
+                    break;
+                }
+            }
         return; // a manually started sequencer keeps its own transport
+    }
     const auto requested = pluginSync();
     if ((requested & ~previousSync_) != 0)
         deckWaitForStop_ = false; // deliberately re-armed after SHIFT + STOP

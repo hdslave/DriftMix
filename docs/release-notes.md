@@ -48,8 +48,6 @@ checking the downloads.
 
 ## Not tried with real equipment yet
 
-- The finished 0.1.1 files on an SP-16, DriftMix and launcher 5 alike. They passed their tests on a computer and in emulation. 0.1.0-alpha
-  and earlier builds of launcher 5 ran on a real one.
 - A DDJ-1000 over a USB hub (experimental)
 - PRO DJ LINK with real players and mixers
 

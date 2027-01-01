@@ -154,7 +154,7 @@ Tap a waveform on HOME, or a loaded number at the top, to open the large player.
 | **−4 BEATS** and **+4 BEATS** | Jump one bar. With **SHIFT** held, 16 beats |
 | **RESTART** | Play again from the start |
 | **SYNC** | Follow the tempo source and its beat |
-| **QUANTIZE** | Snap loops and cues to the beat grid |
+| **QUANTIZE** | Snap loops and cues to the grid. Allow **BAR** starts in [[seq]] |
 | **STRIP** | Give this deck the touch strip, for searching or for scratching |
 
 The panel's **PLAY** and **STOP** keys work on the selected deck. PLAY never pauses. STOP leaves a loop and returns to the cue point.
@@ -579,7 +579,15 @@ DriftMix can follow MIDI clock and send its own. Each part has its own switch in
 2. Set steps with the sixteen step keys.
 3. For external equipment, switch on **NOTE / CC** in SYNC I/O and **STEP OUT** in the sequencer. Set note, velocity and length.
 
-The sequencer starts with the first synced deck, at that song's bar and beat. It stops when the last deck stops. **SHIFT + PLAY** and **SHIFT + STOP** work it by hand.
+The sequencer starts at the first synced deck's bar and beat. It stops when the last deck stops. After **SHIFT + STOP**, **SHIFT + PLAY** rejoins a running synced song without moving it.
+
+### Start another synced song
+
+With **INTERNAL**, choose **DJ SETTINGS > DECKS > MIDI SEQUENCER > SYNC START**. DriftMix remembers your choice.
+
+**BAR** (default) with **QUANTIZE** on waits for the cue's place in the bar. Press **PLAY** during beat two for a beat-one cue and it enters on the next beat one. A press up to 25 ms late catches up. **STOP** cancels the wait.
+
+**BEAT** starts immediately on the closest beat. Turning **QUANTIZE** off does the same.
 
 ### Count four or eight bars
 
@@ -639,7 +647,7 @@ Tap the gear. The top row has shortcuts, the eight tiles below hold everything e
 Tap a value or push the selector to change it. Turn, then push again to keep it. **BACK** leaves it as it was. To try Cloud Pop, choose **DISPLAY → THEME → CLOUD POP**.
 
 | Page | Look here for |
-| **DECKS** | Load lock, preview level, song data, bar mode, metronome |
+| **DECKS** | Load lock, preview level, song data, sync start, bar mode, metronome |
 | **PADS & STRIP** | Pad feel and lights, touch strip, shift latch |
 | **DISPLAY** | Theme, brightness, screen saver, scrolling names, web display |
 | **SYSTEM** | Resume, autosave, where files go, date and time, files |
@@ -809,7 +817,7 @@ To report a fault, note the version from **DJ SETTINGS > INFO** and what you did
 | Sorting | [[sort]] |
 | Split cue | [[cue]] |
 | Stick | [[format]] [[stick]] |
-| Sync | [[sync]] |
+| Sync | [[sync]] [[seq]] |
 | Tempo | [[key]] |
 | Themes | [[settings]] |
 | Touch strip | [[strip]] |

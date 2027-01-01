@@ -2749,6 +2749,78 @@ TEST_CASE("deck: a command flood cannot strand a held hot cue", "[engine][deck][
     CHECK(deck.state().position == 31 * kBlockFrames);
 }
 
+TEST_CASE("deck: quantized PLAY joins the internal bar at the cued beat", "[engine][deck][driftmix][sync][bar-start]")
+{
+    Song song(400000, 44100, [](std::int64_t) { return 0.5; }, 18);
+    Player player(song);
+    auto& d = *song.deck;
+    constexpr int beat = 22050;
+    song.grid->publish({beat, 0});
+    d.setSync(true);
+    player.ctx.internalDeckClock = player.ctx.playing = true;
+    player.ctx.ppqStart = 1.25;
+    SECTION("A downbeat can fall inside a block, even right at the start of the file")
+    {
+        const int offset = GENERATE(0, 1, 37, 63, 64);
+        player.ctx.ppqStart = 4.0 - static_cast<double>(offset) / beat;
+        d.transport(true);
+        const auto out = player.run(2);
+        const auto first = std::find_if(out.begin(), out.end(), [](float x) { return x != 0; });
+        CHECK(first - out.begin() == offset);
+        CHECK(d.state().position == 2 * kBlockFrames - offset);
+    }
+    SECTION("A beat-three cue waits for beat three, following a tempo change")
+    {
+        d.seek(2 * beat);
+        d.setPlaying(true);
+        CHECK(peak(player.run(1)) == 0);
+        REQUIRE(d.state().waiting);
+        CHECK(d.state().position == 2 * beat);
+        player.ctx.bpm = 100;
+        player.run(330);
+        CHECK_FALSE(d.state().waiting);
+        CHECK(d.state().position == Catch::Approx(player.ctx.ppqStart * beat).margin(1));
+    }
+    SECTION("Changing the preference does not release an already queued start")
+    {
+        d.transport(true);
+        REQUIRE(peak(player.run(1)) == 0);
+        player.ctx.deckBarStart = false;
+        CHECK(peak(player.run(1)) == 0);
+        CHECK(d.state().waiting);
+    }
+    SECTION("A slightly late press catches this downbeat")
+    {
+        player.ctx.ppqStart = 4.04; // 20 ms late
+        d.transport(true);
+        CHECK(peak(player.run(1)) > 0);
+        CHECK(d.state().position == 882 + kBlockFrames);
+    }
+    SECTION("Stopping either the deck or the internal sequencer cancels a queued start")
+    {
+        d.transport(true);
+        REQUIRE(peak(player.run(1)) == 0);
+        REQUIRE(d.state().waiting);
+        if (GENERATE(true, false))
+            d.transport(false);
+        else
+            player.ctx.playing = false;
+        CHECK(peak(player.run(1100)) == 0);
+        CHECK_FALSE(d.state().playing);
+        CHECK_FALSE(d.state().waiting);
+    }
+    SECTION("An external clock or QUANTIZE off still joins the nearest beat immediately")
+    {
+        if (GENERATE(true, false))
+            player.ctx.internalDeckClock = false;
+        else
+            d.setQuantize(false);
+        d.setPlaying(true);
+        CHECK(peak(player.run(1)) > 0);
+        CHECK(d.state().position == Catch::Approx(0.25 * beat + kBlockFrames).margin(1));
+    }
+}
+
 TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[engine][deck][driftmix][sync][plugin-sync]")
 {
     struct Instrument final : engine::sources::InstrumentSource
@@ -2821,6 +2893,71 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
     }
     song.grid->publish(grid);
     rig.run(2);
+    SECTION("Internal PLAY and Continue rejoin a synced song without pulling it to a new beat")
+    {
+        const bool pause = GENERATE(false, true);
+        d.setSync(true);
+        d.seek(1000 + 8 * 21000);
+        d.transport(true);
+        rig.run(101);
+        REQUIRE(a.last.playing);
+        REQUIRE(a.first == Catch::Approx(8));
+        rig.e->transport().command({pause ? engine::TransportCmd::Pause : engine::TransportCmd::Stop, 1.0});
+        rig.run(432);
+        REQUIRE_FALSE(a.last.playing);
+        const auto at = d.state().position;
+        const double expected = grid.beatsAt(static_cast<double>(at));
+        rig.e->transport().command({pause ? engine::TransportCmd::Continue : engine::TransportCmd::Play, 0.0});
+        rig.run(12);
+        CAPTURE(pause, expected);
+        CHECK(a.starts == 2);
+        CHECK(a.first == Catch::Approx(expected).margin(1.0 / grid.beat));
+        CHECK(a.last.ppqEnd == Catch::Approx(grid.beatsAt(static_cast<double>(d.state().position))).margin(1.0 / grid.beat));
+        CHECK(d.state().position == Catch::Approx(at + 12 * kBlockFrames * 120.0 / 126.0).margin(1));
+    }
+    SECTION("BEAT joins the nearest beat immediately and leaves the sequencer running")
+    {
+        rig.e->setDeckBarStart(false);
+        d.setSync(true);
+        d.seek(1000);
+        d.transport(true);
+        rig.run(431);
+        REQUIRE(a.last.ppqEnd > 1.2);
+        REQUIRE(a.last.ppqEnd < 1.3);
+        other.deck->setSync(true);
+        other.deck->transport(true);
+        rig.run(1);
+        CHECK_FALSE(other.deck->state().waiting);
+        CHECK(other.deck->state().position == Catch::Approx((a.last.ppqEnd - 1.0) * 24000).margin(1));
+        CHECK(a.starts == 1);
+    }
+    SECTION("A second deck cued to beat one joins the drum pattern on beat one")
+    {
+        d.setSync(true);
+        d.seek(1000);
+        d.transport(true);
+        rig.run(431);
+        REQUIRE(a.last.playing);
+        REQUIRE(a.last.ppqEnd > 1.2);
+        REQUIRE(a.last.ppqEnd < 1.3);
+        other.deck->setSync(true);
+        other.deck->transport(true);
+        rig.run(948);
+        REQUIRE(other.deck->state().waiting);
+        REQUIRE(other.deck->state().position == 0);
+        const int notes = a.notes;
+        rig.run(1); // beat one is eight frames into this block
+        CHECK(a.notes == notes + 1);
+        CHECK(a.frame == 8);
+        CHECK_FALSE(other.deck->state().waiting);
+        CHECK(other.deck->state().position == Catch::Approx((kBlockFrames - 8) * 48000.0 / 44100).margin(1));
+        rig.run(51);
+        const auto position = other.deck->state().position;
+        CAPTURE(position, a.last.ppqEnd);
+        CHECK(a.starts == 1);
+        CHECK(a.last.ppqEnd == Catch::Approx(1430 * kBlockFrames / 22050.0));
+        CHECK(position == Catch::Approx((a.last.ppqEnd - 4.0) * 24000).margin(1));
+    }
     SECTION("A plug-in joins at the current fraction of the beat and receives the next step on its exact frame")
     {
         rig.e->setPluginSync(0);

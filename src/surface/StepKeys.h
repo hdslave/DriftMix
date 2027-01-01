@@ -92,6 +92,7 @@ private:
         bool added = false, lockWritten = false;
         bool keepLit = false; // a pad without a pitch was hit: the release may enter the step, but never takes it off
         int deferredEntry = 0;
+        std::uint64_t selection = 0; // the instrument part at key-down, never a borrowed plug-in pointer
     };
 
     int entrySlice() const; // for a new step: the slice played last in SLICE mode, else -1

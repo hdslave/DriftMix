@@ -96,7 +96,7 @@ public:
     {
         bool playing = false; // PLAY is on (also while it waits)
         bool cueing = false;  // … only as long as CUE is held
-        bool waiting = false; // silent until the song is decoded there
+        bool waiting = false; // silent until the audio is ready or the cued beat arrives
         bool held = false;    // a hand is on it
         std::int64_t position = 0; // the file's frames
         std::int64_t cue = 0;
@@ -111,6 +111,8 @@ public:
     State state() const noexcept;
     dsp::BeatGrid beatGrid() const noexcept; // the player's estimate before SET 1, for the waveform and beat lights
     void setPlaying(bool on) noexcept;
+    // In BAR mode with SYNC and QUANTIZE, PLAY joins a running internal sequencer at the same
+    // point in the bar as the cue. A press up to 25 ms late catches the current beat.
     void transport(bool play) noexcept { command({play ? Do::Start : Do::Stop}); }
     void seek(std::int64_t frame) noexcept;
     void setTempo(double percent) noexcept; // −kMaxTempo … kMaxTempo, 0 = as recorded; not heard while SYNC leads
@@ -302,6 +304,7 @@ private:
         double unit = 1;  // … within half of so many
     };
     bool beatLoop() const noexcept { return loop_.active && loopBeats_ > 0; }
+    int framesToStart(const BlockContext&, int at, int count) const noexcept;
     void alignLoop(const Lock&) noexcept;
     Lock lockAt(const BlockContext&, int at) const noexcept;
     void pickOctave(double bpm, bool afresh) noexcept;
@@ -381,6 +384,8 @@ private:
     bool cueActive_ = false; // playing from dsp::CueCache while SongWindow refills
     bool ended_ = false;  // it stopped by itself, at the last decoded frame
     bool align_ = false;  // SYNC: move to the beat as soon as it is silent
+    enum class Launch : std::uint8_t { Off, Play, Waiting };
+    Launch launch_ = Launch::Off; // only PLAY can wait for the bar, never a seek, CUE or recovery
     bool synced_ = false; // … was on in the last block
     bool refining_ = false; // applying a small phase change from a revised grid
     double lean_ = 0;     // … beats a nudge has left the song ahead
