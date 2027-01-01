@@ -4,6 +4,7 @@
 #include "dsp/stretch/WsolaStretcher.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/fx/XyFx.h"
+#include "engine/seq/ScenePatternSwitcher.h"
 
 #include <algorithm>
 #include <cmath>
@@ -315,7 +316,9 @@ void DeckSource::switchTo(bool on) noexcept
         }
         align_ = true;
         lean_ = 0.0;
-        launch_ = ! cueing_ && gain_ == 0.0f && diversion_ != Slip::Pause ? Launch::Play : Launch::Off;
+        // A STOP still fading to its cue can receive PLAY before the fade has ended.
+        const bool fromCue = gain_ == 0.0f || jump_ != kNoCue;
+        launch_ = ! cueing_ && fromCue && diversion_ != Slip::Pause ? Launch::Play : Launch::Off;
     }
     playing_ = on;
     if (! on)
@@ -1347,7 +1350,7 @@ bool DeckSource::deckPlaying(DeckClock* clock, bool includeFree) const noexcept
 
 // Keep the selected cue. Count in project quarters, including at half or double tempo.
 // Re-evaluate each block so a tempo change does not move the launch off the grid.
-int DeckSource::framesToStart(const BlockContext& ctx, int at, int count) const noexcept
+bool DeckSource::waitForBar(const BlockContext& ctx, int at, int& count) noexcept
 {
     constexpr double bar = dsp::BeatGrid::kBar;
     constexpr double lateSeconds = 0.025; // same grace as live quantize
@@ -1356,18 +1359,28 @@ int DeckSource::framesToStart(const BlockContext& ctx, int at, int count) const 
     const double distance = song - (ctx.ppqStart + at * perFrame);
     const double grace = lateSeconds * base::kEngineRate * perFrame;
     const double until = distance - bar * std::floor((distance + grace) / bar);
-    // An exact frame can be a few ulps either side of the boundary.
-    constexpr double epsilon = 1e-6; // frames
-    if (until <= epsilon * perFrame)
-        return 0;
-    return until >= count * perFrame ? count : static_cast<int>(std::ceil(until / perFrame - epsilon));
+    if (until >= count * perFrame)
+        return true;
+    if (until < 0.0)
+        return false; // slightly late, let the usual beat alignment catch up
+
+    // Use the drum step's frame, including when the beat lies between two samples.
+    const int wait = seq::framesUntil(until, 0.0, perFrame);
+    if (wait > 0)
+    {
+        count = wait;
+        return true;
+    }
+    // The first sample may precede the exact downbeat by less than one frame.
+    // Seeking backwards here can wrap a cue at frame zero onto beat two.
+    align_ = false;
+    return false;
 }
 
 DeckSource::Lock DeckSource::lockAt(const BlockContext& ctx, int at) const noexcept
 {
     Lock lock;
     const double perFrame = ctx.bpm / (60.0 * base::kEngineRate);
-    lock.step = perFrame * grid_.beat * beats_;
     const double at0 = (ctx.playing ? ctx.ppqStart : ctx.beats) + at * perFrame;
     lock.unit = std::min(1.0, beats_);
     if (beatLoop())
@@ -1430,12 +1443,13 @@ void DeckSource::steer(const BlockContext& ctx) noexcept
     if (synced)
     {
         pickOctave(ctx.bpm, first);
-        const auto lock = lockAt(ctx, 0);
-        step = lock.step;
+        step = ctx.bpm / (60.0 * base::kEngineRate) * grid_.beat * beats_;
         const bool inLoop = beatLoop() && pos_ >= loop_.in && (diversion_ == Slip::Off || diversion_ == Slip::Loop);
         const bool straight = ! loop_.active && diversion_ == Slip::Off;
         if (! ctx.deckClockArmed && playing_ && (straight || inLoop) && ! hand_.on && jump_ == kNoCue && gain_ > 0.0f)
         {
+            // A parked or buffering deck needs its rate, but has no audible phase to correct.
+            const auto lock = lockAt(ctx, 0);
             if (nudged && ! align_)
                 lean_ += lock.off; // it stays where the finger leaves it
             else
@@ -1943,6 +1957,14 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
         (void) window_->hold(holdFrom); // the decoder goes along with it
     if (! cueActive_ && waiting_ && winReady && (winFinished || winEnd - index >= startFrames_))
         waiting_ = false;
+    // Latch the choice before any decoder wait or fade. STOP must also cancel a
+    // queued BAR start while the song is loading. An armed first deck leads instead.
+    if (launch_ == Launch::Play && ctx.playing)
+    {
+        const bool bar = ctx.internalDeckClock && ctx.deckBarStart && sync_.load(std::memory_order_relaxed) &&
+                         quantize_.load(std::memory_order_relaxed) && (! loop_.active || beatLoop());
+        launch_ = bar ? Launch::Waiting : Launch::Off;
+    }
     if (waiting_ && gain_ == 0.0f)
         return false;
     if (late)
@@ -1962,18 +1984,9 @@ bool DeckSource::piece(const BlockContext& ctx, int at, float* l, float* r, int&
             return false;
         if (launch_ != Launch::Off)
         {
-            if (playing_ && ctx.internalDeckClock && ctx.playing && synced_ && index < frames_ &&
-                (ctx.deckBarStart || launch_ == Launch::Waiting) && quantize_.load(std::memory_order_relaxed) &&
-                (! loop_.active || beatLoop()))
-            {
-                const int waitFrames = framesToStart(ctx, at, n);
-                if (waitFrames > 0)
-                {
-                    launch_ = Launch::Waiting;
-                    n = waitFrames; // render the remainder from the cue in this very block
-                    return false;
-                }
-            }
+            if (launch_ == Launch::Waiting && playing_ && ctx.internalDeckClock && synced_ && index < frames_ &&
+                quantize_.load(std::memory_order_relaxed) && (! loop_.active || beatLoop()) && waitForBar(ctx, at, n))
+                return false;
             launch_ = Launch::Off;
         }
         // Leave auto-loop alignment for steer() once the buffer is ready and the deck is audible.

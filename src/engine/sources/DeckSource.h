@@ -299,12 +299,11 @@ private:
     bool locked() const noexcept { return sync_.load(std::memory_order_relaxed) && grid_.known(); }
     struct Lock
     {
-        double step = 1;  // the song's frames per output frame
         double off = 0;   // beats the song is ahead of DriftOS's (and of where a nudge left it)
         double unit = 1;  // … within half of so many
     };
     bool beatLoop() const noexcept { return loop_.active && loopBeats_ > 0; }
-    int framesToStart(const BlockContext&, int at, int count) const noexcept;
+    bool waitForBar(const BlockContext&, int at, int& count) noexcept;
     void alignLoop(const Lock&) noexcept;
     Lock lockAt(const BlockContext&, int at) const noexcept;
     void pickOctave(double bpm, bool afresh) noexcept;
