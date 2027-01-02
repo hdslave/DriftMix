@@ -8,7 +8,7 @@
 # The platform implies the operating system (APP_OS) whose base/os implementation is compiled.
 cmake_minimum_required(VERSION 3.25)
 
-project(driftmix VERSION 0.1.1 LANGUAGES C CXX)
+project(driftmix VERSION 0.1.2 LANGUAGES C CXX)
 set(app_release_suffix "$ENV{SP16_RELEASE_SUFFIX}")
 if(NOT app_release_suffix MATCHES "^(-alpha|-experimental)?$")
     message(FATAL_ERROR "SP16_RELEASE_SUFFIX must be empty, -alpha or -experimental")

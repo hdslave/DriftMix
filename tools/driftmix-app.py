@@ -98,7 +98,8 @@ The same steps with pictures are in the manual beside this file and at
 
 WHICH DOWNLOAD?
 
-{name} is the same in both. The bootloader is the file autoexec.bin: the menu in which you choose a program.
+Both ZIPs include the same {name} program and the Foundry, Anvil and Slink instruments.
+The bootloader is the file autoexec.bin. It shows the menu where you choose a program.
 
 {zips[True]}
     For a new or empty stick, and for a stick with DriftOS 0.0.7 or earlier, EMBER16 or another start menu.

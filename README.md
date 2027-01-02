@@ -1,7 +1,7 @@
 # DriftMix
 
 DriftMix is a four-deck DJ application for the TORAIZ SP-16. It branches from [DriftOS](https://github.com/hdslave/DriftOS/commit/3dd33a7ece871b69d619fc15d7bdf4464eb430f2).
-Before playing live with DriftMix 0.1.1, check your songs, controller and audio outputs on your SP-16.
+Before playing live with DriftMix 0.1.2, check your songs, controller and audio outputs on your SP-16.
 
 [![DriftMix HOME with four decks in the themes DRIFTOS, SP-16 CLASSIC, DARK, LIGHT, NOIR and CLOUD POP](.github/screenshots/home-themes.gif)](docs/manual/images/home.png)
 
@@ -17,7 +17,7 @@ unit on, and the stock software starts as before. You need a computer (Windows, 
 ### Choose your download
 
 There are two versions on the [releases page](https://github.com/hdslave/DriftMix/releases). DriftMix itself is the same in both.
-Builds from this branch include **Anvil**, **Foundry** and **Slink**. The 0.1.1 downloads have no bundled instruments.
+Both 0.1.2 downloads include **Foundry**, **Anvil** and **Slink**. DriftMix and DriftOS share the stick’s `Plugins` folder.
 The **bootloader** is the file `autoexec.bin`. It shows the menu in which you choose a program.
 
 ![Without the new bootloader on your stick, get the version with bootloader. With it, get the one without.](docs/manual/images/setup-choose.png)
@@ -80,7 +80,7 @@ This is also how you update DriftMix later, and how you add other programs.
 
 | It installs DriftMix | Then you choose a program |
 | --- | --- |
-| ![The bootloader's screen "Setting up DriftMix 0.1.1" with a full bar](.github/screenshots/launcher/driftmix-setup.png) | ![The menu "Choose a program" with DriftMix, DriftOS, EMBER16, the Pioneer DJ software and Settings](docs/manual/images/setup-menu.png) |
+| ![The bootloader's screen "Setting up DriftMix 0.1.2" with a full bar](.github/screenshots/launcher/driftmix-setup.png) | ![The menu "Choose a program" with DriftMix, DriftOS, EMBER16, the Pioneer DJ software and Settings](docs/manual/images/setup-menu.png) |
 
 *The version numbers on your stick can be newer.*
 

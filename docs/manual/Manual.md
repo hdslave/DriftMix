@@ -13,7 +13,7 @@ DriftMix turns the TORAIZ SP-16 into a four-deck DJ player and mixer. It plays s
 
 ![HOME in the SP-16 CLASSIC theme. Deck 1 is selected, decks 1 to 3 play and deck 4 is paused.](images/home.png)
 
-> Before playing live with version 0.1.1, try your songs, controller and audio outputs on your own SP-16.
+> Before playing live with version 0.1.2, try your songs, controller and audio outputs on your own SP-16.
 
 ## Choose your download {download}
 
@@ -57,7 +57,7 @@ A Mac adds a small, hidden partition with **GUID Partition Map**, and **Format**
 For a new stick, and for one with an older start menu.
 
 1. Is the stick in use? Copy all of it to your computer first. Keep the old `autoexec.bin`: with it you can go back.
-2. Unpack `driftmix-0.1.1-with-bootloader.zip` on the computer.
+2. Unpack `driftmix-0.1.2-with-bootloader.zip` on the computer.
 3. **Empty stick** — drag `autoexec.bin`, `package.txt`, `app` and `plugins` to the top. Older ZIPs have only the first three.
 4. **Stick in use** — copy only `autoexec.bin` to the top. Put the unopened ZIP in the folder `updates`. Make that folder if needed.
 5. Make a folder named `Tracks` for your songs if needed. Eject the stick.
@@ -71,7 +71,7 @@ For a new stick, and for one with an older start menu.
 For a stick with the new bootloader. Every later update works like this too, and so does adding another program.
 
 1. Copy the whole stick to your computer as a backup.
-2. Put `driftmix-0.1.1-without-bootloader.zip` in the folder `updates` on the stick. **Do not unpack it.** If Safari unpacked it, use the folder it made.
+2. Put `driftmix-0.1.2-without-bootloader.zip` in the folder `updates` on the stick. **Do not unpack it.** If Safari unpacked it, use the folder it made.
 3. Eject the stick and start the SP-16 with it.
 
 ![The unopened ZIP goes in the folder updates.](images/setup-without.png)
