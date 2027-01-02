@@ -135,6 +135,8 @@ public:
     bool preCountThisBlock() const noexcept { return preCountBlock_; } // the block was (entirely) pre-count
     int startFrame() const noexcept { return startFrame_; }          // frame of the start edge (pre-count or startAt)
     double startPpq() const noexcept { return startPpq_; }           // the position on startFrame() (0, or startAt's)
+    // A new PLAY owns a new run, even if several commands arrive before advance().
+    std::uint32_t runId() const noexcept { return runId_; }
     // Before advance(), distinguish a fresh PLAY after STOP in this block from uninterrupted playback.
     bool restartPending() const noexcept { return restartPending_ && ! continuePending_; }
     bool restartedThisBlock() const noexcept { return restartedEdge_; } // started again while it was playing
@@ -165,6 +167,7 @@ private:
     int startFrame_ = 0;
     double startTarget_ = 0.0, startPpq_ = 0.0; // where a PreCount / startAt begins playing; the last start's position
     bool restartPending_ = false, restartedEdge_ = false, armed_ = false;
+    std::uint32_t runId_ = 0;
     bool continuePending_ = false; // a Continue (or startAt's resume) since the last advance: its start edge resumes
     CorrectionFn correction_ = nullptr;
     void* correctionUser_ = nullptr;

@@ -68,6 +68,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     transport_.prepare(fs);
     syncGated_ = songStarted_ = false;
     pluginStarts_.fill(0);
+    pluginStopRun_ = 0;
     deckLeader_ = -1;
     leaderStart_ = 0;
     previousSync_ = 0;
@@ -1220,11 +1221,13 @@ unsigned Engine::playingPlugins() const noexcept
             continue;
         const int source = sequencer_.trackSource(t);
         const auto* pattern = sequencer_.installed(scene, source >= 0 ? source : b_->timing.pattern);
-        const auto& gen = sequencer_.generative(scene, t);
-        const bool generates = gen.enabled && (gen.drums || gen.route != 1); // GATE requires written steps
         const unsigned bit = 1u << t;
-        const bool sequence = pattern && ((pattern->tracksWithSteps & bit) ||
-                                         (generates && ! (pattern->frozenGenerators & bit)));
+        bool sequence = pattern && (pattern->tracksWithSteps & bit);
+        if (pattern && ! sequence && ! (pattern->frozenGenerators & bit))
+        {
+            const auto& gen = sequencer_.generative(scene, t);
+            sequence = gen.enabled && (gen.drums || gen.route != 1); // GATE requires written steps
+        }
         if (inst->playsSequence(sequence))
             playing |= bit;
     }
@@ -1241,6 +1244,13 @@ bool Engine::pluginTransport(TransportCmd& command) noexcept
         sources_.type(t) != notes::TrackType::Plugin || b_->lineAt(t + 1))
         return false;
     const unsigned bit = 1u << t;
+    const auto run = transport_.transport().runId();
+    if (pluginStopRun_ != run)
+    {
+        // Clear old stops here so a later key in this drain can stop the strip again.
+        mixer_.setStoppedPlugins(0);
+        pluginStopRun_ = run;
+    }
     const auto stopped = mixer_.stoppedPlugins();
     const bool running = transport_.playing();
     if (play)
@@ -1335,11 +1345,7 @@ void Engine::followDeckTransport() noexcept
         ctx_.deckOnly = ! running;
     }
     if (restart)
-    {
-        // Every pattern starts anew. Any surviving song is older.
-        mixer_.setStoppedPlugins(0);
-        pluginStarts_.fill(0);
-    }
+        pluginStarts_.fill(0); // any surviving song is older than the restarted patterns
     if (syncGated_)
         mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
 
@@ -1457,11 +1463,16 @@ void Engine::stepTransport() noexcept
     // (not while a MIDI clock's START owns it: the bridge's drain refuses PLAY then too).
     if (sequencer_.takeStartRequest() && ! midi_.clockStarts() && ! transport_.playing())
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
+    // A global PLAY may have arrived without another strip command. Clear
+    // the old mask before choosing a leader, including on the first step.
+    const auto& clock = transport_.transport();
+    if (mixer_.stoppedPlugins() && pluginStopRun_ != clock.runId())
+        mixer_.setStoppedPlugins(0);
     followDeckTransport();
     transport_.process(ctx_, b);
-    // Continue resumes just the patterns that were running before the pause.
+    // A song can also start the transport in followDeckTransport().
     if (mixer_.stoppedPlugins() && (! ctx_.internalDeckClock || transport_.state() == transport::State::Stopped ||
-                                    (ctx_.startedThisBlock && ! ctx_.continuedThisBlock)))
+                                    pluginStopRun_ != clock.runId()))
         mixer_.setStoppedPlugins(0);
     if (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock)
         router_.cancelAttacks();

@@ -5953,6 +5953,35 @@ TEST_CASE("DriftMix line input replaces one deck or joins four players on a fift
     CHECK(engine.lineInput().route == 0);
 }
 
+TEST_CASE("DriftMix writes a tagged browser row once and drops stale header reads", "[driftmix][browse-index]")
+{
+    namespace lib = services::library;
+    const auto root = folder("browser-header");
+    const auto song = root / "Samples" / "tagged.mp3";
+    std::ofstream(song, std::ios::binary) << testart::id3(1, true);
+    const auto stamp = lib::DriveIndex::key(song);
+    REQUIRE(stamp);
+    lib::SongIndex index;
+    index.setStore(std::make_shared<services::decks::SongStore>(root / "Songs"));
+    const auto records = root / "Songs/Index/tracks.idx";
+    const auto disk = index.drive();
+    REQUIRE_FALSE(index.readHeader(song, stamp, 99, [] { return true; }).complete());
+    CHECK(disk->find(stamp).seconds == 0);
+    const auto tags = index.readHeader(song, stamp, 120, {});
+    REQUIRE(tags.tempo == 12400);
+    REQUIRE(tags.keyName() == "9A");
+    CHECK(disk->find(stamp).tags == tags);
+    CHECK(disk->find(stamp).seconds == 120);
+    const auto bytes = fs::file_size(records);
+    CHECK(index.readHeader(song, stamp, 120, {}) == tags);
+    CHECK(fs::file_size(records) == bytes);
+    CHECK(index.readHeader(song, stamp, 121, {}) == tags);
+    CHECK(fs::file_size(records) == 2 * bytes); // the first read also wrote just one record
+    std::ofstream(song, std::ios::binary | std::ios::app) << "changed";
+    CHECK_FALSE(index.readHeader(song, stamp, 122, {}).complete());
+    CHECK(disk->find(stamp).seconds == 121);
+}
+
 TEST_CASE("DriftMix artwork reads ID3, FLAC, and sidecars and bounds broken images", "[driftmix][artwork]")
 {
     const auto dir = folder("driftmix-tags") / "Samples";

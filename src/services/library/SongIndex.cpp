@@ -2640,13 +2640,35 @@ void SongIndex::clear()
 }
 
 base::SongTags SongIndex::read(const std::filesystem::path& file, bool analyse, const Cancel& stop)
+{
+    return lookup(file, analyse, stop, 0);
+}
+
+base::SongTags SongIndex::readHeader(const std::filesystem::path& file, DriveIndex::Key stamp, float seconds,
+                                     const Cancel& stop)
+{
+    if (! stamp || ! (seconds > 0))
+        return read(file, false, stop);
+    const auto disk = drive();
+    const auto tags = lookup(file, false, stop, stamp);
+    if ((stop && stop()) || DriveIndex::key(file) != stamp)
+        return {};
+    // A warm tag hit can still be missing the duration. On a cold hit this
+    // replaces separate appends for the tags and the length on the USB stick.
+    if (disk)
+        disk->update(stamp, {0, tags, 0, seconds});
+    return tags;
+}
+
+base::SongTags SongIndex::lookup(const std::filesystem::path& file, bool analyse, const Cancel& stop,
+                                 DriveIndex::Key header)
 try
 {
     if (file.empty() || (stop && stop()) || held())
         return {};
     const base::SongTags unavailable {.checked = analyse};
     const auto generation = generation_.load(std::memory_order_relaxed);
-    const auto stamp = DriveIndex::key(file);
+    const auto stamp = header ? header : DriveIndex::key(file);
     if (! stamp)
         return unavailable;
     const auto disk = drive();
@@ -2747,7 +2769,7 @@ try
         return {};
     if (generation != generation_ || DriveIndex::key(file) != stamp)
         return {};
-    if (disk && (tags.tempo || tags.key || (scan && scan->plays)))
+    if (! header && disk && (tags.tempo || tags.key || (scan && scan->plays)))
         disk->update(stamp, {scan ? scan->song : prior.song, tags, scan ? scan->plays : prior.plays});
     std::lock_guard lock(mutex_);
     if (generation != generation_)

@@ -170,9 +170,7 @@ void readDetails(SongDetails& result, lib::SongIndex& index, const lib::SongInde
     lib::SampleLibrary::readDetails(result.file, true);
     if (! result.file.readable || cancelled())
         return;
-    result.tags = index.read(result.file.file, false, cancelled);
-    if (stamp && ! cancelled() && lengthOf(result.file) > 0 && lib::DriveIndex::key(result.file.file) == stamp)
-        disk->update(stamp, {0, result.tags, 0, lengthOf(result.file)});
+    result.tags = index.readHeader(result.file.file, stamp, lengthOf(result.file), cancelled);
     if (! result.tags.tempo)
         result.tags.tempo = base::SongTags::bpm(result.file.bpm);
 }

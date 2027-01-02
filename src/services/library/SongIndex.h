@@ -31,6 +31,8 @@ public:
     std::shared_ptr<DriveIndex> drive() const;
     using Cancel = std::function<bool()>;
     base::SongTags read(const std::filesystem::path&, bool analyse, const Cancel& cancelled = {});
+    // Publish a browser row's duration and embedded tags together, only for the file measured.
+    base::SongTags readHeader(const std::filesystem::path&, DriveIndex::Key stamp, float seconds, const Cancel&);
     // Recover plays for a new path or a rebuilt index, without decoding a song.
     bool restoreHistory(const std::filesystem::path&, DriveIndex::Key, const Cancel&);
     // Explicit full-song pass. Only the job worker may call this, never the audio thread.
@@ -40,6 +42,7 @@ public:
     void clear();
 
 private:
+    base::SongTags lookup(const std::filesystem::path&, bool analyse, const Cancel&, DriveIndex::Key header);
     base::SongTags remember(const std::filesystem::path&, DriveIndex::Key,
                             base::SongTags, bool full);
     std::shared_ptr<const AnalysisLoad> load_;

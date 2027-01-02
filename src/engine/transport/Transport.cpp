@@ -24,6 +24,7 @@ void Transport::prepare(double sampleRate) noexcept
     sampleRate_ = sampleRate > 0.0 ? sampleRate : base::kEngineRate;
     state_ = State::Stopped;
     wasPlaying_ = false;
+    runId_ = 0;
     deckBpm_ = 0.0;
     heldDeckTempo_ = false;
     stopPending_ = stopEdge_ = StopAction::None;
@@ -121,6 +122,7 @@ void Transport::command(const TransportCmd& c) noexcept
             if (state_ == State::Playing || state_ == State::PreCount)
                 break;
             const int bars = v < 0.5 ? 0 : (v < 1.5 ? 1 : kMaxPreCountBars);
+            ++runId_;
             restartPending_ = wasPlaying_; // Pause or Stop and a new Play can arrive in the same block.
             continuePending_ = false;      // a new run from step 1, also after a Continue in the same block
             locate(-mt::kQuartersPerBar * bars);
@@ -200,6 +202,8 @@ void Transport::startAt(double ppq, double frame, double bpm, bool resume) noexc
     updateRate();
     const double f = frame < 0.0 ? 0.0 : (frame > kBlockFrames - 1 ? kBlockFrames - 1 : frame);
     restartPending_ = wasPlaying_; // a restart: Stop then Start inside one block
+    if (! resume)
+        ++runId_;
     continuePending_ = resume;
     startTarget_ = ppq < 0.0 ? 0.0 : ppq;
     locate(startTarget_ - f * ppf_);

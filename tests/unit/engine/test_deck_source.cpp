@@ -3280,6 +3280,34 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         rig.run(12);
         CHECK(rig.e->uiFeed().clockLeader == 3);
     }
+    SECTION("A local STOP after a fresh PLAY in the same block wins before step one")
+    {
+        using Cmd = engine::TransportCmd;
+        const bool restart = GENERATE(false, true);
+        CAPTURE(restart);
+        rig.e->router().setSelected(3);
+        if (restart)
+        {
+            REQUIRE(rig.bridge->transport(Cmd::Play));
+            rig.run(4);
+            REQUIRE(rig.bridge->transport(Cmd::Stop, 1.0));
+        }
+        const int before = b.notes;
+        REQUIRE(rig.bridge->post(Cmd {Cmd::Play, 0.0, 3}));
+        REQUIRE(rig.bridge->post(Cmd {Cmd::Stop, 1.0, 3}));
+        rig.run(1);
+        CHECK(a.last.playing);
+        CHECK_FALSE(b.last.playing);
+        CHECK(b.notes == before);
+        CHECK(rig.e->uiFeed().clockLeader == 1);
+        rig.run(4);
+        CHECK_FALSE(b.last.playing);
+        REQUIRE(rig.bridge->post(Cmd {Cmd::Play, 0.0, 3}));
+        rig.run(1);
+        CHECK(b.last.playing);
+        CHECK_FALSE(a.last.startedThisBlock);
+        CHECK(rig.e->uiFeed().clockLeader == 1);
+    }
     SECTION("Simultaneous patterns favour the selected strip and a same-block restart goes last")
     {
         using Cmd = engine::TransportCmd;

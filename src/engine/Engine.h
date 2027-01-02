@@ -597,6 +597,7 @@ private:
     // Stages (declaration order = construction order; the router and the sinks before their users).
     transport::TransportStage transport_;
     bool syncGated_ = false; // only armed plug-ins play on a free-song start
+    std::uint32_t pluginStopRun_ = 0; // Continue keeps local stops, a new PLAY clears them
     bool songStarted_ = false; // stop an automatic run when its last source leaves
     std::array<std::uint64_t, base::kDecks> pluginStarts_ {};
     int deckLeader_ = -1; // playing song or plug-in with first claim on the clock
