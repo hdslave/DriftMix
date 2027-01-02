@@ -506,6 +506,7 @@ TEST_CASE("DDJ: a quiet USB interval and stale wakes share one writer wait", "[d
     io::DdjRefill refill;
     constexpr std::int64_t wake = 9'000'000'000;
     refill.start(wake);
+    CHECK(refill.writerNs() == wake + 375'000);
     CHECK(refill.canWaitForWriter(wake));
     CHECK_FALSE(refill.canWaitForWriter(wake + 1'500'000));
     refill.markWriterWait();

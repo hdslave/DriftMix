@@ -157,7 +157,10 @@ struct Transfer
 
     // The request lives at the start of storage for the lifetime of this slot.
     Transfer() noexcept { ::new (storage) usbdevfs_urb {}; }
-    usbdevfs_urb* urb() noexcept { return std::launder(reinterpret_cast<usbdevfs_urb*>(storage)); }
+    usbdevfs_urb* urb() noexcept
+    {
+        return std::launder(static_cast<usbdevfs_urb*>(static_cast<void*>(storage)));
+    }
 
     void bind(unsigned ep, std::uint8_t* data) noexcept
     {
@@ -649,32 +652,20 @@ private:
             return service(callback, fd, ::poll(&fd, 1, kTimeoutMs));
 
         auto now = base::os::monotonicNs();
-        // If both endpoints are quiet, a timer may sleep through the
-        // master write. Drain ready completions before arming. On a writer
-        // wake, submit the oldest period first, just as in retry().
-        if (held_ && ! stalledSince_ && refill_.canWaitForWriter(now))
-        {
-            const int pending = ::poll(&fd, 1, 0);
-            if (pending != 0 || quit_.load())
-                return service(callback, fd, pending);
-            const bool ready = waitForWriter(callback);
-            if (quit_.load())
-                return false;
-            if (ready)
-                return submitHeld(callback);
-            now = base::os::monotonicNs();
-        }
         // A short backoff can run past a whole USB packet. Reuse the wait
         // clock to catch a ready master before another blocking poll.
         if (held_ && refill_.resume(now) && ! quit_.load() && ! callback.deferPlayback(heldFrames_))
             return submitHeld(callback);
         const auto timeout = (stalledSince_ ? stalledSince_ : now) + kTimeoutNs;
-        // At most two timed checks per held transfer. Let real completions
-        // interrupt the wait, even if a check is already due.
+        // Give USB the first chance to interrupt the wait. If it stays
+        // quiet, arm the writer once. Keep both original readiness checks
+        // for a short or interrupted write and for timer-only callbacks.
         for (;;)
         {
             const auto check = held_ ? refill_.nextNs() : 0;
-            const auto until = check ? std::min(check, timeout) : timeout;
+            const bool listen = check && ! stalledSince_ && refill_.canWaitForWriter(now);
+            const auto next = listen ? refill_.writerNs() : check;
+            const auto until = next ? std::min(next, timeout) : timeout;
             const auto left = std::max<std::int64_t>(0, until - now);
             const timespec delay {0, static_cast<long>(left)};
             const int result = ::ppoll(&fd, 1, &delay, nullptr);
@@ -684,6 +675,15 @@ private:
             now = base::os::monotonicNs();
             if (now >= timeout)
                 return fail("timeout", 0);
+            if (listen && now < refill_.lastNs())
+            {
+                const bool ready = waitForWriter(callback);
+                if (quit_.load())
+                    return false;
+                if (ready)
+                    return submitHeld(callback);
+                now = base::os::monotonicNs();
+            }
             if (refill_.takeDue(now) && ! refillIfReady(callback))
                 return false;
             now = base::os::monotonicNs();

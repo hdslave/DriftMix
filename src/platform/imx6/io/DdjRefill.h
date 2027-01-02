@@ -26,6 +26,10 @@ public:
     std::int64_t nextNs() const noexcept { return nextNs_; }
     std::int64_t lastNs() const noexcept { return wakeNs_ + 3 * kPeriodNs / 4; }
 
+    // Leave the first three microframes to USB. Keep this point fixed
+    // across OUT completions, just like the two fallback checks.
+    std::int64_t writerNs() const noexcept { return wakeNs_ + 3 * kMicroframeNs; }
+
     // A quiet descriptor and a stale wake share one writer wait per IN.
     // No later completion or signal can restart the wait for that period.
     bool canWaitForWriter(std::int64_t now) const noexcept { return ! writerWaited_ && now < lastNs(); }
