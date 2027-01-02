@@ -30,7 +30,10 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
   if ! audio=$(python3 -B tools/lint/check_audio_sync.py --id DriftMix .); then
     audio=unverified
   fi
-  cd deliverables/unit-armel
   echo "Shared audio $audio"
-  { echo "# Shared audio $audio"; sha256sum driftmix; } > driftmix.audio.tmp
-  mv driftmix.audio.tmp driftmix.audio'
+  # Keep the EXIT trap in /w so it can return the outputs to the host user.
+  (
+    cd deliverables/unit-armel
+    { echo "# Shared audio $audio"; sha256sum driftmix; } > driftmix.audio.tmp
+    mv driftmix.audio.tmp driftmix.audio
+  )'
