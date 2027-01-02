@@ -38,7 +38,7 @@ struct Source final : hal::AudioCallback
     int channels = 0, frames = 0;
     bool hold = false, orderOk = true;
     const bool* masterReady = nullptr;
-    bool recoverInGap = false;
+    bool recoverInGap = false, signalWriter = false;
     mutable int checks = 0, waits = 0;
     mutable std::int64_t deadline = 0;
     std::uint64_t next = 0;
@@ -48,13 +48,13 @@ struct Source final : hal::AudioCallback
         if (! hold || next < 98 || next >= 103)
             return false;
         ++checks;
-        return (! masterReady || ! *masterReady) && (! recoverInGap || checks % 3 != 0);
+        return (! masterReady || ! *masterReady) && (! recoverInGap || (checks + (signalWriter ? waits : 0)) % 3 != 0);
     }
     bool waitForPlayback(int n, std::int64_t untilNs) const noexcept override
     {
         ++waits;
         deadline = untilNs;
-        return hal::AudioCallback::waitForPlayback(n, untilNs);
+        return signalWriter || hal::AudioCallback::waitForPlayback(n, untilNs);
     }
     std::atomic<bool> ended {false};
     void prepare(const hal::AudioFormat& f) override { channels = f.outputChannels; }
@@ -277,7 +277,7 @@ struct Bus
                 }
                 if ((fault == Quiet || fault == Resume) && feedback > packets)
                 {
-                    // Only a timed check can rescue the transfer in this gap.
+                    // Only the writer or a timed check can rescue this transfer.
                     // Either suppress POLLOUT or leave it set with nothing to reap.
                     waiting = true;
                     if (! staleInGap)
@@ -371,7 +371,7 @@ TEST_CASE("DDJ: the last four samples stay inside the transfer", "[ddj-audio]")
         channels[c] = signals[c].data();
     }
     // Include the scalar fallback and every overlap of the final vector.
-    for (const int n : {0, 1, 2, 3, 4, 5, 6, 7, 88, 89, 94, 95, 96})
+    for (int n = 0; n <= 96; ++n)
     {
         CAPTURE(n);
         std::array<std::uint8_t, 96 * 18 + 128> actual;
@@ -394,11 +394,17 @@ TEST_CASE("DDJ: the last four samples stay inside the transfer", "[ddj-audio]")
 TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent", "[ddj-audio]")
 {
     Bus b;
+    Source audio;
     SECTION("one second then unplug") {}
     SECTION("all valid transfer lengths across buffer reuse") { b.fault = Bus::Sweep; }
     SECTION("short master holds at most one transfer across packet size changes") { b.fault = Bus::Hold; }
     SECTION("master catches up on OUT before the next feedback") { b.fault = Bus::Refill; }
-    SECTION("five paired completions followed by quiet intervals") { b.fault = Bus::Resume; }
+    SECTION("five paired completions followed by quiet intervals")
+    {
+        b.fault = Bus::Resume;
+        SECTION("timer fallback") {}
+        SECTION("writer publishes while USB stays quiet") { audio.signalWriter = true; }
+    }
     SECTION("OUT burst before IN feedback") { b.fault = Bus::Reordered; }
     SECTION("only one completion ready per poll") { b.fault = Bus::Split; }
     SECTION("transient interruptions") { b.fault = Bus::Interrupted; }
@@ -410,7 +416,6 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     SECTION("one failed output packet") { b.fault = Bus::OneBadOut; }
     SECTION("two faults with clean feedback in between") { b.fault = Bus::Separated; }
     SECTION("queue failure") { b.fault = Bus::Submit; }
-    Source audio;
     audio.recoverInGap = b.fault == Bus::Resume;
     audio.hold = b.fault == Bus::Hold || b.fault == Bus::Refill || audio.recoverInGap;
     audio.masterReady = &b.masterReady;
@@ -435,7 +440,18 @@ TEST_CASE("DDJ: feedback clocks six packed channels, the third pair stays silent
     if (b.fault == Bus::Hold)
         CHECK(b.maxAhead == 8);
     if (b.fault == Bus::Resume)
-        CHECK(audio.checks == 15);
+    {
+        CHECK(audio.waits <= 5);
+        if (audio.signalWriter)
+        {
+            // A wake replaces the timer check. Allow the worker to be
+            // preempted past a deadline in this real-clock test.
+            CHECK(audio.waits > 0);
+            CHECK(audio.checks == 15 - audio.waits);
+        }
+        else
+            CHECK(audio.checks == 15);
+    }
     if (b.fault == Bus::Refill || b.fault == Bus::Resume)
     {
         CHECK(b.refills == 5);
@@ -482,6 +498,24 @@ TEST_CASE("DDJ: refill checks stay on the feedback clock", "[ddj-audio]")
     CHECK(refill.nextNs() == 0);
     CHECK_FALSE(refill.takeDue(wake + 4'000'000));
     CHECK(refill.nextNs() == 0);
+}
+
+TEST_CASE("DDJ: a quiet USB interval and stale wakes share one writer wait", "[ddj-audio]")
+{
+    static_assert(sizeof(io::DdjRefill) <= 24);
+    io::DdjRefill refill;
+    constexpr std::int64_t wake = 9'000'000'000;
+    refill.start(wake);
+    CHECK(refill.writerNs() == wake + 375'000);
+    CHECK(refill.canWaitForWriter(wake));
+    CHECK_FALSE(refill.canWaitForWriter(wake + 1'500'000));
+    refill.markWriterWait();
+    CHECK_FALSE(refill.canWaitForWriter(wake + 70'000));
+    CHECK(refill.retryDelayNs(wake + 90'000, 0) == 0);
+    CHECK(refill.takeDue(wake + 1'000'000));
+    CHECK_FALSE(refill.canWaitForWriter(wake + 1'200'000));
+    refill.start(wake + 2'000'000);
+    CHECK(refill.canWaitForWriter(wake + 3'499'999));
 }
 
 TEST_CASE("DDJ: a stale wake yields only until the next refill check", "[ddj-audio]")
@@ -605,7 +639,7 @@ TEST_CASE("DDJ: refill between completions without hiding a lost device", "[ddj-
     CHECK(device.stats().xruns == 1);
     // Stale wakes also check the master, but only during the first 1.5 ms.
     // At most two attempts per microframe, plus IN, OUT and two deadlines.
-    CHECK(audio.waits <= (b.staleInGap ? 1 : 0));
+    CHECK(audio.waits <= 1);
     if (audio.waits && audio.recoverInGap)
         CHECK(audio.deadline == audio.last + 1'500'000);
     CHECK(audio.checks >= 3);

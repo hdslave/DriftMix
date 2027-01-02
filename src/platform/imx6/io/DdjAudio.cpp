@@ -153,28 +153,36 @@ bool matches(std::span<const std::uint8_t> bytes)
 struct Transfer
 {
     alignas(usbdevfs_urb) std::byte storage[sizeof(usbdevfs_urb) + kPackets * sizeof(usbdevfs_iso_packet_desc)] {};
-    usbdevfs_urb* urb = ::new (storage) usbdevfs_urb {};
     bool pending = false;
+
+    // The request lives at the start of storage for the lifetime of this slot.
+    Transfer() noexcept { ::new (storage) usbdevfs_urb {}; }
+    usbdevfs_urb* urb() noexcept
+    {
+        return std::launder(static_cast<usbdevfs_urb*>(static_cast<void*>(storage)));
+    }
 
     void bind(unsigned ep, std::uint8_t* data) noexcept
     {
-        urb->type = USBDEVFS_URB_TYPE_ISO;
-        urb->endpoint = ep;
-        urb->flags = USBDEVFS_URB_ISO_ASAP;
-        urb->buffer = data;
-        urb->number_of_packets = kPackets;
+        auto& request = *urb();
+        request.type = USBDEVFS_URB_TYPE_ISO;
+        request.endpoint = ep;
+        request.flags = USBDEVFS_URB_ISO_ASAP;
+        request.buffer = data;
+        request.number_of_packets = kPackets;
     }
 
     // Every submission supplies all eight packet lengths and the total.
     // Clear each packet's completion fields when writing its new length.
     void clearCompletion() noexcept
     {
-        urb->status = urb->error_count = urb->actual_length = 0;
+        auto& request = *urb();
+        request.status = request.error_count = request.actual_length = 0;
     }
 
     void packet(int i, unsigned length) noexcept
     {
-        urb->iso_frame_desc[i] = {length, 0, 0};
+        urb()->iso_frame_desc[i] = {length, 0, 0};
     }
 };
 } // namespace
@@ -211,19 +219,33 @@ void packDdjOutput(const hal::AudioIO& io, std::uint8_t* dst) noexcept
         };
         const auto master = vzipq_s32(words(0), words(1));
         const auto cue = vzipq_s32(words(2), words(3));
-        const auto frame = [&](int32x2_t m, int32x2_t c) {
+        const auto frame = [&](int32x4_t row) {
 #if APP_SIMD_NEON_64
-            vst1q_u8(out, vqtbl1q_u8(vreinterpretq_u8_s32(vcombine_s32(m, c)), layout));
+            vst1q_u8(out, vqtbl1q_u8(vreinterpretq_u8_s32(row), layout));
 #else
-            const uint8x8x2_t row = {{vreinterpret_u8_s32(m), vreinterpret_u8_s32(c)}};
-            vst1q_u8(out, vcombine_u8(vtbl2_u8(row, first), vtbl2_u8(row, last)));
+            // Keep both table results in one vector for the 16-byte store.
+            // The first lookup must not overwrite an input to the second.
+            uint8x16_t packed;
+            asm("vtbl.8 %e0, {%e1, %f1}, %P2\n\t"
+                "vtbl.8 %f0, {%e1, %f1}, %P3"
+                : "=&w"(packed) : "w"(row), "w"(first), "w"(last));
+            vst1q_u8(out, packed);
 #endif
             out += kOutBytes;
         };
         for (int j = 0; j < 2; ++j)
         {
-            frame(vget_low_s32(master.val[j]), vget_low_s32(cue.val[j]));
-            frame(vget_high_s32(master.val[j]), vget_high_s32(cue.val[j]));
+            auto m = master.val[j];
+            auto c = cue.val[j];
+#if APP_SIMD_NEON_64
+            frame(vcombine_s32(vget_low_s32(m), vget_low_s32(c)));
+            frame(vcombine_s32(vget_high_s32(m), vget_high_s32(c)));
+#else
+            // [M0 M1] [C0 C1] becomes [M0 C0] [M1 C1] in place.
+            asm("vswp %f0, %e1" : "+w"(m), "+w"(c));
+            frame(m);
+            frame(c);
+#endif
         }
     };
     // End the last vector at the transfer boundary. A partial vector
@@ -324,7 +346,7 @@ public:
                          static_cast<unsigned long long>(packetErrors_.load()));
         for (auto& t : transfers_)
             if (t.pending)
-                usb_(fd_, USBDEVFS_DISCARDURB, t.urb);
+                usb_(fd_, USBDEVFS_DISCARDURB, t.urb());
         if (active_)
         {
             usbdevfs_setinterface alt {0, 0};
@@ -348,14 +370,14 @@ private:
 
     bool submit(Transfer& t) noexcept
     {
-        t.pending = usb_(fd_, USBDEVFS_SUBMITURB, t.urb) == 0;
-        return t.pending || fail(t.urb->endpoint == kIn ? "submit IN" : "submit OUT", errno);
+        t.pending = usb_(fd_, USBDEVFS_SUBMITURB, t.urb()) == 0;
+        return t.pending || fail(t.urb()->endpoint == kIn ? "submit IN" : "submit OUT", errno);
     }
 
     bool receive(Transfer& t) noexcept
     {
         t.clearCompletion();
-        t.urb->buffer_length = kReadPacket * kPackets;
+        t.urb()->buffer_length = kReadPacket * kPackets;
         for (int i = 0; i < kPackets; ++i)
             t.packet(i, kReadPacket);
         return submit(t);
@@ -372,7 +394,7 @@ private:
             t.packet(p, length);
             bytes += length;
         }
-        t.urb->buffer_length = bytes;
+        t.urb()->buffer_length = bytes;
         return submit(t);
     }
 
@@ -416,12 +438,13 @@ private:
         output->clearCompletion();
         // Keep the descriptor base local while accumulating the frame count.
         // An empty warmup packet sends this transfer through silence() instead.
-        auto* const packets = output->urb->iso_frame_desc;
+        const auto& feedback = *input.urb();
+        auto* const packets = output->urb()->iso_frame_desc;
         bool empty = false;
         int frames = 0, errors = 0, received = 0;
         for (int i = 0; i < kPackets; ++i)
         {
-            const auto& packet = input.urb->iso_frame_desc[i];
+            const auto& packet = feedback.iso_frame_desc[i];
             const unsigned bytes = packet.actual_length;
             if (bytes > packet.length)
                 return fail("oversize feedback", static_cast<int>(bytes));
@@ -444,10 +467,10 @@ private:
             frames += n;
             packets[i] = {static_cast<unsigned>(n * kOutBytes), 0, 0};
         }
-        output->urb->buffer_length = frames * kOutBytes;
-        if (! errors && input.urb->actual_length != received)
+        output->urb()->buffer_length = frames * kOutBytes;
+        if (! errors && feedback.actual_length != received)
             errors = 1;
-        if (! packetsOk(true, std::max(errors, input.urb->error_count)))
+        if (! packetsOk(true, std::max(errors, feedback.error_count)))
             return false;
         // An unchanging 11 frames per packet looks legal but would run at 44,000 Hz.
         // Reject it during bridge priming, before silently drifting or overrunning the ring.
@@ -488,6 +511,12 @@ private:
         return render(output, heldFrames_, refill_.wakeNs(), callback);
     }
 
+    bool waitForWriter(hal::AudioCallback& callback) noexcept
+    {
+        refill_.markWriterWait();
+        return callback.waitForPlayback(heldFrames_, refill_.lastNs());
+    }
+
     bool refillIfReady(hal::AudioCallback& callback) noexcept
     {
         return ! held_ || callback.deferPlayback(heldFrames_) || submitHeld(callback);
@@ -499,7 +528,7 @@ private:
         auto io = buffers_.io(period, wake);
         io.frames = frames;
         callback.process(io);
-        packDdjOutput(io, static_cast<std::uint8_t*>(output.urb->buffer));
+        packDdjOutput(io, static_cast<std::uint8_t*>(output.urb()->buffer));
         if (! submit(output))
             return false;
         framesSent_ += static_cast<unsigned>(frames);
@@ -525,19 +554,16 @@ private:
         std::int64_t wait = repeated ? 1'000'000 : 0;
         if (held_ && refill_.nextNs())
         {
-            // On the first empty wake let the writer interrupt the wait.
-            // Bound it by the existing final check. Signals and repeated
-            // stale events fall back to the normal USB retry schedule.
-            if (! repeated && now < refill_.lastNs())
+            if (! callback.deferPlayback(heldFrames_))
+                return submitHeld(callback);
+            if (! repeated && refill_.canWaitForWriter(now))
             {
-                const bool ready = callback.waitForPlayback(heldFrames_, refill_.lastNs());
+                const bool ready = waitForWriter(callback);
                 if (quit_.load())
                     return false;
                 if (ready)
                     return submitHeld(callback);
             }
-            else if (! callback.deferPlayback(heldFrames_))
-                return submitHeld(callback);
             wait = refill_.retryDelayNs(now, since);
         }
         if (wait > 0)
@@ -562,30 +588,31 @@ private:
         stalledSince_ = 0;
         for (auto& t : transfers_)
         {
-            if (done != t.urb || ! t.pending)
+            const auto& request = *t.urb();
+            if (done != &request || ! t.pending)
                 continue;
             t.pending = false;
-            if (t.urb->status)
-                return fail("transfer", t.urb->status);
-            if (t.urb->actual_length < 0 || t.urb->actual_length > t.urb->buffer_length ||
-                t.urb->error_count < 0 || t.urb->error_count > kPackets)
-                return fail("invalid transfer", t.urb->actual_length);
-            if (t.urb->endpoint == kIn)
+            if (request.status)
+                return fail("transfer", request.status);
+            if (request.actual_length < 0 || request.actual_length > request.buffer_length ||
+                request.error_count < 0 || request.error_count > kPackets)
+                return fail("invalid transfer", request.actual_length);
+            if (request.endpoint == kIn)
                 return playback(t, callback);
             // An OUT packet already missed its deadline. Never replay old
             // samples. The next scheduled packet continues on the same clock.
             int errors = 0;
             for (int i = 0; i < kPackets; ++i)
             {
-                const auto& packet = t.urb->iso_frame_desc[i];
+                const auto& packet = request.iso_frame_desc[i];
                 if (packet.actual_length > packet.length)
                     return fail("oversize OUT", static_cast<int>(packet.actual_length));
                 if (packet.status || packet.actual_length != packet.length)
                     ++errors;
             }
-            if (! errors && t.urb->actual_length != t.urb->buffer_length)
+            if (! errors && request.actual_length != request.buffer_length)
                 errors = 1;
-            if (! packetsOk(false, std::max(errors, t.urb->error_count)))
+            if (! packetsOk(false, std::max(errors, request.error_count)))
                 return false;
             // An OUT completion can arrive after the master caught up but
             // before the next IN. Refill now if ready, using the original
@@ -630,12 +657,15 @@ private:
         if (held_ && refill_.resume(now) && ! quit_.load() && ! callback.deferPlayback(heldFrames_))
             return submitHeld(callback);
         const auto timeout = (stalledSince_ ? stalledSince_ : now) + kTimeoutNs;
-        // At most two timed checks per held transfer. Let real completions
-        // interrupt the wait, even if a check is already due.
+        // Give USB the first chance to interrupt the wait. If it stays
+        // quiet, arm the writer once. Keep both original readiness checks
+        // for a short or interrupted write and for timer-only callbacks.
         for (;;)
         {
             const auto check = held_ ? refill_.nextNs() : 0;
-            const auto until = check ? std::min(check, timeout) : timeout;
+            const bool listen = check && ! stalledSince_ && refill_.canWaitForWriter(now);
+            const auto next = listen ? refill_.writerNs() : check;
+            const auto until = next ? std::min(next, timeout) : timeout;
             const auto left = std::max<std::int64_t>(0, until - now);
             const timespec delay {0, static_cast<long>(left)};
             const int result = ::ppoll(&fd, 1, &delay, nullptr);
@@ -645,6 +675,15 @@ private:
             now = base::os::monotonicNs();
             if (now >= timeout)
                 return fail("timeout", 0);
+            if (listen && now < refill_.lastNs())
+            {
+                const bool ready = waitForWriter(callback);
+                if (quit_.load())
+                    return false;
+                if (ready)
+                    return submitHeld(callback);
+                now = base::os::monotonicNs();
+            }
             if (refill_.takeDue(now) && ! refillIfReady(callback))
                 return false;
             now = base::os::monotonicNs();
