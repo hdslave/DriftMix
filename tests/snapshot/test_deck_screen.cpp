@@ -892,3 +892,29 @@ TEST_CASE("snapshot.deck: SHIFT + turn goes through SONG DATA by the screenful a
     turn(-3);
     CHECK(marked() == 0); // the first row: no wrap
 }
+
+TEST_CASE("snapshot.deck: stacked waves follow each refresh only during playback", "[snapshot][deck]")
+{
+    const auto page = GENERATE("waves.two", "waves.four");
+    DeckScreen fx(gui::theme::Skin::Classic);
+    const Song song;
+    gui::screens::DeckOverview players {};
+    for (auto& v : players)
+        v = playing(song);
+    fx.views[std::string(gui::screens::kDeckOverview)] = &players;
+    REQUIRE(fx.shell->open(page));
+    fx.settle();
+    CHECK(fx.shell->dirty(fx.now + 16));
+    for (auto& v : players)
+        v.waiting = true;
+    fx.settle();
+    CHECK_FALSE(fx.shell->dirty(fx.now + 16));
+    CHECK(fx.shell->dirty(fx.now + 33));
+    for (auto& v : players)
+    {
+        v.waiting = false;
+        v.playing = false;
+    }
+    fx.settle();
+    CHECK_FALSE(fx.shell->dirty(fx.now + 16));
+}

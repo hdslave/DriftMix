@@ -26,6 +26,7 @@ struct Record
     int bufferUploads = 0;          // the calls that brought them
     std::vector<std::array<int, 4>> scissors; // the rectangles set, in GL's bottom-up coordinates
     std::vector<std::byte> vertices; // the latest bufferSubData, or bufferData with data
+    std::vector<int> imageFilters; // changes to minification and magnification on texture unit 1
     int texturesMade = 0;           // names genTextures handed out
     int texturesDeleted = 0;        // names given to deleteTextures
     // The backend draws its batches with drawElements (always, with these stubs), and only the stored copy's
@@ -95,6 +96,11 @@ inline hal::Gles2Api api()
     table.deleteTextures = [](int n, const unsigned*) { record().texturesDeleted += n; };
     table.activeTexture = [](unsigned unit) { bindings().unit = (unit - 0x84C0u) % 8u; }; // GL_TEXTURE0
     table.bindTexture = [](unsigned, unsigned texture) { bindings().bound[bindings().unit] = texture; };
+    table.texParameteri = [](unsigned, unsigned name, int value)
+    {
+        if (bindings().unit == 1 && (name == hal::gl::kTextureMinFilter || name == hal::gl::kTextureMagFilter))
+            record().imageFilters.push_back(value);
+    };
     table.bindFramebuffer = [](unsigned, unsigned framebuffer) { bindings().framebuffer = framebuffer; };
     table.drawArrays = [](unsigned, int, int) { ++record().copies; };
     table.readPixels = [](int, int y, int, int height, unsigned format, unsigned type, void*)

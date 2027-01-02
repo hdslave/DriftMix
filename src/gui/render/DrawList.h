@@ -201,6 +201,11 @@ struct Image
     std::span<const ImageRect> dirty {};
     bool persistent = false;
     std::uint16_t turn = 0; // below width
+    // For smooth scrolling, show width - 2 columns starting at turn + phase / 256. Keep one more
+    // column ahead for interpolation and repeat column zero at the end for the seam on clamped textures.
+    std::int16_t phase = -1; // 0..255, or -1 for an ordinary image
+    bool smoothRing() const noexcept { return phase >= 0 && width > 2 && turn < width - 1; }
+    float offset() const noexcept { return static_cast<float>(phase) / 256.0f; }
 };
 
 // One of the rectangles of an Op::Fills.
