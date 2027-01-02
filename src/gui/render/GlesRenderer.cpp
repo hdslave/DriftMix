@@ -819,6 +819,7 @@ private:
         const std::uint32_t* pixels = nullptr;
         std::uint16_t width = 0, height = 0, stride = 0;
         std::uint64_t serial = 0, drawn = 0;
+        bool linear = false;
     };
     static constexpr std::size_t kPersistentTextures = 8; // the theme art: DRIFTOS's flare, knob wash, print crops
 
@@ -846,6 +847,14 @@ private:
         const auto& g = *api_;
         g.activeTexture(gl::kTexture0 + 1);
         g.bindTexture(gl::kTexture2D, held.tex);
+        const bool linear = img.smoothRing();
+        if (held.linear != linear)
+        {
+            const int mode = static_cast<int>(linear ? gl::kLinear : gl::kNearest);
+            g.texParameteri(gl::kTexture2D, gl::kTextureMinFilter, mode);
+            g.texParameteri(gl::kTexture2D, gl::kTextureMagFilter, mode);
+            held.linear = linear;
+        }
         upload(img, held);
         g.activeTexture(gl::kTexture0);
     }
@@ -1156,7 +1165,18 @@ private:
                 if (! visible(x0, y0, x1, y1))
                     continue;
                 cut(c.image);
-                if (c.image->turn == 0)
+                if (c.image->smoothRing())
+                {
+                    // Split at the centre of the repeated texel. Both quads see the same colour there,
+                    // even on GLES2 where a non-power-of-two texture must clamp at its edges.
+                    const float w = c.image->width, start = c.image->turn + c.image->offset();
+                    const float span = w - 2, end = start + span, split = w - 0.5f;
+                    const float seam = end <= split ? x1 : x0 + (split - start) * (x1 - x0) / span;
+                    quad(x0, y0, seam, y1, start / w, 0, std::min(end, split) / w, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                    if (end > split)
+                        quad(seam, y0, x1, y1, 0.5f / w, 0, (end - (w - 1)) / w, 1, 0, 0, 0, 0, 0, -1, c.argb);
+                }
+                else if (c.image->turn == 0)
                     quad(x0, y0, x1, y1, 0, 0, 1, 1, 0, 0, 0, 0, 0, -1, c.argb);
                 else // the ring from its turn to its end, then from its start
                 {

@@ -61,11 +61,12 @@ public:
         area.h = layout::performance::actionBottom - area.y;
         return area;
     }
-    bool dirty(double now) const override { return now < painted_ || now - painted_ >= 32; }
+    bool dirty(double now) const override { return moving_ || now < painted_ || now - painted_ >= 32; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         painted_ = ctx.nowMs;
+        moving_ = false;
         if (! host_)
             return;
         const auto* decks = host_->viewAs<DeckOverview>(kDeckOverview);
@@ -96,6 +97,7 @@ public:
                     wave = std::make_unique<DeckWave>(host_, kLeft, r.y + (two_ ? 4 : 8), kColumns,
                                                       two_ ? 86 : 50, two_);
                 wave->draw(dl, controls, d, ink, ui.waveBeats);
+                moving_ |= d.playing && ! d.held && ! d.waiting;
             }
             else
             {
@@ -343,6 +345,7 @@ private:
     mutable std::array<MutedCover, base::kDecks> greyCovers_;
     mutable std::array<std::unique_ptr<DeckWave>, base::kDecks> waves_;
     mutable double painted_ = -1e9;
+    mutable bool moving_ = false; // follow each refresh only while a visible waveform runs
 };
 
 std::unique_ptr<Widget> makeWaves(const ScreenSpec& s, const BodyArgs& a)

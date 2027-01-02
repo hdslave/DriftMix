@@ -63,7 +63,7 @@ struct Frame
 std::uint32_t at(const DeckPicture& p, int x, int y)
 {
     const auto& image = p.near();
-    return image.pixels[y * image.stride + (x + image.turn) % image.width];
+    return image.pixels[y * image.stride + (x + image.turn) % (image.width - 1)];
 }
 bool same(const DeckPicture& a, const DeckPicture& b)
 {
@@ -103,8 +103,10 @@ struct Kept
 
 TEST_CASE("deck picture: moved, jumped and filled in on the way it is the picture painted at once", "[gui][deck]")
 {
+    const bool zoom = GENERATE(false, true);
     std::mt19937 random(4);
     Song song(6000);
+    song.view.beat = 0.75;
     Frame f;
     DeckPicture picture(kWidth, kNear);
     Kept near, whole;
@@ -123,10 +125,11 @@ TEST_CASE("deck picture: moved, jumped and filled in on the way it is the pictur
             if (learned < song.count && random() % 16 == 0)
                 word = 0x01000000u | static_cast<std::uint32_t>(random()) >> 8;
         f.ctx.nowMs += 300;
-        picture.update(song.view, f.ctx, kInks);
+        const int beats = zoom ? 4 << (i / 40 % 3) : 0;
+        picture.update(song.view, f.ctx, kInks, beats);
         DeckPicture fresh(kWidth, kNear);
-        fresh.update(song.view, f.ctx, kInks);
-        CAPTURE(i, song.view.seconds);
+        fresh.update(song.view, f.ctx, kInks, beats);
+        CAPTURE(i, beats, song.view.seconds);
         REQUIRE(same(picture, fresh));
         near.follow(picture.near());
         whole.follow(picture.whole());
@@ -212,7 +215,7 @@ TEST_CASE("deck picture: a frame uploads the columns that came in, or nothing", 
     for (std::int64_t i = 0; i < song.count; ++i)
         song.know(i);
     update(16);
-    CHECK(near.uploaded == static_cast<std::size_t>(kWidth) * kNear);
+    CHECK(near.uploaded == static_cast<std::size_t>(kWidth + 2) * kNear);
     CHECK(whole.uploaded == static_cast<std::size_t>(kWidth) * DeckPicture::kWhole);
     update(16);
     CHECK(near.uploaded == 0);
@@ -274,7 +277,7 @@ TEST_CASE("deck picture: it moves evenly although the place is told in blocks of
         return -1;
     };
     int last = -1, uneven = 0, frames = 0;
-    double worst = 0;
+    double lastPhase = 0, worst = 0;
     const double speed = perSecond * (1 + tempo / 100) * refresh / 1000;
     for (int i = 0; i < 1500; ++i)
     {
@@ -287,15 +290,19 @@ TEST_CASE("deck picture: it moves evenly although the place is told in blocks of
         if (i > 120)
         {
             REQUIRE(now >= 0);
-            const int step = ((last - now) % 64 + 64) % 64;
+            // A one-column peak shares its brightness between two pixels. Follow the centre of that
+            // pair, including the fraction that actually reaches the renderer.
+            const double phase = picture.near().offset();
+            const double step = ((last - now) % 64 + 64) % 64 + phase - lastPhase;
             ++frames;
-            uneven += std::abs(step - speed) >= 1.0 ? 1 : 0;
+            uneven += std::abs(step - speed) >= 0.06 ? 1 : 0;
             const auto told = static_cast<std::int64_t>(std::floor(song.view.seconds * perSecond)) - kPlayhead;
             const int should = static_cast<int>(((-told) % 64 + 64) % 64);
             const int off = ((now - should) % 64 + 96) % 64 - 32;
             worst = std::max(worst, std::abs(static_cast<double>(off)));
         }
         last = now;
+        lastPhase = picture.near().offset();
     }
     CHECK(frames > 1000);
     CHECK(uneven == 0);
@@ -336,7 +343,7 @@ TEST_CASE("deck picture: a narrower one shows the whole song too", "[gui][deck]"
     song.whole[700] = 0x010000FFu; // one tall column
     Frame f;
     DeckPicture picture(536, 60);
-    CHECK(picture.near().width == 536);
+    CHECK(picture.near().width == 536 + 2);
     CHECK(picture.near().height == 60);
     picture.update(song.view, f.ctx, kInks);
     const auto* row = picture.whole().pixels;
@@ -347,6 +354,116 @@ TEST_CASE("deck picture: a narrower one shows the whole song too", "[gui][deck]"
     CHECK(tall >= 1);
     CHECK(tall <= 2);
     CHECK(std::abs(where - 700 * 536 / 756) <= 1);
+}
+
+TEST_CASE("deck picture: uniform scrolling between audio blocks at different refresh rates", "[gui][deck]")
+{
+    const auto [rate, columns] = GENERATE(std::pair {44100, 368}, std::pair {48000, 400});
+    const double hz = GENERATE(50.0, 59.5, 60.0, 75.0);
+    Song song(10000);
+    for (int i = 0; i < song.count; ++i)
+        song.know(i);
+    auto& v = song.view;
+    v.playing = true;
+    v.wave.perSecond = static_cast<double>(rate) / columns;
+    Frame f;
+    const int beats = GENERATE(0, 4, 8, 16);
+    v.beat = 0.5;
+    DeckPicture picture(beats ? 400 : 756, beats ? 50 : 85, beats == 0);
+    double previous = 0, worst = 0;
+    int hitches = 0, most = 0;
+    for (int i = 0; i < 2400; ++i)
+    {
+        const double seconds = 6 + i / hz;
+        v.seconds = std::floor(seconds * rate / 256) * 256 / rate;
+        f.ctx.refreshMs = seconds * 1000;
+        f.ctx.nowMs = f.ctx.refreshMs + (i % 3) * 1.7;
+        const auto serial = picture.near().serial;
+        picture.update(v, f.ctx, kInks, beats);
+        const auto& image = picture.near();
+        const double position = picture.playhead() - picture.pixelOf(0);
+        if (i > 120)
+        {
+            const double error = std::abs(position - previous - picture.pixelsPerSecond() / hz);
+            worst = std::max(worst, error);
+            hitches += error > 0.25;
+            const int ring = image.width - 1;
+            const int first = static_cast<int>(std::floor(position)) - picture.playhead();
+            REQUIRE(image.turn == first % ring);
+            REQUIRE(position == std::floor(position) + static_cast<double>(image.offset()));
+            int uploaded = 0;
+            if (image.serial != serial)
+                for (const auto& rect : image.dirty)
+                    uploaded += rect.w;
+            most = std::max(most, uploaded);
+        }
+        previous = position;
+    }
+    CAPTURE(rate, hz, beats, worst, hitches, most);
+    CHECK(hitches == 0);
+    CHECK(worst < 0.04);
+    CHECK(most <= (beats == 4 ? 6 : 4)); // incoming columns and a possible seam copy
+}
+
+TEST_CASE("deck picture: stop, wait, short loops and a different song reset the moving picture", "[gui][deck]")
+{
+    Song song(3000), other(3000);
+    Frame f;
+    DeckPicture picture(kWidth, kNear);
+    const auto draw = [&](DeckView& v, double seconds, double elapsed = 16.0) {
+        f.ctx.refreshMs += elapsed;
+        f.ctx.nowMs = f.ctx.refreshMs;
+        v.seconds = seconds;
+        picture.update(v, f.ctx, kInks);
+        return picture.playhead() - picture.pixelOf(0);
+    };
+    auto& v = song.view;
+    other.view.playing = v.playing = true;
+    CHECK(draw(v, 5.125) == 615);
+    const double moved = draw(v, 5.14);
+    CHECK(draw(v, 5.145, 0) == moved);
+    v.loop.active = true;
+    CHECK(draw(v, 5.1) == 612);
+    CHECK(draw(other.view, 5.125) == 615);
+    CHECK(draw(other.view, 6.125, 350) == 735);
+    other.view.waiting = true;
+    CHECK(draw(other.view, 6.13) == 735);
+    CHECK_FALSE(picture.dirty(other.view, f.ctx.nowMs));
+    other.view.waiting = false;
+    CHECK(draw(other.view, 6.1875) == 742.5);
+    other.view.playing = false;
+    CHECK(picture.dirty(other.view, f.ctx.nowMs));
+    CHECK(draw(other.view, 6.1875) == 742);
+    CHECK_FALSE(picture.dirty(other.view, f.ctx.nowMs));
+}
+
+TEST_CASE("deck picture: a missing peak at the seam fills before the next progress count", "[gui][deck]")
+{
+    Song song(32);
+    for (int i = 1; i <= 8; ++i)
+        song.know(i);
+    song.view.seconds = 4.25 / song.view.wave.perSecond; // the gap is at column zero and its copy
+    Frame f;
+    DeckPicture picture(8, 8);
+    Kept kept;
+    const auto draw = [&](DeckPicture::Inks inks) {
+        picture.update(song.view, f.ctx, inks);
+        kept.follow(picture.near());
+        REQUIRE(kept.holds(picture.near()));
+    };
+    draw(kInks);
+    auto inks = kInks;
+    inks.low = 0xFF123456u;
+    draw(inks);
+    REQUIRE(at(picture, 0, 0) == inks.ground);
+    // The decoder publishes the peak before incrementing the count read by the view.
+    song.words[0] = 0x010000FFu;
+    draw(inks);
+    CHECK(at(picture, 0, 0) == inks.low);
+    CHECK(picture.near().pixels[9] == inks.low);
+    CHECK(kept.uploaded == 2 * 8);
+    draw(inks);
+    CHECK(kept.uploaded == 0);
 }
 
 TEST_CASE("DriftMix wave grid preserves transients and phase across tempos, jumps and zoom", "[driftmix]")
@@ -539,4 +656,36 @@ TEST_CASE("DriftMix browser keeps titles, tempo, key, plays and time in distinct
     CHECK(textX("PLAYS") == textX("42"));
     CHECK(textX("PLAYS") > textX("KEY"));
     CHECK(textX("4:05") > textX("PLAYS"));
+}
+
+TEST_CASE("DriftMix wave grid: a partial peak group and a zoom change both refresh the ring", "[gui][deck][driftmix]")
+{
+    Frame f;
+    Song song(2400);
+    auto& v = song.view;
+    v.beat = 0.5;
+    v.seconds = 5;
+    DeckPicture picture(400, 50, false);
+    for (int i = 0; i < song.count; ++i)
+        if (i != 601)
+            song.words[static_cast<std::size_t>(i)] = 0x01000000u;
+    v.wave.known = song.count - 1;
+    picture.update(v, f.ctx, kInks, 16);
+    CHECK(at(picture, 200, 0) == kInks.ground);
+    song.words[601] = 0x010000FFu; // late peak in a non-empty group, just before publishing the count
+    picture.update(v, f.ctx, kInks, 16);
+    CHECK(at(picture, 200, 0) == kInks.low);
+    ++v.wave.known;
+    v.playing = true;
+    for (const int beats : {16, 8, 4, 16})
+    {
+        f.ctx.refreshMs += 16;
+        picture.update(v, f.ctx, kInks, beats);
+        DeckPicture fresh(400, 50, false);
+        fresh.update(v, f.ctx, kInks, beats);
+        const auto& image = picture.near();
+        CHECK(std::equal(image.pixels, image.pixels + image.stride * image.height, fresh.near().pixels));
+        CHECK(image.turn == fresh.near().turn);
+        CHECK(image.phase == fresh.near().phase);
+    }
 }
