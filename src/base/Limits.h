@@ -30,6 +30,7 @@ inline constexpr int kEffectTelemetry = 8; // four dynamic gain changes and four
 inline constexpr int kLegacyInsertsPerTrack = 3; // fixed front-panel MIDI CC aliases
 inline constexpr int kInsertsPerTrack = 6;       // stable device addresses inside a track rack
 inline constexpr int kPads = 16;
+inline constexpr int kDeckKeyRange = kPads - 1; // semitones either side of the recorded key
 // SCALE on a song: each pad is a key, a semitone apart. The song's own key is always pad 5, so there is room on both
 // sides of it to tune by hand. The pads after it go up, and with SHIFT down.
 inline constexpr int kOwnKeyPad = 4;
