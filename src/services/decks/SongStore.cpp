@@ -1,8 +1,8 @@
 #include "services/decks/SongStore.h"
 
 #include "base/os/File.h"
+#include "services/decks/SongAnalysis.h"
 #include "services/decks/SongReader.h"
-#include "services/library/Hash.h"
 #include "services/store/AtomicWriter.h"
 
 #include <algorithm>
@@ -10,7 +10,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
-#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -24,10 +23,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr std::string_view kFirstLine = "driftos-song 3"; // another analysis is another number
 constexpr std::string_view kAnyVersion = "driftos-song ";
-constexpr std::string_view kWave = "DWV2";
-constexpr std::string_view kLegacyWave = "DWV1";
 constexpr std::size_t kMostText = 64 * 1024;
 constexpr auto kKeyVersion = library::DriveIndex::kKeyVersion;
 
@@ -42,17 +38,6 @@ std::string slurp(const fs::path& file, std::size_t most)
         text.resize(static_cast<std::size_t>(in.gcount()));
     }
     return text.size() > most ? std::string() : text;
-}
-
-bool validWave(std::string_view bytes, std::size_t length)
-{
-    if (bytes.size() == length && bytes.starts_with(kLegacyWave))
-        return true;
-    if (bytes.size() != length + sizeof(std::uint64_t) || ! bytes.starts_with(kWave))
-        return false;
-    std::uint64_t stored;
-    std::memcpy(&stored, bytes.data() + length, sizeof(stored));
-    return stored == library::Xxh64::of(bytes.data(), length);
 }
 
 std::string oneLine(std::string_view text)
@@ -204,7 +189,7 @@ std::optional<SongData> SongStore::read(std::string_view song) const
     const bool beats = std::isfinite(d.grid.beat) && std::isfinite(d.grid.downbeat) &&
                        (d.grid.beat == 0 || (d.grid.beat > 0.1 * d.sampleRate && d.grid.beat < 4.0 * d.sampleRate)) &&
                        std::fabs(d.grid.downbeat) <= static_cast<double>(d.frames);
-    if (first != kFirstLine || ! beats || d.framesPerColumn <= 0)
+    if (first != analysis::kFirstLine || ! beats || d.framesPerColumn <= 0)
     {
         d.analysed = false; // to be found again; the cues stay
         d.grid = {};
@@ -221,17 +206,7 @@ bool SongStore::readWave(std::string_view song, dsp::SongPeaks& peaks) const
     const auto path = file(song, ".wave");
     if (path.empty())
         return false;
-    const auto size = kWave.size() + static_cast<std::size_t>(3 * peaks.count());
-    const auto bytes = slurp(path, size + sizeof(std::uint64_t));
-    if (! validWave(bytes, size))
-        return false;
-    const auto at = [&bytes](std::size_t i) { return static_cast<std::uint8_t>(bytes[i]); };
-    for (std::int64_t c = 0; c < peaks.count(); ++c)
-    {
-        const auto i = kWave.size() + static_cast<std::size_t>(3 * c);
-        peaks.set(c, {at(i), at(i + 1), at(i + 2)});
-    }
-    return true;
+    return analysis::restore(slurp(path, analysis::payload(peaks) + sizeof(std::uint64_t)), peaks);
 }
 
 base::Result<void> SongStore::write(std::string_view song, const SongData& given, const dsp::SongPeaks* peaks,
@@ -335,9 +310,9 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
     // Apply after merging edits under the lock, including a deck save that
     // started before the browser finished scanning the same song.
     data.offerMarkers();
-    const auto size = kWave.size() + static_cast<std::size_t>(peaks != nullptr ? 3 * peaks->count() : 0);
+    const auto size = peaks ? analysis::payload(*peaks) : 0;
     const bool same = now && now->frames == data.frames && now->framesPerColumn == data.framesPerColumn &&
-                      peaks && validWave(slurp(wave, size + sizeof(std::uint64_t)), size);
+                      peaks && analysis::validWave(slurp(wave, size + sizeof(std::uint64_t)), size);
     if (save == Save::Analysis)
     {
         if (same && *now == data)
@@ -352,16 +327,7 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
     }
     if (peaks && ! same && (data.analysed || (save == Save::Playback && completePicture)))
     {
-        std::string bytes(kWave);
-        bytes.reserve(size + sizeof(std::uint64_t));
-        for (std::int64_t c = 0; c < peaks->count(); ++c)
-        {
-            const auto word = peaks->columns()[c].load(std::memory_order_relaxed);
-            for (const int shift : {0, 8, 16})
-                bytes.push_back(static_cast<char>(word >> shift & 0xffu));
-        }
-        const auto checksum = library::Xxh64::of(bytes.data(), bytes.size());
-        bytes.append(reinterpret_cast<const char*>(&checksum), sizeof(checksum));
+        const auto bytes = analysis::encode(*peaks);
         if (auto r = store::AtomicWriter::writeFileAtomically(wave, bytes); ! r)
             return r;
     }
@@ -370,8 +336,8 @@ base::Result<void> SongStore::write(std::string_view song, const SongData& given
                   "frames %lld\nrate %.17g\nanalysed %d\nbeats %.17g %.17g\ncolumn %lld\ncue %lld\n",
                   static_cast<long long>(data.frames), data.sampleRate, data.analysed ? 1 : 0, data.grid.beat,
                   data.grid.downbeat, static_cast<long long>(data.framesPerColumn), static_cast<long long>(data.cue));
-    std::string text = std::string(kFirstLine) + "\nname " + oneLine(data.name) + "\npath " + oneLine(data.path) +
-                       "\n" + numbers;
+    std::string text = std::string(analysis::kFirstLine) + "\nname " + oneLine(data.name) + "\npath " +
+                       oneLine(data.path) + "\n" + numbers;
     if (data.plays)
         text += "plays " + std::to_string(data.plays) + "\n";
     if (data.music.checked)
