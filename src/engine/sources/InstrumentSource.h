@@ -60,6 +60,8 @@ public:
     // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones, a
     // muted track's at a scene switch): it lets go now, as in a last block (ctx: this block's context), ending what it
     // holds. Default: nothing to end.
+    // DriftOS was stopped, before this block's notes are routed. `all`: the STOP that cuts what still sounds.
+    virtual void transportStopped(bool all) noexcept { (void)all; }
     virtual void drop(const BlockContext& ctx) noexcept { (void)ctx; }
     // It adds the track's TRANSPOSE to every note it starts, one of its own sequence too: the router leaves it out of
     // the notes, and the current instrument is given the playing scene's value before it renders (a fading one is not,

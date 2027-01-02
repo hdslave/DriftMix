@@ -20,6 +20,8 @@ constexpr bool mixerSource(TrackType type) noexcept
 constexpr bool isExternalMidi(TrackType type) noexcept { return type == TrackType::Midi || type == TrackType::As1; }
 // Whether the steps of a track of this type play anything (a THRU track's input and a DECK's song run on their own).
 constexpr bool playsSteps(TrackType type) noexcept { return type != TrackType::Thru; }
+inline constexpr int kFirstDeckCue = 36;
+constexpr bool isDeckCueKey(int key) noexcept { return key >= kFirstDeckCue && key < kFirstDeckCue + base::kPads; }
 // Pad hits (M p.18, p.38); Toggle is freesp16's E11 (latch on, latch off). Steps always play one shot.
 enum class TriggerMode : std::uint8_t { OneShot, Gate, Toggle };
 enum class MuteMode : std::uint8_t { Sound, Steps };            // freesp16: MUTE silences the sound or the steps
