@@ -80,14 +80,15 @@ DriveIndex::Key DriveIndex::folderKey(const fs::path& folder, std::stop_token st
     if (! stamp)
         return 0;
     const auto id = key(folder, stamp.value());
-    if (stamp->modifiedNs % 1'000'000'000 != 0)
-        return id;
-    // Two FAT edits can land in the same two-second timestamp. Check the names
-    // on first use after mounting and while another edit could share that tick.
-    // Once checked outside the tick, a new edit will have a different stamp.
     using namespace std::chrono;
-    const bool settled = stamp->modifiedNs > 0 &&
-        sys_time<nanoseconds>(nanoseconds(stamp->modifiedNs)) < system_clock::now() - seconds(2);
+    const auto now = system_clock::now();
+    const auto modified = sys_time<nanoseconds>(nanoseconds(stamp->modifiedNs));
+    if (stamp->modifiedNs % 1'000'000'000 != 0 && modified <= now)
+        return id;
+    // Two FAT edits can share a tick. A restored timestamp ahead of the
+    // clock can repeat too, even on a filesystem with subsecond precision.
+    // Verify the names on first use and until the timestamp has settled.
+    const bool settled = stamp->modifiedNs > 0 && modified < now - seconds(2);
     std::uint64_t generation = 0;
     if (settled)
     {

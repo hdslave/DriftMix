@@ -3506,13 +3506,19 @@ TEST_CASE("DriftMix indexes a nested song folder before BROWSE opens and yields 
     CHECK(visits == 0);
     CHECK(std::ranges::none_of(hits, &lib::Entry::mayHaveSidecar));
     std::ofstream(nested / "one.wav.DAT") << "sidecar";
-    fs::last_write_time(nested, fs::last_write_time(nested) + std::chrono::seconds(4));
+    // A copied folder can have a precise timestamp ahead of the unit clock.
+    const auto ahead = std::chrono::floor<std::chrono::seconds>(fs::last_write_time(nested)) +
+                       std::chrono::milliseconds(10500);
+    fs::last_write_time(nested, ahead);
     const auto withData = search("one");
     REQUIRE(withData.size() == 2);
     CHECK(std::ranges::count_if(withData, &lib::Entry::mayHaveSidecar) == 1);
     visits = 0;
+    CHECK(search("one").size() == 2);
+    CHECK(visits > 0); // even unchanged metadata needs a name check while the clock is behind
+    visits = 0;
     fs::rename(nested / "one.wav", nested / "other.wav");
-    fs::last_write_time(nested, fs::last_write_time(nested) + std::chrono::seconds(4));
+    fs::last_write_time(nested, ahead);
     CHECK(search("one").size() == 1);
     CHECK(search("OTHER").size() == 1);
     CHECK(visits > 0);
