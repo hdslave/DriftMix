@@ -15,6 +15,7 @@ public:
     // intervening OUT completion must not restart the wait from zero.
     void start(std::int64_t wake) noexcept
     {
+        writerWaited_ = false;
         retryOffsetNs_ = 0;
         backoff_ = Backoff::Normal;
         wakeNs_ = wake;
@@ -24,6 +25,11 @@ public:
     std::int64_t wakeNs() const noexcept { return wakeNs_; }
     std::int64_t nextNs() const noexcept { return nextNs_; }
     std::int64_t lastNs() const noexcept { return wakeNs_ + 3 * kPeriodNs / 4; }
+
+    // A quiet descriptor and a stale wake share one writer wait per IN.
+    // No later completion or signal can restart the wait for that period.
+    bool canWaitForWriter(std::int64_t now) const noexcept { return ! writerWaited_ && now < lastNs(); }
+    void markWriterWait() noexcept { writerWaited_ = true; }
 
     // Keep a final chance for a slow render, leaving two USB packets
     // before the next IN. A late wake covers both checks in one pass.
@@ -85,11 +91,12 @@ private:
     static constexpr std::int64_t kPeriodNs = 1'000'000'000 / hal::kDdj1000PeriodsPerSecond;
     static constexpr std::int64_t kMicroframeNs = 125'000;
     static constexpr std::int64_t kShortRetryNs = kMicroframeNs / 4;
-    enum class Backoff { Normal, Waiting, LateMicroframe, LatePacket };
+    enum class Backoff : std::uint8_t { Normal, Waiting, LateMicroframe, LatePacket };
     std::int64_t wakeNs_ = 0;
     std::int64_t nextNs_ = 0;
     // Offset within a single 2 ms transfer, never an absolute timestamp.
     std::int32_t retryOffsetNs_ = 0;
     Backoff backoff_ = Backoff::Normal;
+    bool writerWaited_ = false;
 };
 } // namespace platform::imx6::io
