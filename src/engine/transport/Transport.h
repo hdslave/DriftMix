@@ -135,6 +135,8 @@ public:
     bool preCountThisBlock() const noexcept { return preCountBlock_; } // the block was (entirely) pre-count
     int startFrame() const noexcept { return startFrame_; }          // frame of the start edge (pre-count or startAt)
     double startPpq() const noexcept { return startPpq_; }           // the position on startFrame() (0, or startAt's)
+    // Before advance(), distinguish a fresh PLAY after STOP in this block from uninterrupted playback.
+    bool restartPending() const noexcept { return restartPending_ && ! continuePending_; }
     bool restartedThisBlock() const noexcept { return restartedEdge_; } // started again while it was playing
 
 private:

@@ -1231,24 +1231,33 @@ unsigned Engine::playingPlugins() const noexcept
     return playing;
 }
 
-bool Engine::pluginTransport(const TransportCmd& command) noexcept
+bool Engine::pluginTransport(TransportCmd& command) noexcept
 {
-    if (command.kind != TransportCmd::Stop && command.kind != TransportCmd::HardStop && command.kind != TransportCmd::Pause)
-        return false;
+    const bool play = command.kind == TransportCmd::Play || command.kind == TransportCmd::Pause ||
+                      command.kind == TransportCmd::Continue;
     const int t = command.pluginDeck;
-    if (! base::deckIndex(t) || ! transport_.playing() || midi_.syncSource() != midi_rt::SyncSource::Internal ||
+    if ((! play && command.kind != TransportCmd::Stop && command.kind != TransportCmd::HardStop) ||
+        ! base::deckIndex(t) || midi_.syncSource() != midi_rt::SyncSource::Internal || transport_.preCount() ||
         sources_.type(t) != notes::TrackType::Plugin || b_->lineAt(t + 1))
         return false;
     const unsigned bit = 1u << t;
     const auto stopped = mixer_.stoppedPlugins();
-    // PLAY on a running project normally pauses it. On a stopped strip it
-    // rejoins the current step without sending PLAY or Locate to the clock.
-    if (command.kind == TransportCmd::Pause && (stopped & bit))
+    const bool running = transport_.playing();
+    if (play)
     {
-        mixer_.setStoppedPlugins(static_cast<std::uint16_t>(stopped & ~bit));
-        return true;
+        // Resolve PLAY after all earlier keys in this drain. A stopped
+        // strip rejoins a running sequence without pausing its neighbours.
+        if (stopped & bit)
+        {
+            mixer_.setStoppedPlugins(static_cast<std::uint16_t>(stopped & ~bit));
+            if (running)
+                return true;
+        }
+        const bool resume = transport_.state() == transport::State::Paused;
+        command.kind = running ? TransportCmd::Pause : (resume ? TransportCmd::Continue : TransportCmd::Play);
+        command.value = running ? 1.0 : 0.0;
     }
-    if (! (playingPlugins() & ~bit))
+    if (! running || ! (playingPlugins() & ~bit))
         return false; // the last plug-in uses the normal sequencer stop and song handoff
 
     // Both patterns already share one clock. Leave the survivor's transport,
@@ -1315,14 +1324,21 @@ void Engine::followDeckTransport() noexcept
     if (disarm)
         transport_.command({TransportCmd::Stop, 1.0});
     const bool running = transport_.playing();
-    if (! running && ctx_.playing)
+    const bool restart = running && clock.restartPending();
+    if (ctx_.playing && (! running || restart))
     {
-        // An explicit sequencer stop leaves the songs' beat counter running.
+        // A song keeps its position even if PLAY follows STOP before this block.
         if (syncGated_)
             mixer_.setInactiveSteps(0);
         syncGated_ = songStarted_ = false;
         clock.holdDeckTempo();
-        ctx_.deckOnly = true;
+        ctx_.deckOnly = ! running;
+    }
+    if (restart)
+    {
+        // Every pattern starts anew. Any surviving song is older.
+        mixer_.setStoppedPlugins(0);
+        pluginStarts_.fill(0);
     }
     if (syncGated_)
         mixer_.setInactiveSteps(static_cast<std::uint16_t>(~followers));
@@ -1346,7 +1362,7 @@ void Engine::followDeckTransport() noexcept
         if (! since)
             since = ctx_.blockIndex + 1;
         const bool incumbent = t == deckLeader_ && since == leaderStart_;
-        const bool selected = ! ctx_.playing && t == router_.padState().selected;
+        const bool selected = (! ctx_.playing || restart) && t == router_.padState().selected;
         if (! current && (incumbent || leader < 0 || since < start || (since == start && selected)))
         {
             leader = t;
@@ -1356,7 +1372,7 @@ void Engine::followDeckTransport() noexcept
     }
     if (current)
         return;
-    if (running && ! ctx_.deckOnly && leader < 0 && deckLeader_ < 0 && ! songStarted_)
+    if (running && ! ctx_.deckOnly && ! restart && leader < 0 && deckLeader_ < 0 && ! songStarted_)
         return; // a manually started sequencer with no deck pattern
 
     // A running clock can pass to any playing song, even when its grid is
@@ -1394,7 +1410,9 @@ void Engine::followDeckTransport() noexcept
 
     deckLeader_ = leader;
     leaderStart_ = start;
-    if (ctx_.deckOnly)
+    if (restart && sources_.type(leader) == notes::TrackType::Plugin)
+        clock.setDeckTempo(0); // no song survived the stop, so use the project tempo
+    else if (ctx_.deckOnly || restart)
     {
         if (! running && (! rearm || ! followers))
             return; // a change of song alone must not undo an explicit STOP
@@ -1441,7 +1459,9 @@ void Engine::stepTransport() noexcept
         transport_.command(TransportCmd {TransportCmd::Play, 0.0});
     followDeckTransport();
     transport_.process(ctx_, b);
-    if (mixer_.stoppedPlugins() && (! ctx_.playing || ! ctx_.internalDeckClock || ctx_.startedThisBlock))
+    // Continue resumes just the patterns that were running before the pause.
+    if (mixer_.stoppedPlugins() && (! ctx_.internalDeckClock || transport_.state() == transport::State::Stopped ||
+                                    (ctx_.startedThisBlock && ! ctx_.continuedThisBlock)))
         mixer_.setStoppedPlugins(0);
     if (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock)
         router_.cancelAttacks();

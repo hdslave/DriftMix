@@ -5369,10 +5369,18 @@ TEST_CASE("DriftMix console stops only the selected plug-in while another patter
     };
     using C = hal::Control;
     using K = hal::ControlEvent::Kind;
-    const auto key = [&](C control) {
+    const auto press = [&](C control) {
         host->control({K::Press, control, 100}, ++now);
         host->control({K::Release, control, 0}, ++now);
+    };
+    const auto key = [&](C control) {
+        press(control);
         run();
+    };
+    const auto stopAll = [&] {
+        host->control({K::Press, C::Shift, 100}, ++now);
+        key(C::Stop);
+        host->control({K::Release, C::Shift, 0}, ++now);
     };
     run();
     core.setInstrument(0, 0, &first);
@@ -5415,27 +5423,68 @@ TEST_CASE("DriftMix console stops only the selected plug-in while another patter
         key(C::Play);
         CHECK(rig.engine.feed().playing);
         CHECK(first.last.ppqEnd == Catch::Approx(at + 12 * 256 * first.last.bpm / (60 * 44100)));
-        host->control({K::Press, C::Shift, 100}, ++now);
-        key(C::Stop);
-        host->control({K::Release, C::Shift, 0}, ++now);
+        CHECK_FALSE(second.last.playing); // continuing must not start a stopped pattern
+        stopAll();
     }
     SECTION("STOP just after rejoining still targets the selected plug-in before the next frame")
     {
-        host->control({K::Press, C::Play, 100}, ++now);
-        host->control({K::Release, C::Play, 0}, ++now);
+        press(C::Play);
         key(C::Stop);
         REQUIRE(first.last.playing);
         CHECK_FALSE(second.last.playing);
         host->shell().state().selectedTrack = 1;
         key(C::Stop);
     }
+    SECTION("Two quick PLAY presses on a stopped strip leave it stopped")
+    {
+        press(C::Play);
+        key(C::Play);
+        CHECK(first.last.playing);
+        CHECK_FALSE(second.last.playing);
+        stopAll();
+    }
+    SECTION("A quick STOP then PLAY restarts the last plug-in before the next frame")
+    {
+        host->shell().state().selectedTrack = 1;
+        press(C::Stop);
+        key(C::Play);
+        CHECK(first.last.playing);
+        CHECK(second.last.playing); // fresh start after a full STOP
+        CHECK(first.last.ppqEnd == Catch::Approx(12 * 256 * first.last.bpm / (60 * 44100)));
+        CHECK(rig.engine.feed().playing);
+        stopAll();
+    }
+    SECTION("A rejoin after PLAY and STOP before the next feed still targets the selected strip")
+    {
+        const double at = first.last.ppqEnd;
+        press(C::Play);
+        press(C::Stop);
+        key(C::Play);
+        CHECK(first.last.playing);
+        CHECK(second.last.playing);
+        CHECK(rig.engine.feed().clockLeader == 0);
+        CHECK(first.last.ppqEnd == Catch::Approx(at + 12 * 256 * first.last.bpm / (60 * 44100)));
+        stopAll();
+    }
+    SECTION("Two quick PLAY presses on a running strip pause and resume only that strip")
+    {
+        key(C::Play);
+        REQUIRE(second.last.playing);
+        host->shell().state().selectedTrack = 1;
+        const double at = second.last.ppqEnd;
+        press(C::Play);
+        key(C::Play);
+        CHECK(first.last.playing);
+        CHECK(second.last.playing);
+        CHECK(rig.engine.feed().clockLeader == 2);
+        CHECK(second.last.ppqEnd == Catch::Approx(at + 12 * 256 * second.last.bpm / (60 * 44100)));
+        stopAll();
+    }
     SECTION("SHIFT and STOP still stop both")
     {
         key(C::Play);
         REQUIRE(second.last.playing);
-        host->control({K::Press, C::Shift, 100}, ++now);
-        key(C::Stop);
-        host->control({K::Release, C::Shift, 0}, ++now);
+        stopAll();
     }
     CHECK_FALSE(first.last.playing);
     CHECK_FALSE(second.last.playing);

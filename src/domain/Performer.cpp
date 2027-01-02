@@ -395,18 +395,23 @@ bool Performer::pluginTransport(int track, bool play)
 {
     if (! bridge_ || opening_ || gating_ || state_ == TransportState::PreCount || ! base::deckIndex(track))
         return false;
-    if (play && state_ != TransportState::Playing)
-        return false;
+    if (play && state_ == TransportState::Stopped && recArmed_)
+        return false; // normal record start, including any count-in
     const auto& t = trackAt(bus_.project(), currentScene(), track);
     if (t.type != model::TrackType::Plugin || t.isFrozen())
         return false;
-    // Only the audio thread knows whether another pattern can carry on.
-    // Keep Continue available if PLAY paused the last pattern. A running
-    // feed restores Playing after a local pause or rejoin.
+    // Keep the strip on every PLAY. A local stop or rejoin can have
+    // changed the running patterns since the last display frame.
     if (play)
     {
-        if (bridge_->post(TransportCmd {TransportCmd::Pause, 1.0, track}))
-            state_ = TransportState::Paused;
+        const bool pause = state_ == TransportState::Playing;
+        const auto start = state_ == TransportState::Paused ? TransportCmd::Continue : TransportCmd::Play;
+        if (bridge_->post(TransportCmd {pause ? TransportCmd::Pause : start, pause ? 1.0 : 0.0, track}))
+        {
+            if (state_ == TransportState::Stopped)
+                postedAt_ = feedBlocks_;
+            state_ = pause ? TransportState::Paused : TransportState::Playing;
+        }
     }
     else
     {

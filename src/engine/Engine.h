@@ -476,7 +476,8 @@ public:
             line_.store(line, std::memory_order_relaxed);
     }
     base::LineInput lineInput() const noexcept { return line_.load(std::memory_order_relaxed); }
-    bool pluginTransport(const TransportCmd& command) noexcept; // audio thread, false for global transport
+    // Audio thread. False leaves the resolved global command for the bridge.
+    bool pluginTransport(TransportCmd& command) noexcept;
     // Live plug-in SYNC buttons, one bit per strip. The UI is the only writer.
     void setPluginSync(std::uint16_t mask) noexcept { pluginSync_.store(mask & base::kDeckMask, std::memory_order_relaxed); }
     std::uint16_t pluginSync() const noexcept { return pluginSync_.load(std::memory_order_relaxed); }

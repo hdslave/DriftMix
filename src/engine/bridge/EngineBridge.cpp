@@ -407,7 +407,7 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                 applyLfoDestination(e, p.scope, p.dest);
                 return true;
             },
-            [&](const TransportCmd& c) noexcept {
+            [&](TransportCmd c) noexcept {
                 if (c.pluginDeck >= 0 && e.pluginTransport(c))
                     return true;
                 // Following a MIDI clock with IN START/STOP: only the clock's Start / Continue start the transport (the

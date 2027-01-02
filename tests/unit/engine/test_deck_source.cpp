@@ -2977,6 +2977,76 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
     }
     song.grid->publish(grid);
     rig.run(2);
+    SECTION("A song ending naturally hands off just before the four-bar downbeat")
+    {
+        const bool synced = GENERATE(false, true);
+        const bool songNext = GENERATE(false, true);
+        const bool both = GENERATE(false, true);
+        CAPTURE(synced, songNext, both);
+        const int bpm = synced ? 120 : 126;
+        const double beat = synced ? 22050.0 : 21000.0;
+        // Place the next downbeat 80 song frames beyond EOF. The player
+        // must end by itself, without a STOP or pause request.
+        constexpr int period = 21000;
+        const auto downbeat = song.frames + 80;
+        song.grid->publish({period, static_cast<double>(downbeat - 16 * period)});
+        if (songNext)
+            steps(false);
+        rig.run(2);
+        d.setSync(synced);
+        d.seek(downbeat - period);
+        d.transport(true);
+        rig.run(28);
+        REQUIRE(d.state().playing);
+        REQUIRE(rig.e->uiFeed().clockLeader == 2);
+        if (songNext || both)
+        {
+            other.deck->setSync(true);
+            other.deck->transport(true);
+            rig.run(15);
+            REQUIRE(other.deck->state().playing);
+        }
+        if (songNext && both)
+            steps(true);
+        rig.run(15);
+        const double at = a.last.ppqEnd;
+        const auto starts = a.starts;
+        REQUIRE(at > 15);
+        REQUIRE(at < 16);
+        int elapsed = 0;
+        while (d.state().playing && elapsed < 500)
+        {
+            rig.run(1);
+            ++elapsed;
+        }
+        REQUIRE_FALSE(d.state().playing);
+        REQUIRE(d.state().position >= song.frames - 1);
+        const double end = a.last.ppqEnd;
+        CHECK(end == Catch::Approx(at + elapsed * kBlockFrames / beat));
+        REQUIRE(end < 16);
+        const auto notes = a.notes;
+        const int frames = static_cast<int>(std::lround((16 - end) * beat));
+        rig.run(1);
+        CHECK(rig.e->uiFeed().clockLeader == (songNext ? 0 : 1));
+        CHECK_FALSE(a.last.locatedThisBlock);
+        CHECK_FALSE(a.last.startedThisBlock);
+        CHECK(a.last.ppqStart == Catch::Approx(end));
+        rig.run(5);
+        if (both || ! songNext)
+        {
+            CHECK(a.notes == notes + 1);
+            CHECK(a.frame == frames % kBlockFrames);
+        }
+        rig.run(1500);
+        const auto f = rig.e->uiFeed();
+        CHECK(f.playing);
+        CHECK(f.clockLeader == (songNext ? 0 : 1));
+        CHECK(f.heardPpq == Catch::Approx(end + 1506 * kBlockFrames / beat));
+        CHECK(f.bpm == bpm);
+        CHECK(a.starts == starts);
+        if (songNext || both)
+            CHECK(other.deck->state().playing);
+    }
     SECTION("Starting on bar three plays the drum event on step 33 of a four-bar pattern")
     {
         model::Pattern drums;
@@ -3189,6 +3259,26 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         CHECK(feed.clockLeader == 0);
         CHECK(feed.bpm == 126);
         CHECK(feed.deckBeats == Catch::Approx(at + 10 * kBlockFrames / 21000.0));
+    }
+    SECTION("A full restart with no surviving song uses the selected pattern and the project tempo")
+    {
+        using Cmd = engine::TransportCmd;
+        d.seek(1000);
+        d.transport(true);
+        rig.run(30);
+        d.transport(false);
+        rig.run(10);
+        REQUIRE(rig.e->uiFeed().bpm == 126);
+        rig.e->router().setSelected(3);
+        REQUIRE(rig.bridge->transport(Cmd::Stop, 1.0));
+        REQUIRE(rig.bridge->transport(Cmd::Play));
+        rig.run(1);
+        CHECK(rig.e->uiFeed().clockLeader == 3);
+        CHECK(rig.e->uiFeed().bpm == 120);
+        CHECK(b.last.ppqStart == 0.0);
+        CHECK(b.last.playing);
+        rig.run(12);
+        CHECK(rig.e->uiFeed().clockLeader == 3);
     }
     SECTION("Simultaneous patterns favour the selected strip and a same-block restart goes last")
     {
@@ -3577,6 +3667,41 @@ TEST_CASE("DriftMix plug-in SYNC follows a free song at its playing speed", "[en
         rig.run(3);
         CHECK(a.first == Catch::Approx(at));
         CHECK(a.last.bpm == Catch::Approx(126));
+    }
+    SECTION("STOP and PLAY between audio blocks rejoin the song without resetting the bar")
+    {
+        using Cmd = engine::TransportCmd;
+        const bool songFirst = GENERATE(false, true);
+        const bool synced = GENERATE(false, true);
+        CAPTURE(songFirst, synced);
+        const auto bpm = songFirst && ! synced ? 126 : 120;
+        d.setSync(synced);
+        d.seek(1000 + 6 * 21000);
+        if (! songFirst)
+        {
+            rig.e->transport().command({Cmd::Play, 0.0});
+            rig.e->transport().command({Cmd::Locate, 6.0});
+            rig.run(12);
+        }
+        d.transport(true);
+        rig.run(40);
+        REQUIRE(d.state().playing);
+        REQUIRE(a.last.playing);
+        const auto at = a.last.ppqEnd;
+        REQUIRE(at > 6);
+        const auto position = d.state().position;
+        REQUIRE(rig.bridge->transport(Cmd::Stop, 1.0));
+        REQUIRE(rig.bridge->transport(Cmd::Play));
+        rig.run(1);
+        CHECK(a.last.startedThisBlock);
+        CHECK(a.last.ppqStart == Catch::Approx(at));
+        CHECK(a.last.startPpq == Catch::Approx(at));
+        CHECK(rig.e->uiFeed().clockLeader == 2);
+        rig.run(200);
+        CHECK(rig.e->uiFeed().bpm == bpm);
+        CHECK(rig.e->uiFeed().heardPpq == Catch::Approx(at + 201 * kBlockFrames * bpm / (44100.0 * 60)));
+        const double rate = synced ? 120.0 / 126 : 1.0;
+        CHECK(d.state().position == Catch::Approx(position + 201 * kBlockFrames * rate).margin(1));
     }
     SECTION("Internal PLAY and Continue rejoin a synced song without pulling it to a new beat")
     {

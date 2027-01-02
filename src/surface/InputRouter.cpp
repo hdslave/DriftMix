@@ -440,17 +440,17 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             steps_.patternKey(press, false);
         return;
     case Control::Play:
-        if (press && e.source < hal::kSourceMidi && ! shift_ &&
-            (shell_.deckTransport(true) || perf_.pluginTransport(shell_.selectedTrack(), true)))
-            return;
         // GATE PLAY: PLAY pressed while the same device holds STOP plays from step 1. The key let go first decides:
         // PLAY cuts the cue, STOP lets it play on.
         if (press)
         {
+            const bool local = e.source < hal::kSourceMidi && ! shift_;
+            if (local && shell_.deckTransport(true))
+                return;
             gateSource_.reset();
             if (stopHeld_.test(e.source) && perf_.gateStart())
                 gateSource_ = e.source;
-            else
+            else if (! local || ! perf_.pluginTransport(shell_.selectedTrack(), true))
                 perf_.play();
         }
         else if (release && gateSource_ == e.source)

@@ -277,9 +277,9 @@ void Transport::advance(BlockContext& ctx) noexcept
     ctx.barBpm = barBpm();
     ctx.playing = playing;
     restartedEdge_ = restart && playing;
-    if (playing && ! wasPlaying_ && ! armedStart)
-        startPpq_ = p0; // Play without pre-count, Continue
     ctx.startedThisBlock = playing && (! wasPlaying_ || restartedEdge_);
+    if (ctx.startedThisBlock && ! armedStart)
+        startPpq_ = p0; // includes a same-block restart located to a live deck
     ctx.continuedThisBlock = ctx.startedThisBlock && resume;
     ctx.startFrame = startFrame_;
     ctx.startPpq = startPpq_;

@@ -373,6 +373,23 @@ TEST_CASE("transport.continue: a Continue's start edge is continuedThisBlock (fr
     CHECK(c.ppqStart == 0.0);
     CHECK_FALSE(c.continuedThisBlock);
 
+    // A same-block restart can locate to a surviving song. Clock output
+    // and sampling read the exact start, including on the next restart.
+    for (double at : {6.25, 0.0})
+    {
+        t.command({TransportCmd::Stop, 1});
+        t.command({TransportCmd::Play, 0});
+        t.command({TransportCmd::Locate, at});
+        CHECK(t.restartPending());
+        c = block(t);
+        CHECK_FALSE(t.restartPending());
+        CHECK(t.restartedThisBlock());
+        CHECK(c.startedThisBlock);
+        CHECK(c.ppqStart == at);
+        CHECK(c.startPpq == at);
+        CHECK(t.startPpq() == at);
+    }
+
     // Stopped, Locate and Continue (ProjectStoreSession): it resumes there.
     t.command({TransportCmd::Stop, 1});
     block(t);

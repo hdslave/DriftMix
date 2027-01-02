@@ -688,6 +688,42 @@ BENCH(driftmix_plugin_sync, 48000)
     deck->release();
 }
 
+// Drain STOP and PLAY together on the last plug-in while a song carries the clock.
+BENCH(driftmix_plugin_restart, 12000)
+{
+    using Cmd = engine::TransportCmd;
+    ProbeInstrument instrument;
+    auto grid = std::make_shared<dsp::SongGrid>();
+    grid->publish({21000.0, 0.0});
+    auto* deck = playingDeck(44100, 0, grid);
+    deck->loop(base::LoopAction::Auto, 8);
+    model::Pattern pattern;
+    pattern.cells[1][0].trig = model::Trig::Full;
+    const auto* data = engine::seq::buildPattern(pattern);
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->sequencer().install(0, 0, data);
+    e->sources().setType(0, engine::notes::TrackType::Deck);
+    e->sources().setType(1, engine::notes::TrackType::Plugin);
+    e->setInstrument(0, 0, deck);
+    e->setInstrument(0, 1, &instrument);
+    e->setPluginSync(2);
+    engine::bridge::EngineBridge bridge(*e);
+    Io io;
+    for (int i = 0; i < 4; ++i)
+        e->process(io.io);
+    state.run([&] {
+        bridge.post(Cmd {Cmd::Stop, 1.0, 1});
+        bridge.post(Cmd {Cmd::Pause, 1.0, 1}); // panel PLAY before the next feed
+        e->process(io.io);
+        bench::doNotOptimize(e->transport().ppq());
+    });
+    e->setInstrument(0, 0, nullptr);
+    e->sequencer().install(0, 0, nullptr);
+    engine::seq::destroyPattern(data);
+    deck->release();
+}
+
 // Repeated handoffs between two free songs at different rates. Include
 // both decks' fades and the plug-in sequencer in the measured callback.
 BENCH(driftmix_plugin_handoff, 12000)
