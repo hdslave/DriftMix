@@ -53,7 +53,7 @@ void FxSlotBank::Hook::process(float* l, float* r) noexcept
         bank->processInsert(which, l, r);
     else if (which == kSendSlot || which == busSlot(base::FxSlot::SendB1))
     {
-        const bool active = which == kSendSlot ? bank->processSend(l, r) : bank->processBus(bank->sendB_, l, r);
+        const bool active = which == kSendSlot ? bank->processSend(l, r) : bank->sendB_.process(*bank, l, r);
         if (! active) // idle between fillHooks and now: keep the contract (silence)
         {
             std::memset(l, 0, sizeof(float) * base::kBlockFrames);
@@ -263,9 +263,9 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
             return false;
     setFxMode(mode_);
     dipSamples_ = dsp::muteFadeSamples(sampleRate);
-    setOrder(send_, send_.wanted);
-    setOrder(sendB_, sendB_.wanted);
-    setOrder(master_, master_.wanted);
+    send_.setOrder(dipSamples_, send_.wanted);
+    sendB_.setOrder(dipSamples_, sendB_.wanted);
+    master_.setOrder(dipSamples_, master_.wanted);
     midiMask_ = 0;
     flashUntil_.fill(0);
     // Long enough to span multiple screen frames, with a dark interval between sixteenths at 120 BPM.
@@ -436,9 +436,9 @@ void FxSlotBank::setOption(int s, int type, int which, int v) noexcept
 void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
 {
     insertOrder_ = scene.insertOrder;
-    setOrder(sendB_, base::inOrder(base::kSendBFxSlots, scene.sendBOrder));
-    setOrder(send_, base::inOrder(base::kSendFxSlots, scene.sendOrder));
-    setOrder(master_, base::liveMasterOrder(scene.masterOrder));
+    sendB_.setOrder(dipSamples_, base::inOrder(base::kSendBFxSlots, scene.sendBOrder));
+    send_.setOrder(dipSamples_, base::inOrder(base::kSendFxSlots, scene.sendOrder));
+    master_.setOrder(dipSamples_, base::liveMasterOrder(scene.masterOrder));
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& in = scene.slot[static_cast<std::size_t>(s)];
