@@ -113,7 +113,9 @@ void XyFx::build(const ::fx::EffectRegistry& registry)
             return t;
         for (const auto& p : set->params)
             if (p.k >= 0 && p.k < base::kKnobs)
-                d.knobs[base + p.k] = ::fx::defaultFor(p, ::fx::kSlotMaster);
+                d.knobs[base + p.k] = id == "phaser" && p.key == "rate"
+                                         ? ::fx::valueOfStep(50, p.free) // 0.50 Hz, unless an axis controls RATE
+                                         : ::fx::defaultFor(p, ::fx::kSlotMaster);
         const auto* desc = types[kind][static_cast<std::size_t>(t)];
         for (const auto& o : set->options)
         {
